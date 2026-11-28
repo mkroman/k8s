@@ -1,2 +1,2 @@
 resources:
-  - ./manifests/install-v3.6.1.yaml
+  - ./manifests/install-v3.6.3.yaml
