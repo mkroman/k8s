@@ -18,7 +18,7 @@ image:
   tag: "4.6.4-1"
   # -- Pin the image by digest; replaces the tag when set. The image workflow
   #    opens a PR that sets this to the digest of the built image.
-  digest: ""
+  digest: "sha256:e65a174a59f01bfacec0d789e35b8f9444744260070da076d134b5c100b1d4f3"
   pullPolicy: IfNotPresent
 
 # -- List of image pull secrets for private registries.
