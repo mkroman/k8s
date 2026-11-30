@@ -132,12 +132,13 @@
       "enabled": false
     },
     {
-      "description": "Group every reference to Renovate itself and only update it once a week",
+      "description": "Group every reference to Renovate itself, including major updates, and only update it once a week. separateMajorMinor takes priority over groups, so it must be disabled inside this rule: https://docs.renovatebot.com/configuration-options/#separatemajorminor",
       "matchSourceUrls": [
         "https://github.com/renovatebot/renovate"
       ],
       "groupName": "renovate",
       "groupSlug": "renovate",
+      "separateMajorMinor": false,
       "schedule": [
         "* 0-3 * * 1"
       ]
