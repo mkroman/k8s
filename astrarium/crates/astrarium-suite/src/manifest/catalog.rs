@@ -21,7 +21,7 @@ use thiserror::Error;
 use super::{
     AppSpec, HelmOptions, HelmRepository, KustomizeOptions, NamespaceSpec, ProjectDestination,
     ProjectSpec, PrometheusTargets, RendererKind, ResourceKind, ResourceRef, StaleProbeResources,
-    SyncPolicySpec, UpgradeSecurityProfile, UpgradeSpec, default_upgrade_timeout,
+    SyncPolicySpec, UpgradeSecurityProfile, UpgradeSpec, default_true, default_upgrade_timeout,
     normalize_lexically,
 };
 use crate::types::{AppName, NamespaceName, ProjectName, ValueError};
@@ -423,10 +423,6 @@ fn namespace_lists(
         (None, Some(blacklist)) => (None, Some(convert_kinds(Some(blacklist)))),
         (None, None) => (None, Some(default_namespace_blacklist())),
     }
-}
-
-fn default_true() -> bool {
-    true
 }
 
 fn default_namespace_blacklist() -> Vec<ResourceKind> {
