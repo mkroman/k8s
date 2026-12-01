@@ -35,12 +35,9 @@ root = "."
 base_branch = "main"
 # A change to any of these paths selects every app. The manifest itself, the
 # kind configuration and the Argo CD install directory are also treated as
-# shared automatically.
+# shared automatically, as are the [catalog] inputs below.
 shared_paths = [
   "astrarium.toml",
-  "apps/values.yaml",
-  "hack/e2e/apps.yaml",
-  "hack/e2e/values-common.yaml",
   "hack/e2e/kind.yaml",
   "hack/e2e/argocd",
   # Astrarium source and build inputs change the harness itself. Documentation
@@ -51,6 +48,8 @@ shared_paths = [
   "astrarium/compose.yaml",
 ]
 
+# The adapter appends these paths to project.shared_paths, so a catalogue
+# change selects every app.
 [catalog]
 apps = "apps/values.yaml"
 e2e = "hack/e2e/apps.yaml"
