@@ -35,7 +35,7 @@ impl ValueError {
 macro_rules! dns_label {
     ($name:ident, $kind:literal, $doc:literal) => {
         #[doc = $doc]
-        #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
         #[serde(transparent)]
         pub struct $name(String);
 
@@ -90,6 +90,16 @@ macro_rules! dns_label {
 
             fn from_str(value: &str) -> Result<Self, Self::Err> {
                 Self::new(value)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+            where
+                D: Deserializer<'de>,
+            {
+                let value = String::deserialize(deserializer)?;
+                value.parse().map_err(serde::de::Error::custom)
             }
         }
 
@@ -460,6 +470,25 @@ pub type ManifestPath = PathBuf;
 mod tests {
     use super::*;
 
+    /// A one-field TOML table, because a TOML document must be a table.
+    #[derive(Debug, Deserialize, Serialize)]
+    struct Named<T> {
+        name: T,
+    }
+
+    fn assert_name_rejected<T>(kind: &str, input: &str)
+    where
+        T: serde::de::DeserializeOwned + fmt::Debug,
+    {
+        let source = format!("name = {input:?}");
+        let error = toml::from_str::<Named<T>>(&source).unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains(&format!("invalid {kind} {input:?}")),
+            "{message}"
+        );
+    }
+
     #[test]
     fn dns_names_accept_expected_values() {
         assert_eq!(AppName::new("mosquitto").unwrap().as_str(), "mosquitto");
@@ -480,6 +509,52 @@ mod tests {
         assert!(AppName::new("trailing-").is_err());
         assert!(AppName::new("under_score").is_err());
         assert!(AppName::new("a".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn dns_names_reject_invalid_values_on_deserialize() {
+        for input in ["", "Upper", "under_score", "-leading", "trailing-"] {
+            assert_name_rejected::<AppName>("app name", input);
+            assert_name_rejected::<NamespaceName>("namespace name", input);
+            assert_name_rejected::<ProjectName>("project name", input);
+            assert_name_rejected::<ClusterName>("cluster name", input);
+        }
+        let too_long = "a".repeat(64);
+        assert_name_rejected::<AppName>("app name", &too_long);
+    }
+
+    #[test]
+    fn dns_names_round_trip_through_serde() {
+        fn round_trip<T>(name: T) -> T
+        where
+            T: Serialize + serde::de::DeserializeOwned,
+        {
+            let source = toml::to_string(&Named { name }).unwrap();
+            toml::from_str::<Named<T>>(&source).unwrap().name
+        }
+
+        assert_eq!(
+            round_trip(AppName::new("mosquitto").unwrap()).as_str(),
+            "mosquitto"
+        );
+        assert_eq!(
+            round_trip(NamespaceName::new("mqtt2prometheus").unwrap()).as_str(),
+            "mqtt2prometheus"
+        );
+        assert_eq!(
+            round_trip(ProjectName::new("node-feature-discovery").unwrap()).as_str(),
+            "node-feature-discovery"
+        );
+        assert_eq!(
+            round_trip(ClusterName::new("astrarium-mosquitto").unwrap()).as_str(),
+            "astrarium-mosquitto"
+        );
+
+        let source = toml::to_string(&Named {
+            name: AppName::new("mosquitto").unwrap(),
+        })
+        .unwrap();
+        assert_eq!(source.trim(), "name = \"mosquitto\"");
     }
 
     #[test]

@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use super::{Manifest, ManifestError, RendererKind};
-use crate::types::{AppName, ClusterName};
+use crate::types::AppName;
 
 impl Manifest {
     /// Validates names, references, dependency cycles and registry settings.
@@ -29,10 +29,6 @@ impl Manifest {
             }
             self.resolve_path(shared)?;
         }
-
-        // Names deserialize transparently, so re-check the cluster name before
-        // it reaches kind.
-        ClusterName::new(self.cluster.name.as_str())?;
 
         let mut project_names = HashSet::new();
         for project in &self.projects {

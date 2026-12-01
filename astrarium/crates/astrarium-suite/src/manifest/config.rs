@@ -368,10 +368,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let source = format!("{}\n[cluster]\nname = \"Bad_Name\"\n", base_manifest(""));
         let error = Manifest::from_toml_str(&source, dir.path()).unwrap_err();
-        assert!(matches!(error, ManifestError::Name(_)), "{error}");
-        assert!(
-            error.to_string().contains("invalid cluster name"),
-            "{error}"
-        );
+        assert!(matches!(error, ManifestError::Parse { .. }), "{error}");
+        let message = error.to_string();
+        assert!(message.contains("invalid cluster name"), "{message}");
+        assert!(message.contains("Bad_Name"), "{message}");
     }
 }
