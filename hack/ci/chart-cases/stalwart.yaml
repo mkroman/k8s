@@ -9,6 +9,13 @@ mustFail:
     match: "persistence.enabled must be true"
   - name: multiple-replicas
     args: ["--set", "replicaCount=2"]
+  - name: config-secret-without-key
+    args:
+      - "--set"
+      - "configSecret.name=stalwart-postgres"
+      - "--set"
+      - "configSecret.key="
+    match: "configSecret.key is required"
   - name: recovery-admin-without-secret
     args: ["--set", "recoveryAdmin.enabled=true"]
     match: "recoveryAdmin.enabled requires"
@@ -31,3 +38,21 @@ mustFail:
       - "--set"
       - "certificate.reload.enabled=true"
     match: "certificate.reload.credentialsSecret is required"
+  - name: onepassword-item-title-with-slash
+    args:
+      - "--set"
+      - "onePasswordItems.enabled=true"
+      - "--set"
+      - "onePasswordItems.items[0].name=stalwart-recovery-admin"
+      - "--set"
+      - "onePasswordItems.items[0].item=stalwart/stalwart-recovery-admin"
+    match: "must not contain"
+  - name: onepassword-item-without-identifier
+    args:
+      - "--set"
+      - "onePasswordItems.enabled=true"
+      - "--set"
+      - "onePasswordItems.items[0].name=stalwart-recovery-admin"
+      - "--set"
+      - "onePasswordItems.items[0].item="
+    match: "item or itemID is required"

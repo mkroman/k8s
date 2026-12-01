@@ -385,9 +385,9 @@ projects:
     sourceRepos:
       - https://github.com/mkroman/k8s
     # The chart intentionally renders NetworkPolicy, ServiceMonitor,
-    # PrometheusRule, Certificate, Job and Secret resources. Opt out of the
-    # default namespace blacklist; the namespace itself enforces restricted
-    # Pod Security.
+    # PrometheusRule, Certificate, Job, Secret and OnePasswordItem resources.
+    # Opt out of the default namespace blacklist; the namespace itself
+    # enforces restricted Pod Security.
     namespaceResourceBlacklist: []
 
   - name: traefik
@@ -941,8 +941,9 @@ applications:
   # Stalwart keeps almost all configuration in its data store. The chart ships
   # the hardened Kubernetes shell; domains, listeners, TLS Certificate objects,
   # DKIM, DNS and accounts are configured through the WebUI or CLI. Create the
-  # `stalwart-recovery-admin` and `stalwart-metrics` SealedSecrets before the
-  # first sync; see stalwart/README.md.
+  # `stalwart-recovery-admin`, `stalwart-metrics` and `stalwart-postgres` items
+  # in the Cluster 1Password vault before the first sync; see
+  # stalwart/README.md.
   - name: stalwart
     project: stalwart
     destination:
