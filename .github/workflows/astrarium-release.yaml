@@ -26,7 +26,7 @@ env:
 
 jobs:
   verify:
-    name: Verify release tag
+    name: Verify tag
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

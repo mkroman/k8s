@@ -111,7 +111,7 @@ jobs:
         retention-days: 1
 
   plan:
-    name: Plan E2E matrix
+    name: Plan app matrix
     needs: [changes, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -184,7 +184,7 @@ jobs:
         } >>"${GITHUB_STEP_SUMMARY}"
 
   app:
-    name: E2E ${{ matrix.app }}
+    name: Test ${{ matrix.app }}
     needs: [changes, build, plan]
     # Repository secrets are not available to fork pull requests. Run this
     # authenticated job only for branches in this repository.

@@ -79,9 +79,9 @@ job rename.
 | Workflow `name` | Title Case `<Subject> <Stage>` or `<Verb> <Subject>` | `Astrarium E2E`, `Validate Manifests` |
 | Workflow `run-name` | Unset by default; use the default PR title or commit message | No `run-name` field |
 | Job ID | Lowercase kebab-case, short, role-based | `app`, `build`, `pin-digest` |
-| Job `name` | Sentence-case outcome phrase, unique across all workflows | `Build and test Astrarium`, `Lint workflows` |
-| Matrix job `name` | Include the matrix value | `E2E ${{ matrix.app }}` |
-| Reusable caller `name` | Name the operation, not the callee | `Release ser2net` |
+| Job `name` | Sentence-case phrase for the specific work, unique across all workflows | `Rust checks`, `Lint workflows` |
+| Matrix job `name` | Include the matrix value and avoid repeating the workflow stage | `Test ${{ matrix.app }}` |
+| Reusable caller `name` | Name the operation, not the callee or the workflow stage | `Publish ser2net` |
 | Step `name` | Sentence case, verb-first | `Install Rust`, `Validate configuration` |
 
 ### Workflow names
@@ -110,30 +110,39 @@ leading `[tag]`; the sidebar is already narrow.
 
 ### Job names
 
-A job name is a sentence-case phrase that names the outcome. It appears in the
-run graph and in the pull-request check list, so it must read correctly on its
-own:
+A job name is a sentence-case phrase that names the specific work. The workflow
+name already supplies the subject and stage, so the job name must not repeat
+them. The pair should read as `<workflow> / <specific work>`:
 
-- `Build and test Astrarium`, not `Build and test`.
+- `Astrarium E2E / Test cert-manager`, not `Astrarium E2E / E2E cert-manager`.
+- `Astrarium CI / Rust checks`, not `Astrarium CI / Build and test Astrarium`.
+- `Container Images Release / Publish ser2net`, not
+  `Container Images Release / Release ser2net`.
+
+The job name still appears without the workflow in `gh pr checks` and in
+required-status lists, so it must be understandable on its own. Include the
+specific subject when the work alone is generic:
+
+- `Rust checks`, not `Build and test`.
 - `Detect Astrarium changes`, not `Detect source changes`.
-- `Plan E2E matrix`, not `Plan matrix`.
-- `E2E <app>`, not `App <app>`.
-- `Verify release tag`, not `Verify tag`.
+- `Plan app matrix`, not `Plan matrix`.
+- `Test <app>`, not `E2E <app>` or `App <app>`.
+- `Verify tag`, not `Verify release tag`.
 - `Publish GitHub release`, not `Publish release`.
 - `Lint workflows`, not `actionlint`.
 - `Lint shell scripts`, not `shellcheck`.
 - `Validate Renovate config`, not `renovate config`.
 - `Audit workflow security`, not `zizmor`.
-- `Check Grafana dashboards`, not `Grafana dashboards`.
+- `Dashboard JSON`, not `Check Grafana dashboards`.
 - `Lint YAML`, not `YAML syntax`.
 - `Validate Kustomize`, not `Kustomize build`.
 - `Validate Helm charts`, not `Helm templates`.
-- `Check Vector config`, not `Vector config contracts`.
+- `Vector contracts`, not `Check Vector config`.
+- `Publish ser2net`, not `Release ser2net`.
 
 Job names must be unique across all workflow files. Two workflows may both have
 a `build` job ID, but their display names must differ. This is what makes a
-required status check unambiguous. Include the subject in the display name when
-the outcome alone is generic.
+required status check unambiguous.
 
 ### Matrix jobs
 
@@ -143,7 +152,7 @@ meaningful job ID, not `run`, `job`, `matrix`, or a number:
 ```yaml
 jobs:
   app:
-    name: E2E ${{ matrix.app }}
+    name: Test ${{ matrix.app }}
     strategy:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
 ```
@@ -152,7 +161,7 @@ The job ID is what the collapsed group title shows; the interpolated `name` is
 what each expanded job and each check shows. Both must make sense on their own.
 
 Interpolate the matrix value into `name`. Do not use a static name such as
-`E2E`, which would give every matrix entry the same check label. Keep matrix
+`Test`, which would give every matrix entry the same check label. Keep matrix
 values compact: a matrix value becomes part of a UI label, a check name, and a
 log heading.
 
@@ -162,17 +171,17 @@ A reusable workflow call is nested under the caller job. The caller job's
 `name` becomes the parent heading, and the callee's jobs become the children:
 
 ```text
-Release ser2net                 # caller job
-  Build ser2net                 # callee job
-  Pin ser2net image digest      # callee job (skipped for tag releases)
+Publish ser2net                # caller job
+  Build ser2net                # callee job
+  Pin ser2net image digest     # callee job (skipped for tag releases)
 ```
 
-Name the caller for the operation, not for the callee file: `Release ser2net`,
-not `Call container-images` or `Reusable workflow`. Keep the callee's job names
-self-describing because the same workflow also runs directly on pull requests,
-pushes, and schedules. Do not duplicate the caller's subject into every child
-unless it is needed when the child runs standalone; the nesting already supplies
-the parent context.
+Name the caller for the operation, not for the callee file or the workflow
+stage: `Publish ser2net`, not `Call container-images` or `Reusable workflow`.
+Keep the callee's job names self-describing because the same workflow also runs
+directly on pull requests, pushes, and schedules. Do not duplicate the caller's
+subject into every child unless it is needed when the child runs standalone; the
+nesting already supplies the parent context.
 
 Keep reusable nesting shallow. GitHub renders the hierarchy, but deeply nested
 job names can be truncated in narrow viewports and in log headers.
@@ -270,11 +279,11 @@ Dashboards`, `Validate Manifests`, `Validate Vector Config`.
 - Capitalize the first word, proper nouns, and acronyms.
 - Lowercase every other word.
 
-Examples: `Build and test Astrarium`, `Detect Astrarium changes`, `Plan E2E
-matrix`, `Build <target>`, `Verify release tag`, `Publish GitHub release`,
-`Lint workflows`, `Lint shell scripts`, `Validate Renovate config`, `Audit
-workflow security`, `Check Grafana dashboards`, `Lint YAML`, `Validate
-Kustomize`, `Validate Helm charts`, `Check Vector config`.
+Examples: `Rust checks`, `Detect Astrarium changes`, `Plan app matrix`,
+`Build <target>`, `Verify tag`, `Publish GitHub release`, `Lint workflows`,
+`Lint shell scripts`, `Validate Renovate config`, `Audit workflow security`,
+`Dashboard JSON`, `Lint YAML`, `Validate Kustomize`, `Validate Helm charts`,
+`Vector contracts`.
 
 Acronyms and literals stay as written: `CI`, `E2E`, `YAML`, `GitHub`,
 `Grafana`, `Renovate`, `Kustomize`, `Helm`, `Vector`, `ser2net`,
@@ -351,15 +360,15 @@ the current repository.
 
 | File | Workflow name | Job IDs | Job display names |
 | --- | --- | --- | --- |
-| `astrarium-ci.yaml` | Astrarium CI | `check` | Build and test Astrarium |
-| `astrarium-e2e.yaml` | Astrarium E2E | `changes`, `build`, `plan`, `app` | Detect Astrarium changes; Build Astrarium; Plan E2E matrix; E2E `<app>` |
-| `astrarium-release.yaml` | Astrarium Release | `verify`, `build`, `release` | Verify release tag; Build `<target>`; Publish GitHub release |
+| `astrarium-ci.yaml` | Astrarium CI | `check` | Rust checks |
+| `astrarium-e2e.yaml` | Astrarium E2E | `changes`, `build`, `plan`, `app` | Detect Astrarium changes; Build Astrarium; Plan app matrix; Test `<app>` |
+| `astrarium-release.yaml` | Astrarium Release | `verify`, `build`, `release` | Verify tag; Build `<target>`; Publish GitHub release |
 | `container-images.yaml` | Container Images | `build`, `pin-digest` | Build ser2net; Pin ser2net image digest |
-| `container-images-release.yaml` | Container Images Release | `ser2net` | Release ser2net |
+| `container-images-release.yaml` | Container Images Release | `ser2net` | Publish ser2net |
 | `validate-automation.yaml` | Validate Automation | `actionlint`, `shellcheck`, `renovate`, `zizmor` | Lint workflows; Lint shell scripts; Validate Renovate config; Audit workflow security |
-| `validate-grafana-dashboards.yaml` | Validate Grafana Dashboards | `dashboards` | Check Grafana dashboards |
+| `validate-grafana-dashboards.yaml` | Validate Grafana Dashboards | `dashboards` | Dashboard JSON |
 | `validate-manifests.yaml` | Validate Manifests | `yaml`, `kustomize`, `helm` | Lint YAML; Validate Kustomize; Validate Helm charts |
-| `validate-vector-config.yaml` | Validate Vector Config | `vector-config` | Check Vector config |
+| `validate-vector-config.yaml` | Validate Vector Config | `vector-config` | Vector contracts |
 
 The two file renames in this mapping are `lint-ci.yaml` to
 `validate-automation.yaml` and `validate-dashboards.yaml` to

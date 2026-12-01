@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   ser2net:
-    name: Release ser2net
+    name: Publish ser2net
     permissions:
       contents: read
       packages: write

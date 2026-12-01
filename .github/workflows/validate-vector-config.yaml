@@ -45,7 +45,7 @@ env:
 
 jobs:
   vector-config:
-    name: Check Vector config
+    name: Vector contracts
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

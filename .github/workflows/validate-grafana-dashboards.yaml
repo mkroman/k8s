@@ -27,7 +27,7 @@ defaults:
 
 jobs:
   dashboards:
-    name: Check Grafana dashboards
+    name: Dashboard JSON
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
