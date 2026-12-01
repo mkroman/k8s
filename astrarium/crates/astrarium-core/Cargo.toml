@@ -18,7 +18,7 @@ testing = []
 
 [dependencies]
 astrarium-suite.workspace = true
-axum.workspace = true
+astrarium-toolchain.workspace = true
 base64.workspace = true
 bollard.workspace = true
 futures.workspace = true
@@ -30,14 +30,12 @@ local-ip-address.workspace = true
 opentelemetry.workspace = true
 opentelemetry-otlp.workspace = true
 opentelemetry_sdk.workspace = true
-semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-tokio-util.workspace = true
 tracing.workspace = true
 tracing-opentelemetry.workspace = true
 tracing-subscriber.workspace = true

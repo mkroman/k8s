@@ -7,15 +7,16 @@ use std::time::Duration;
 use tempfile::TempDir;
 use tracing::{debug, warn};
 
+use astrarium_suite::manifest::RendererKind;
+use astrarium_suite::types::ContentHash;
+
 use crate::BoxFuture;
 use crate::command::{CommandError, CommandOutput, CommandRunner, CommandSpec, Tool};
-use crate::manifest::RendererKind;
 use crate::render::chart::{ChartMetadata, repositories_for_chart, resolve_version};
 use crate::render::{
     ChartRenderer, RenderError, RenderRequest, RenderedApp, content_hash, manifest_count,
     merged_values,
 };
-use crate::types::ContentHash;
 
 /// The default number of `helm dependency build` attempts.
 pub const DEFAULT_DEPENDENCY_ATTEMPTS: u32 = 5;

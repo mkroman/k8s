@@ -3,14 +3,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use astrarium_suite::manifest::RendererKind;
+use astrarium_suite::types::{AppName, ChartVersion};
+
 use crate::BoxFuture;
 use crate::command::{CommandRunner, CommandSpec, Tool};
-use crate::manifest::RendererKind;
 use crate::render::{
     ChartRenderer, RenderError, RenderRequest, RenderedApp, content_hash, default_chart_version,
     manifest_count,
 };
-use crate::types::{AppName, ChartVersion};
 
 /// The template file that copies the pre-rendered manifests verbatim.
 ///
@@ -171,8 +172,9 @@ impl ChartRenderer for KustomizeRenderer {
 mod tests {
     use std::sync::Arc;
 
+    use astrarium_suite::manifest::RendererKind;
+
     use super::*;
-    use crate::manifest::RendererKind;
     use crate::render::testing::{FakeCommandRunner, request, version};
 
     const MANIFESTS: &str = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: one\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: two\n";

@@ -6,9 +6,10 @@ use std::path::Path;
 use serde::Deserialize;
 use url::Url;
 
-use crate::manifest::HelmRepository;
+use astrarium_suite::manifest::HelmRepository;
+use astrarium_suite::types::ChartVersion;
+
 use crate::render::RenderError;
-use crate::types::ChartVersion;
 
 /// The metadata Astrarium reads from `Chart.yaml`.
 ///

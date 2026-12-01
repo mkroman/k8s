@@ -2,10 +2,11 @@
 
 use std::path::Path;
 
+use astrarium_toolchain::redact;
+
 use super::DiagnosticsError;
 use super::model::DiagnosticsReport;
 use super::write::append_to;
-use crate::redact;
 use crate::telemetry::RunResult;
 use crate::types::AppName;
 

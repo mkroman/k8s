@@ -38,11 +38,13 @@ inputs), `spegel/README.md` (containerd).
   the binary is `astrarium`, the suite manifest is `astrarium.toml` at the
   repository root, and RFDs live in `astrarium/rfd/`.
 - Rust 2024, Rust 1.100, workspace with `astrarium-suite`,
-  `astrarium-core` and `astrarium-test-support`. The pure suite model
-  (manifest, semantic types and change selection) lives in `astrarium-suite`;
-  `astrarium-core` owns runtime orchestration. Run `cargo fmt --check`,
-  `cargo clippy --locked --all-targets --all-features -- -D warnings`, and
-  `cargo test --locked --all-features` before committing.
+  `astrarium-toolchain`, `astrarium-core` and `astrarium-test-support`. The
+  pure suite model (manifest, semantic types and change selection) lives in
+  `astrarium-suite`; `astrarium-toolchain` owns external command execution,
+  credential redaction, Helm/Kustomize rendering and the local chart
+  repository; `astrarium-core` owns runtime orchestration. Run
+  `cargo fmt --check`, `cargo clippy --locked --all-targets --all-features
+  -- -D warnings`, and `cargo test --locked --all-features` before committing.
 - The Rust binary may invoke only `helm`, `kustomize`, and `kind`. Do git
   operations with `gix`, Kubernetes with `kube`, HTTP with `reqwest`, and dates
   and times with `jiff`. Cold-image removal and node config checks use the

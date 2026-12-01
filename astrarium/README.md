@@ -113,9 +113,10 @@ rust-toolchain.toml          Rust 1.100.0
 compose.yaml                 Jaeger
 rfd/                         Request for Discussion documents
 crates/astrarium/            CLI, telemetry bootstrap, miette diagnostics
-crates/astrarium-core/       render, cluster, Argo, kube, probes, run orchestration
+crates/astrarium-core/       cluster, Argo, kube, probes, run orchestration
 crates/astrarium-suite/      suite manifest, semantic types, change selection
 crates/astrarium-test-support/ fakes and fixtures for tests
+crates/astrarium-toolchain/  command execution, redaction, Helm/Kustomize rendering
 examples/minimal/            a minimal manifest
 ```
 

@@ -1,7 +1,8 @@
 //! Markdown rendering for diagnostics summaries.
 
+use astrarium_toolchain::redact;
+
 use super::model::DiagnosticsReport;
-use crate::redact;
 use crate::types::AppName;
 
 impl DiagnosticsReport {

@@ -384,8 +384,12 @@ mod tests {
     use super::*;
     use crate::kube::{APP_PROJECT, APPLICATION, ApplyOptions, NAMESPACE};
     use crate::manifest::Manifest;
-    use crate::render::testing::version;
     use crate::testing::FakeKubeApi;
+    use crate::types::ChartVersion;
+
+    fn version(value: &str) -> ChartVersion {
+        value.parse().expect("chart version")
+    }
 
     const MANIFEST: &str = r#"
 [project]
