@@ -15,7 +15,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use url::Url;
 
-use crate::manifest::RegistryMirror;
+use astrarium_suite::manifest::RegistryMirror;
 
 use super::ClusterError;
 

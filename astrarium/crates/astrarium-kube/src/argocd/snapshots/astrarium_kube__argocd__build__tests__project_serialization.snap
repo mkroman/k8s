@@ -1,5 +1,5 @@
 ---
-source: crates/astrarium-core/src/argocd/build.rs
+source: crates/astrarium-kube/src/argocd/build.rs
 expression: value
 ---
 {

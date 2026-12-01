@@ -2,9 +2,9 @@
 //!
 //! [`KubeApi`] is a small object-safe boundary around the parts of the
 //! Kubernetes API Astrarium needs. The production implementation is
-//! [`KubeClient`]; tests use an in-memory replacement from
-//! `astrarium-test-support`. Objects cross the boundary as
-//! [`DynamicObject`]s so a fake does not need to model every Kubernetes type.
+//! [`KubeClient`]; tests use an in-memory replacement from [`crate::testing`].
+//! Objects cross the boundary as [`DynamicObject`]s so a fake does not need to
+//! model every Kubernetes type.
 
 use std::time::Duration;
 
@@ -18,7 +18,7 @@ use kube::discovery::{Scope, pinned_kind};
 use kube::{Client, api::ApiResource};
 use thiserror::Error;
 
-use crate::BoxFuture;
+use astrarium_suite::BoxFuture;
 
 /// A concrete Kubernetes API resource.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -181,6 +181,32 @@ dependencies = [
 name = "astrarium-core"
 version = "0.1.2"
 dependencies = [
+ "astrarium-kube",
+ "astrarium-suite",
+ "astrarium-toolchain",
+ "futures",
+ "jiff 1.0.3",
+ "k8s-openapi",
+ "kube",
+ "opentelemetry",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+ "yaml_serde",
+]
+
+[[package]]
+name = "astrarium-kube"
+version = "0.1.2"
+dependencies = [
  "astrarium-suite",
  "astrarium-toolchain",
  "base64 0.23.1",
@@ -192,19 +218,12 @@ dependencies = [
  "k8s-openapi",
  "kube",
  "local-ip-address",
- "opentelemetry",
- "opentelemetry-otlp",
- "opentelemetry_sdk",
- "reqwest",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "thiserror",
  "tokio",
  "tracing",
- "tracing-opentelemetry",
- "tracing-subscriber",
  "url",
  "yaml_serde",
 ]
@@ -214,6 +233,7 @@ name = "astrarium-suite"
 version = "0.1.2"
 dependencies = [
  "gix",
+ "jiff 1.0.3",
  "schemars",
  "semver",
  "serde",

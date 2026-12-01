@@ -1,0 +1,43 @@
+[package]
+name = "astrarium-kube"
+description = "Kubernetes API, probes, Argo CD resources and kind clusters for Astrarium"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+# Compiles the reusable `FakeKubeApi` for external test crates.
+# `astrarium-core` enables this feature for its `testing` module.
+testing = []
+
+[dependencies]
+astrarium-suite.workspace = true
+astrarium-toolchain.workspace = true
+base64.workspace = true
+bollard.workspace = true
+futures.workspace = true
+http.workspace = true
+k8s-openapi.workspace = true
+kube.workspace = true
+local-ip-address.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+yaml_serde.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+jiff.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

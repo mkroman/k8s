@@ -14,15 +14,16 @@ use serde_json::Value;
 use thiserror::Error;
 use tracing::{debug, info};
 
-use crate::clock::Clock;
-use crate::command::{CommandError, CommandRunner, CommandSpec, Tool};
+use astrarium_suite::clock::Clock;
+use astrarium_suite::manifest::Manifest;
+use astrarium_suite::poll::Poll;
+use astrarium_toolchain::command::{CommandError, CommandRunner, CommandSpec, Tool};
+use astrarium_toolchain::render::{RenderError, split_kubernetes_documents};
+
 use crate::kube::{
     ApplyOptions, CUSTOM_RESOURCE_DEFINITION, DEPLOYMENT, KubeApi, KubeError, NAMESPACE,
     ResourceKey, STATEFUL_SET, object,
 };
-use crate::manifest::Manifest;
-use crate::poll::Poll;
-use crate::render::{RenderError, split_kubernetes_documents};
 
 /// An error while installing Argo CD.
 #[derive(Debug, Error)]
@@ -35,7 +36,7 @@ pub enum InstallError {
     Render(#[from] RenderError),
     /// A manifest path could not be resolved.
     #[error(transparent)]
-    ManifestPath(#[from] crate::manifest::ManifestError),
+    ManifestPath(#[from] astrarium_suite::manifest::ManifestError),
     /// A Kubernetes API request failed.
     #[error(transparent)]
     Kube(#[from] KubeError),
