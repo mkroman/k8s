@@ -73,7 +73,7 @@ server = "https://kubernetes.default.svc"
 helm = "helm"
 kustomize = "kustomize"
 kind = "kind"
-namespace = "default"
+# namespace = "default" # optional override; defaults to each app's namespace
 timeout = "10m"
 dry_run = true
 
