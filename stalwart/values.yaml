@@ -209,7 +209,9 @@ onePasswordItems:
     - name: stalwart-metrics
       item: stalwart-metrics
       itemID: ""
-      type: ""
+      # The item has username/password fields, and Prometheus reads them as
+      # basic auth, so the Secret carries the matching Kubernetes type.
+      type: kubernetes.io/basic-auth
     - name: stalwart-postgres
       item: stalwart-postgres
       itemID: ""

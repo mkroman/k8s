@@ -55,9 +55,10 @@ This means:
     - `STALWART_RECOVERY_ADMIN`: `admin:<password>`
     - `STALWART_USER`: `admin`
     - `STALWART_PASSWORD`: `<password>`
-  - `stalwart-metrics`:
-    - `username`: `prometheus`
-    - `password`: `<metrics password>`
+  - `stalwart-metrics`: `username: prometheus` and `password: <metrics
+    password>`. These are the keys the `kubernetes.io/basic-auth` type expects,
+    and the ServiceMonitor consumes them as basic auth, so this Secret is typed
+    accordingly.
   - `stalwart-postgres`: a `config.json` key containing the complete DataStore
     configuration. The username and password are read from this Secret; no
     credentials are rendered from `values-prod.yaml`:
@@ -79,8 +80,11 @@ This means:
   `stalwart/stalwart-postgres`, set `onePasswordItems.items[].itemID` to the
   26-character item ID instead. `onePasswordItems.items[].type` sets the
   Kubernetes Secret type (for example `kubernetes.io/basic-auth`); leave it
-  empty for Opaque. The type is immutable once the Secret exists, so delete
-  the Secret before changing it. Rotating any of these Secrets requires
+  empty for Opaque. Only `stalwart-metrics` uses a typed Secret: the recovery
+  administrator and postgres Secrets carry `STALWART_*` and `config.json` keys,
+  which do not match the basic-auth keys and would be rejected by the API
+  server. The type is immutable once the Secret exists, so delete the Secret
+  before changing it. Rotating any of these Secrets requires
   `kubectl rollout restart statefulset/stalwart` because an external Secret is
   not checksummed by Helm.
 - After the first install, a Secret `stalwart-cli` with a permanent
