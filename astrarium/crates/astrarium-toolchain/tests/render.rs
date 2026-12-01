@@ -11,7 +11,7 @@ use astrarium_suite::types::{AppName, ChartVersion, NamespaceName};
 use astrarium_test_support::{FakeCommandRunner, transient_error};
 use astrarium_toolchain::render::{
     ChartRenderer, HelmRenderer, HttpChartRepository, KustomizeRenderer, RenderError,
-    RenderRequest, RetryPolicy, WRAPPER_CHART_TEMPLATE, write_wrapper_chart,
+    RenderRequest, RenderToolchain, RetryPolicy, WRAPPER_CHART_TEMPLATE, write_wrapper_chart,
 };
 
 const MANIFESTS: &str = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: one\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: two\n";
@@ -29,11 +29,13 @@ fn request(app: &str, source: &Path, output: &Path) -> RenderRequest {
         release_name: app.to_owned(),
         namespace: NamespaceName::new("default").expect("namespace"),
         dry_run: true,
-        helm_program: "helm".to_owned(),
-        kustomize_program: "kustomize".to_owned(),
-        kustomize_args: Vec::new(),
-        repositories: Vec::new(),
-        timeout: Duration::from_secs(30),
+        toolchain: RenderToolchain {
+            helm_program: "helm".to_owned(),
+            kustomize_program: "kustomize".to_owned(),
+            kustomize_args: Vec::new(),
+            repositories: Vec::new(),
+            timeout: Duration::from_secs(30),
+        },
     }
 }
 
@@ -208,7 +210,8 @@ async fn renders_and_packages_a_wrapper() {
 
     let mut render_request = request("demo", &source, &output);
     render_request.renderer = RendererKind::Kustomize;
-    render_request.kustomize_args = vec!["--load-restrictor".to_owned(), "none".to_owned()];
+    render_request.toolchain.kustomize_args =
+        vec!["--load-restrictor".to_owned(), "none".to_owned()];
     let chart_output = renderer.render(render_request).await.expect("rendered");
 
     assert_eq!(chart_output.chart_name, "astrarium-demo");

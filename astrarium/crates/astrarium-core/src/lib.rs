@@ -40,6 +40,8 @@ pub use astrarium_suite::{clock, manifest, plan, poll, types};
 pub use astrarium_toolchain::command::{
     CommandError, CommandOutput, CommandRunner, CommandSpec, RealCommandRunner, Tool,
 };
-pub use astrarium_toolchain::render::{ChartRenderer, RenderError, RenderRequest, RenderedApp};
+pub use astrarium_toolchain::render::{
+    ChartRenderer, RenderError, RenderRequest, RenderToolchain, RenderedApp,
+};
 pub use astrarium_toolchain::{command, render};
 pub use upgrade::{UpgradeError, UpgradeOptions, UpgradeReport};

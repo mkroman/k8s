@@ -210,13 +210,13 @@ impl HelmRenderer {
         let output_dir = std::fs::canonicalize(&request.output_dir)
             .map_err(|source| RenderError::io(request.output_dir.clone(), source))?;
 
-        let mut package = CommandSpec::with_program(Tool::Helm, &request.helm_program)
+        let mut package = CommandSpec::with_program(Tool::Helm, &request.toolchain.helm_program)
             .args(["package", &chart_directory.display().to_string()])
             .arg("--destination")
             .arg(output_dir.display().to_string())
             .arg("--version")
             .arg(version.to_string())
-            .timeout(request.timeout);
+            .timeout(request.toolchain.timeout);
         for (key, value) in &environment {
             package = package.env(key.clone(), value.clone());
         }
@@ -257,9 +257,10 @@ impl HelmRenderer {
         metadata: &ChartMetadata,
         environment: &[(String, String)],
     ) -> Result<(), RenderError> {
-        let repositories = repositories_for_chart(metadata, &request.repositories);
+        let repositories = repositories_for_chart(metadata, &request.toolchain.repositories);
         for repository in repositories {
             let is_declared = request
+                .toolchain
                 .repositories
                 .iter()
                 .any(|candidate| candidate.url == repository.url);
@@ -268,17 +269,18 @@ impl HelmRenderer {
                 url = %repository.url,
                 "registering Helm repository"
             );
-            let mut command = CommandSpec::with_program(Tool::Helm, &request.helm_program)
-                .args([
-                    "repo",
-                    "add",
-                    &repository.name,
-                    &repository.url,
-                    "--force-update",
-                ])
-                // Repository index downloads are small; do not let a black-holed
-                // endpoint consume the full render timeout on every retry.
-                .timeout(request.timeout.min(Duration::from_secs(30)));
+            let mut command =
+                CommandSpec::with_program(Tool::Helm, &request.toolchain.helm_program)
+                    .args([
+                        "repo",
+                        "add",
+                        &repository.name,
+                        &repository.url,
+                        "--force-update",
+                    ])
+                    // Repository index downloads are small; do not let a black-holed
+                    // endpoint consume the full render timeout on every retry.
+                    .timeout(request.toolchain.timeout.min(Duration::from_secs(30)));
             for (key, value) in environment {
                 command = command.env(key.clone(), value.clone());
             }
@@ -306,13 +308,13 @@ impl HelmRenderer {
         chart_directory: &Path,
         environment: &[(String, String)],
     ) -> Result<(), RenderError> {
-        let mut command = CommandSpec::with_program(Tool::Helm, &request.helm_program)
+        let mut command = CommandSpec::with_program(Tool::Helm, &request.toolchain.helm_program)
             .args([
                 "dependency",
                 "build",
                 &chart_directory.display().to_string(),
             ])
-            .timeout(request.timeout);
+            .timeout(request.toolchain.timeout);
         for (key, value) in environment {
             command = command.env(key.clone(), value.clone());
         }
@@ -326,7 +328,7 @@ impl HelmRenderer {
         values_path: &Path,
         environment: &[(String, String)],
     ) -> Result<String, RenderError> {
-        let mut command = CommandSpec::with_program(Tool::Helm, &request.helm_program)
+        let mut command = CommandSpec::with_program(Tool::Helm, &request.toolchain.helm_program)
             .args(["template", &request.release_name])
             .arg(chart_directory.display().to_string())
             .arg("--namespace")
@@ -334,7 +336,7 @@ impl HelmRenderer {
             .arg("--values")
             .arg(values_path.display().to_string())
             .arg("--include-crds")
-            .timeout(request.timeout);
+            .timeout(request.toolchain.timeout);
         for (key, value) in environment {
             command = command.env(key.clone(), value.clone());
         }

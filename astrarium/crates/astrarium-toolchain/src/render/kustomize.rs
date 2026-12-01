@@ -103,10 +103,11 @@ impl KustomizeRenderer {
     }
 
     async fn render_inner(&self, request: &RenderRequest) -> Result<RenderedApp, RenderError> {
-        let build = CommandSpec::with_program(Tool::Kustomize, &request.kustomize_program)
-            .args(["build", &request.source.display().to_string()])
-            .args(request.kustomize_args.iter().cloned())
-            .timeout(request.timeout);
+        let build =
+            CommandSpec::with_program(Tool::Kustomize, &request.toolchain.kustomize_program)
+                .args(["build", &request.source.display().to_string()])
+                .args(request.toolchain.kustomize_args.iter().cloned())
+                .timeout(request.toolchain.timeout);
         let rendered = self.runner.run(build).await?;
 
         let version = request
@@ -128,13 +129,13 @@ impl KustomizeRenderer {
             .map_err(|source| RenderError::io(request.output_dir.clone(), source))?;
         let output_dir = std::fs::canonicalize(&request.output_dir)
             .map_err(|source| RenderError::io(request.output_dir.clone(), source))?;
-        let package = CommandSpec::with_program(Tool::Helm, &request.helm_program)
+        let package = CommandSpec::with_program(Tool::Helm, &request.toolchain.helm_program)
             .args(["package", &wrapper.directory.display().to_string()])
             .arg("--destination")
             .arg(output_dir.display().to_string())
             .arg("--version")
             .arg(version.to_string())
-            .timeout(request.timeout);
+            .timeout(request.toolchain.timeout);
         self.runner.run(package).await?;
 
         let chart_path = output_dir.join(format!("{}-{version}.tgz", wrapper.name));

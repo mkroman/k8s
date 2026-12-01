@@ -55,6 +55,25 @@ pub fn default_chart_version() -> ChartVersion {
     ChartVersion::new(semver::Version::new(0, 0, 0))
 }
 
+/// External toolchain settings shared by every render request.
+///
+/// The settings come from the manifest's `[render]` table and the app's
+/// Kustomize options. They are bundled so a request carries them as one
+/// replaceable unit instead of five unrelated fields.
+#[derive(Clone, Debug)]
+pub struct RenderToolchain {
+    /// The `helm` executable.
+    pub helm_program: String,
+    /// The `kustomize` executable.
+    pub kustomize_program: String,
+    /// Extra arguments passed to `kustomize build`.
+    pub kustomize_args: Vec<String>,
+    /// Repositories that must be registered before `helm dependency build`.
+    pub repositories: Vec<HelmRepository>,
+    /// The timeout for each external command.
+    pub timeout: Duration,
+}
+
 /// A request to render one app into a Helm chart.
 #[derive(Clone, Debug)]
 pub struct RenderRequest {
@@ -87,16 +106,8 @@ pub struct RenderRequest {
     pub namespace: NamespaceName,
     /// Run `helm template` and validate its output before packaging.
     pub dry_run: bool,
-    /// The `helm` executable.
-    pub helm_program: String,
-    /// The `kustomize` executable.
-    pub kustomize_program: String,
-    /// Extra arguments passed to `kustomize build`.
-    pub kustomize_args: Vec<String>,
-    /// Repositories that must be registered before `helm dependency build`.
-    pub repositories: Vec<HelmRepository>,
-    /// The timeout for each external command.
-    pub timeout: Duration,
+    /// The external toolchain settings shared by every render request.
+    pub toolchain: RenderToolchain,
 }
 
 impl RenderRequest {
@@ -163,11 +174,13 @@ impl RenderRequest {
                 .clone()
                 .unwrap_or_else(|| app.namespace.clone()),
             dry_run: manifest.render.dry_run,
-            helm_program: manifest.render.helm.clone(),
-            kustomize_program: manifest.render.kustomize.clone(),
-            kustomize_args: app.kustomize.build_args.clone(),
-            repositories: manifest.helm_repositories.clone(),
-            timeout: manifest.render.timeout.get(),
+            toolchain: RenderToolchain {
+                helm_program: manifest.render.helm.clone(),
+                kustomize_program: manifest.render.kustomize.clone(),
+                kustomize_args: app.kustomize.build_args.clone(),
+                repositories: manifest.helm_repositories.clone(),
+                timeout: manifest.render.timeout.get(),
+            },
         })
     }
 }
@@ -661,6 +674,64 @@ source = "chart"
         )
         .expect("request");
         assert_eq!(request.namespace.as_str(), "custom");
+    }
+
+    #[test]
+    fn request_bundles_the_toolchain_settings() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        write_minimal_chart(directory.path());
+        let source = r#"
+[project]
+name = "test"
+root = "."
+
+[render]
+helm = "/opt/tools/helm"
+kustomize = "/opt/tools/kustomize"
+timeout = "90s"
+
+[[projects]]
+name = "chart"
+source_repositories = ["*"]
+destinations = [{ namespace = "chart" }]
+
+[[namespaces]]
+name = "chart"
+
+[[helm_repositories]]
+name = "internal"
+url = "https://charts.example.test"
+
+[[apps]]
+name = "chart"
+namespace = "chart"
+source = "chart"
+renderer = "kustomize"
+
+[apps.kustomize]
+build_args = ["--load-restrictor", "none"]
+"#;
+        let manifest = Manifest::from_toml_str(source, directory.path()).expect("manifest");
+        let request = RenderRequest::from_manifest(
+            &manifest,
+            manifest.app("chart").expect("chart app"),
+            directory.path().join("out"),
+        )
+        .expect("request");
+
+        assert_eq!(request.toolchain.helm_program, "/opt/tools/helm");
+        assert_eq!(request.toolchain.kustomize_program, "/opt/tools/kustomize");
+        assert_eq!(
+            request.toolchain.kustomize_args,
+            vec!["--load-restrictor".to_owned(), "none".to_owned()]
+        );
+        assert_eq!(request.toolchain.repositories.len(), 1);
+        assert_eq!(request.toolchain.repositories[0].name, "internal");
+        assert_eq!(
+            request.toolchain.repositories[0].url,
+            "https://charts.example.test"
+        );
+        assert_eq!(request.toolchain.timeout, Duration::from_secs(90));
     }
 
     #[test]
