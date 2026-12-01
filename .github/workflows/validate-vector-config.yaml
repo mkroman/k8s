@@ -79,4 +79,4 @@ jobs:
               )
           PY
       - name: Validate Vector configuration
-        run: python3 hack/ci/test-vector-config.py
+        run: mise run validate:vector

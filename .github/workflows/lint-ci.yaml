@@ -33,7 +33,7 @@ jobs:
           version: "2026.11.16"
           install_args: "jactionlint shellcheck"
       - name: Lint workflows
-        run: mise run actionlint
+        run: mise run lint:workflows
 
   shellcheck:
     name: shellcheck
@@ -50,7 +50,7 @@ jobs:
           version: "2026.11.16"
           install_args: "shellcheck"
       - name: Lint scripts
-        run: mise run shellcheck
+        run: mise run lint:shell
 
   renovate:
     name: renovate config

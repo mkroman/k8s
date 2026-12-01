@@ -57,9 +57,9 @@ jobs:
           version: "2026.11.16"
           install_args: "kubeconform yq"
       - name: Build and validate
-        run: ./hack/ci/validate-kustomize.sh
+        run: mise run validate:kustomize
       - name: Validate app-of-apps sync policy
-        run: ./hack/ci/validate-app-of-apps.sh
+        run: mise run validate:app-of-apps
 
   helm:
     name: Helm templates
@@ -76,8 +76,8 @@ jobs:
           version: "2026.11.16"
           install_args: "helm kubeconform yq"
       - name: Render and validate every chart
-        run: ./hack/ci/validate-helm.sh
+        run: mise run validate:helm
       - name: Validate chart cases
-        run: ./hack/ci/validate-chart-cases.sh
+        run: mise run validate:chart-cases
       - name: Validate e2e probe contract
-        run: ./hack/ci/validate-e2e-contract.sh
+        run: mise run validate:e2e-contract

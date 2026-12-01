@@ -36,21 +36,28 @@ checksums by hand. The mise CLI version itself lives in the `version` input of
 bumps as one group. `min_version` in `mise.toml` is a floor and must not exceed
 that version.
 
-Tasks wrap the repository checks:
+Tasks are grouped by what they check. Run `mise tasks` to list the canonical
+names and descriptions, or `mise run 'GROUP:*'` / `mise run --tag GROUP` to
+select a group:
 
 | Task | Runs |
 | --- | --- |
-| `mise run actionlint` | `jactionlint` over the workflows and composite actions |
-| `mise run shellcheck` | `shellcheck hack/ci/*.sh` |
-| `mise run lint-yaml` | `lint-yaml.sh` |
-| `mise run kustomize` | `validate-kustomize.sh` |
-| `mise run app-of-apps` | `validate-app-of-apps.sh` |
-| `mise run helm` | `validate-helm.sh` for every chart |
-| `mise run chart-cases` | `validate-chart-cases.sh` |
-| `mise run e2e-contract` | `validate-e2e-contract.sh` |
-| `mise run dashboards` | `validate-dashboards.py` |
-| `mise run vector` | `test-vector-config.py`; see its prerequisites below |
-| `mise run check` | the tasks above except `vector`, plus the Astrarium format, Clippy and test gates |
+| `mise run lint` | every `lint:*` task |
+| `mise run lint:workflows` | `jactionlint` over the workflows and composite actions |
+| `mise run lint:shell` | `shellcheck hack/ci/*.sh` |
+| `mise run lint:yaml` | `lint-yaml.sh` |
+| `mise run validate` | the manifest and chart validations below, except Vector |
+| `mise run validate:kustomize` | `validate-kustomize.sh` |
+| `mise run validate:app-of-apps` | `validate-app-of-apps.sh` |
+| `mise run validate:helm` | `validate-helm.sh` for every chart |
+| `mise run validate:helm spegel` | `validate-helm.sh` for one chart |
+| `mise run validate:chart-cases` | `validate-chart-cases.sh` |
+| `mise run validate:e2e-contract` | `validate-e2e-contract.sh` |
+| `mise run validate:dashboards` | `validate-dashboards.py` |
+| `mise run validate:vector` | `test-vector-config.py`; see its prerequisites below |
+| `mise run rust` | Astrarium `rust:fmt`, `rust:clippy` and `rust:test` |
+| `mise run check` | `lint` + `validate` + `rust` |
+| `mise run check:all` | `check` + the opt-in Vector contract check |
 
 ## Application e2e tests
 
@@ -75,21 +82,18 @@ mise does not manage them. Then run the checks from anywhere in the
 repository:
 
 ```bash
-mise run actionlint
-mise run shellcheck
-mise run lint-yaml
-mise run kustomize
-mise run app-of-apps
-mise run helm            # every chart
-mise run helm -- spegel  # one chart, useful while iterating
-mise run chart-cases
-mise run e2e-contract
-mise run dashboards
-mise run check
+mise tasks                  # list tasks and descriptions
+mise run lint               # all lint tasks
+mise run validate           # all manifest/chart validations except Vector
+mise run validate:helm      # every chart
+mise run validate:helm spegel  # one chart, useful while iterating
+mise run rust               # Astrarium fmt, Clippy and tests
+mise run check              # lint + validate + rust
 ```
 
-`mise run vector` runs `test-vector-config.py`; it needs PyYAML and the Helm
-repositories from `hack/e2e/apps.yaml` registered first.
+`mise run validate:vector` runs `test-vector-config.py`; it needs PyYAML and
+the Helm repositories from `hack/e2e/apps.yaml` registered first.
+`mise run check:all` adds that opt-in check to `check`.
 
 The image checks are not mise tasks because they need Docker and a prior login
 to the registry:

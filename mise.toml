@@ -36,64 +36,132 @@ version = "4.3.1"
 linux-x64 = { url = "https://get.helm.sh/helm-v{{ version }}-linux-amd64.tar.gz" }
 macos-arm64 = { url = "https://get.helm.sh/helm-v{{ version }}-darwin-arm64.tar.gz" }
 
-[tasks.actionlint]
-# jactionlint with no arguments checks workflows and composite actions, and
-# reads the profile and durable ignores from .github/jactionlint.yaml.
+# Tasks are grouped with `:` so related checks can be selected together:
+# `mise run 'lint:*'`, `mise run --tag validate`, and
+# `mise run validate:helm spegel`. `mise tasks` lists each description.
+
+[tasks."lint:workflows"]
+description = "Lint GitHub workflows and composite actions with jactionlint"
+tags = "lint"
+# jactionlint reads the profile and durable ignores from
+# .github/jactionlint.yaml.
 run = "jactionlint"
 
-[tasks.shellcheck]
+[tasks."lint:shell"]
+description = "Run ShellCheck over the hack/ci scripts"
+tags = "lint"
 run = "shellcheck hack/ci/*.sh"
 
-[tasks.lint-yaml]
+[tasks."lint:yaml"]
+description = "Check plain YAML syntax and duplicate keys"
+tags = "lint"
 run = "./hack/ci/lint-yaml.sh"
 
-[tasks.kustomize]
+[tasks.lint]
+description = "Run every lint task"
+depends = ["lint:*"]
+
+[tasks."validate:kustomize"]
+description = "Build and kubeconform-validate every kustomization"
+tags = "validate"
 run = "./hack/ci/validate-kustomize.sh"
 
-[tasks.app-of-apps]
+[tasks."validate:app-of-apps"]
+description = "Check the root Application keeps SSA and server-side diff"
+tags = "validate"
 run = "./hack/ci/validate-app-of-apps.sh"
 
-[tasks.helm]
-run = "./hack/ci/validate-helm.sh"
+[tasks."validate:helm"]
+description = "Render, lint and kubeconform Helm charts, or one named chart"
+tags = "validate"
+usage = 'arg "[chart]" help="Only validate this chart"'
+# The Helm tasks share Helm's repository configuration, so serialize them when
+# a wildcard or tag selection runs them together.
+lock = "mkroman-k8s-helm-repositories"
+run = "./hack/ci/validate-helm.sh {{ usage.chart }}"
 
-[tasks.chart-cases]
+[tasks."validate:chart-cases"]
+description = "Run the data-driven chart render and negative cases"
+tags = "validate"
+lock = "mkroman-k8s-helm-repositories"
 run = "./hack/ci/validate-chart-cases.sh"
 
-[tasks.e2e-contract]
+[tasks."validate:e2e-contract"]
+description = "Check the shared Argo CD e2e probe contract"
+tags = "validate"
+lock = "mkroman-k8s-helm-repositories"
 run = "./hack/ci/validate-e2e-contract.sh"
 
-[tasks.dashboards]
+[tasks."validate:dashboards"]
+description = "Validate Grafana dashboard JSON"
+tags = "validate"
 run = "./hack/ci/validate-dashboards.py"
 
 # The Helm repositories from hack/e2e/apps.yaml and PyYAML must be available
 # locally; the workflow registers them before running this task.
-[tasks.vector]
+[tasks."validate:vector"]
+description = "Validate Vector/Quickwit config contracts (needs PyYAML and Helm repos)"
+tags = ["validate", "external"]
+lock = "mkroman-k8s-helm-repositories"
 run = "python3 hack/ci/test-vector-config.py"
 
-[tasks.fmt]
+[tasks.validate]
+description = "Validate manifests and charts (Vector is opt-in)"
+# Sequential: the Helm tasks share the repository configuration that the
+# wildcard/tag form serializes with the lock above.
+run = [
+  "mise run validate:kustomize",
+  "mise run validate:app-of-apps",
+  "mise run validate:helm",
+  "mise run validate:chart-cases",
+  "mise run validate:e2e-contract",
+  "mise run validate:dashboards",
+]
+
+[tasks."rust:fmt"]
+description = "Check Astrarium Rust formatting"
+tags = "rust"
 run = "cargo fmt --manifest-path astrium/Cargo.toml --all -- --check"
 
-[tasks.clippy]
+[tasks."rust:clippy"]
+description = "Run Clippy over the Astrarium workspace"
+tags = "rust"
+lock = "mkroman-k8s-astrium-target"
 run = "cargo clippy --locked --manifest-path astrium/Cargo.toml --all-targets --all-features -- -D warnings"
 
-[tasks.test]
+[tasks."rust:test"]
+description = "Run the Astrarium test suite"
+tags = "rust"
+lock = "mkroman-k8s-astrium-target"
 run = "cargo test --locked --manifest-path astrium/Cargo.toml --all-features"
 
-[tasks.build]
+[tasks."rust:build"]
+description = "Build Astrarium in release mode"
+tags = "rust"
+lock = "mkroman-k8s-astrium-target"
 run = "cargo build --locked --release --manifest-path astrium/Cargo.toml"
 
-[tasks.check]
+[tasks.rust]
+description = "Run the Astrarium format, Clippy and test gates"
+# Sequential so Cargo does not contend on the shared target directory.
 run = [
-  "mise run actionlint",
-  "mise run shellcheck",
-  "mise run lint-yaml",
-  "mise run kustomize",
-  "mise run app-of-apps",
-  "mise run helm",
-  "mise run chart-cases",
-  "mise run e2e-contract",
-  "mise run dashboards",
-  "mise run fmt",
-  "mise run clippy",
-  "mise run test",
+  "mise run rust:fmt",
+  "mise run rust:clippy",
+  "mise run rust:test",
+]
+
+[tasks.check]
+description = "Run lint, validation and Rust gates (Vector is opt-in)"
+# Sequential: validate and rust are ordered groups, not parallel fan-out.
+run = [
+  "mise run lint",
+  "mise run validate",
+  "mise run rust",
+]
+
+[tasks."check:all"]
+description = "Run check plus the opt-in Vector contract check"
+run = [
+  "mise run check",
+  "mise run validate:vector",
 ]

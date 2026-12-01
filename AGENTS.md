@@ -100,22 +100,21 @@ cargo build --locked --release
 ./target/release/astrarium doctor
 ```
 
-The same gates run through mise from the repository root (`fmt`, `clippy`,
-`test` and `build` use `astrium/Cargo.toml`). Repository checks:
+The same gates run through mise from the repository root (`rust:fmt`,
+`rust:clippy`, `rust:test` and `rust:build` use `astrium/Cargo.toml`). Run
+`mise tasks` to list the available tasks and their descriptions. Repository
+checks:
 
 ```bash
-mise run actionlint                         # jactionlint, correctness profile
-mise run shellcheck
-mise run lint-yaml
-mise run kustomize
-mise run app-of-apps
-mise run helm                               # every chart
-mise run helm -- spegel                     # one chart, useful while iterating
-mise run chart-cases
-mise run e2e-contract
-mise run dashboards
-mise run vector                             # needs PyYAML and helm repos from hack/e2e/apps.yaml
-mise run check                              # the tasks above except vector, plus astrium fmt/clippy/test
+mise run lint                               # jactionlint, ShellCheck, YAML
+mise run validate                           # Kustomize, Helm, chart cases, e2e contract, dashboards
+mise run validate:helm                      # every chart
+mise run validate:helm spegel               # one chart, useful while iterating
+mise run validate:vector                    # needs PyYAML and helm repos from hack/e2e/apps.yaml
+mise run rust                               # Astrarium fmt, Clippy and tests
+mise run check                              # lint + validate + rust
+mise run 'lint:*'                           # run a task group
+mise run --tag validate                     # select every validation task
 ./hack/ci/validate-ci-images.sh stalwart    # registry image preflight (needs registry login)
 ./hack/ci/prepare-ci-images.sh              # pre-pull host images through the registry
 git diff --check
