@@ -186,7 +186,7 @@ accountable for it.
 
 ### File naming and numbering
 
-Files are `astrium/rfd/NNNN-short-slug.md`, where `NNNN` is a zero-padded
+Files are `astrarium/rfd/NNNN-short-slug.md`, where `NNNN` is a zero-padded
 four-digit number and `short-slug` is lowercase ASCII with hyphens. The number
 is allocated when the pull request is opened and never changes after review
 starts. If two RFDs claim the same number, the one that merges first keeps it;

@@ -8,7 +8,7 @@ Rust tool that renders an app's Helm chart or Kustomize overlay, serves the
 packaged chart over HTTP, creates the Argo CD resources directly, waits for the
 app to become healthy, and emits diagnostics and OpenTelemetry traces.
 
-The project directory is `astrium/`; the binary, crate and release tag prefix
+The project directory is `astrarium/`; the binary, crate and release tag prefix
 are `astrarium`, and the suite manifest is `astrarium.toml` at the repository
 root.
 
@@ -32,10 +32,10 @@ cargo build --release
 export REGISTRY=registry.rwx.im
 docker login "${REGISTRY}"
 ./hack/ci/prepare-ci-images.sh
-docker compose -f astrium/compose.yaml up -d
-astrium/target/release/astrarium plan --all
-astrium/target/release/astrarium run --app mosquitto
-astrium/target/release/astrarium upgrade --app stalwart
+docker compose -f astrarium/compose.yaml up -d
+astrarium/target/release/astrarium plan --all
+astrarium/target/release/astrarium run --app mosquitto
+astrarium/target/release/astrarium upgrade --app stalwart
 ```
 
 Astrarium pulls workload images through the path-prefixed registry proxy
@@ -128,14 +128,14 @@ cargo build --locked --release
 ./target/release/astrarium doctor
 ```
 
-The Astrarium CI, release and e2e workflows are in place. The e2e workflow
+The Astrarium CI, release, and E2E workflows are in place. The e2e workflow
 builds the tool for source changes and downloads the pinned release for app-only
 changes. The legacy shell harness has been removed.
 
 ## CI and releases
 
 - `.github/workflows/astrarium-ci.yaml` runs formatting, Clippy, tests, docs
-  and a release build for changes under `astrium/`, `astrarium.toml`, and the
+  and a release build for changes under `astrarium/`, `astrarium.toml`, and the
   Astrarium workflows/action.
 - `.github/workflows/astrarium-release.yaml` runs on `astrarium-v*` tags. It
   checks the tag against the workspace version and publishes
@@ -143,12 +143,13 @@ changes. The legacy shell harness has been removed.
   `aarch64-unknown-linux-gnu`, with bash/zsh/fish completions and
   `SHA256SUMS`.
 - `.github/workflows/astrarium-e2e.yaml` runs on app and harness changes. It
-  builds the tool once when `astrium/**` or `astrarium.toml` changes, otherwise
-  uses the pinned release. The plan job selects apps from the diff and fans out
-  one job per selected app. Each job logs in with `docker/login-action`, runs
-  `hack/ci/validate-ci-images.sh` before creating a cluster, pre-pulls the
-  host-side images through the registry proxy, and uploads the trace and
-  diagnostics. A manual dispatch runs the whole suite or one named app.
+  builds the tool once when `astrarium/**` or `astrarium.toml` changes,
+  otherwise uses the pinned release. The plan job selects apps from the diff and
+  fans out one job per selected app. Each job logs in with
+  `docker/login-action`, runs `hack/ci/validate-ci-images.sh` before creating a
+  cluster, pre-pulls the host-side images through the registry proxy, and
+  uploads the trace and diagnostics. A manual dispatch runs the whole suite or
+  one named app.
 - `.github/actions/setup-astrarium/action.yml` downloads and verifies a
   released binary, and caches `~/.local/bin/astrarium` by version, OS and
   architecture. `.github/astrarium-version` pins the e2e version; bump it after

@@ -1,17 +1,17 @@
-name: Validate Grafana dashboards
+name: Validate Grafana Dashboards
 
 on:
   pull_request:
     paths:
       - "grafana/dashboards/**"
       - "hack/ci/validate-dashboards.py"
-      - ".github/workflows/validate-dashboards.yaml"
+      - ".github/workflows/validate-grafana-dashboards.yaml"
   push:
     branches: [main]
     paths:
       - "grafana/dashboards/**"
       - "hack/ci/validate-dashboards.py"
-      - ".github/workflows/validate-dashboards.yaml"
+      - ".github/workflows/validate-grafana-dashboards.yaml"
   workflow_dispatch:
 
 permissions:
@@ -27,7 +27,7 @@ defaults:
 
 jobs:
   dashboards:
-    name: Grafana dashboards
+    name: Dashboard JSON
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

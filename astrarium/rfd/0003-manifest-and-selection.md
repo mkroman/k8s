@@ -98,7 +98,7 @@ base_branch = "main"
 provider = "kind"
 name = "astrarium"
 kind_config = "hack/e2e/kind.yaml"
-kubeconfig = ".astrium/kubeconfig"
+kubeconfig = ".astrarium/kubeconfig"
 
 [argocd]
 install = "hack/e2e/argocd"

@@ -64,12 +64,12 @@ the current examples of that threshold.
 ## Adding an RFD
 
 ```bash
-git switch -c rfd/0009-probe-timeouts
-cp astrium/rfd/template.md astrium/rfd/0009-probe-timeouts.md
-$EDITOR astrium/rfd/0009-probe-timeouts.md   # set state: prediscussion
-$EDITOR astrium/rfd/README.md                # add the index row
-git add astrium/rfd
-git commit -m "rfd: add 0009 probe timeouts"
+git switch -c rfd/0010-probe-timeouts
+cp astrarium/rfd/template.md astrarium/rfd/0010-probe-timeouts.md
+$EDITOR astrarium/rfd/0010-probe-timeouts.md   # set state: prediscussion
+$EDITOR astrarium/rfd/README.md                # add the index row
+git add astrarium/rfd
+git commit -m "rfd: add 0010 probe timeouts"
 gh pr create --fill
 ```
 
@@ -139,6 +139,7 @@ the decision rather than the document.
 | [0006](0006-ci-release-and-caching.md) | CI, release, and caching | published | Defines GitHub Actions, release tags and binaries, and how e2e jobs obtain Astrarium. |
 | [0007](0007-testing-and-structure.md) | Testing and structure | published | Fixes the workspace, module, error, async, and testing rules and the migration away from `hack/e2e`. |
 | [0008](0008-chaos-testing.md) | Chaos testing for stateful upgrades | ideation | Plans a repeatable outage, failure-recovery, and Secret-rotation suite for stateful upgrade paths. |
+| [0009](0009-github-actions-naming.md) | GitHub Actions naming | published | Defines workflow file, display, job, matrix, reusable-workflow, and status-check naming rules for a readable Actions UI. |
 
 ## Conventions
 

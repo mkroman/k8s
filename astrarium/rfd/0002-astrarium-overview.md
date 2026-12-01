@@ -17,7 +17,7 @@ to become healthy, runs declared probes, and collects diagnostics and traces.
 
 The tagline is **clockwork test orchestration for Kubernetes GitOps**. The
 binary is `astrarium`, the suite manifest is `astrarium.toml` at the repository
-root, and the source lives under `astrium/`.
+root, and the source lives under `astrarium/`.
 
 ## Motivation
 
@@ -103,18 +103,19 @@ The name fits a tool that makes a deterministic, observable rehearsal of a
 deployment. It is short, pronounceable, and free on crates.io. `orrery`, the
 obvious alternative, is already taken by a diagram-language crate.
 
-The spelling split is intentional and permanent:
+The name is spelled `astrarium` everywhere, including the source and runtime
+directories:
 
-| Thing | Spelling | Example |
+| Thing | Name | Example |
 | --- | --- | --- |
 | Project, binary, crate, config, tag prefix | `astrarium` | `astrarium`, `astrarium.toml`, `astrarium-v0.1.0` |
-| Source directory in this repository | `astrium` | `astrium/Cargo.toml`, `astrium/rfd/` |
-| Runtime state directory at the repository root | `.astrium` | `.astrium/kubeconfig` |
+| Source directory in this repository | `astrarium/` | `astrarium/Cargo.toml`, `astrarium/rfd/` |
+| Runtime state directory at the repository root | `.astrarium/` | `.astrarium/kubeconfig` |
 
-`astrium/` is the directory this repository uses while the project is
+`astrarium/` is the directory this repository uses while the project is
 co-located with the GitOps catalogue. It is not part of the public interface.
 If the project moves to its own repository, the crate names, binary name,
-config name, and tag prefix do not change. `.astrium/` is gitignored runtime
+config name, and tag prefix do not change. `.astrarium/` is gitignored runtime
 state: kubeconfigs, rendered charts, and run metadata. It is dot-prefixed so it
 does not read as part of the source tree.
 
@@ -253,7 +254,7 @@ manifest schema is generated with `schemars` (RFD 0003).
 
 | Milestone | Scope | Acceptance |
 | --- | --- | --- |
-| **M0 — RFDs and skeleton** | RFDs 0001–0007, workspace, CLI `version`/`doctor`, `compose.yaml`, telemetry init, `astrium/README.md`, `AGENTS.md` update. | `cargo test`, `cargo clippy`, and `cargo fmt --check` pass; `astrarium doctor` inspects the required tools; the RFD index exists and every RFD has a state. |
+| **M0 — RFDs and skeleton** | RFDs 0001–0007, workspace, CLI `version`/`doctor`, `compose.yaml`, telemetry init, `astrarium/README.md`, `AGENTS.md` update. | `cargo test`, `cargo clippy`, and `cargo fmt --check` pass; `astrarium doctor` inspects the required tools; the RFD index exists and every RFD has a state. |
 | **M1 — One Kustomize app** | `astrarium.toml` for `mosquitto`; `plan`; kind; Argo CD; chart repository; direct Namespace/AppProject/Application creation; probe; diagnostics. | `astrarium run --app mosquitto` passes locally on a fresh cluster; the same application passes through the legacy harness for comparison. |
 | **M2 — Helm apps and prerequisites** | Helm packaging and `valuesObject` for `cert-manager`, `prometheus-operator`, `monitoring`, and `stalwart` once its chart merges; resource and Prometheus checks; fast-fail; upgrade. | The smoke set passes; `astrarium upgrade --app stalwart` replaces the pod, keeps its data marker and retains its PVCs. `stalwart` is planned work: its chart is on an unmerged PR (#430), not on this branch. |
 | **M3 — Incremental selection and registry** | Previous-run JSON, `gix` diff, matrix output, registry `hosts.toml`, Jaeger traces with CI/CD semantic conventions, step summary and artifacts. | A one-app fix selects only affected applications and their prerequisites; a registry pull is served by the mirror; one trace per run is visible in Jaeger. |
@@ -352,11 +353,6 @@ which is mitigated by invoking `kind` rather than reimplementing it.
 
 ## Unresolved questions
 
-- **Must answer before `published`:** is the `astrium/` directory name worth
-  the permanent spelling split? The alternative is to rename the directory to
-  `astrarium/` and accept a longer path in exchange for one spelling. The
-  current decision is `astrium/`, confirmed for v0.1, but the RFD records the
-  cost explicitly.
 - **Must answer before `published`:** does "Docker or Podman" in the success
   criteria mean the binary must work with a Podman socket? v0.1 uses the Docker
   API for kind and registry inspection. Podman's Docker-compatible socket may
@@ -365,7 +361,7 @@ which is mitigated by invoking `kind` rather than reimplementing it.
 - **Can be deferred:** should `cluster.name` accept any base name? v0.1
   requires it to start with `astrarium`, so the deletion guard is a simple
   `astrarium-` prefix; an arbitrary base would need a managed-by label instead.
-- **Can be deferred:** when should the project move from `astrium/` to its own
+- **Can be deferred:** when should the project move from `astrarium/` to its own
   repository? The crate API is designed to allow it; the migration itself is
   not scheduled.
 - **Can be deferred:** should the binary be published to crates.io, or only

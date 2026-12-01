@@ -1,6 +1,6 @@
 # Local services for Astrarium.
 #
-#   docker compose -f astrium/compose.yaml up -d
+#   docker compose -f astrarium/compose.yaml up -d
 #
 # Jaeger receives OTLP/gRPC on 4317 and OTLP/HTTP on 4318. The UI is on
 # http://localhost:16686.

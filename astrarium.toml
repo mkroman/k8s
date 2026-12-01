@@ -24,7 +24,7 @@
 #   - `probe` stays false because the adapter does not inspect PostSync hooks;
 #     the run orchestrator does not use that field.
 #
-# RFDs: astrium/rfd/
+# RFDs: astrarium/rfd/
 # Usage: astrarium plan
 #        astrarium plan --all
 #        astrarium run --app mosquitto
@@ -45,10 +45,10 @@ shared_paths = [
   "hack/e2e/argocd",
   # Astrarium source and build inputs change the harness itself. Documentation
   # and RFD-only changes live outside these paths and do not trigger every app.
-  "astrium/crates",
-  "astrium/Cargo.toml",
-  "astrium/Cargo.lock",
-  "astrium/compose.yaml",
+  "astrarium/crates",
+  "astrarium/Cargo.toml",
+  "astrarium/Cargo.lock",
+  "astrarium/compose.yaml",
 ]
 
 [catalog]
@@ -60,7 +60,7 @@ common_values = "hack/e2e/values-common.yaml"
 provider = "kind"
 name = "astrarium"
 kind_config = "hack/e2e/kind.yaml"
-kubeconfig = ".astrium/kubeconfig"
+kubeconfig = ".astrarium/kubeconfig"
 
 [argocd]
 install = "hack/e2e/argocd"

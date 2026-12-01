@@ -194,7 +194,7 @@ pub async fn run_suite(
 ) -> Result<RunReport, RunError> {
     let root = manifest.project.root.clone();
     let cluster_name = manifest.cluster.name.clone();
-    let work_dir = root.join(".astrium/clusters").join(&cluster_name);
+    let work_dir = root.join(".astrarium/clusters").join(&cluster_name);
     fs::create_dir_all(&work_dir).map_err(|source| RunError::io(&work_dir, source))?;
     let kind_config = manifest
         .cluster

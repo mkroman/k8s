@@ -1,4 +1,4 @@
-name: Validate Vector config
+name: Validate Vector Config
 
 on:
   pull_request:
@@ -37,9 +37,15 @@ defaults:
   run:
     shell: bash
 
+env:
+  # The mise-action installs helm and vector with GITHUB_TOKEN. A later
+  # `mise run` must not lazily install the rest of mise.toml: those requests are
+  # unauthenticated and hit GitHub's 60-requests-per-hour IP limit.
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
 jobs:
   vector-config:
-    name: Vector config contracts
+    name: Vector contracts
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

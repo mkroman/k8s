@@ -1,4 +1,4 @@
-name: Astrarium release
+name: Astrarium Release
 
 on:
   push:
@@ -52,7 +52,7 @@ jobs:
         version="${TAG#astrarium-v}"
         manifest_version="$(
           cargo metadata --no-deps --format-version 1 \
-            --manifest-path astrium/Cargo.toml |
+            --manifest-path astrarium/Cargo.toml |
             jq -r '.packages[] | select(.name == "astrarium") | .version'
         )"
         if [[ -z "${manifest_version}" || "${version}" != "${manifest_version}" ]]; then
@@ -104,22 +104,22 @@ jobs:
       run: |
         set -euo pipefail
         cargo build --locked --release \
-          --manifest-path astrium/Cargo.toml \
+          --manifest-path astrarium/Cargo.toml \
           --target "${TARGET}"
     - name: Package release
       run: |
         set -euo pipefail
-        binary="astrium/target/${TARGET}/release/astrarium"
+        binary="astrarium/target/${TARGET}/release/astrarium"
         package="astrarium-${VERSION}-${TARGET}"
         staging="dist/${package}"
         mkdir -p "${staging}/completions"
         install -m 0755 "${binary}" "${staging}/astrarium"
-        cp astrium/README.md "${staging}/README.md"
+        cp astrarium/README.md "${staging}/README.md"
         for license in LICENSE-MIT LICENSE-APACHE; do
           if [[ -f "${license}" ]]; then
             cp "${license}" "${staging}/${license}"
-          elif [[ -f "astrium/${license}" ]]; then
-            cp "astrium/${license}" "${staging}/${license}"
+          elif [[ -f "astrarium/${license}" ]]; then
+            cp "astrarium/${license}" "${staging}/${license}"
           fi
         done
         for shell in bash zsh fish; do
@@ -136,7 +136,7 @@ jobs:
         retention-days: 1
 
   release:
-    name: Publish release
+    name: Publish GitHub release
     needs: [verify, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -201,7 +201,7 @@ jobs:
       run: |
         set -euo pipefail
         {
-          echo "## Astrarium release ${VERSION}"
+          echo "## Astrarium Release ${VERSION}"
           echo
           echo "Tag: \`${TAG}\`"
           echo

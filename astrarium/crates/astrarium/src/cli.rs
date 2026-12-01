@@ -159,7 +159,7 @@ pub struct RenderArgs {
     /// The app to render.
     #[arg(long = "app", value_name = "NAME")]
     pub app: String,
-    /// The output directory. Defaults to `.astrium/render/<app>` under the
+    /// The output directory. Defaults to `.astrarium/render/<app>` under the
     /// project root.
     #[arg(long, value_name = "DIR")]
     pub output: Option<PathBuf>,

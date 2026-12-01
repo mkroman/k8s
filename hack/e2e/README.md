@@ -48,8 +48,8 @@ values and source are used.
 
 The legacy shell runner (`run-app.sh`) and its change-selection script have
 been removed. Use `astrarium plan`, `astrarium run` and `astrarium upgrade`
-instead; see [`astrium/README.md`](../../astrium/README.md) and the RFDs in
-[`astrium/rfd/`](../../astrium/rfd/).
+instead; see [`astrarium/README.md`](../../astrarium/README.md) and the RFDs in
+[`astrarium/rfd/`](../../astrarium/rfd/).
 
 ## Probe contract
 

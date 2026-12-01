@@ -2,7 +2,7 @@
 
 GitOps app-of-apps for a home-lab Kubernetes cluster managed by Argo CD.
 Deeper docs: `hack/ci/README.md` (CI scripts, mise-managed tools),
-`astrium/README.md` (Astrarium e2e runner), `hack/e2e/README.md` (shared e2e
+`astrarium/README.md` (Astrarium e2e runner), `hack/e2e/README.md` (shared e2e
 inputs), `spegel/README.md` (containerd).
 
 ## How it is wired
@@ -34,9 +34,9 @@ inputs), `spegel/README.md` (containerd).
 
 ## Astrarium test orchestrator
 
-- The generic e2e/test orchestrator is Astrarium. It lives in `astrium/`;
+- The generic e2e/test orchestrator is Astrarium. It lives in `astrarium/`;
   the binary is `astrarium`, the suite manifest is `astrarium.toml` at the
-  repository root, and RFDs live in `astrium/rfd/`.
+  repository root, and RFDs live in `astrarium/rfd/`.
 - Rust 2024, Rust 1.100, workspace with `astrarium-core` and
   `astrarium-test-support`. Run `cargo fmt --check`,
   `cargo clippy --locked --all-targets --all-features -- -D warnings`, and
@@ -55,14 +55,14 @@ inputs), `spegel/README.md` (containerd).
   Namespaces, AppProjects, and Applications directly from Rust.
 - Keep the production `apps` chart as the app-of-apps source of truth for
   deployment. Do not use it as an e2e bootstrap.
-- Jaeger is defined in `astrium/compose.yaml`. Registry mirrors are the
+- Jaeger is defined in `astrarium/compose.yaml`. Registry mirrors are the
   path-prefixed proxy entries in `astrarium.toml`; kind nodes authenticate via
   Astrarium's generated Docker config. Only endpoints that contain `{host}`
   need the host-address resolution.
 - `astrarium run --trace-file <path>` writes OTLP JSON that Jaeger UI can load
   through Search -> Upload. The e2e workflow uploads it as an
   `astrarium-<app>-trace` artifact; keep that path in failure diagnostics too.
-- Use the Astrarium RFD process for architectural changes: `astrium/rfd/`,
+- Use the Astrarium RFD process for architectural changes: `astrarium/rfd/`,
   states prediscussion/ideation/discussion/published/committed/abandoned,
   branch + PR discussion, `rfd/README.md` index, no direct pushes to main.
 - Rust style: domain modules; use `foo.rs` + `foo/` for module roots and
@@ -90,7 +90,7 @@ inputs), `spegel/README.md` (containerd).
 Install the pinned CI tools with `mise install --locked`. `kubectl` and
 `yamllint` are not managed by mise and must be installed separately.
 
-Astrarium workspace checks (from `astrium/`):
+Astrarium workspace checks (from `astrarium/`):
 
 ```bash
 cargo fmt --check
@@ -101,7 +101,7 @@ cargo build --locked --release
 ```
 
 The same gates run through mise from the repository root (`rust:fmt`,
-`rust:clippy`, `rust:test` and `rust:build` use `astrium/Cargo.toml`). Run
+`rust:clippy`, `rust:test` and `rust:build` use `astrarium/Cargo.toml`). Run
 `mise tasks` to list the available tasks and their descriptions. Repository
 checks:
 
@@ -132,6 +132,9 @@ git diff --check
   `mise.lock`. After changing a tool, refresh them with `mise lock`, never by
   hand. The mise CLI version lives in the `jdx/mise-action` `version` inputs
   and `renovate.json`'s `constraints.mise`; `min_version` is only a floor.
+- CI sets `MISE_TASK_RUN_AUTO_INSTALL=false`. `jdx/mise-action` installs each
+  job's tools with the workflow token; do not rely on `mise run` to install
+  missing tools in CI, because later steps use GitHub's anonymous rate limit.
 
 ## E2E (kind + Argo CD)
 
