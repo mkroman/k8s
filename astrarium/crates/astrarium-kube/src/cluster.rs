@@ -57,11 +57,6 @@ pub struct ClusterOptions {
     pub node_image: Option<String>,
     /// Reuse an existing cluster instead of creating one.
     pub reuse: bool,
-    /// Keep the cluster after the run.
-    ///
-    /// The run orchestrator passes this to [`KindCluster::cleanup`]; creating a
-    /// cluster never deletes it implicitly.
-    pub keep: bool,
     /// Mount containerd registry mirrors into the kind nodes.
     pub registry_enabled: bool,
     /// The host address reachable from kind nodes, or `auto`.
@@ -707,7 +702,6 @@ mod tests {
             kubeconfig: work_dir.join("kubeconfig"),
             node_image: None,
             reuse: false,
-            keep: false,
             registry_enabled: true,
             registry_host: Some("192.0.2.10".to_owned()),
             mirrors: vec![

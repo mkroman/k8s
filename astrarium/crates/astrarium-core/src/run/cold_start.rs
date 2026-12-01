@@ -1,8 +1,9 @@
 //! Cold-start preparation before the suite deploys its Applications.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use crate::clock::Clock;
 use crate::cluster::{ClusterHandle, KindCluster};
 use crate::command::CommandRunner;
 use crate::kube::{
@@ -11,6 +12,7 @@ use crate::kube::{
 };
 use crate::manifest::{AppSpec, Manifest};
 use crate::plan::Plan;
+use crate::poll::Poll;
 
 use super::RunError;
 
@@ -22,6 +24,7 @@ pub(super) async fn prepare_cold_start_apps(
     cluster: &KindCluster<Arc<dyn CommandRunner>>,
     handle: &ClusterHandle,
     kube: &dyn KubeApi,
+    clock: &dyn Clock,
 ) -> Result<(), RunError> {
     let mut verified_containerd = false;
     for planned in &plan.apps {
@@ -33,7 +36,7 @@ pub(super) async fn prepare_cold_start_apps(
             verified_containerd = true;
         }
         if app.stale_probe_resources.is_some() {
-            clear_stale_probe_resources(kube, app).await?;
+            clear_stale_probe_resources(kube, app, clock).await?;
         }
         if app.requires_fresh_image {
             let image = fresh_image(manifest, app)?;
@@ -64,7 +67,11 @@ fn fresh_image(manifest: &Manifest, app: &AppSpec) -> Result<String, RunError> {
         })
 }
 
-async fn clear_stale_probe_resources(kube: &dyn KubeApi, app: &AppSpec) -> Result<(), RunError> {
+async fn clear_stale_probe_resources(
+    kube: &dyn KubeApi,
+    app: &AppSpec,
+    clock: &dyn Clock,
+) -> Result<(), RunError> {
     let Some(stale) = &app.stale_probe_resources else {
         return Ok(());
     };
@@ -114,7 +121,7 @@ async fn clear_stale_probe_resources(kube: &dyn KubeApi, app: &AppSpec) -> Resul
             )
             .await?;
         }
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let poll = Poll::new(clock, Duration::from_secs(60));
         loop {
             let remaining = kube
                 .list(POD, Some(namespace.to_owned()), Some(selector.clone()))
@@ -122,7 +129,7 @@ async fn clear_stale_probe_resources(kube: &dyn KubeApi, app: &AppSpec) -> Resul
             if remaining.is_empty() {
                 break;
             }
-            if Instant::now() >= deadline {
+            if poll.expired() {
                 return Err(RunError::Config(format!(
                     "stale probe pods for {} did not terminate: {}",
                     app.name,
@@ -133,7 +140,7 @@ async fn clear_stale_probe_resources(kube: &dyn KubeApi, app: &AppSpec) -> Resul
                         .join(", ")
                 )));
             }
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            poll.sleep(Duration::from_secs(1)).await;
         }
     }
     Ok(())
@@ -152,9 +159,28 @@ fn stale_resource_type(kind: &str) -> Option<ResourceType> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::path::PathBuf;
+
+    use astrarium_test_support::{FakeClock, FakeCommandRunner, FakeKubeApi};
+
+    use crate::plan::{PlannedApp, SelectionReason};
     use crate::run::testing::test_manifest;
-    use astrarium_test_support::FakeKubeApi;
+    use crate::types::{AppName, Revision};
+
+    use super::*;
+
+    fn plan_for(name: &str) -> Plan {
+        Plan {
+            base: None,
+            head: Revision::new("head").expect("revision"),
+            apps: vec![PlannedApp {
+                name: AppName::new(name).expect("app name"),
+                reason: SelectionReason::Explicit,
+                wave: 0,
+                requires: Vec::new(),
+            }],
+        }
+    }
 
     #[tokio::test]
     async fn stale_probe_resources_are_deleted_before_a_cold_start() {
@@ -165,8 +191,9 @@ mod tests {
         let kube = FakeKubeApi::new()
             .with_namespace("demo")
             .with_pod("demo", "probe-pod", 0, None);
+        let clock = FakeClock::default();
 
-        clear_stale_probe_resources(&kube, app)
+        clear_stale_probe_resources(&kube, app, &clock)
             .await
             .expect("clean stale resources");
 
@@ -183,6 +210,7 @@ mod tests {
             .expect("pod delete");
         assert_eq!(pod_delete.options.grace_period, Some(0));
         assert_eq!(kube.pods().len(), 0);
+        assert_eq!(clock.sleeps(), Vec::<Duration>::new());
     }
 
     #[tokio::test]
@@ -192,12 +220,14 @@ mod tests {
         );
         let app = manifest.app("demo").expect("app");
         let kube = FakeKubeApi::new();
+        let clock = FakeClock::default();
 
-        clear_stale_probe_resources(&kube, app)
+        clear_stale_probe_resources(&kube, app, &clock)
             .await
             .expect("missing namespace is ignored");
 
         assert!(kube.deletes().is_empty());
+        assert_eq!(clock.sleeps(), Vec::<Duration>::new());
     }
 
     #[tokio::test]
@@ -207,12 +237,94 @@ mod tests {
         );
         let app = manifest.app("demo").expect("app");
         let kube = FakeKubeApi::new().with_namespace("demo");
+        let clock = FakeClock::default();
 
-        let error = clear_stale_probe_resources(&kube, app)
+        let error = clear_stale_probe_resources(&kube, app, &clock)
             .await
             .expect_err("unsupported kind");
 
         assert!(error.to_string().contains("not supported"), "{error}");
         assert!(kube.deletes().is_empty());
+        assert_eq!(clock.sleeps(), Vec::<Duration>::new());
+    }
+
+    #[tokio::test]
+    async fn stale_probe_cleanup_sleeps_on_the_injected_clock() {
+        let manifest = test_manifest(
+            r#"stale_probe_resources = { namespace = "demo", pod_label_selectors = ["app=demo"] }"#,
+        );
+        let app = manifest.app("demo").expect("app");
+        let pod = crate::kube::object(POD, Some("demo"), "probe-pod");
+        let kube = FakeKubeApi::new()
+            .with_namespace("demo")
+            .push_pod_batch(vec![pod.clone()])
+            .push_pod_batch(vec![pod]);
+        let clock = FakeClock::default();
+
+        clear_stale_probe_resources(&kube, app, &clock)
+            .await
+            .expect("clean stale resources");
+
+        let deletes = kube.deletes();
+        assert_eq!(deletes.len(), 1, "{deletes:?}");
+        assert_eq!(deletes[0].key.resource, POD);
+        assert_eq!(deletes[0].key.name, "probe-pod");
+        assert_eq!(clock.sleeps(), vec![Duration::from_secs(1)]);
+    }
+
+    #[tokio::test]
+    async fn stale_probe_cleanup_times_out_on_the_injected_clock() {
+        let manifest = test_manifest(
+            r#"stale_probe_resources = { namespace = "demo", pod_label_selectors = ["app=demo"] }"#,
+        );
+        let app = manifest.app("demo").expect("app");
+        // The empty first batch models an initial listing that finds no pod to
+        // delete; the steady pod then stays visible to every poll.
+        let kube = FakeKubeApi::new()
+            .with_namespace("demo")
+            .with_pod("demo", "probe-pod", 0, None)
+            .push_pod_batch(Vec::new());
+        let clock = FakeClock::default();
+
+        let error = clear_stale_probe_resources(&kube, app, &clock)
+            .await
+            .expect_err("stale pod never terminates");
+
+        assert!(
+            error
+                .to_string()
+                .contains("stale probe pods for demo did not terminate: probe-pod"),
+            "{error}"
+        );
+        assert_eq!(clock.sleep_count(), 60);
+        assert_eq!(clock.total_slept(), Duration::from_secs(60));
+    }
+
+    #[tokio::test]
+    async fn prepare_cold_start_apps_passes_the_clock_to_stale_cleanup() {
+        let manifest = test_manifest(
+            r#"stale_probe_resources = { namespace = "demo", pod_label_selectors = ["app=demo"] }"#,
+        );
+        let plan = plan_for("demo");
+        let pod = crate::kube::object(POD, Some("demo"), "probe-pod");
+        let kube = FakeKubeApi::new()
+            .with_namespace("demo")
+            .push_pod_batch(vec![pod.clone()])
+            .push_pod_batch(vec![pod]);
+        let clock = FakeClock::default();
+        let runner: Arc<dyn CommandRunner> = Arc::new(FakeCommandRunner::new());
+        let cluster = KindCluster::new(runner);
+        let handle = ClusterHandle {
+            name: "astrarium-test".to_owned(),
+            kubeconfig: PathBuf::from("/tmp/kubeconfig"),
+            created: true,
+            work_dir: PathBuf::from("/tmp/work"),
+        };
+
+        prepare_cold_start_apps(&manifest, &plan, &cluster, &handle, &kube, &clock)
+            .await
+            .expect("cold-start preparation");
+
+        assert_eq!(clock.sleeps(), vec![Duration::from_secs(1)]);
     }
 }
