@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use astrarium_core::clock::Clock;
 use astrarium_core::command::{CommandRunner, CommandSpec, Tool};
-use astrarium_test_support::{FakeClock, FakeCommandRunner};
+use astrarium_core::kube::KubeApi;
+use astrarium_test_support::{FakeClock, FakeCommandRunner, FakeKubeApi};
 
 #[tokio::test]
 async fn fake_command_runner_implements_command_runner() {
@@ -22,6 +23,14 @@ async fn fake_command_runner_implements_command_runner() {
 
     assert_eq!(output.stdout, "v1.2.3");
     assert!(output.success());
+}
+
+#[test]
+fn fake_kube_api_implements_kube_api() {
+    fn assert_kube_api<T: KubeApi>() {}
+
+    assert_kube_api::<FakeKubeApi>();
+    let _: &dyn KubeApi = &FakeKubeApi::new();
 }
 
 #[tokio::test]

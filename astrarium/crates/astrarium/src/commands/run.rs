@@ -7,12 +7,14 @@ use astrarium_core::clock::{Clock, SystemClock};
 use astrarium_core::command::{CommandRunner, RealCommandRunner};
 use astrarium_core::plan::{SelectionRequest, select};
 use astrarium_core::run::{RunOptions, run_suite};
-use astrarium_core::telemetry::{ErrorType, RunResult, RunSpan, new_run_id};
+use astrarium_core::telemetry::{RunResult, RunSpan, new_run_id};
 use astrarium_core::types::AppName;
 use miette::{IntoDiagnostic, Result};
 use tracing::Instrument as _;
 
 use crate::cli::RunArgs;
+
+use super::telemetry::run_error_type;
 
 /// Runs the selected apps.
 pub async fn run(manifest: Option<&Manifest>, args: &RunArgs) -> Result<()> {
@@ -61,29 +63,9 @@ pub async fn run(manifest: Option<&Manifest>, args: &RunArgs) -> Result<()> {
             Ok(())
         }
         Err(error) => {
-            span.record_error(error_type(&error));
+            span.record_error(run_error_type(&error));
             span.record_result(RunResult::Error);
             Err(miette::miette!("{error}"))
         }
-    }
-}
-
-fn error_type(error: &astrarium_core::run::RunError) -> ErrorType {
-    use astrarium_core::run::RunError;
-    match error {
-        RunError::Cluster(_) => ErrorType::Cluster,
-        RunError::Render(_) => ErrorType::Render,
-        RunError::Install(_) | RunError::Argo(_) | RunError::AppFailed { .. } => ErrorType::Argocd,
-        RunError::Kube(_) => ErrorType::Kubernetes,
-        RunError::Probe(_) => ErrorType::Probe,
-        RunError::Diagnostics(_) => ErrorType::Diagnostics,
-        RunError::Manifest(_)
-        | RunError::ValueError(_)
-        | RunError::Config(_)
-        | RunError::MissingApp(_)
-        | RunError::MissingNamespace(_)
-        | RunError::MissingProject(_)
-        | RunError::MissingChart(_) => ErrorType::Manifest,
-        RunError::Io { .. } => ErrorType::Internal,
     }
 }

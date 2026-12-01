@@ -23,6 +23,9 @@ pub mod diagnostics;
 pub mod kube;
 pub mod manifest;
 pub mod plan;
+
+mod poll;
+
 pub mod probe;
 pub mod render;
 pub mod run;

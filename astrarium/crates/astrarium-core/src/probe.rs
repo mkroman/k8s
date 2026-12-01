@@ -282,7 +282,7 @@ struct ActiveTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kube::testing::FakeKubeApi;
+    use crate::testing::FakeKubeApi;
 
     fn expectation(namespace: Option<&str>) -> ResourceExpectation {
         ResourceExpectation {

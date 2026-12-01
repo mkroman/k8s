@@ -5,8 +5,13 @@
 //! depends on that feature and re-exports the fakes, so external crates can use
 //! them without a dependency cycle.
 //!
-//! The fakes implement the same traits as the production [`CommandRunner`] and
-//! [`Clock`], which lets a test pass them to the real orchestrator code.
+//! The fakes implement the same traits as the production [`CommandRunner`],
+//! [`Clock`] and [`crate::kube::KubeApi`], which lets a test pass them to the
+//! real orchestrator code.
+
+mod fake_kube;
+
+pub use fake_kube::{ApplyCall, DeleteCall, FakeKubeApi};
 
 use std::collections::VecDeque;
 use std::process::ExitStatus;
