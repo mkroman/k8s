@@ -16,14 +16,14 @@ use crate::clock::Clock;
 /// The deadline uses saturating arithmetic, so an absurd timeout becomes
 /// [`Timestamp::MAX`] instead of a panic.
 #[derive(Clone, Copy)]
-pub(crate) struct Poll<'a> {
+pub struct Poll<'a> {
     clock: &'a dyn Clock,
     deadline: Timestamp,
 }
 
 impl<'a> Poll<'a> {
     /// Starts a poll whose deadline is `clock.now() + timeout`.
-    pub(crate) fn new(clock: &'a dyn Clock, timeout: Duration) -> Self {
+    pub fn new(clock: &'a dyn Clock, timeout: Duration) -> Self {
         Self {
             clock,
             deadline: clock
@@ -34,12 +34,12 @@ impl<'a> Poll<'a> {
     }
 
     /// Returns whether the deadline has passed.
-    pub(crate) fn expired(&self) -> bool {
+    pub fn expired(&self) -> bool {
         self.clock.now() >= self.deadline
     }
 
     /// Sleeps for `interval` on the injected clock.
-    pub(crate) async fn sleep(&self, interval: Duration) {
+    pub async fn sleep(&self, interval: Duration) {
         self.clock.sleep(interval).await;
     }
 
@@ -48,7 +48,11 @@ impl<'a> Poll<'a> {
     ///
     /// The last error is returned when the deadline passes, so callers can
     /// preserve the most recent failure in their timeout message.
-    pub(crate) async fn until<T, E>(
+    ///
+    /// # Errors
+    ///
+    /// Returns the last error produced by `attempt` when the deadline passes.
+    pub async fn until<T, E>(
         &self,
         interval: Duration,
         mut attempt: impl AsyncFnMut() -> Result<T, E>,
@@ -68,8 +72,75 @@ impl<'a> Poll<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    use crate::BoxFuture;
+    use crate::clock::Clock;
+
     use super::*;
-    use crate::testing::FakeClock;
+
+    #[derive(Debug)]
+    struct FakeClock {
+        state: Mutex<FakeClockState>,
+    }
+
+    #[derive(Debug)]
+    struct FakeClockState {
+        now: Timestamp,
+        sleeps: Vec<Duration>,
+    }
+
+    impl Default for FakeClock {
+        fn default() -> Self {
+            Self::new(Timestamp::UNIX_EPOCH)
+        }
+    }
+
+    impl FakeClock {
+        fn new(now: Timestamp) -> Self {
+            Self {
+                state: Mutex::new(FakeClockState {
+                    now,
+                    sleeps: Vec::new(),
+                }),
+            }
+        }
+
+        fn sleeps(&self) -> Vec<Duration> {
+            self.lock().sleeps.clone()
+        }
+
+        fn sleep_count(&self) -> usize {
+            self.lock().sleeps.len()
+        }
+
+        fn total_slept(&self) -> Duration {
+            self.lock()
+                .sleeps
+                .iter()
+                .copied()
+                .fold(Duration::ZERO, Duration::saturating_add)
+        }
+
+        fn lock(&self) -> MutexGuard<'_, FakeClockState> {
+            self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+    }
+
+    impl Clock for FakeClock {
+        fn now(&self) -> Timestamp {
+            self.lock().now
+        }
+
+        fn sleep(&self, duration: Duration) -> BoxFuture<'_, ()> {
+            {
+                let mut state = self.lock();
+                state.sleeps.push(duration);
+                state.now = state.now.saturating_add(duration).unwrap_or(Timestamp::MAX);
+            }
+            Box::pin(async {})
+        }
+    }
 
     #[tokio::test]
     async fn until_stops_on_success() {

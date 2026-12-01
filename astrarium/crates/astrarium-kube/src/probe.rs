@@ -17,9 +17,10 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use thiserror::Error;
 
+use astrarium_suite::manifest::{AppSpec, PrometheusTargets, ResourceRef};
+use astrarium_suite::types::NamespaceName;
+
 use crate::kube::{KubeApi, ObjectReference, ProxyRequest};
-use crate::manifest::{AppSpec, PrometheusTargets, ResourceRef};
-use crate::types::NamespaceName;
 
 const PROMETHEUS_TARGETS_PATH: &str = "/api/v1/targets?state=active";
 
@@ -396,11 +397,11 @@ mod tests {
                 r#"{"status":"success","data":{"activeTargets":[{"labels":{"job":"demo"},"health":"up"}]}}"#,
             );
         let app = AppSpec {
-            name: crate::types::AppName::new("demo").expect("app"),
+            name: astrarium_suite::types::AppName::new("demo").expect("app"),
             namespace: NamespaceName::new("demo").expect("namespace"),
             project: None,
             source: std::path::PathBuf::from("demo"),
-            renderer: crate::manifest::RendererKind::Helm,
+            renderer: astrarium_suite::manifest::RendererKind::Helm,
             values: Vec::new(),
             common_values: None,
             inline_values: BTreeMap::new(),
@@ -424,10 +425,10 @@ mod tests {
                 jobs: vec!["demo".to_owned()],
             }),
             timeout_seconds: None,
-            sync_policy: crate::manifest::SyncPolicySpec::default(),
+            sync_policy: astrarium_suite::manifest::SyncPolicySpec::default(),
             annotations: BTreeMap::new(),
-            helm: crate::manifest::HelmOptions::default(),
-            kustomize: crate::manifest::KustomizeOptions::default(),
+            helm: astrarium_suite::manifest::HelmOptions::default(),
+            kustomize: astrarium_suite::manifest::KustomizeOptions::default(),
         };
         let outcome = check_app(&api, &app).await.expect("probe passes");
         assert_eq!(outcome.resources_checked, 1);

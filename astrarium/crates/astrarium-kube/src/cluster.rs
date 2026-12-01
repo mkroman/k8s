@@ -22,9 +22,9 @@ use futures::StreamExt as _;
 use thiserror::Error;
 use tracing::{info, warn};
 
-use crate::BoxFuture;
-use crate::command::{CommandOutput, CommandRunner, CommandSpec, Tool};
-use crate::manifest::RegistryMirror;
+use astrarium_suite::BoxFuture;
+use astrarium_suite::manifest::RegistryMirror;
+use astrarium_toolchain::command::{CommandOutput, CommandRunner, CommandSpec, Tool};
 
 pub use registry::resolve_registry_host;
 
@@ -105,7 +105,7 @@ pub enum ClusterError {
     },
     /// An external command failed.
     #[error(transparent)]
-    Command(#[from] crate::command::CommandError),
+    Command(#[from] astrarium_toolchain::command::CommandError),
     /// The kubeconfig could not be written.
     #[error("failed to write kubeconfig {path}: {source}")]
     Kubeconfig {
@@ -645,7 +645,7 @@ mod tests {
     use std::os::unix::process::ExitStatusExt as _;
     use std::sync::{Arc, Mutex};
 
-    use crate::command::{CommandError, CommandSpec};
+    use astrarium_toolchain::command::{CommandError, CommandSpec};
 
     use super::*;
 
@@ -686,7 +686,7 @@ mod tests {
         fn run(
             &self,
             spec: CommandSpec,
-        ) -> crate::BoxFuture<'_, Result<CommandOutput, CommandError>> {
+        ) -> astrarium_suite::BoxFuture<'_, Result<CommandOutput, CommandError>> {
             Box::pin(async move {
                 self.calls.lock().expect("calls lock").push(spec.clone());
                 let response = self

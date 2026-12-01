@@ -5,7 +5,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use kube::core::DynamicObject;
 
-use crate::BoxFuture;
+use astrarium_suite::BoxFuture;
+
 use crate::kube::{
     APPLICATION, ApplyOptions, DeleteOptions, ExecOutput, ExecRequest, KubeApi, KubeError,
     LogRequest, NAMESPACE, ObjectReference, PERSISTENT_VOLUME_CLAIM, POD, ProxyRequest,

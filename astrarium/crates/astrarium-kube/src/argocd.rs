@@ -14,8 +14,6 @@ mod build;
 mod install;
 mod resources;
 
-use thiserror::Error;
-
 pub use build::{
     DEFAULT_DESTINATION_SERVER, PublishedChart, app_project, application, application_annotations,
     application_for_manifest, apply_app_project, apply_application, apply_namespace, namespace,
@@ -29,8 +27,11 @@ pub use resources::{
     OperationState, ResourceKind, SYNC_WAVE_ANNOTATION, SyncRetry, SyncRetryBackoff, SyncStatus,
 };
 
+use thiserror::Error;
+
+use astrarium_suite::manifest::ManifestError;
+
 use crate::kube::KubeError;
-use crate::manifest::ManifestError;
 
 /// An error while building or applying an Argo CD resource.
 #[derive(Debug, Error)]

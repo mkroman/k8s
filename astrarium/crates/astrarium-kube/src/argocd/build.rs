@@ -7,12 +7,13 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kube::core::DynamicObject;
 use serde::Serialize;
 
+use astrarium_suite::manifest::{AppSpec, Manifest, NamespaceSpec, ProjectSpec, SyncPolicySpec};
+use astrarium_suite::types::ChartVersion;
+use astrarium_toolchain::render::RenderedApp;
+
 use crate::kube::{
     APP_PROJECT, APPLICATION, ApplyOptions, KubeApi, NAMESPACE, ResourceKey, ResourceType,
 };
-use crate::manifest::{AppSpec, Manifest, NamespaceSpec, ProjectSpec, SyncPolicySpec};
-use crate::render::RenderedApp;
-use crate::types::ChartVersion;
 
 use super::{
     AppProject, AppProjectSpec, Application, ApplicationDestination, ApplicationSource,
@@ -192,7 +193,7 @@ impl From<&ProjectSpec> for AppProjectSpec {
     }
 }
 
-fn resource_kinds(kinds: &[crate::manifest::ResourceKind]) -> Vec<ResourceKind> {
+fn resource_kinds(kinds: &[astrarium_suite::manifest::ResourceKind]) -> Vec<ResourceKind> {
     kinds
         .iter()
         .map(|resource| ResourceKind {
@@ -381,11 +382,12 @@ mod tests {
 
     use serde_json::json;
 
+    use astrarium_suite::manifest::Manifest;
+    use astrarium_suite::types::ChartVersion;
+
     use super::*;
     use crate::kube::{APP_PROJECT, APPLICATION, ApplyOptions, NAMESPACE};
-    use crate::manifest::Manifest;
     use crate::testing::FakeKubeApi;
-    use crate::types::ChartVersion;
 
     fn version(value: &str) -> ChartVersion {
         value.parse().expect("chart version")

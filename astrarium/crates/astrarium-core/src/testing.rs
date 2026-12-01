@@ -7,11 +7,11 @@
 //!
 //! The fakes implement the same traits as the production [`CommandRunner`],
 //! [`Clock`] and [`crate::kube::KubeApi`], which lets a test pass them to the
-//! real orchestrator code.
+//! real orchestrator code. [`FakeKubeApi`] and its call records come from
+//! `astrarium-kube`; the clock and command fakes stay here because they are
+//! shared with the run and upgrade tests.
 
-mod fake_kube;
-
-pub use fake_kube::{ApplyCall, DeleteCall, DynamicApplyCall, FakeKubeApi};
+pub use astrarium_kube::testing::{ApplyCall, DeleteCall, DynamicApplyCall, FakeKubeApi};
 
 use std::collections::VecDeque;
 use std::process::ExitStatus;

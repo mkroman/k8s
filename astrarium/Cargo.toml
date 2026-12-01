@@ -2,6 +2,7 @@
 members = [
   "crates/astrarium",
   "crates/astrarium-core",
+  "crates/astrarium-kube",
   "crates/astrarium-suite",
   "crates/astrarium-test-support",
   "crates/astrarium-toolchain",
@@ -22,6 +23,7 @@ categories = ["development-tools::testing"]
 
 [workspace.dependencies]
 astrarium-core = { version = "0.1.2", path = "crates/astrarium-core" }
+astrarium-kube = { version = "0.1.2", path = "crates/astrarium-kube" }
 astrarium-suite = { version = "0.1.2", path = "crates/astrarium-suite" }
 astrarium-test-support = { version = "0.1.2", path = "crates/astrarium-test-support" }
 astrarium-toolchain = { version = "0.1.2", path = "crates/astrarium-toolchain" }
