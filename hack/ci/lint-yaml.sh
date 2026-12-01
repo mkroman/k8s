@@ -4,7 +4,7 @@
 #
 # Helm templates contain Go templating and are validated by `helm lint` and
 # `helm template` instead. GitHub Actions workflows are validated by
-# actionlint. Long lines in vendored CRDs and SealedSecrets are ignored; the
+# jactionlint. Long lines in vendored CRDs and SealedSecrets are ignored; the
 # goal here is catching broken YAML and duplicate keys.
 set -euo pipefail
 

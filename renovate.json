@@ -4,6 +4,9 @@
     "config:best-practices",
     ":disableRateLimiting"
   ],
+  "constraints": {
+    "mise": "v2026.11.16"
+  },
   "customManagers": [
     {
       "customType": "regex",
@@ -39,18 +42,6 @@
     },
     {
       "customType": "regex",
-      "description": "Update CI tool tags and checksums in tools.txt",
-      "managerFilePatterns": [
-        "/^hack\\/ci\\/tools\\.txt$/"
-      ],
-      "matchStrings": [
-        "\\[(?<tool>[a-z0-9-]+)\\]\\nrepo=(?<depName>[^\\n]+)\\nversion=(?<currentValue>[^\\n]+)\\nsha256=(?<currentDigest>[a-f0-9]{64})"
-      ],
-      "datasourceTemplate": "github-release-attachments",
-      "versioningTemplate": "semver"
-    },
-    {
-      "customType": "regex",
       "description": "Update images pinned in kind-only values overrides and shared e2e defaults",
       "managerFilePatterns": [
         "/(^|/)values-kind\\.ya?ml$/",
@@ -71,7 +62,31 @@
       ]
     }
   ],
+  "lockFileMaintenance": {
+    "enabled": false
+  },
   "packageRules": [
+    {
+      "description": "Group pinned CI tool updates managed by mise",
+      "matchManagers": [
+        "mise"
+      ],
+      "groupName": "pinned CI tools",
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "Group the mise CLI, mise-action and the mise constraint on a twice-monthly schedule",
+      "matchPackageNames": [
+        "jdx/mise",
+        "jdx/mise-action",
+        "ghcr.io/jdx/mise",
+        "mise"
+      ],
+      "groupName": "mise CLI and action",
+      "schedule": [
+        "on the 1st and 15th day of the month"
+      ]
+    },
     {
       "description": "Do not add image digests in Helm values files",
       "matchManagers": [

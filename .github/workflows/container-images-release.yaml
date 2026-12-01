@@ -21,6 +21,4 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    # actionlint 1.7.12 does not understand GitHub's newer $/ self-repository
-    # syntax yet, so keep the workspace-relative form.
-    uses: ./.github/workflows/container-images.yaml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/container-images.yaml

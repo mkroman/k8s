@@ -1,0 +1,99 @@
+# Keep this in step with the mise-action `version` inputs and renovate.json's
+# `constraints.mise`; they select the CLI that reads this lockfile.
+min_version = "2026.11.16"
+
+[settings]
+lockfile = true
+minimum_release_age = "7d"
+# Resolve checksums from the forge/registry itself, not mise's metadata mirror.
+# Versions are pinned exactly, so the version-list cache buys nothing here.
+use_versions_host = false
+
+# Keep the short names in [tools] and in the workflow install_args. Without
+# these aliases, mise's registry selects the aqua backend for these names.
+# Renovate resolves the short names through its own registry data; `mise lock`
+# applies these aliases when it refreshes the lockfile.
+[tool_alias]
+shellcheck = "github:koalaman/shellcheck"
+kind = "github:kubernetes-sigs/kind"
+helm = "github:helm/helm"
+
+[tools]
+jactionlint = "2.7.0"
+kind = "0.33.0"
+kustomize = "5.8.3"
+kubeconform = "0.8.0"
+shellcheck = "0.11.0"
+vector = "0.63.0"
+yq = "4.54.3"
+
+# Helm publishes only signature assets on GitHub, not installable archives.
+# The alias keeps GitHub as the version source; the archive comes from the
+# official get.helm.sh mirror and is verified against mise.lock.
+[tools.helm]
+version = "4.3.1"
+[tools.helm.platforms]
+linux-x64 = { url = "https://get.helm.sh/helm-v{{ version }}-linux-amd64.tar.gz" }
+macos-arm64 = { url = "https://get.helm.sh/helm-v{{ version }}-darwin-arm64.tar.gz" }
+
+[tasks.actionlint]
+# jactionlint with no arguments checks workflows and composite actions, and
+# reads the profile and durable ignores from .github/jactionlint.yaml.
+run = "jactionlint"
+
+[tasks.shellcheck]
+run = "shellcheck hack/ci/*.sh"
+
+[tasks.lint-yaml]
+run = "./hack/ci/lint-yaml.sh"
+
+[tasks.kustomize]
+run = "./hack/ci/validate-kustomize.sh"
+
+[tasks.app-of-apps]
+run = "./hack/ci/validate-app-of-apps.sh"
+
+[tasks.helm]
+run = "./hack/ci/validate-helm.sh"
+
+[tasks.chart-cases]
+run = "./hack/ci/validate-chart-cases.sh"
+
+[tasks.e2e-contract]
+run = "./hack/ci/validate-e2e-contract.sh"
+
+[tasks.dashboards]
+run = "./hack/ci/validate-dashboards.py"
+
+# The Helm repositories from hack/e2e/apps.yaml and PyYAML must be available
+# locally; the workflow registers them before running this task.
+[tasks.vector]
+run = "python3 hack/ci/test-vector-config.py"
+
+[tasks.fmt]
+run = "cargo fmt --manifest-path astrium/Cargo.toml --all -- --check"
+
+[tasks.clippy]
+run = "cargo clippy --locked --manifest-path astrium/Cargo.toml --all-targets --all-features -- -D warnings"
+
+[tasks.test]
+run = "cargo test --locked --manifest-path astrium/Cargo.toml --all-features"
+
+[tasks.build]
+run = "cargo build --locked --release --manifest-path astrium/Cargo.toml"
+
+[tasks.check]
+run = [
+  "mise run actionlint",
+  "mise run shellcheck",
+  "mise run lint-yaml",
+  "mise run kustomize",
+  "mise run app-of-apps",
+  "mise run helm",
+  "mise run chart-cases",
+  "mise run e2e-contract",
+  "mise run dashboards",
+  "mise run fmt",
+  "mise run clippy",
+  "mise run test",
+]
