@@ -10,6 +10,12 @@ config:
 configSecret:
   name: ""
 
+# Kind has no 1Password Operator, so the chart must not render OnePasswordItem
+# resources. The e2e suite merges values-prod.yaml first; production enables
+# this to materialize the Secrets from the Cluster vault.
+onePasswordItems:
+  enabled: false
+
 service:
   mail:
     type: ClusterIP
