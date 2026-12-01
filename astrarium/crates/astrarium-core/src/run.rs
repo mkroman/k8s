@@ -49,6 +49,11 @@ use wait::{wait_for_application, wait_for_cluster_crds, wait_for_probe};
 #[derive(Clone, Debug)]
 pub struct RunOptions {
     /// Keep the cluster after a successful run.
+    ///
+    /// This is the run-level control: [`run_suite`] passes it to
+    /// [`KindCluster::cleanup`], which never deletes a cluster this run reused.
+    /// A manifest's `cluster.keep` is a command-line convenience that front ends
+    /// fold into this field.
     pub keep_cluster: bool,
     /// Reuse an existing cluster instead of creating one.
     pub reuse_cluster: bool,
@@ -214,7 +219,6 @@ pub async fn run_suite(
             kubeconfig: kubeconfig.clone(),
             node_image: manifest.cluster.node_image.clone(),
             reuse: options.reuse_cluster || manifest.cluster.reuse,
-            keep: options.keep_cluster || manifest.cluster.keep,
             registry_enabled: manifest.registry.enabled,
             registry_host: Some(manifest.registry.host.clone()),
             mirrors: manifest.registry.mirrors.clone(),
@@ -235,7 +239,9 @@ pub async fn run_suite(
         return Err(error.into());
     }
 
-    if let Err(error) = prepare_cold_start_apps(manifest, plan, &cluster, &handle, &kube).await {
+    if let Err(error) =
+        prepare_cold_start_apps(manifest, plan, &cluster, &handle, &kube, clock.as_ref()).await
+    {
         warn!(%error, "cold-start preparation failed; keeping the cluster");
         return Err(error);
     }

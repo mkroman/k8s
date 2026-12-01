@@ -52,7 +52,6 @@ pub async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Result<()> 
                     .clone()
                     .or_else(|| manifest.cluster.node_image.clone()),
                 reuse: *reuse || manifest.cluster.reuse,
-                keep: true,
                 registry_enabled: manifest.registry.enabled,
                 registry_host: Some(manifest.registry.host.clone()),
                 mirrors: manifest.registry.mirrors.clone(),
