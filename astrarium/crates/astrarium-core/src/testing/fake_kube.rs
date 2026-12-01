@@ -23,6 +23,15 @@ pub struct ApplyCall {
     pub options: ApplyOptions,
 }
 
+/// One recorded dynamic server-side apply.
+#[derive(Clone, Debug)]
+pub struct DynamicApplyCall {
+    /// The applied object.
+    pub object: DynamicObject,
+    /// The apply options.
+    pub options: ApplyOptions,
+}
+
 /// One recorded delete request.
 #[derive(Clone, Debug)]
 pub struct DeleteCall {
@@ -41,6 +50,8 @@ pub struct DeleteCall {
 /// - `get_object` consumes queued existence answers and repeats the last one;
 ///   references registered with [`FakeKubeApi::with_object`] are present when
 ///   no answers are queued;
+/// - `get` and `get_object` return concrete objects registered with
+///   [`FakeKubeApi::with_object_data`];
 /// - `list(Pod)` consumes queued batches and falls back to the steady pods from
 ///   [`FakeKubeApi::with_pod`];
 /// - `list(PersistentVolumeClaim)` consumes queued batches and then returns an
@@ -55,6 +66,7 @@ pub struct FakeKubeApi {
 #[derive(Debug, Default)]
 struct FakeState {
     applied: Vec<ApplyCall>,
+    dynamic_applied: Vec<DynamicApplyCall>,
     deletes: Vec<DeleteCall>,
     execs: Vec<ExecRequest>,
     proxies: Vec<ProxyRequest>,
@@ -63,6 +75,7 @@ struct FakeState {
     application_statuses: VecDeque<serde_json::Value>,
     application_gets: usize,
     objects: Vec<ObjectReference>,
+    object_data: Vec<DynamicObject>,
     resource_exists: VecDeque<bool>,
     object_gets: usize,
     namespaces: HashSet<String>,
@@ -108,6 +121,18 @@ impl FakeKubeApi {
     #[must_use]
     pub fn with_object(self, reference: ObjectReference) -> Self {
         self.lock().objects.push(reference);
+        self
+    }
+
+    /// Registers a concrete object that [`KubeApi::get`] and
+    /// [`KubeApi::get_object`] return.
+    ///
+    /// Objects are matched by `apiVersion`, `kind`, namespace and name. Queued
+    /// [`FakeKubeApi::with_resource_exists`] answers still take precedence for
+    /// [`KubeApi::get_object`].
+    #[must_use]
+    pub fn with_object_data(self, object: DynamicObject) -> Self {
+        self.lock().object_data.push(object);
         self
     }
 
@@ -186,6 +211,12 @@ impl FakeKubeApi {
         self.lock().applied.clone()
     }
 
+    /// Returns every recorded dynamic apply in order.
+    #[must_use]
+    pub fn dynamic_applied(&self) -> Vec<DynamicApplyCall> {
+        self.lock().dynamic_applied.clone()
+    }
+
     /// Returns every recorded delete in order.
     #[must_use]
     pub fn deletes(&self) -> Vec<DeleteCall> {
@@ -244,6 +275,20 @@ impl KubeApi for FakeKubeApi {
         })
     }
 
+    fn apply_dynamic(
+        &self,
+        object: DynamicObject,
+        options: ApplyOptions,
+    ) -> BoxFuture<'_, Result<DynamicObject, KubeError>> {
+        Box::pin(async move {
+            self.lock().dynamic_applied.push(DynamicApplyCall {
+                object: object.clone(),
+                options,
+            });
+            Ok(object)
+        })
+    }
+
     fn get(&self, key: ResourceKey) -> BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
         Box::pin(async move {
             let mut state = self.lock();
@@ -258,6 +303,12 @@ impl KubeApi for FakeKubeApi {
             } else if key.resource == NAMESPACE && state.namespaces.contains(&key.name) {
                 let namespace = key.namespace.as_deref();
                 return Ok(Some(crate::kube::object(NAMESPACE, namespace, &key.name)));
+            } else if let Some(object) = state
+                .object_data
+                .iter()
+                .find(|object| matches_key(object, &key))
+            {
+                return Ok(Some(object.clone()));
             }
             Ok(None)
         })
@@ -272,11 +323,22 @@ impl KubeApi for FakeKubeApi {
             state.object_gets += 1;
             let exists = if state.resource_exists.is_empty() {
                 state.objects.contains(&reference)
+                    || state
+                        .object_data
+                        .iter()
+                        .any(|object| matches_reference(object, &reference))
             } else {
                 next_scripted(&mut state.resource_exists).unwrap_or(false)
             };
             if !exists {
                 return Ok(None);
+            }
+            if let Some(object) = state
+                .object_data
+                .iter()
+                .find(|object| matches_reference(object, &reference))
+            {
+                return Ok(Some(object.clone()));
             }
             let api_resource = kube::api::ApiResource::from_gvk_with_plural(
                 &kube::core::GroupVersionKind::gvk("", "v1", "Object"),
@@ -373,6 +435,26 @@ impl KubeApi for FakeKubeApi {
             })
         })
     }
+}
+
+/// Returns whether a concrete object answers `key`.
+fn matches_key(object: &DynamicObject, key: &ResourceKey) -> bool {
+    object.types.as_ref().is_some_and(|types| {
+        types.api_version == key.resource.api_version()
+            && types.kind == key.resource.kind
+            && object.metadata.name.as_deref() == Some(key.name.as_str())
+            && object.metadata.namespace == key.namespace
+    })
+}
+
+/// Returns whether a concrete object answers `reference`.
+fn matches_reference(object: &DynamicObject, reference: &ObjectReference) -> bool {
+    object.types.as_ref().is_some_and(|types| {
+        types.api_version == reference.api_version
+            && types.kind == reference.kind
+            && object.metadata.name.as_deref() == Some(reference.name.as_str())
+            && object.metadata.namespace == reference.namespace
+    })
 }
 
 /// Pops the next scripted value, repeating the last entry.

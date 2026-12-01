@@ -25,5 +25,6 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 pub use astrarium_core::testing::{
-    ApplyCall, DeleteCall, FakeClock, FakeCommandRunner, FakeKubeApi, transient_error,
+    ApplyCall, DeleteCall, DynamicApplyCall, FakeClock, FakeCommandRunner, FakeKubeApi,
+    transient_error,
 };

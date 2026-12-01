@@ -230,7 +230,7 @@ pub async fn run_suite(
 
     let kube = KubeClient::from_kubeconfig(&handle.kubeconfig).await?;
 
-    if let Err(error) = install_argo_cd(runner.as_ref(), &kube, manifest).await {
+    if let Err(error) = install_argo_cd(runner.as_ref(), &kube, manifest, clock.as_ref()).await {
         warn!(%error, "Argo CD installation failed; keeping the cluster");
         return Err(error.into());
     }
