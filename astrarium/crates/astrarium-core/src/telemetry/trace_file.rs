@@ -4,6 +4,10 @@
 //! `resourceSpans`. Astrarium writes the same data it sends over OTLP, so the
 //! file is also useful for offline inspection and for attaching to a CI run.
 //!
+//! Spans are buffered in memory and the file is written once, when the tracer
+//! provider shuts down. Periodic flushes only append to the buffer; they never
+//! rewrite the growing file.
+//!
 //! The file follows the OTLP JSON encoding: trace and span IDs are lowercase
 //! hex, 64-bit timestamps and integer attributes are decimal strings, and
 //! attributes use the standard `stringValue`/`intValue`/... encoding.
@@ -21,7 +25,10 @@ use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
 use opentelemetry_sdk::trace::{SpanData, SpanExporter};
 use serde_json::{Value as JsonValue, json};
 
-/// Writes all exported spans to one OTLP JSON file when the provider shuts down.
+/// Buffers exported spans and writes them to one OTLP JSON file on shutdown.
+///
+/// The file is written exactly once, by `shutdown_with_timeout`. `force_flush`
+/// is a no-op so periodic flushes do not rewrite the whole file.
 #[derive(Debug)]
 pub(crate) struct TraceFileExporter {
     path: PathBuf,
@@ -106,7 +113,9 @@ impl SpanExporter for TraceFileExporter {
     }
 
     fn force_flush(&self) -> OTelSdkResult {
-        self.write_file()
+        // Spans stay buffered until shutdown, so a periodic flush must not
+        // rewrite the whole file.
+        Ok(())
     }
 
     fn set_resource(&mut self, resource: &Resource) {
@@ -314,5 +323,28 @@ mod tests {
         });
         let value: JsonValue = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(value["resourceSpans"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn force_flush_does_not_write_the_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("trace.json");
+        let exporter = TraceFileExporter::new(
+            path.clone(),
+            Resource::builder().with_service_name("astrarium").build(),
+        );
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            exporter.export(vec![span()]).await.unwrap();
+            exporter.force_flush().unwrap();
+            assert!(!path.exists(), "force_flush must not write the trace file");
+            exporter.shutdown().unwrap();
+        });
+        let value: JsonValue = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let spans = &value["resourceSpans"][0]["scopeSpans"][0]["spans"];
+        assert_eq!(spans[0]["name"], "RUN astrarium");
     }
 }
