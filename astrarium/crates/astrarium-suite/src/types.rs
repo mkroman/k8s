@@ -261,13 +261,21 @@ impl fmt::Display for ContentHash {
     }
 }
 
+impl FromStr for ContentHash {
+    type Err = ValueError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::new(value)
+    }
+}
+
 impl<'de> Deserialize<'de> for ContentHash {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
         let value = String::deserialize(deserializer)?;
-        Self::new(value).map_err(serde::de::Error::custom)
+        value.parse().map_err(serde::de::Error::custom)
     }
 }
 
@@ -700,6 +708,29 @@ mod tests {
             let hash = round_trip_through_toml(ContentHash::new(input).unwrap());
             assert_eq!(hash.as_str(), input);
         }
+    }
+
+    #[test]
+    fn content_hashes_accept_hexadecimal_values_from_str() {
+        for input in [
+            "abc123",
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "ABCDEF",
+        ] {
+            let hash: ContentHash = input.parse().unwrap();
+            assert_eq!(hash.as_str(), input);
+        }
+        let longest = "a".repeat(128);
+        assert_eq!(longest.parse::<ContentHash>().unwrap().as_str(), longest);
+    }
+
+    #[test]
+    fn content_hashes_reject_invalid_values_from_str() {
+        for input in ["", "not-a-hash", "abcxyz", "a b", "-abc"] {
+            assert!(input.parse::<ContentHash>().is_err(), "accepted {input:?}");
+        }
+        let too_long = "a".repeat(129);
+        assert!(too_long.parse::<ContentHash>().is_err());
     }
 
     #[test]

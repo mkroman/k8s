@@ -45,4 +45,3 @@ namespace = "demo"
 project = "demo"
 source = "demo"
 renderer = "helm"
-probe = true

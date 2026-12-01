@@ -138,7 +138,6 @@ async fn check_app_reports_counts() {
         inline_values: BTreeMap::new(),
         requires: Vec::new(),
         watch: Vec::new(),
-        probe: false,
         upgrade: None,
         requires_fresh_image: false,
         requires_containerd_config: false,
