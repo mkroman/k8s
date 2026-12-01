@@ -402,7 +402,7 @@ mod tests {
 name = "test"
 root = "."
 base_branch = "missing"
-shared_paths = ["shared", "astrium"]
+shared_paths = ["shared", "astrarium"]
 
 [[projects]]
 name = "alpha"

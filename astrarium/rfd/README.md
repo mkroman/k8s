@@ -65,10 +65,10 @@ the current examples of that threshold.
 
 ```bash
 git switch -c rfd/0009-probe-timeouts
-cp astrium/rfd/template.md astrium/rfd/0009-probe-timeouts.md
-$EDITOR astrium/rfd/0009-probe-timeouts.md   # set state: prediscussion
-$EDITOR astrium/rfd/README.md                # add the index row
-git add astrium/rfd
+cp astrarium/rfd/template.md astrarium/rfd/0009-probe-timeouts.md
+$EDITOR astrarium/rfd/0009-probe-timeouts.md   # set state: prediscussion
+$EDITOR astrarium/rfd/README.md                # add the index row
+git add astrarium/rfd
 git commit -m "rfd: add 0009 probe timeouts"
 gh pr create --fill
 ```

@@ -1,4 +1,4 @@
 **/charts/*.tgz
-astrium/target/
-.astrium/
+astrarium/target/
+.astrarium/
 diagnostics/

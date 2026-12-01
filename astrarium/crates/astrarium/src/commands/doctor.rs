@@ -227,7 +227,7 @@ async fn check_services(manifest: &Manifest, warnings: &mut Vec<String>) -> Vec<
     for service in &services {
         if !service.reachable {
             warnings.push(format!(
-                "{} at {} is not reachable ({}); start the local services with `docker compose -f astrium/compose.yaml up -d`",
+                "{} at {} is not reachable ({}); start the local services with `docker compose -f astrarium/compose.yaml up -d`",
                 service.name,
                 service.endpoint,
                 service.error.as_deref().unwrap_or("unknown error")

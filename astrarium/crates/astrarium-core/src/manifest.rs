@@ -1168,7 +1168,7 @@ fn default_cluster_name() -> String {
 }
 
 fn default_kubeconfig() -> PathBuf {
-    PathBuf::from(".astrium/kubeconfig")
+    PathBuf::from(".astrarium/kubeconfig")
 }
 
 fn default_argocd_install() -> PathBuf {

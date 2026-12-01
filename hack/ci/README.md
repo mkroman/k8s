@@ -113,7 +113,7 @@ Set `REGISTRY` to override the default registry host.
 - `.github/workflows/lint-ci.yaml` runs `jactionlint` (the `correctness`
   profile), shellcheck, and zizmor.
 - `.github/workflows/astrarium-e2e.yaml` runs the changed-application e2e
-  tests on kind through Astrarium; see [`astrium/README.md`](../../astrium/README.md)
+  tests on kind through Astrarium; see [`astrarium/README.md`](../../astrarium/README.md)
   and [`hack/e2e/README.md`](../e2e/README.md). The authenticated `run` job and
   the Renovate container job are skipped for fork pull requests because
   repository secrets are not exposed there.

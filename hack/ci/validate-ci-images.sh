@@ -6,7 +6,7 @@
 # Usage:
 #   ./hack/ci/validate-ci-images.sh [APP]
 #
-# Always checks the kind node image and the images in astrium/compose.yaml.
+# Always checks the kind node image and the images in astrarium/compose.yaml.
 # When APP names an e2e app with `upgrade.enabled: true`, it renders that app's
 # chart with the e2e value files and checks every image in the rendered
 # manifests, including probe images.
@@ -30,7 +30,7 @@ readonly CONFIG_FILE="${REPO_ROOT}/hack/e2e/apps.yaml"
 readonly VALUES_FILE="${REPO_ROOT}/apps/values.yaml"
 readonly COMMON_VALUES="${REPO_ROOT}/hack/e2e/values-common.yaml"
 readonly KIND_CONFIG="${REPO_ROOT}/hack/e2e/kind.yaml"
-readonly COMPOSE_FILE="${REPO_ROOT}/astrium/compose.yaml"
+readonly COMPOSE_FILE="${REPO_ROOT}/astrarium/compose.yaml"
 readonly KIND_NODE_IMAGE_FILE="${REPO_ROOT}/hack/ci/kind-node-image.txt"
 REGISTRY="${REGISTRY:-registry.rwx.im}"
 readonly REGISTRY

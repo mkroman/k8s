@@ -62,7 +62,7 @@ jobs:
         if [[ "${EVENT_NAME}" != "workflow_dispatch" &&
           -n "${BASE_SHA}" && ! "${BASE_SHA}" =~ ^0+$ ]]; then
           if git diff --name-only "${BASE_SHA}" HEAD |
-            grep -qE '^(astrarium\.toml$|astrium/(crates/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|rustfmt\.toml$))'; then
+            grep -qE '^(astrarium\.toml$|astrarium/(crates/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|rustfmt\.toml$))'; then
             source=true
           fi
         fi
@@ -93,20 +93,20 @@ jobs:
         path: |
           ~/.cargo/registry
           ~/.cargo/git
-          astrium/target
-        key: ${{ runner.os }}-astrarium-e2e-${{ hashFiles('astrium/Cargo.lock') }}
+          astrarium/target
+        key: ${{ runner.os }}-astrarium-e2e-${{ hashFiles('astrarium/Cargo.lock') }}
         restore-keys: |
           ${{ runner.os }}-astrarium-e2e-
     - name: Build release binary
       if: needs.changes.outputs.source == 'true'
       timeout-minutes: 12
-      run: cargo build --locked --release --manifest-path astrium/Cargo.toml
+      run: cargo build --locked --release --manifest-path astrarium/Cargo.toml
     - name: Upload binary
       if: needs.changes.outputs.source == 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: astrarium-linux
-        path: astrium/target/release/astrarium
+        path: astrarium/target/release/astrarium
         if-no-files-found: error
         retention-days: 1
 
@@ -253,7 +253,7 @@ jobs:
       # Each matrix job has its own runner, so the fixed compose ports do not
       # collide across apps.
       timeout-minutes: 10
-      run: docker compose -f astrium/compose.yaml up -d
+      run: docker compose -f astrarium/compose.yaml up -d
     - name: Wait for Jaeger
       timeout-minutes: 5
       run: |
@@ -265,7 +265,7 @@ jobs:
           sleep 2
         done
         echo "::error::Jaeger did not become ready"
-        docker compose -f astrium/compose.yaml logs
+        docker compose -f astrarium/compose.yaml logs
         exit 1
     - name: Check tools
       run: |

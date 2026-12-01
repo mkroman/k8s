@@ -17,7 +17,7 @@ values through `env` rather than inline expressions.
 
 Releases publish `astrarium-<version>-<target>.tar.gz`, `SHA256SUMS`, and the
 license and README as GitHub Release assets. E2E jobs download and cache the
-released binary; they build from source only when `astrium/**` changed.
+released binary; they build from source only when `astrarium/**` changed.
 
 ## Motivation
 
@@ -31,8 +31,8 @@ Three requirements shape the design:
 - The e2e matrix must not build Astrarium for every app. A release binary plus
   a cache makes app jobs start in seconds.
 - A change to the tool must still be tested end to end before release. The plan
-  job detects `astrium/**` changes, and a single build job produces an artifact
-  that the matrix downloads.
+  job detects `astrarium/**` changes, and a single build job produces an
+  artifact that the matrix downloads.
 - Releases must be reproducible enough to verify: a tag, a version check,
   per-target checksums, and no mutable assets.
 
@@ -66,7 +66,7 @@ asset is overwritten.
 
 E2E jobs obtain the binary in one of two ways:
 
-1. If `astrium/**` changed, the matrix downloads the artifact from the
+1. If `astrarium/**` changed, the matrix downloads the artifact from the
    `build-astrarium` job.
 2. Otherwise, the local composite action downloads the version pinned in
    `.github/astrarium-version` from GitHub Releases, verifies its checksum, and
@@ -81,7 +81,7 @@ a pull request, so the change is reviewed and revertible.
 
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| `.github/workflows/astrarium-ci.yaml` | PR/push paths `astrium/**`, `astrarium.toml`, `.github/workflows/astrarium-*.yaml`, `.github/actions/setup-astrarium/**` | fmt, clippy, test, doc, release build |
+| `.github/workflows/astrarium-ci.yaml` | PR/push paths `astrarium/**`, `astrarium.toml`, `.github/workflows/astrarium-*.yaml`, `.github/actions/setup-astrarium/**` | fmt, clippy, test, doc, release build |
 | `.github/workflows/astrarium-release.yaml` | push tag `astrarium-v*` | build binaries, checksums, GitHub Release |
 | `.github/workflows/astrarium-e2e.yaml` | PR/push, `workflow_dispatch` | build source when needed, plan and run app matrix |
 
@@ -109,7 +109,7 @@ e2e run and a tag push cannot be cancelled by a branch push.
 - **Timeouts.** Set `timeout-minutes` on every job: CI 20, release 30, e2e app
   20 (upgrade or long apps 30), plan 10. Never rely on the 360-minute default.
 - **Caching.** Cargo registry, git, and target keyed by OS, Rust version, and
-  `hashFiles('astrium/Cargo.lock')`. The binary cache is keyed by version,
+  `hashFiles('astrarium/Cargo.lock')`. The binary cache is keyed by version,
   architecture, and OS. No secrets in caches.
 - **Artifacts.** `actions/upload-artifact` with `retention-days: 7` for
   diagnostics and 1 day for the build artifact. Never treat an artifact from an
@@ -121,7 +121,7 @@ e2e run and a tag push cannot be cancelled by a branch push.
 name: Astrarium CI
 on:
   pull_request:
-    paths: ["astrium/**", "astrarium.toml", ".github/workflows/astrarium-*.yaml"]
+    paths: ["astrarium/**", "astrarium.toml", ".github/workflows/astrarium-*.yaml"]
 permissions:
   contents: read
 concurrency:
@@ -140,18 +140,18 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            astrium/target
-          key: cargo-${{ runner.os }}-1.100.0-${{ hashFiles('astrium/Cargo.lock') }}
+            astrarium/target
+          key: cargo-${{ runner.os }}-1.100.0-${{ hashFiles('astrarium/Cargo.lock') }}
       - run: cargo fmt --all --check
-        working-directory: astrium
+        working-directory: astrarium
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
-        working-directory: astrium
+        working-directory: astrarium
       - run: cargo test --locked --all-features
-        working-directory: astrium
+        working-directory: astrarium
       - run: cargo doc --locked --no-deps
-        working-directory: astrium
+        working-directory: astrarium
       - run: cargo build --locked --release
-        working-directory: astrium
+        working-directory: astrarium
 ```
 
 `cargo deny`/`cargo audit` are optional and scheduled, not on every PR; they
@@ -182,12 +182,12 @@ jobs:
         run: |
           set -euo pipefail
           version="$(cargo metadata --format-version 1 --no-deps \
-            --manifest-path astrium/Cargo.toml | jq -r '.packages[] | select(.name=="astrarium") | .version')"
+            --manifest-path astrarium/Cargo.toml | jq -r '.packages[] | select(.name=="astrarium") | .version')"
           test "${GITHUB_REF_NAME}" = "astrarium-v${version}"
       - run: cargo build --locked --release --target x86_64-unknown-linux-gnu
-        working-directory: astrium
+        working-directory: astrarium
       - name: Package
-        run: ./astrium/hack/release-package.sh x86_64-unknown-linux-gnu
+        run: ./astrarium/hack/release-package.sh x86_64-unknown-linux-gnu
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -276,7 +276,7 @@ astrarium plan --base "${BASE_SHA}" --previous-results previous.json
 ```
 
 It writes `matrix`, `has_apps`, and `build` to `$GITHUB_OUTPUT`. `build` is true
-when the diff includes `astrium/**` or `.github/actions/setup-astrarium/**`.
+when the diff includes `astrarium/**` or `.github/actions/setup-astrarium/**`.
 
 The `build-astrarium` job runs only when `build == 'true'` and uploads
 `astrarium` as an artifact with one-day retention. The e2e matrix job:

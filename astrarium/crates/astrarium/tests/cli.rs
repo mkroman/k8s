@@ -359,7 +359,7 @@ fn upgrade_unknown_app_fails_before_creating_a_cluster() {
         .stderr(predicate::str::contains("not declared in the manifest"));
 
     assert!(
-        !directory.path().join(".astrium").exists(),
+        !directory.path().join(".astrarium").exists(),
         "an unknown app must not prepare a cluster"
     );
 }
@@ -380,7 +380,7 @@ fn upgrade_without_an_upgrade_block_is_a_noop() {
         .stdout(predicate::str::contains("has no upgrade test"));
 
     assert!(
-        !directory.path().join(".astrium").exists(),
+        !directory.path().join(".astrarium").exists(),
         "a no-op upgrade must not prepare a cluster"
     );
 }
@@ -401,7 +401,7 @@ fn run_without_app_or_all_fails_before_creating_a_cluster() {
         .stderr(predicate::str::contains("select apps with --all or --app"));
 
     assert!(
-        !directory.path().join(".astrium").exists(),
+        !directory.path().join(".astrarium").exists(),
         "the run must not prepare a cluster before validating the selection"
     );
 }
@@ -421,7 +421,7 @@ fn run_unknown_app_fails_without_creating_a_cluster() {
         .failure()
         .stderr(predicate::str::contains("unknown app \"missing\""));
 
-    assert!(!directory.path().join(".astrium").exists());
+    assert!(!directory.path().join(".astrarium").exists());
 }
 
 #[test]

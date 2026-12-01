@@ -12,7 +12,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 REPO_ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel)"
 readonly REPO_ROOT
-readonly COMPOSE_FILE="${REPO_ROOT}/astrium/compose.yaml"
+readonly COMPOSE_FILE="${REPO_ROOT}/astrarium/compose.yaml"
 readonly KIND_NODE_IMAGE_FILE="${REPO_ROOT}/hack/ci/kind-node-image.txt"
 REGISTRY="${REGISTRY:-registry.rwx.im}"
 readonly REGISTRY

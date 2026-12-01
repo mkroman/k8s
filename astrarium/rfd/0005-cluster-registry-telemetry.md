@@ -12,7 +12,7 @@ labels: [software, observability, testing]
 Astrarium creates a three-node kind cluster, mounts containerd `hosts.toml`
 files that point image pulls at the path-prefixed `registry.rwx.im` proxy,
 installs a minimal Argo CD from a Kustomize overlay, and exports one OTLP trace
-per run to Jaeger. `astrium/compose.yaml` provides Jaeger v2 with in-memory
+per run to Jaeger. `astrarium/compose.yaml` provides Jaeger v2 with in-memory
 storage. The binary talks to Docker through its API, not the `docker` CLI, and
 invokes only `helm`, `kustomize`, and `kind`.
 
@@ -39,7 +39,7 @@ Three problems follow:
 Start the supporting services once per machine:
 
 ```bash
-docker compose -f astrium/compose.yaml up -d
+docker compose -f astrarium/compose.yaml up -d
 astrarium doctor
 ```
 
@@ -55,7 +55,7 @@ astrarium run --app mosquitto
 ```
 
 The run creates `astrarium-<short-id>`, writes its kubeconfig to
-`.astrium/kubeconfig`, installs Argo CD, deploys the application, and exports
+`.astrarium/kubeconfig`, installs Argo CD, deploys the application, and exports
 spans to `http://localhost:4317`. Open <http://localhost:16686> and select the
 `astrarium` service. One trace contains the pipeline span, one task span per
 phase and application, and the error attributes for the first failure.
@@ -64,7 +64,7 @@ On success the cluster is deleted. On failure it is kept and the run prints:
 
 ```console
 cluster astrarium-7f3c9a1e kept for debugging
-kubeconfig .astrium/kubeconfig
+kubeconfig .astrarium/kubeconfig
 ```
 
 ## Reference-level explanation

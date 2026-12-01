@@ -44,10 +44,10 @@ it before the shell is removed, not after.
 
 ## Guide-level explanation
 
-The workspace lives under `astrium/`:
+The workspace lives under `astrarium/`:
 
 ```text
-astrium/
+astrarium/
   Cargo.toml                 # workspace, resolver = "3"
   rust-toolchain.toml        # 1.100.0
   rustfmt.toml               # style_edition = "2024"

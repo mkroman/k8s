@@ -35,7 +35,7 @@ pub async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Result<()> 
             let work_dir = manifest
                 .project
                 .root
-                .join(".astrium")
+                .join(".astrarium")
                 .join("clusters")
                 .join(&name);
             let options = ClusterOptions {

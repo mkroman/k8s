@@ -29,7 +29,7 @@ pub async fn run(manifest: Option<&Manifest>, args: &RenderArgs) -> Result<()> {
         None => manifest
             .project
             .root
-            .join(".astrium")
+            .join(".astrarium")
             .join("render")
             .join(app.name.as_str()),
     };
