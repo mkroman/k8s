@@ -28,6 +28,7 @@ url.workspace = true
 yaml_serde.workspace = true
 
 [dev-dependencies]
+astrarium-test-support.workspace = true
 reqwest.workspace = true
 
 [lints]

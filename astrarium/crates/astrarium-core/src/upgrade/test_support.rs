@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::command::CommandRunner;
 use crate::kube::{PERSISTENT_VOLUME_CLAIM, POD};
 use crate::manifest::Manifest;
-use crate::testing::{FakeClock, FakeKubeApi};
+use astrarium_test_support::{FakeClock, FakeCommandRunner, FakeKubeApi};
 
 use super::UpgradeError;
 use super::rollout::{UpgradeOutcome, perform_upgrade};
@@ -115,7 +115,7 @@ pub(super) fn run_upgrade(
 ) -> Result<UpgradeOutcome, UpgradeError> {
     let app = manifest.app("demo").expect("app");
     let upgrade = app.upgrade.as_ref().expect("upgrade");
-    let runner: Arc<dyn CommandRunner> = Arc::new(crate::testing::FakeCommandRunner::new());
+    let runner: Arc<dyn CommandRunner> = Arc::new(FakeCommandRunner::new());
     let clock = FakeClock::default();
     futures::executor::block_on(perform_upgrade(
         manifest,

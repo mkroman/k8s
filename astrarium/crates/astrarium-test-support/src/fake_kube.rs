@@ -1,17 +1,16 @@
-//! A scriptable in-memory [`KubeApi`] shared by the unit tests.
+//! A scriptable in-memory Kubernetes API for orchestration tests.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use kube::core::DynamicObject;
 
-use astrarium_suite::BoxFuture;
-
-use crate::kube::{
+use astrarium_kube::kube::{
     APPLICATION, ApplyOptions, DeleteOptions, ExecOutput, ExecRequest, KubeApi, KubeError,
     LogRequest, NAMESPACE, ObjectReference, PERSISTENT_VOLUME_CLAIM, POD, ProxyRequest,
     ResourceKey, ResourceType,
 };
+use astrarium_suite::BoxFuture;
 
 /// One recorded server-side apply.
 #[derive(Clone, Debug)]
@@ -159,7 +158,7 @@ impl FakeKubeApi {
     ) -> Self {
         let namespace = namespace.into();
         let name = name.into();
-        let mut pod = crate::kube::object(POD, Some(&namespace), &name);
+        let mut pod = astrarium_kube::kube::object(POD, Some(&namespace), &name);
         pod.data = serde_json::json!({
             "status": {
                 "containerStatuses": [{
@@ -303,7 +302,9 @@ impl KubeApi for FakeKubeApi {
                 }
             } else if key.resource == NAMESPACE && state.namespaces.contains(&key.name) {
                 let namespace = key.namespace.as_deref();
-                return Ok(Some(crate::kube::object(NAMESPACE, namespace, &key.name)));
+                return Ok(Some(astrarium_kube::kube::object(
+                    NAMESPACE, namespace, &key.name,
+                )));
             } else if let Some(object) = state
                 .object_data
                 .iter()

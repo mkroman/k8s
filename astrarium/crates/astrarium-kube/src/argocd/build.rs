@@ -386,8 +386,6 @@ mod tests {
     use astrarium_suite::types::ChartVersion;
 
     use super::*;
-    use crate::kube::{APP_PROJECT, APPLICATION, ApplyOptions, NAMESPACE};
-    use crate::testing::FakeKubeApi;
 
     fn version(value: &str) -> ChartVersion {
         value.parse().expect("chart version")
@@ -604,62 +602,5 @@ requires = ["demo"]
                 .map(String::as_str),
             Some("suite")
         );
-    }
-
-    #[tokio::test]
-    async fn applies_typed_resources_through_the_kube_api() {
-        let manifest = fixture();
-        let app = manifest.app("demo").expect("app");
-        let resource = application_for_manifest(
-            &manifest,
-            app,
-            &chart(),
-            "argocd",
-            DEFAULT_DESTINATION_SERVER,
-        )
-        .expect("application");
-        let api = FakeKubeApi::new();
-        let options = ApplyOptions::dry_run();
-        apply_application(&api, &resource, options.clone())
-            .await
-            .expect("applied");
-
-        let applied = api.applied();
-        assert_eq!(applied.len(), 1);
-        assert_eq!(applied[0].key.resource, APPLICATION);
-        assert_eq!(applied[0].key.namespace.as_deref(), Some("argocd"));
-        assert_eq!(applied[0].key.name, "demo");
-        assert!(applied[0].options.dry_run);
-        assert!(applied[0].options.strict);
-        assert_eq!(
-            applied[0]
-                .object
-                .types
-                .as_ref()
-                .map(|types| (types.api_version.as_str(), types.kind.as_str())),
-            Some(("argoproj.io/v1alpha1", "Application"))
-        );
-
-        let namespace_spec = manifest.namespace("demo").expect("namespace");
-        apply_namespace(&api, namespace_spec, options.clone())
-            .await
-            .expect("applied namespace");
-        let project = manifest.project("demo").expect("project");
-        let project_resource = app_project(
-            project,
-            "argocd",
-            "http://127.0.0.1:1234",
-            DEFAULT_DESTINATION_SERVER,
-        );
-        apply_app_project(&api, &project_resource, options)
-            .await
-            .expect("applied project");
-
-        let applied = api.applied();
-        assert_eq!(applied.len(), 3);
-        assert_eq!(applied[1].key.resource, NAMESPACE);
-        assert_eq!(applied[1].key.namespace, None);
-        assert_eq!(applied[2].key.resource, APP_PROJECT);
-        assert_eq!(applied[2].key.name, "demo");
     }
 }

@@ -218,7 +218,7 @@ pub(super) async fn wait_for_probe(
 mod tests {
     use super::*;
     use crate::run::testing::{failed, healthy, test_manifest};
-    use crate::testing::{FakeClock, FakeKubeApi};
+    use astrarium_test_support::{FakeClock, FakeKubeApi};
 
     #[test]
     fn crd_established_requires_the_true_condition() {

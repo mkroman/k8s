@@ -1,13 +1,18 @@
 //! Reusable test fakes for Astrarium.
 //!
-//! The fakes implement [`astrarium_core::command::CommandRunner`],
-//! [`astrarium_core::clock::Clock`] and [`astrarium_core::kube::KubeApi`], so
-//! they can be passed to the production orchestrator without adapters. They
-//! live in `astrarium_core` behind the `testing` feature because a separate
-//! crate cannot implement the core traits for the same `astrarium_core`
-//! instance that the crate's own unit tests use. This crate enables that
-//! feature and re-exports them as the stable, dependency-light entry point for
-//! other test crates.
+//! The crate owns every in-memory double that the workspace test suites share,
+//! so a fake lives next to the trait it implements instead of being copied into
+//! each test crate. Every fake implements a production trait, which lets a test
+//! pass it to the real orchestrator without an adapter:
+//!
+//! - [`FakeClock`] implements [`astrarium_suite::clock::Clock`] and advances
+//!   its own time on every sleep;
+//! - [`FakeCommandRunner`] implements
+//!   [`astrarium_toolchain::command::CommandRunner`] with queued responses and
+//!   recorded invocations, and [`transient_error`] builds a retryable
+//!   [`astrarium_toolchain::command::CommandError`];
+//! - [`FakeKubeApi`] implements [`astrarium_kube::kube::KubeApi`], records every
+//!   write and answers the reads that orchestration polls.
 //!
 //! ```
 //! use astrarium_test_support::{FakeClock, FakeCommandRunner, FakeKubeApi};
@@ -24,7 +29,10 @@
 #![warn(missing_docs)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
-pub use astrarium_core::testing::{
-    ApplyCall, DeleteCall, DynamicApplyCall, FakeClock, FakeCommandRunner, FakeKubeApi,
-    transient_error,
-};
+mod fake_clock;
+mod fake_command;
+mod fake_kube;
+
+pub use fake_clock::FakeClock;
+pub use fake_command::{FakeCommandRunner, transient_error};
+pub use fake_kube::{ApplyCall, DeleteCall, DynamicApplyCall, FakeKubeApi};

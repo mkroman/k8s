@@ -154,7 +154,7 @@ fn stale_resource_type(kind: &str) -> Option<ResourceType> {
 mod tests {
     use super::*;
     use crate::run::testing::test_manifest;
-    use crate::testing::FakeKubeApi;
+    use astrarium_test_support::FakeKubeApi;
 
     #[tokio::test]
     async fn stale_probe_resources_are_deleted_before_a_cold_start() {

@@ -2,9 +2,9 @@
 //!
 //! [`KubeApi`] is a small object-safe boundary around the parts of the
 //! Kubernetes API Astrarium needs. The production implementation is
-//! [`KubeClient`]; tests use an in-memory replacement from [`crate::testing`].
-//! Objects cross the boundary as [`DynamicObject`]s so a fake does not need to
-//! model every Kubernetes type.
+//! [`KubeClient`]; tests use the in-memory `FakeKubeApi` from
+//! `astrarium-test-support`. Objects cross the boundary as [`DynamicObject`]s
+//! so a fake does not need to model every Kubernetes type.
 
 use std::time::Duration;
 

@@ -183,6 +183,7 @@ version = "0.1.2"
 dependencies = [
  "astrarium-kube",
  "astrarium-suite",
+ "astrarium-test-support",
  "astrarium-toolchain",
  "futures",
  "jiff 1.0.3",
@@ -208,6 +209,7 @@ name = "astrarium-kube"
 version = "0.1.2"
 dependencies = [
  "astrarium-suite",
+ "astrarium-test-support",
  "astrarium-toolchain",
  "base64 0.23.1",
  "bollard",
@@ -250,7 +252,13 @@ dependencies = [
 name = "astrarium-test-support"
 version = "0.1.2"
 dependencies = [
- "astrarium-core",
+ "astrarium-kube",
+ "astrarium-suite",
+ "astrarium-toolchain",
+ "futures",
+ "jiff 1.0.3",
+ "kube",
+ "serde_json",
 ]
 
 [[package]]
@@ -258,6 +266,7 @@ name = "astrarium-toolchain"
 version = "0.1.2"
 dependencies = [
  "astrarium-suite",
+ "astrarium-test-support",
  "axum",
  "local-ip-address",
  "reqwest",
