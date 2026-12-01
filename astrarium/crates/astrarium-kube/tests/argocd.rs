@@ -248,7 +248,7 @@ async fn install_applies_crds_first_and_waits_on_the_injected_clock() {
     let calls = runner.calls();
     assert_eq!(calls.len(), 1);
     let call = &calls[0];
-    assert_eq!(call.tool, Some(Tool::Kustomize));
+    assert_eq!(call.tool(), Some(Tool::Kustomize));
     assert_eq!(call.args.first().map(String::as_str), Some("build"));
     let install_path = manifest
         .resolve_path(&manifest.argocd.install)
