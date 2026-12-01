@@ -8,13 +8,14 @@ use k8s_openapi::api::core::v1::{Event, Pod};
 use kube::core::DynamicObject;
 use tracing::warn;
 
+use astrarium_toolchain::redact;
+
 use super::model::{
     AppDiagnostics, AppRequest, ArgoCdDiagnostics, ContainerDiagnostic, DiagnosticsReport,
     DiagnosticsRequest, EventDiagnostic, PodDiagnostic, ResourceDiagnostic,
 };
 use crate::argocd::ApplicationStatus;
 use crate::kube::{APPLICATION, EVENT, KubeApi, LogRequest, POD, ResourceKey};
-use crate::redact;
 use crate::types::{AppName, NamespaceName};
 
 /// How many apps are collected at once.

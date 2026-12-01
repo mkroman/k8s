@@ -20,9 +20,10 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 use url::Url;
 
+use astrarium_suite::manifest::Manifest;
+
 use crate::BoxFuture;
 use crate::command::{CommandRunner, CommandSpec, RealCommandRunner, Tool};
-use crate::manifest::Manifest;
 use crate::render::RenderError;
 
 /// The environment variable that overrides the chart repository host.

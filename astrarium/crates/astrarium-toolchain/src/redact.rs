@@ -1,18 +1,18 @@
 //! Credential redaction for diagnostics and command logs.
 //!
-//! Diagnostics and the command line share one redaction policy: a key that
+//! Command output and diagnostics share one redaction policy: a key that
 //! contains a credential word, or `KEY` as a whole token, is replaced with
 //! `<redacted>`. Kubeconfig arguments use the `<kubeconfig>` placeholder.
 //!
-//! The module is crate-private; callers are diagnostics and
-//! [`crate::command::CommandSpec::display_command`].
+//! The module is public so that diagnostics in `astrarium-core` and
+//! [`crate::command::CommandSpec::display_command`] apply the same rules.
 
 /// Redacts credential-shaped key/value pairs and bearer tokens.
 ///
 /// The input is processed line by line so a log keeps its shape. A line is
 /// truncated after the credential separator and the rest replaced with
 /// `<redacted>`.
-pub(crate) fn text(value: &str) -> String {
+pub fn text(value: &str) -> String {
     let mut output = String::with_capacity(value.len());
     for (index, line) in value.lines().enumerate() {
         if index > 0 {
@@ -27,7 +27,7 @@ pub(crate) fn text(value: &str) -> String {
 }
 
 /// Redacts an argument that looks like a credential or a kubeconfig path.
-pub(crate) fn argument(argument: &str) -> String {
+pub fn argument(argument: &str) -> String {
     if is_kubeconfig(argument) {
         "<kubeconfig>".to_owned()
     } else if key_is_sensitive(argument) {
@@ -38,12 +38,12 @@ pub(crate) fn argument(argument: &str) -> String {
 }
 
 /// Returns true when an argument names a kubeconfig path.
-pub(crate) fn is_kubeconfig(argument: &str) -> bool {
+pub fn is_kubeconfig(argument: &str) -> bool {
     find_ignore_case(argument, "kubeconfig").is_some()
 }
 
 /// Returns true when a key names a credential.
-pub(crate) fn key_is_sensitive(key: &str) -> bool {
+pub fn key_is_sensitive(key: &str) -> bool {
     const WORDS: &[&str] = &[
         "PASSWORD",
         "PASSWD",

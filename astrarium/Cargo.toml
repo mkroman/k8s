@@ -4,6 +4,7 @@ members = [
   "crates/astrarium-core",
   "crates/astrarium-suite",
   "crates/astrarium-test-support",
+  "crates/astrarium-toolchain",
 ]
 resolver = "3"
 
@@ -23,6 +24,7 @@ categories = ["development-tools::testing"]
 astrarium-core = { version = "0.1.2", path = "crates/astrarium-core" }
 astrarium-suite = { version = "0.1.2", path = "crates/astrarium-suite" }
 astrarium-test-support = { version = "0.1.2", path = "crates/astrarium-test-support" }
+astrarium-toolchain = { version = "0.1.2", path = "crates/astrarium-toolchain" }
 
 axum = "0.8.9"
 base64 = "0.23.0"
