@@ -267,19 +267,22 @@ apps:
         kind: PodMonitor
         namespace: vector
         name: vector-aggregator
-  zigbee2mqtt:
-    # The e2e deployment runs without real Zigbee hardware: the chart mounts a
-    # Z-Stack coordinator emulator sidecar and connects over pod-local TCP, so
-    # it only needs a reachable MQTT broker.
-    requires:
-      - mosquitto
-    timeout_seconds: 900
-    resources:
-      - apiVersion: apps/v1
-        kind: StatefulSet
-        namespace: zigbee2mqtt
-        name: zigbee2mqtt
-      - apiVersion: v1
-        kind: ConfigMap
-        namespace: zigbee2mqtt
-        name: zigbee2mqtt
+  # Disabled with the production Application; the catalog adapter rejects an
+  # e2e entry that has no matching application in apps/values.yaml. Restore
+  # this entry together with zigbee2mqtt.
+  # zigbee2mqtt:
+  #   # The e2e deployment runs without real Zigbee hardware: the chart mounts a
+  #   # Z-Stack coordinator emulator sidecar and connects over pod-local TCP, so
+  #   # it only needs a reachable MQTT broker.
+  #   requires:
+  #     - mosquitto
+  #   timeout_seconds: 900
+  #   resources:
+  #     - apiVersion: apps/v1
+  #       kind: StatefulSet
+  #       namespace: zigbee2mqtt
+  #       name: zigbee2mqtt
+  #     - apiVersion: v1
+  #       kind: ConfigMap
+  #       namespace: zigbee2mqtt
+  #       name: zigbee2mqtt

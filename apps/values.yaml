@@ -1011,17 +1011,18 @@ applications:
         valueFiles:
           - values-magistr.yaml
 
-  # Depends on mosquitto for MQTT and ser2net for the coordinator. The
-  # StatefulSet also mounts the `zigbee2mqtt-secrets` Secret, so commit the
-  # SealedSecret described in zigbee2mqtt/README.md before the first sync.
-  # The application namespace is restricted; only ser2net uses hostPath and a
-  # privileged container.
-  - name: zigbee2mqtt
-    annotations:
-      argocd.argoproj.io/sync-wave: "2"
-    project: zigbee2mqtt
-    destination:
-      namespace: zigbee2mqtt
-    source:
-      repoURL: https://github.com/mkroman/k8s
-      path: zigbee2mqtt
+  # Disabled with ser2net: Zigbee2MQTT reaches the coordinator through the
+  # serial bridge, which is commented out above. Re-enable ser2net first, then
+  # restore this Application. The StatefulSet also mounts the
+  # `zigbee2mqtt-secrets` Secret, so commit the SealedSecret described in
+  # zigbee2mqtt/README.md before the first sync. The application namespace is
+  # restricted; only ser2net uses hostPath and a privileged container.
+  # - name: zigbee2mqtt
+  #   annotations:
+  #     argocd.argoproj.io/sync-wave: "2"
+  #   project: zigbee2mqtt
+  #   destination:
+  #     namespace: zigbee2mqtt
+  #   source:
+  #     repoURL: https://github.com/mkroman/k8s
+  #     path: zigbee2mqtt
