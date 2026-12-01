@@ -1,7 +1,7 @@
 //! Typed Argo CD `v1alpha1` resources.
 //!
 //! The types model the subset of the Argo CD API Astrarium creates and reads.
-//! Unknown fields in status objects are ignored, while manifests are built
+//! Unknown fields are ignored when deserializing, while manifests are built
 //! from the native `astrarium.toml` types instead of untyped JSON.
 
 use kube::CustomResource;
@@ -36,12 +36,6 @@ pub struct ApplicationSpec {
     /// The sync policy, or `None` for manual sync.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sync_policy: Option<ApplicationSyncPolicy>,
-    /// The number of revisions to retain.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub revision_history_limit: Option<i64>,
-    /// Ignored differences.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ignore_differences: Vec<serde_json::Value>,
 }
 
 /// An Argo CD Application source.
@@ -57,9 +51,6 @@ pub struct ApplicationSource {
     /// The exact chart version or Git revision.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_revision: Option<String>,
-    /// The path within a Git repository.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
     /// Helm-specific source settings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub helm: Option<ApplicationSourceHelm>,
@@ -72,28 +63,9 @@ pub struct ApplicationSourceHelm {
     /// The release name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub release_name: Option<String>,
-    /// Values files, relative to the chart or repository.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub value_files: Vec<String>,
     /// Inline values, passed as `valuesObject` to preserve JSON types.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub values_object: Option<serde_json::Value>,
-    /// Helm parameters that override values.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub parameters: Vec<HelmParameter>,
-}
-
-/// A Helm `--set`-style parameter.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HelmParameter {
-    /// The value path.
-    pub name: String,
-    /// The value.
-    pub value: String,
-    /// Force the value to be treated as a string.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub force_string: bool,
 }
 
 /// An Argo CD Application destination.
@@ -170,8 +142,6 @@ pub struct ApplicationStatus {
     pub sync: Option<SyncStatus>,
     /// The last operation.
     pub operation_state: Option<OperationState>,
-    /// A compact summary.
-    pub summary: Option<ApplicationSummary>,
 }
 
 /// Argo CD health status.
@@ -209,16 +179,6 @@ pub struct OperationState {
     pub finished_at: Option<String>,
     /// The number of retries already attempted.
     pub retry_count: i64,
-}
-
-/// Argo CD Application summary.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ApplicationSummary {
-    /// The number of external URLs.
-    pub external_urls: Vec<String>,
-    /// The number of images.
-    pub images: Vec<String>,
 }
 
 /// An Argo CD AppProject.
@@ -269,4 +229,69 @@ pub struct ResourceKind {
     pub group: String,
     /// The kind.
     pub kind: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{Application, ApplicationStatus};
+
+    #[test]
+    fn legacy_status_summary_is_ignored() {
+        let status: ApplicationStatus = serde_json::from_value(json!({
+            "health": {"status": "Healthy"},
+            "sync": {"status": "Synced", "revision": "0.1.0"},
+            "summary": {"images": ["demo:v1.2.3"], "externalURLs": []},
+        }))
+        .expect("legacy status");
+
+        assert_eq!(
+            status.health.and_then(|health| health.status).as_deref(),
+            Some("Healthy")
+        );
+        assert_eq!(
+            status.sync.and_then(|sync| sync.status).as_deref(),
+            Some("Synced")
+        );
+    }
+
+    #[test]
+    fn legacy_spec_source_fields_are_ignored() {
+        let application: Application = serde_json::from_value(json!({
+            "apiVersion": "argoproj.io/v1alpha1",
+            "kind": "Application",
+            "metadata": {"name": "demo", "namespace": "argocd"},
+            "spec": {
+                "project": "demo",
+                "revisionHistoryLimit": 3,
+                "ignoreDifferences": [{"group": "apps", "kind": "Deployment"}],
+                "source": {
+                    "repoURL": "http://127.0.0.1:1234",
+                    "chart": "demo",
+                    "targetRevision": "0.1.0",
+                    "path": "charts/demo",
+                    "helm": {
+                        "releaseName": "demo",
+                        "valueFiles": ["values-prod.yaml"],
+                        "parameters": [{"name": "image.tag", "value": "v1.2.3"}],
+                        "valuesObject": {"replicaCount": 1}
+                    }
+                },
+                "destination": {
+                    "server": "https://kubernetes.default.svc",
+                    "namespace": "demo"
+                }
+            }
+        }))
+        .expect("legacy application");
+
+        let source = &application.spec.source;
+        assert_eq!(application.spec.project, "demo");
+        assert_eq!(source.chart.as_deref(), Some("demo"));
+        assert_eq!(source.target_revision.as_deref(), Some("0.1.0"));
+        let helm = source.helm.as_ref().expect("helm");
+        assert_eq!(helm.release_name.as_deref(), Some("demo"));
+        assert_eq!(helm.values_object, Some(json!({"replicaCount": 1})));
+    }
 }

@@ -88,12 +88,9 @@ impl ApplicationSpec {
                 repo_url: chart.repository_url.clone(),
                 chart: Some(chart.chart_name.clone()),
                 target_revision: Some(chart.version.to_string()),
-                path: None,
                 helm: Some(ApplicationSourceHelm {
                     release_name: Some(app.release_name().to_owned()),
-                    value_files: Vec::new(),
                     values_object: Some(chart.values.clone()),
-                    parameters: Vec::new(),
                 }),
             },
             destination: ApplicationDestination {
@@ -102,8 +99,6 @@ impl ApplicationSpec {
                 namespace: app.namespace.to_string(),
             },
             sync_policy: Some(ApplicationSyncPolicy::from(&app.sync_policy)),
-            revision_history_limit: None,
-            ignore_differences: Vec::new(),
         }
     }
 }

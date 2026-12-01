@@ -23,8 +23,8 @@ pub use install::{InstallError, install_argo_cd};
 pub use resources::{
     ARGOCD_GROUP, ARGOCD_VERSION, AppProject, AppProjectSpec, Application, ApplicationDestination,
     ApplicationSource, ApplicationSourceHelm, ApplicationSpec, ApplicationStatus,
-    ApplicationSummary, ApplicationSyncPolicy, AutomatedSync, HealthStatus, HelmParameter,
-    OperationState, ResourceKind, SYNC_WAVE_ANNOTATION, SyncRetry, SyncRetryBackoff, SyncStatus,
+    ApplicationSyncPolicy, AutomatedSync, HealthStatus, OperationState, ResourceKind,
+    SYNC_WAVE_ANNOTATION, SyncRetry, SyncRetryBackoff, SyncStatus,
 };
 
 use thiserror::Error;
