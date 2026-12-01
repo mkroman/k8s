@@ -198,17 +198,22 @@ onePasswordItems:
   #    creates; `item` is the 1Password item title. The Operator only accepts
   #    `vaults/<vault>/items/<identifier>` with four segments, so a title
   #    containing `/` must be referenced through `itemID` (the 26-character
-  #    item ID) instead.
+  #    item ID) instead. `type` sets the Secret type (for example
+  #    `kubernetes.io/basic-auth`); empty means Opaque. Secret types are
+  #    immutable, so delete an existing Secret before changing it.
   items:
     - name: stalwart-recovery-admin
       item: stalwart-recovery-admin
       itemID: ""
+      type: ""
     - name: stalwart-metrics
       item: stalwart-metrics
       itemID: ""
+      type: ""
     - name: stalwart-postgres
       item: stalwart-postgres
       itemID: ""
+      type: ""
 
 recoveryAdmin:
   # -- Enable the `STALWART_RECOVERY_ADMIN` credential. Required for the first

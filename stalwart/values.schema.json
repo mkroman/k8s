@@ -495,6 +495,10 @@
               "itemID": {
                 "type": "string",
                 "description": "26-character 1Password item ID. Use instead of item when the title contains '/'."
+              },
+              "type": {
+                "type": "string",
+                "description": "Kubernetes Secret type, for example kubernetes.io/basic-auth. Empty means Opaque."
               }
             }
           }

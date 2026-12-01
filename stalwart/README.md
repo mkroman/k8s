@@ -77,7 +77,10 @@ This means:
   The Operator only accepts `vaults/<vault>/items/<identifier>` with four
   segments, so item titles must not contain `/`. For a title like
   `stalwart/stalwart-postgres`, set `onePasswordItems.items[].itemID` to the
-  26-character item ID instead. Rotating any of these Secrets requires
+  26-character item ID instead. `onePasswordItems.items[].type` sets the
+  Kubernetes Secret type (for example `kubernetes.io/basic-auth`); leave it
+  empty for Opaque. The type is immutable once the Secret exists, so delete
+  the Secret before changing it. Rotating any of these Secrets requires
   `kubectl rollout restart statefulset/stalwart` because an external Secret is
   not checksummed by Helm.
 - After the first install, a Secret `stalwart-cli` with a permanent
