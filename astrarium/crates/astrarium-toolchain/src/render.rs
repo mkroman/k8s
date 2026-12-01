@@ -77,7 +77,13 @@ pub struct RenderRequest {
     pub chart_version: Option<ChartVersion>,
     /// The Helm release name.
     pub release_name: String,
-    /// The namespace used for rendering.
+    /// The namespace passed to `helm template --namespace`.
+    ///
+    /// This is the app namespace unless [`RenderConfig::namespace`] overrides
+    /// it. The field is not derived from the manifest directly: it is resolved
+    /// once in [`RenderRequest::from_manifest`].
+    ///
+    /// [`RenderConfig::namespace`]: astrarium_suite::manifest::RenderConfig::namespace
     pub namespace: NamespaceName,
     /// Run `helm template` and validate its output before packaging.
     pub dry_run: bool,
@@ -151,7 +157,11 @@ impl RenderRequest {
             output_dir,
             chart_version: None,
             release_name: app.release_name().to_owned(),
-            namespace: app.namespace.clone(),
+            namespace: manifest
+                .render
+                .namespace
+                .clone()
+                .unwrap_or_else(|| app.namespace.clone()),
             dry_run: manifest.render.dry_run,
             helm_program: manifest.render.helm.clone(),
             kustomize_program: manifest.render.kustomize.clone(),
@@ -584,6 +594,73 @@ renderer = "kustomize"
         )
         .expect("request");
         assert_eq!(kustomize.source, overlay);
+    }
+
+    fn chart_manifest(extra: &str) -> String {
+        format!(
+            r#"
+[project]
+name = "test"
+root = "."
+
+[[projects]]
+name = "chart"
+source_repositories = ["*"]
+destinations = [{{ namespace = "chart" }}]
+
+[[namespaces]]
+name = "chart"
+
+[[apps]]
+name = "chart"
+namespace = "chart"
+source = "chart"
+{extra}
+"#
+        )
+    }
+
+    fn write_minimal_chart(directory: &std::path::Path) {
+        let chart = directory.join("chart");
+        std::fs::create_dir_all(chart.join("templates")).expect("templates");
+        std::fs::write(
+            chart.join("Chart.yaml"),
+            "apiVersion: v2\nname: chart\nversion: 0.1.0\n",
+        )
+        .expect("Chart.yaml");
+    }
+
+    #[test]
+    fn request_defaults_to_the_app_namespace() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        write_minimal_chart(directory.path());
+        let manifest =
+            Manifest::from_toml_str(&chart_manifest(""), directory.path()).expect("manifest");
+        let request = RenderRequest::from_manifest(
+            &manifest,
+            manifest.app("chart").expect("chart app"),
+            directory.path().join("out"),
+        )
+        .expect("request");
+        assert_eq!(request.namespace.as_str(), "chart");
+    }
+
+    #[test]
+    fn request_uses_the_render_namespace_override() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        write_minimal_chart(directory.path());
+        let manifest = Manifest::from_toml_str(
+            &chart_manifest("[render]\nnamespace = \"custom\"\n"),
+            directory.path(),
+        )
+        .expect("manifest");
+        let request = RenderRequest::from_manifest(
+            &manifest,
+            manifest.app("chart").expect("chart app"),
+            directory.path().join("out"),
+        )
+        .expect("request");
+        assert_eq!(request.namespace.as_str(), "custom");
     }
 
     #[test]

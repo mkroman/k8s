@@ -105,14 +105,22 @@ pub struct RenderConfig {
     /// The `kind` executable.
     #[serde(default = "default_kind")]
     pub kind: String,
-    /// The namespace used for `helm template` rendering.
-    #[serde(default = "default_render_namespace")]
-    pub namespace: NamespaceName,
+    /// An optional namespace override for `helm template` rendering.
+    ///
+    /// When unset, the app's namespace is used. The field is nullable rather
+    /// than defaulting to `"default"`, so omitting it keeps the app namespace
+    /// instead of silently rendering every app into one namespace.
+    #[serde(default)]
+    pub namespace: Option<NamespaceName>,
     /// The timeout for a single render or package operation.
     #[serde(default = "default_render_timeout")]
     pub timeout: HumanDuration,
-    /// Run `helm template` or `kustomize build` and validate the output with a
-    /// server-side dry run before Argo CD syncs.
+    /// Run a local `helm template` render and parse its output before
+    /// packaging.
+    ///
+    /// Helm renderers use the parsed output for the manifest count and content
+    /// hash; Kustomize renderers always run `kustomize build`. Nothing is sent
+    /// to a cluster, so this is not a server-side dry run.
     #[serde(default = "default_true")]
     pub dry_run: bool,
 }
@@ -233,10 +241,6 @@ fn default_kind() -> String {
     "kind".to_owned()
 }
 
-fn default_render_namespace() -> NamespaceName {
-    NamespaceName::new("default").unwrap_or_else(|_| unreachable!("default is a static namespace"))
-}
-
 fn default_render_timeout() -> HumanDuration {
     HumanDuration::new(std::time::Duration::from_secs(600))
 }
@@ -315,7 +319,7 @@ impl Default for RenderConfig {
             helm: default_helm(),
             kustomize: default_kustomize(),
             kind: default_kind(),
-            namespace: default_render_namespace(),
+            namespace: None,
             timeout: default_render_timeout(),
             dry_run: true,
         }
