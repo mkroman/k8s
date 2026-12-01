@@ -181,7 +181,6 @@ pub(super) fn app_spec(
             .iter()
             .map(|required| AppName::new(required.clone()))
             .collect::<Result<_, _>>()?,
-        probe: false,
         upgrade: e2e
             .upgrade
             .as_ref()

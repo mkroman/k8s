@@ -348,7 +348,6 @@ mod tests {
                 .retry_limit,
             20
         );
-        assert!(!manifest.app("grafana").expect("grafana").probe);
 
         assert_eq!(
             manifest.app("stalwart").expect("stalwart").common_values,

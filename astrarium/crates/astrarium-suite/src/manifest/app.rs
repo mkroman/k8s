@@ -42,9 +42,6 @@ pub struct AppSpec {
     /// Apps that must be healthy first.
     #[serde(default)]
     pub requires: Vec<AppName>,
-    /// The app carries a PostSync probe in its chart.
-    #[serde(default)]
-    pub probe: bool,
     /// Optional upgrade test definition.
     pub upgrade: Option<UpgradeSpec>,
     /// The app's probe needs an image that is absent from every node.
