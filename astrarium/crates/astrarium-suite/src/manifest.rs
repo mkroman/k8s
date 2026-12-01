@@ -149,9 +149,16 @@ pub struct Manifest {
     /// Opt into the read-only YAML catalogue adapter.
     ///
     /// When present, the referenced catalogues populate the project,
-    /// namespace, application and Helm repository lists. Those native lists
-    /// must be empty.
-    #[serde(default)]
+    /// namespace, application and Helm repository lists, and the configured
+    /// catalogue paths are added to [`ProjectConfig::shared_paths`] unless
+    /// already listed. Those native lists must be empty.
+    ///
+    /// The field is accepted when parsing but never written back: a loaded
+    /// manifest has already been converted to its native form, so serializing
+    /// it emits only `[[projects]]`, `[[namespaces]]`, `[[apps]]` and
+    /// `[[helm_repositories]]` entries and can be loaded again without
+    /// re-entering catalogue mode.
+    #[serde(default, skip_serializing)]
     pub catalog: Option<CatalogConfig>,
     /// Helm repositories that must be registered before dependency builds.
     #[serde(default)]
@@ -244,6 +251,23 @@ impl Manifest {
         self.namespaces = suite.namespaces;
         self.apps = suite.apps;
         self.helm_repositories = suite.helm_repositories;
+
+        // A change to a catalogue can change what any imported app renders,
+        // so the configured catalogues are shared inputs. Keep them
+        // repository-relative, like the rest of `project.shared_paths`.
+        let catalog_paths = std::iter::once(config.apps.as_path())
+            .chain(std::iter::once(config.e2e.as_path()))
+            .chain(config.common_values.as_deref());
+        for path in catalog_paths {
+            if !self
+                .project
+                .shared_paths
+                .iter()
+                .any(|shared| shared.as_path() == path)
+            {
+                self.project.shared_paths.push(path.to_path_buf());
+            }
+        }
         Ok(())
     }
 
