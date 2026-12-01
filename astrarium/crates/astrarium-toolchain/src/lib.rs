@@ -27,8 +27,9 @@ pub use command::{
 };
 pub use render::{
     ChartDependency, ChartMetadata, ChartRenderer, ChartRepositoryServer, HelmHome, HelmRenderer,
-    HttpChartRepository, KustomizeRenderer, RenderError, RenderRequest, RenderedApp, Renderers,
-    RetryPolicy, ServedChartRepository, WRAPPER_CHART_TEMPLATE, WrapperChart,
-    default_chart_version, load_values_file, manifest_count, merge_values, merged_values,
-    resolve_host, split_kubernetes_documents, wrapper_chart_name, write_wrapper_chart,
+    HttpChartRepository, KustomizeRenderer, RenderError, RenderRequest, RenderToolchain,
+    RenderedApp, Renderers, RetryPolicy, ServedChartRepository, WRAPPER_CHART_TEMPLATE,
+    WrapperChart, default_chart_version, load_values_file, manifest_count, merge_values,
+    merged_values, resolve_host, split_kubernetes_documents, wrapper_chart_name,
+    write_wrapper_chart,
 };
