@@ -185,6 +185,31 @@ configSecret:
   # -- Key in the Secret that contains `config.json`.
   key: config.json
 
+onePasswordItems:
+  # -- Render `OnePasswordItem` resources so the 1Password Operator
+  #    materializes this chart's Secrets. Requires the Operator and its
+  #    `onepassworditems.onepassword.com` CRD in the cluster; `values-prod`
+  #    enables this. Disabled by default because the kind e2e suite has no
+  #    Operator and uses the chart-managed test Secret.
+  enabled: false
+  # -- Vault that holds the items (name or ID).
+  vault: Cluster
+  # -- One entry per Secret. `name` is the Kubernetes Secret the Operator
+  #    creates; `item` is the 1Password item title. The Operator only accepts
+  #    `vaults/<vault>/items/<identifier>` with four segments, so a title
+  #    containing `/` must be referenced through `itemID` (the 26-character
+  #    item ID) instead.
+  items:
+    - name: stalwart-recovery-admin
+      item: stalwart-recovery-admin
+      itemID: ""
+    - name: stalwart-metrics
+      item: stalwart-metrics
+      itemID: ""
+    - name: stalwart-postgres
+      item: stalwart-postgres
+      itemID: ""
+
 recoveryAdmin:
   # -- Enable the `STALWART_RECOVERY_ADMIN` credential. Required for the first
   #    install because the chart always renders `config.json` and the server

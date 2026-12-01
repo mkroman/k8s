@@ -47,33 +47,39 @@ This means:
 - A PostgreSQL database and role. Production uses
   `postgres-rw.rwx.svc.cluster.local` and database `stalwart_prod`; the role
   needs `CREATE` on the schema (Stalwart creates its own tables).
-- A Secret `stalwart-postgres` in the `stalwart` namespace with a `config.json`
-  key containing the complete DataStore configuration. The username and
-  password are read from this Secret; no credentials are rendered from
-  `values-prod.yaml`:
-  ```json
-  {
-    "@type": "PostgreSql",
-    "host": "postgres-rw.rwx.svc.cluster.local",
-    "port": 5432,
-    "database": "stalwart_prod",
-    "authUsername": "<database role>",
-    "authSecret": {"@type": "Value", "secret": "<database password>"}
-  }
-  ```
-  The non-secret `config` block in `values-prod.yaml` is only used for chart
-  validation and the NetworkPolicy database egress rule; keep it consistent
-  with the Secret. Seal the Secret with the repository's
-  `op2secret | kubeseal` workflow, or create it directly for a disposable
-  cluster. Rotating it requires `kubectl rollout restart statefulset/stalwart`
-  because an external Secret is not checksummed by Helm.
-- A SealedSecret `stalwart-recovery-admin` before the first production sync:
-  - `STALWART_RECOVERY_ADMIN`: `admin:<password>`
-  - `STALWART_USER`: `admin`
-  - `STALWART_PASSWORD`: `<password>`
-- A SealedSecret `stalwart-metrics`:
-  - `username`: `prometheus`
-  - `password`: `<metrics password>`
+- The 1Password Operator (`onepassword-connect`) with access to the `Cluster`
+  vault, and the `onepassworditems.onepassword.com` CRD. Production enables
+  `onePasswordItems`, so the chart renders one `OnePasswordItem` per Secret and
+  the Operator materializes them:
+  - `stalwart-recovery-admin`:
+    - `STALWART_RECOVERY_ADMIN`: `admin:<password>`
+    - `STALWART_USER`: `admin`
+    - `STALWART_PASSWORD`: `<password>`
+  - `stalwart-metrics`:
+    - `username`: `prometheus`
+    - `password`: `<metrics password>`
+  - `stalwart-postgres`: a `config.json` key containing the complete DataStore
+    configuration. The username and password are read from this Secret; no
+    credentials are rendered from `values-prod.yaml`:
+    ```json
+    {
+      "@type": "PostgreSql",
+      "host": "postgres-rw.rwx.svc.cluster.local",
+      "port": 5432,
+      "database": "stalwart_prod",
+      "authUsername": "<database role>",
+      "authSecret": {"@type": "Value", "secret": "<database password>"}
+    }
+    ```
+    The non-secret `config` block in `values-prod.yaml` is only used for chart
+    validation and the NetworkPolicy database egress rule; keep it consistent
+    with the Secret.
+  The Operator only accepts `vaults/<vault>/items/<identifier>` with four
+  segments, so item titles must not contain `/`. For a title like
+  `stalwart/stalwart-postgres`, set `onePasswordItems.items[].itemID` to the
+  26-character item ID instead. Rotating any of these Secrets requires
+  `kubectl rollout restart statefulset/stalwart` because an external Secret is
+  not checksummed by Helm.
 - After the first install, a Secret `stalwart-cli` with a permanent
   administrator's `STALWART_USER` and `STALWART_PASSWORD`, or
   `STALWART_TOKEN`, before enabling the certificate reload CronJob.

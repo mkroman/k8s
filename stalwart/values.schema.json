@@ -463,6 +463,44 @@
         }
       }
     },
+    "onePasswordItems": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Render OnePasswordItem resources for the chart's Secrets. Requires the 1Password Operator."
+        },
+        "vault": {
+          "type": "string",
+          "minLength": 1,
+          "description": "1Password vault that holds the items (name or ID)."
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Kubernetes Secret name, also the OnePasswordItem name."
+              },
+              "item": {
+                "type": "string",
+                "description": "1Password item title. Must not contain '/'."
+              },
+              "itemID": {
+                "type": "string",
+                "description": "26-character 1Password item ID. Use instead of item when the title contains '/'."
+              }
+            }
+          }
+        }
+      }
+    },
     "recoveryAdmin": {
       "type": "object",
       "additionalProperties": false,

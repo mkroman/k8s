@@ -5,15 +5,16 @@
 # Stalwart's database. This file only covers Kubernetes-side settings.
 #
 # Prerequisites:
-#   - A SealedSecret named `stalwart-recovery-admin` containing:
-#       STALWART_RECOVERY_ADMIN: admin:<password>
-#       STALWART_USER: admin
-#       STALWART_PASSWORD: <same password>
-#   - A SealedSecret named `stalwart-metrics` containing:
-#       username: prometheus
-#       password: <metrics password>
-#   - A Secret named `stalwart-postgres` containing the complete Stalwart
-#     `config.json`; see below and the chart README.
+#   - The 1Password Operator (`onepassword-connect`) with access to the
+#     `Cluster` vault. This file enables `onePasswordItems`, so the chart
+#     renders one OnePasswordItem per Secret and the Operator materializes:
+#       stalwart-recovery-admin: STALWART_RECOVERY_ADMIN=admin:<password>,
+#         STALWART_USER=admin, STALWART_PASSWORD=<same password>
+#       stalwart-metrics: username=prometheus, password=<metrics password>
+#       stalwart-postgres: config.json=<complete Stalwart config.json>
+#     Item titles must not contain `/` (the Operator only accepts
+#     `vaults/<vault>/items/<item>`); set `onePasswordItems.items[].itemID`
+#     for an item whose title does.
 #   - After the first install, a Secret named `stalwart-cli` with a permanent
 #     administrator's STALWART_USER and STALWART_PASSWORD (or STALWART_TOKEN)
 #     before enabling the certificate reload CronJob.
@@ -47,6 +48,11 @@ config:
 configSecret:
   name: stalwart-postgres
   key: config.json
+
+# The Operator creates stalwart-recovery-admin, stalwart-metrics and
+# stalwart-postgres from items in the Cluster vault. See the prerequisites.
+onePasswordItems:
+  enabled: true
 
 # PostgreSQL holds the data store; no local data PVC is needed.
 persistence:
