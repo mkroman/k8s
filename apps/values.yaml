@@ -225,6 +225,50 @@ projects:
     sourceRepos:
       - https://github.com/mkroman/k8s
 
+  - name: onepassword-connect
+    description: "1Password Connect server and Kubernetes Operator (Secrets Automation)"
+    destinations:
+      - namespace: onepassword-connect
+    sourceRepos:
+      - https://github.com/mkroman/k8s
+    # The Operator needs cluster-scoped RBAC and installs the OnePasswordItem
+    # CRD. Its ClusterRole is rendered by the wrapper chart and bound with the
+    # upstream chart's ClusterRoleBinding.
+    clusterResourceWhitelist:
+      - group: apiextensions.k8s.io
+        kind: CustomResourceDefinition
+      - group: rbac.authorization.k8s.io
+        kind: ClusterRole
+      - group: rbac.authorization.k8s.io
+        kind: ClusterRoleBinding
+    # The chart renders SealedSecrets that the user commits, plus a
+    # NetworkPolicy, ServiceMonitor and PrometheusRule. A whitelist is
+    # exclusive, so list every kind the chart or the Operator creates.
+    namespaceResourceWhitelist:
+      - group: ""
+        kind: Secret
+      - group: bitnami.com
+        kind: SealedSecret
+      - group: ""
+        kind: Service
+      - group: ""
+        kind: ServiceAccount
+      - group: apps
+        kind: Deployment
+      # Show the Deployments' ReplicaSets and Pods in the Argo CD tree.
+      - group: apps
+        kind: ReplicaSet
+      - group: ""
+        kind: Pod
+      - group: policy
+        kind: PodDisruptionBudget
+      - group: networking.k8s.io
+        kind: NetworkPolicy
+      - group: monitoring.coreos.com
+        kind: ServiceMonitor
+      - group: monitoring.coreos.com
+        kind: PrometheusRule
+
   - name: prometheus-operator
     description: "Manages the deployment and lifecycle of the Prometheus Operator and its CRDs"
     destinations:
@@ -517,6 +561,16 @@ namespaces:
   - name: mqtt2prometheus
   - name: nats
   - name: node-feature-discovery
+  - name: onepassword-connect
+    labels:
+      # The chart's pod security contexts target the restricted profile; the
+      # Connect pods also run without a Kubernetes API token.
+      pod-security.kubernetes.io/enforce: restricted
+      pod-security.kubernetes.io/enforce-version: latest
+      pod-security.kubernetes.io/audit: restricted
+      pod-security.kubernetes.io/audit-version: latest
+      pod-security.kubernetes.io/warn: restricted
+      pod-security.kubernetes.io/warn-version: latest
   - name: prometheus-operator
   - name: quickwit-prod
   - name: renovate
@@ -767,6 +821,31 @@ applications:
     source:
       repoURL: https://github.com/mkroman/k8s
       path: open-webui
+
+  # The Connect server and the Operator read the `op-credentials` and
+  # `onepassword-token` Secrets. Commit them as SealedSecrets before the first
+  # sync; see onepassword-connect/README.md. Until then the pods cannot start.
+  # Deleting the Application also deletes the OnePasswordItem CRD; see the
+  # chart README for the safe order.
+  - name: onepassword-connect
+    project: onepassword-connect
+    destination:
+      namespace: onepassword-connect
+    source:
+      repoURL: https://github.com/mkroman/k8s
+      path: onepassword-connect
+    syncPolicy:
+      automated:
+        prune: true
+        selfHeal: true
+      syncOptions:
+        - ApplyOutOfSyncOnly=true
+      retry:
+        limit: 5
+        backoff:
+          duration: 5s
+          factor: 2
+          maxDuration: 3m
 
   - name: postgres
     project: rwx

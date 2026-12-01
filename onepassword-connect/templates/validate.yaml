@@ -1,0 +1,37 @@
+{{/*
+Refuse plaintext credentials. The Connect credentials file and the Operator
+token are committed as SealedSecrets (op-credentials and onepassword-token);
+values files and Argo CD release metadata must never carry them.
+*/}}
+{{- if or .Values.connect.connect.credentials .Values.connect.connect.credentials_base64 }}
+{{- fail "connect.connect.credentials and connect.connect.credentials_base64 must not be set: create the op-credentials Secret out of band (see onepassword-connect/README.md)" }}
+{{- end }}
+{{- if .Values.connect.operator.token.value }}
+{{- fail "connect.operator.token.value must not be set: create the onepassword-token Secret out of band (see onepassword-connect/README.md)" }}
+{{- end }}
+{{- if .Values.connect.operator.serviceAccountToken.value }}
+{{- fail "connect.operator.serviceAccountToken.value must not be set: create the service account token Secret out of band (see onepassword-connect/README.md)" }}
+{{- end }}
+
+{{/*
+MANAGE_CONNECT would make the Operator deploy its own Connect server, which
+needs the RBAC the wrapper deliberately omits.
+*/}}
+{{- range .Values.connect.operator.customEnvVars }}
+{{- if and .name (eq .name "MANAGE_CONNECT") }}
+{{- fail "MANAGE_CONNECT is not supported: this chart deploys Connect itself and the wrapper RBAC omits the permissions it needs" }}
+{{- end }}
+{{- end }}
+
+{{- if .Values.connect.operator.create }}
+{{- if not (has .Values.connect.operator.authMethod (list "connect" "service-account")) }}
+{{- fail "connect.operator.authMethod must be `connect` or `service-account`" }}
+{{- end }}
+{{/*
+The wrapper ClusterRole is what the upstream ClusterRoleBinding points at. If
+it is disabled, the upstream chart must render its own broad role instead.
+*/}}
+{{- if and (not .Values.rbac.enabled) (eq (toString .Values.connect.operator.clusterRole.create) "false") }}
+{{- fail "rbac.enabled=false requires connect.operator.clusterRole.create=true, otherwise the Operator binding references a missing ClusterRole" }}
+{{- end }}
+{{- end }}

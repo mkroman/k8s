@@ -1,0 +1,40 @@
+{{/*
+The upstream chart can create a ServiceMonitor, but its template cannot add the
+metrics.uplink.io/monitor label the cluster's Prometheus selects on, so the
+wrapper renders its own and leaves connect.api.serviceMonitor disabled.
+*/}}
+{{- if and .Values.connect.connect.create .Values.metrics.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Values.connect.connect.applicationName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "onepassword-connect.wrapper.labels" . | nindent 4 }}
+    app.kubernetes.io/component: connect
+    metrics.uplink.io/monitor: prometheus
+    {{- with .Values.metrics.serviceMonitor.additionalLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  # The upstream Service carries app.kubernetes.io/instance = release name, so
+  # scraped targets get job="<release name>".
+  jobLabel: app.kubernetes.io/instance
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: connect
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: connect
+  endpoints:
+    - port: {{ include "onepassword-connect.wrapper.apiPortName" . }}
+      path: /metrics
+      scheme: {{ ternary "https" "http" .Values.connect.connect.tls.enabled }}
+      {{- if .Values.connect.connect.tls.enabled }}
+      # Connect's TLS certificate is normally self-signed or issued by the
+      # cluster CA; scraping stays in-cluster.
+      tlsConfig:
+        insecureSkipVerify: true
+      {{- end }}
+      interval: {{ .Values.metrics.serviceMonitor.interval }}
+      scrapeTimeout: {{ .Values.metrics.serviceMonitor.scrapeTimeout }}
+{{- end }}

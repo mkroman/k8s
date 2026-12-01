@@ -1,0 +1,185 @@
+# Default values for the onepassword-connect wrapper chart.
+#
+# The upstream chart is also called `connect`, so Helm nests its values under
+# the dependency key of the same name: the outer `connect` below is Helm's
+# dependency key, and `connect.connect`, `connect.operator` and
+# `connect.acceptanceTests` are the upstream chart's own value sections:
+#   https://www.1password.dev/k8s/helm-config
+#   https://github.com/1Password/connect-helm-charts
+#
+# Credentials are never set in this file. The chart expects two Secrets to
+# exist in the release namespace before the first sync. Commit them as
+# SealedSecrets (see README.md):
+#   op-credentials     key 1password-credentials.json  Connect credentials file
+#   onepassword-token  key token                       Connect token for the Operator
+# The chart fails to render if plaintext credentials are passed instead.
+
+connect:
+  # Upstream chart: 1Password Connect server.
+
+  connect:
+    # -- Deploy the Connect server (API and sync containers).
+    create: true
+    # -- Connect replicas. Connect is stateless: the data volume is an
+    #    encrypted cache that is re-synced from 1Password.com after a restart.
+    replicas: 1
+    applicationName: onepassword-connect
+    host: onepassword-connect
+    # -- Keep the API cluster-internal; add a Gateway/Ingress when external
+    #    clients need it.
+    serviceType: ClusterIP
+    imagePullPolicy: IfNotPresent
+
+    # -- Connect version used for both connect-api and connect-sync.
+    # renovate: datasource=docker depName=1password/connect-api
+    version: "1.8.4"
+
+    # -- Existing Secret contract for the 1password-credentials.json file.
+    credentialsName: op-credentials
+    credentialsKey: 1password-credentials.json
+
+    # -- The wrapper disables token automounting on the namespace's `default`
+    #    ServiceAccount instead; see `serviceAccount.hardenedDefault`.
+    serviceAccount:
+      create: false
+      name: onepassword-connect
+
+    api:
+      # -- Upstream term for the API port, used as the Service port name and
+      #    by the wrapper ServiceMonitor.
+      name: connect-api
+      httpPort: 8080
+      httpsPort: 8443
+      resources:
+        requests:
+          cpu: 200m
+          memory: 64Mi
+        limits:
+          memory: 128Mi
+      # -- The wrapper renders its own ServiceMonitor because the upstream one
+      #    cannot carry the `metrics.uplink.io/monitor` label Prometheus
+      #    selects on.
+      serviceMonitor:
+        enabled: false
+
+    sync:
+      name: connect-sync
+      httpPort: 8081
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          memory: 256Mi
+
+    pdb:
+      enabled: true
+      maxUnavailable: 1
+
+    tls:
+      enabled: false
+
+    ingress:
+      enabled: false
+
+  # Upstream chart: 1Password Kubernetes Operator.
+
+  operator:
+    # -- Deploy the Kubernetes Operator alongside Connect.
+    create: true
+    replicas: 1
+    applicationName: onepassword-connect-operator
+    # -- `connect` (Connect token Secret) or `service-account`.
+    authMethod: connect
+    pollingInterval: 600
+    autoRestart: false
+    # -- Namespaces to watch. Empty means all namespaces: the Operator then
+    #    gets a ClusterRoleBinding instead of per-namespace RoleBindings.
+    #    Restricting this is the main way to bound which workloads can
+    #    materialize 1Password items.
+    watchNamespace: []
+
+    # -- Operator version.
+    # renovate: datasource=docker depName=1password/onepassword-operator
+    version: "1.12.1"
+
+    # -- Existing Secret contract for the Operator's Connect token.
+    token:
+      name: onepassword-token
+      key: token
+
+    # -- Existing Secret contract used when `authMethod` is `service-account`.
+    serviceAccountToken:
+      name: onepassword-service-account-token
+      key: token
+
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+
+    pdb:
+      enabled: false
+
+    serviceAccount:
+      name: onepassword-connect-operator
+
+    # -- The wrapper renders a least-privilege ClusterRole instead of the
+    #    upstream chart's broad role. The upstream chart still renders the
+    #    binding (and the per-namespace RoleBindings when watchNamespace is
+    #    set), both referencing this name.
+    clusterRole:
+      create: false
+      name: onepassword-connect-operator
+
+  acceptanceTests:
+    enabled: false
+    # -- Upstream renders a curl:latest test Pod by default.
+    healthCheck:
+      enabled: false
+
+# Wrapper-only values.
+
+serviceAccount:
+  hardenedDefault:
+    # -- Render `ServiceAccount/default` with automountServiceAccountToken:
+    #    false. Upstream has no field for the pod token, and neither Connect
+    #    container calls the Kubernetes API.
+    enabled: true
+
+rbac:
+  # -- Render the wrapper's least-privilege Operator ClusterRole. Disable this
+  #    together with connect.operator.clusterRole.create=true to fall back to
+  #    the upstream chart's role.
+  enabled: true
+  # -- Extra rules appended to the least-privilege ClusterRole.
+  extraRules: []
+
+networkPolicy:
+  enabled: true
+  ingress:
+    # -- Namespaces allowed to reach the Connect API on its HTTP(S) port, in
+    #    addition to the release namespace (Operator and in-namespace clients).
+    apiFromNamespaces:
+      - monitoring
+  egress:
+    # -- Allow outbound HTTPS: Connect syncs with 1Password.com, and the
+    #    Operator needs it when authenticating with a service account token.
+    allowHttps: true
+    # -- Allow the Operator to reach the Kubernetes API server.
+    allowKubernetesApi: true
+    # -- API server port after Service DNAT (Kubespray default is 6443).
+    kubernetesApiPort: 6443
+    extraEgress: []
+
+metrics:
+  serviceMonitor:
+    enabled: true
+    interval: 30s
+    scrapeTimeout: 10s
+    additionalLabels: {}
+  prometheusRule:
+    enabled: true
+    additionalLabels: {}

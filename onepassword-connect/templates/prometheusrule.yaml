@@ -1,0 +1,74 @@
+{{- if and .Values.connect.connect.create .Values.metrics.serviceMonitor.enabled .Values.metrics.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ .Values.connect.connect.applicationName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "onepassword-connect.wrapper.labels" . | nindent 4 }}
+    app.kubernetes.io/component: connect
+    metrics.uplink.io/monitor: prometheus
+    {{- with .Values.metrics.prometheusRule.additionalLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: onepassword-connect
+      rules:
+        - alert: OnePasswordConnectDown
+          expr: |
+            absent(up{namespace="{{ .Release.Namespace }}", job="{{ .Release.Name }}"})
+            or up{namespace="{{ .Release.Namespace }}", job="{{ .Release.Name }}"} == 0
+          for: 5m
+          labels:
+            severity: warning
+            context: onepassword-connect
+          annotations:
+            summary: "1Password Connect is not being scraped"
+            description: "Prometheus has no healthy target for the Connect API. Check the pod, the ServiceMonitor, and the NetworkPolicy."
+        - alert: OnePasswordConnectNoAvailableReplicas
+          expr: kube_deployment_status_replicas_available{namespace="{{ .Release.Namespace }}", deployment="{{ .Values.connect.connect.applicationName }}"} == 0
+          for: 5m
+          labels:
+            severity: critical
+            context: onepassword-connect
+          annotations:
+            summary: "1Password Connect has no available replicas"
+            description: "The Connect Deployment has no available pods. Check pod events, the op-credentials Secret, and the image tag."
+        - alert: OnePasswordConnectPodNotReady
+          expr: kube_pod_status_ready{namespace="{{ .Release.Namespace }}", condition="true", pod=~"{{ .Values.connect.connect.applicationName }}-[a-z0-9]+-[a-z0-9]+$"} == 0
+          for: 2m
+          labels:
+            severity: warning
+            context: onepassword-connect
+          annotations:
+            summary: "1Password Connect pod is not Ready"
+            description: "A Connect pod has been not Ready for two minutes. Check the pod logs, the credentials Secret, and the NetworkPolicy."
+        - alert: OnePasswordConnectContainerRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="{{ .Release.Namespace }}", container=~"connect-api|connect-sync"}[15m]) > 0
+          for: 1m
+          labels:
+            severity: warning
+            context: onepassword-connect
+          annotations:
+            summary: "1Password Connect container restarted"
+            description: "A Connect container restarted in the last 15 minutes. Check the previous logs, liveness failures, and OOM kills."
+        - alert: OnePasswordOperatorPodNotReady
+          expr: kube_pod_status_ready{namespace="{{ .Release.Namespace }}", condition="true", pod=~"{{ .Values.connect.operator.applicationName }}-[a-z0-9]+-[a-z0-9]+$"} == 0
+          for: 5m
+          labels:
+            severity: warning
+            context: onepassword-connect
+          annotations:
+            summary: "1Password Operator pod is not Ready"
+            description: "The Operator pod has been not Ready for five minutes. Check its logs, the onepassword-token Secret, and RBAC."
+        - alert: OnePasswordConnectPodWaiting
+          expr: kube_pod_container_status_waiting_reason{namespace="{{ .Release.Namespace }}", pod=~"onepassword-connect-[a-z0-9-]+", reason=~"CreateContainerConfigError|CreateContainerError|ImagePullBackOff|ErrImagePull"} > 0
+          for: 5m
+          labels:
+            severity: critical
+            context: onepassword-connect
+          annotations:
+            summary: "1Password Connect pod cannot start"
+            description: "A Connect or Operator container is waiting on configuration or an image pull. Verify the op-credentials and onepassword-token Secrets and the image tags."
+{{- end }}

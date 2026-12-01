@@ -1,0 +1,112 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $apiPort := include "onepassword-connect.wrapper.apiPort" . | int }}
+{{- if .Values.connect.connect.create }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Values.connect.connect.applicationName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "onepassword-connect.wrapper.labels" . | nindent 4 }}
+    app.kubernetes.io/component: connect
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ .Values.connect.connect.applicationName }}
+      app.kubernetes.io/component: connect
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # The Operator and other in-namespace clients.
+    - from:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: {{ $apiPort }}
+    # Prometheus and explicitly allowed client namespaces.
+    - from:
+        {{- range .Values.networkPolicy.ingress.apiFromNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ $apiPort }}
+    # The sync health port stays namespace-local.
+    - from:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.connect.connect.sync.httpPort }}
+  egress:
+    # DNS resolution.
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    {{- if .Values.networkPolicy.egress.allowHttps }}
+    # 1Password.com, *.1passwordservices.com and *.1passwordusercontent.com.
+    - ports:
+        - protocol: TCP
+          port: 443
+    {{- end }}
+    {{- with .Values.networkPolicy.egress.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- if .Values.connect.operator.create }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Values.connect.operator.applicationName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "onepassword-connect.wrapper.labels" . | nindent 4 }}
+    app.kubernetes.io/component: operator
+spec:
+  podSelector:
+    matchLabels:
+      name: {{ .Values.connect.connect.applicationName }}
+      app.kubernetes.io/component: operator
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    # DNS resolution for the API server and the Connect Service.
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # The Connect API in the same namespace.
+    - to:
+        - podSelector:
+            matchLabels:
+              app: {{ .Values.connect.connect.applicationName }}
+      ports:
+        - protocol: TCP
+          port: {{ $apiPort }}
+    {{- if .Values.networkPolicy.egress.allowHttps }}
+    # 1Password.com when authenticating with a service account token. Port 443
+    # also covers clients that reach the API server through the `kubernetes`
+    # Service when the CNI evaluates policy before service DNAT.
+    - ports:
+        - protocol: TCP
+          port: 443
+    {{- end }}
+    {{- if .Values.networkPolicy.egress.allowKubernetesApi }}
+    # Kubernetes API server. NetworkPolicy ports are evaluated after service
+    # DNAT for the common CNIs, so this is the backend port (Kubespray: 6443).
+    - ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.egress.kubernetesApiPort }}
+    {{- end }}
+    {{- with .Values.networkPolicy.egress.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}

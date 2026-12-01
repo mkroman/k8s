@@ -1,0 +1,42 @@
+apiVersion: v2
+name: onepassword-connect
+description: >-
+  1Password Connect server and Kubernetes Operator wrapped around the official
+  1Password `connect` Helm chart.
+type: application
+version: 0.1.0
+# Mirrors the pinned upstream chart's appVersion. The deployed image tags come
+# from connect.version and operator.version in values.yaml, which Renovate
+# tracks; bump this together with the dependency. Only update while both
+# images are available.
+appVersion: "1.8.4"
+kubeVersion: ">=1.21.0-0"
+home: https://www.1password.dev/connect
+icon: https://avatars.githubusercontent.com/u/38230737
+sources:
+  - https://github.com/1Password/connect-helm-charts
+  - https://github.com/1Password/connect
+  - https://github.com/1Password/onepassword-operator
+keywords:
+  - onepassword
+  - 1password
+  - connect
+  - secrets-automation
+  - operator
+maintainers:
+  - name: mkroman
+annotations:
+  artifacthub.io/license: MIT
+  artifacthub.io/links: |-
+    - name: Helm chart configuration
+      url: https://www.1password.dev/k8s/helm-config
+    - name: Kubernetes Operator
+      url: https://www.1password.dev/k8s/operator
+    - name: Connect server configuration
+      url: https://www.1password.dev/connect/server-configuration
+    - name: Connect security model
+      url: https://www.1password.dev/connect/security
+dependencies:
+  - name: connect
+    version: 2.4.3
+    repository: https://1password.github.io/connect-helm-charts
