@@ -47,8 +47,10 @@ impl Drop for TelemetryGuard {
     fn drop(&mut self) {
         if let Some(provider) = &self.provider {
             // Best effort: the run result must not be replaced by a flush
-            // error. The explicit shutdown method reports errors.
-            let _ = provider.force_flush();
+            // error. The explicit shutdown method reports errors. Shutdown
+            // (rather than a plain flush) lets the trace-file exporter publish
+            // its buffered spans even when the process returns early.
+            let _ = provider.shutdown();
         }
     }
 }
