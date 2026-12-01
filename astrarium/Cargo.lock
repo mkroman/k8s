@@ -217,7 +217,6 @@ dependencies = [
  "jiff 1.0.3",
  "k8s-openapi",
  "kube",
- "local-ip-address",
  "serde",
  "serde_json",
  "tempfile",

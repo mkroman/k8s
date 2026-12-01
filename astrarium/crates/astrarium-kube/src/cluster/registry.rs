@@ -16,14 +16,12 @@ use base64::engine::general_purpose::STANDARD;
 use url::Url;
 
 use astrarium_suite::manifest::RegistryMirror;
+use astrarium_toolchain::host::{self, HOST_IP_ENV};
 
 use super::ClusterError;
 
 /// The directory containerd reads per-registry host configuration from.
 pub const CERTIFICATE_DIRECTORY: &str = "/etc/containerd/certs.d";
-
-/// Environment variable that overrides the host address reachable from kind.
-pub const HOST_IP_ENV: &str = "ASTRARIUM_HOST_IP";
 
 /// Environment variable pointing at a plain Docker config.json whose
 /// credentials are mounted into every node for registry pulls.
@@ -55,7 +53,8 @@ pub struct MirrorMount {
 ///
 /// 1. the `ASTRARIUM_HOST_IP` environment variable,
 /// 2. the manifest's `registry.host`, unless it is `auto`,
-/// 3. the default-route address reported by [`local_ip_address`],
+/// 3. the default-route address reported by
+///    [`astrarium_toolchain::host::local_ip`],
 /// 4. the gateway of the lowest-metric default route in `/proc/net/route`.
 ///
 /// The last fallback is the Docker bridge gateway on a typical developer
@@ -67,9 +66,9 @@ pub struct MirrorMount {
 ///
 /// Returns [`ClusterError::Registry`] when no host address can be resolved.
 pub fn resolve_registry_host(manifest_host: &str) -> Result<String, ClusterError> {
-    let environment = std::env::var(HOST_IP_ENV).ok();
-    let local = local_ip_address::local_ip().ok();
-    let gateway = read_default_gateway();
+    let environment = std::env::var(host::HOST_IP_ENV).ok();
+    let local = host::local_ip();
+    let gateway = host::read_default_gateway();
     choose_host(
         environment.as_deref(),
         manifest_host,
@@ -88,13 +87,12 @@ fn choose_host(
         return normalize_host(value);
     }
 
-    let configured = manifest_host.trim();
-    if !configured.is_empty() && !configured.eq_ignore_ascii_case("auto") {
+    if let Some(configured) = host::usable(manifest_host) {
         return normalize_host(configured);
     }
 
     if let Some(address) = local {
-        return normalize_host(&address.to_string());
+        return Ok(host::format_host(address));
     }
 
     if let Some(address) = gateway {
@@ -120,11 +118,8 @@ fn normalize_host(value: &str) -> Result<String, ClusterError> {
             "registry host {value:?} contains an invalid character"
         )));
     }
-    if let Ok(address) = value.parse::<IpAddr>() {
-        return Ok(match address {
-            IpAddr::V4(address) => address.to_string(),
-            IpAddr::V6(address) => format!("[{address}]"),
-        });
+    if let Ok(address) = host::parse_ip(value) {
+        return Ok(host::format_host(address));
     }
     if value.contains(':') {
         return Err(ClusterError::Registry(format!(
@@ -132,58 +127,6 @@ fn normalize_host(value: &str) -> Result<String, ClusterError> {
         )));
     }
     Ok(value.to_owned())
-}
-
-fn read_default_gateway() -> Option<String> {
-    let route = fs::read_to_string("/proc/net/route").ok()?;
-    default_gateway_from_proc_route(&route)
-}
-
-/// Parses the lowest-metric default gateway from `/proc/net/route`.
-///
-/// The gateway column is a little-endian 32-bit integer in hexadecimal, for
-/// example `010012AC` is `172.18.0.1`.
-fn default_gateway_from_proc_route(contents: &str) -> Option<String> {
-    let mut best: Option<(u64, String)> = None;
-
-    for line in contents.lines().skip(1) {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.len() < 8 {
-            continue;
-        }
-        if fields[1] != "00000000" {
-            continue;
-        }
-        let flags = u32::from_str_radix(fields[3], 16).ok()?;
-        if flags & 0x2 == 0 {
-            // RTF_GATEWAY is not set: this is a direct route.
-            continue;
-        }
-        let metric = fields[6].parse::<u64>().ok()?;
-        let gateway = gateway_from_hex(fields[2])?;
-        if best
-            .as_ref()
-            .is_none_or(|(best_metric, _)| metric < *best_metric)
-        {
-            best = Some((metric, gateway));
-        }
-    }
-
-    best.map(|(_, gateway)| gateway)
-}
-
-fn gateway_from_hex(value: &str) -> Option<String> {
-    if value.len() != 8 {
-        return None;
-    }
-    let byte = |index: usize| u8::from_str_radix(&value[index..index + 2], 16).ok();
-    Some(format!(
-        "{}.{}.{}.{}",
-        byte(6)?,
-        byte(4)?,
-        byte(2)?,
-        byte(0)?
-    ))
 }
 
 /// Writes the registry layout and returns the files to mount into the nodes.
@@ -429,30 +372,12 @@ mod tests {
     fn registry_hosts_must_not_include_a_port() {
         let error =
             choose_host(Some("192.0.2.10:5000"), "auto", None, None).expect_err("host with port");
-        assert!(matches!(error, ClusterError::Registry(_)));
-    }
-
-    #[test]
-    fn default_gateway_uses_the_lowest_metric_gateway_route() {
-        let route = "\
-Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT
-eth0\t00000000\t010012AC\t0003\t0\t0\t100\t00000000\t0\t0\t0
-eth1\t00000000\t01001BAC\t0003\t0\t0\t10\t00000000\t0\t0\t0
-eth0\t0000FEA9\t00000000\t0001\t0\t0\t1000\t0000FFFF\t0\t0\t0
-";
-        assert_eq!(
-            default_gateway_from_proc_route(route).as_deref(),
-            Some("172.27.0.1")
-        );
-    }
-
-    #[test]
-    fn default_gateway_ignores_direct_routes() {
-        let route = "\
-Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT
-eth0\t00000000\t00000000\t0001\t0\t0\t0\t00000000\t0\t0\t0
-";
-        assert_eq!(default_gateway_from_proc_route(route), None);
+        match error {
+            ClusterError::Registry(message) => {
+                assert!(message.contains("must not include a port"), "{message}");
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
     }
 
     #[test]

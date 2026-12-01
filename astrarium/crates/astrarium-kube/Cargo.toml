@@ -25,7 +25,6 @@ futures.workspace = true
 http.workspace = true
 k8s-openapi.workspace = true
 kube.workspace = true
-local-ip-address.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

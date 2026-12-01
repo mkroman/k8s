@@ -18,16 +18,13 @@ use axum::routing::get;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
-use url::Url;
 
 use astrarium_suite::manifest::Manifest;
 
 use crate::BoxFuture;
 use crate::command::{CommandRunner, CommandSpec, RealCommandRunner, Tool};
+use crate::host;
 use crate::render::RenderError;
-
-/// The environment variable that overrides the chart repository host.
-pub const HOST_IP_ENV: &str = "ASTRARIUM_HOST_IP";
 
 /// A chart repository served over HTTP for Argo CD.
 #[derive(Debug)]
@@ -266,37 +263,31 @@ impl ChartRepositoryServer for HttpChartRepository {
 ///
 /// Returns [`RenderError::Host`] when an explicit host is not an IP address.
 pub fn resolve_host(explicit: Option<&str>) -> Result<IpAddr, RenderError> {
-    if let Some(value) = explicit.and_then(usable_host) {
+    if let Some(value) = explicit.and_then(host::usable) {
         return parse_host(value);
     }
-    if let Ok(value) = std::env::var(HOST_IP_ENV)
-        && let Some(value) = usable_host(&value)
+    if let Ok(value) = std::env::var(host::HOST_IP_ENV)
+        && let Some(value) = host::usable(&value)
     {
         return parse_host(value);
     }
-    match local_ip_address::local_ip() {
-        Ok(address) => Ok(address),
-        Err(error) => {
-            debug!(%error, "could not determine the host address; using loopback");
-            Ok(IpAddr::V4(Ipv4Addr::LOCALHOST))
-        }
-    }
-}
-
-fn usable_host(value: &str) -> Option<&str> {
-    let value = value.trim();
-    if value.is_empty() || value.eq_ignore_ascii_case("auto") {
-        None
+    if let Some(address) = host::local_ip() {
+        Ok(address)
     } else {
-        Some(value)
+        debug!("could not determine the host address; using loopback");
+        Ok(IpAddr::V4(Ipv4Addr::LOCALHOST))
     }
 }
 
 fn parse_host(value: &str) -> Result<IpAddr, RenderError> {
-    value.parse().map_err(|_| RenderError::Host {
+    host::parse_ip(value).map_err(|error| render_host_error(value, &error))
+}
+
+fn render_host_error(value: &str, error: &host::HostError) -> RenderError {
+    RenderError::Host {
         value: value.to_owned(),
-        message: "expected an IPv4 or IPv6 address".to_owned(),
-    })
+        message: error.to_string(),
+    }
 }
 
 /// Formats a repository URL.
@@ -305,25 +296,9 @@ fn parse_host(value: &str) -> Result<IpAddr, RenderError> {
 ///
 /// Returns [`RenderError::Host`] when the host or port cannot be represented
 /// in an HTTP URL.
-pub fn format_url(host: IpAddr, port: u16) -> Result<String, RenderError> {
-    let host = match host {
-        IpAddr::V4(address) => address.to_string(),
-        IpAddr::V6(address) => format!("[{address}]"),
-    };
-    let mut url = Url::parse("http://localhost").map_err(|error| RenderError::Host {
-        value: host.clone(),
-        message: error.to_string(),
-    })?;
-    url.set_host(Some(&host))
-        .map_err(|error| RenderError::Host {
-            value: host.clone(),
-            message: error.to_string(),
-        })?;
-    url.set_port(Some(port)).map_err(|()| RenderError::Host {
-        value: host,
-        message: "invalid port".to_owned(),
-    })?;
-    Ok(url.to_string().trim_end_matches('/').to_owned())
+pub fn format_url(address: IpAddr, port: u16) -> Result<String, RenderError> {
+    host::format_http_url(address, port)
+        .map_err(|error| render_host_error(&host::format_host(address), &error))
 }
 
 #[derive(Clone)]
@@ -549,7 +524,13 @@ mod tests {
             resolve_host(Some("127.0.0.1")).expect("host"),
             IpAddr::V4(Ipv4Addr::LOCALHOST)
         );
-        assert!(resolve_host(Some("example.test")).is_err());
+        let error = resolve_host(Some("example.test")).expect_err("hostname rejected");
+        assert!(
+            error
+                .to_string()
+                .contains("expected an IPv4 or IPv6 address"),
+            "{error}"
+        );
         assert_eq!(
             resolve_host(Some("auto")).expect("auto"),
             resolve_host(None).expect("auto")
