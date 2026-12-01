@@ -128,7 +128,7 @@ cargo build --locked --release
 ./target/release/astrarium doctor
 ```
 
-The Astrarium CI, release and e2e workflows are in place. The e2e workflow
+The Astrarium CI, release, and E2E workflows are in place. The e2e workflow
 builds the tool for source changes and downloads the pinned release for app-only
 changes. The legacy shell harness has been removed.
 

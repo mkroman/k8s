@@ -1,4 +1,4 @@
-name: Astrarium release
+name: Astrarium Release
 
 on:
   push:
@@ -26,7 +26,7 @@ env:
 
 jobs:
   verify:
-    name: Verify tag
+    name: Verify release tag
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -136,7 +136,7 @@ jobs:
         retention-days: 1
 
   release:
-    name: Publish release
+    name: Publish GitHub release
     needs: [verify, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -201,7 +201,7 @@ jobs:
       run: |
         set -euo pipefail
         {
-          echo "## Astrarium release ${VERSION}"
+          echo "## Astrarium Release ${VERSION}"
           echo
           echo "Tag: \`${TAG}\`"
           echo

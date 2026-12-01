@@ -107,16 +107,37 @@ Set `REGISTRY` to override the default registry host.
 
 ## Workflows
 
-- `.github/workflows/validate-manifests.yaml` runs the YAML, Kustomize, app-of-apps, and Helm checks above.
-- `.github/workflows/validate-dashboards.yaml` runs the dashboard check when
-  files under `grafana/dashboards/` or the validator change.
-- `.github/workflows/lint-ci.yaml` runs `jactionlint` (the `correctness`
-  profile), shellcheck, and zizmor.
+Workflow display names are short title-case phrases that name the subject and
+the action (`Astrarium CI`, `Validate Manifests`), and file names match in
+lowercase kebab-case. Job display names are unique, sentence-case outcome
+phrases because GitHub uses job names as status-check names. Matrix job IDs show
+as `Matrix: <id>` on the run page, and a reusable workflow caller name becomes
+the parent heading, so keep both readable in the nested run view. Renaming a
+workflow file creates a new Actions entry and leaves the old one in the sidebar,
+so rename a file only when the new name is worth that churn. See
+[RFD 0009](../../astrarium/rfd/0009-github-actions-naming.md) for the full rules
+and the current mapping.
+
+- `.github/workflows/astrarium-ci.yaml` runs the Astrarium formatting, Clippy,
+  test, documentation, and release-build checks.
 - `.github/workflows/astrarium-e2e.yaml` runs the changed-application e2e
   tests on kind through Astrarium; see [`astrarium/README.md`](../../astrarium/README.md)
-  and [`hack/e2e/README.md`](../e2e/README.md). The authenticated `run` job and
+  and [`hack/e2e/README.md`](../e2e/README.md). The authenticated `app` job and
   the Renovate container job are skipped for fork pull requests because
   repository secrets are not exposed there.
+- `.github/workflows/astrarium-release.yaml` publishes the `astrarium` binaries
+  for `astrarium-v*` tags.
+- `.github/workflows/container-images.yaml` builds, signs, and pins the ser2net
+  image; `.github/workflows/container-images-release.yaml` runs it for
+  `ser2net-*` tags.
+- `.github/workflows/validate-automation.yaml` runs `jactionlint` (the
+  `correctness` profile), shellcheck, the Renovate config validator, and zizmor.
+- `.github/workflows/validate-grafana-dashboards.yaml` validates the dashboard
+  JSON when files under `grafana/dashboards/` or the validator change.
+- `.github/workflows/validate-manifests.yaml` runs the YAML, Kustomize,
+  app-of-apps, Helm, chart-case, and e2e-contract checks above.
+- `.github/workflows/validate-vector-config.yaml` validates the Vector
+  configuration contracts.
 
 The workflows use official `actions/*` and `azure/*` actions, `jdx/mise-action`,
 the official zizmor action, and the pinned `docker/login-action` used by the

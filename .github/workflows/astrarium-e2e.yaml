@@ -1,6 +1,6 @@
-name: Astrarium e2e
+name: Astrarium E2E
 
-# Astrarium e2e. Pull requests and pushes select apps from the diff; a manual
+# Astrarium E2E. Pull requests and pushes select apps from the diff; a manual
 # dispatch runs the whole suite or one app. The workflow downloads the pinned
 # release from `.github/astrarium-version`.
 #
@@ -40,7 +40,7 @@ defaults:
 
 jobs:
   changes:
-    name: Detect source changes
+    name: Detect Astrarium changes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -111,7 +111,7 @@ jobs:
         retention-days: 1
 
   plan:
-    name: Plan matrix
+    name: Plan E2E matrix
     needs: [changes, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -174,7 +174,7 @@ jobs:
           echo "has_apps=false" >>"${GITHUB_OUTPUT}"
         fi
         {
-          echo "## Astrarium e2e plan"
+          echo "## Astrarium E2E plan"
           echo
           echo "Selected ${count} app(s)."
           echo
@@ -183,8 +183,8 @@ jobs:
           echo '```'
         } >>"${GITHUB_STEP_SUMMARY}"
 
-  run:
-    name: App ${{ matrix.app }}
+  app:
+    name: E2E ${{ matrix.app }}
     needs: [changes, build, plan]
     # Repository secrets are not available to fork pull requests. Run this
     # authenticated job only for branches in this repository.
@@ -333,7 +333,7 @@ jobs:
       run: |
         set -euo pipefail
         {
-          echo "## Astrarium e2e: ${APP}"
+          echo "## Astrarium E2E: ${APP}"
           echo
           echo "Result: **${JOB_STATUS}**."
         } >>"${GITHUB_STEP_SUMMARY}"

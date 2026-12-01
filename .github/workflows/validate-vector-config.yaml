@@ -1,4 +1,4 @@
-name: Validate Vector config
+name: Validate Vector Config
 
 on:
   pull_request:
@@ -39,7 +39,7 @@ defaults:
 
 jobs:
   vector-config:
-    name: Vector config contracts
+    name: Check Vector config
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

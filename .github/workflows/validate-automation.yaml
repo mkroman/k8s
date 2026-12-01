@@ -1,4 +1,4 @@
-name: Lint automation
+name: Validate Automation
 
 on:
   pull_request:
@@ -19,7 +19,7 @@ defaults:
 
 jobs:
   actionlint:
-    name: actionlint
+    name: Lint workflows
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -36,7 +36,7 @@ jobs:
         run: mise run lint:workflows
 
   shellcheck:
-    name: shellcheck
+    name: Lint shell scripts
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -53,7 +53,7 @@ jobs:
         run: mise run lint:shell
 
   renovate:
-    name: renovate config
+    name: Validate Renovate config
     # The registry login uses repository secrets, which are unavailable to
     # fork pull requests. Do not check out or run fork code with those secrets.
     if: >-
@@ -97,7 +97,7 @@ jobs:
             --no-global --strict renovate.json
 
   zizmor:
-    name: zizmor
+    name: Audit workflow security
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

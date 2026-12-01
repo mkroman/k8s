@@ -86,7 +86,8 @@ a pull request, so the change is reviewed and revertible.
 | `.github/workflows/astrarium-e2e.yaml` | PR/push, `workflow_dispatch` | build source when needed, plan and run app matrix |
 
 The release and e2e workflows are separate so a failed release cannot cancel an
-e2e run and a tag push cannot be cancelled by a branch push.
+e2e run and a tag push cannot be cancelled by a branch push. Workflow, job, and
+file naming follow RFD 0009.
 
 ### Common rules
 
@@ -161,7 +162,7 @@ are installed from crates.io rather than a third-party action. `actionlint`,
 ### Release
 
 ```yaml
-name: Astrarium release
+name: Astrarium Release
 on:
   push:
     tags: ["astrarium-v*"]

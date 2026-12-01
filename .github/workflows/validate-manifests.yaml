@@ -1,4 +1,4 @@
-name: Validate manifests
+name: Validate Manifests
 
 on:
   pull_request:
@@ -23,7 +23,7 @@ env:
 
 jobs:
   yaml:
-    name: YAML syntax
+    name: Lint YAML
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -39,7 +39,7 @@ jobs:
         run: ./hack/ci/lint-yaml.sh
 
   kustomize:
-    name: Kustomize build
+    name: Validate Kustomize
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -62,7 +62,7 @@ jobs:
         run: mise run validate:app-of-apps
 
   helm:
-    name: Helm templates
+    name: Validate Helm charts
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
