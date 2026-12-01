@@ -18,6 +18,10 @@ defaults:
     shell: bash
 
 env:
+  # The mise-action installs each job's tools with GITHUB_TOKEN. A later
+  # `mise run` must not lazily install the rest of mise.toml: those requests are
+  # unauthenticated and hit GitHub's 60-requests-per-hour IP limit.
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
   YAMLLINT_VERSION: "1.38.0"
   KUBECTL_VERSION: "v1.37.1"
 

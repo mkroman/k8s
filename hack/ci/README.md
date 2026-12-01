@@ -118,6 +118,14 @@ so rename a file only when the new name is worth that churn. See
 [RFD 0009](../../astrarium/rfd/0009-github-actions-naming.md) for the full rules
 and the current mapping.
 
+CI sets `MISE_TASK_RUN_AUTO_INSTALL=false`. Each job installs its own tools
+through `jdx/mise-action`, which authenticates the install with `github.token`.
+A later `mise run` must not lazily install missing tools: those requests are
+anonymous and share GitHub's 60-requests-per-hour IP limit. If a task needs a
+new tool, add it to that job's `install_args`. If a later step genuinely must
+install a tool, persist the token with `persist_github_token: true` or set
+`GITHUB_TOKEN` in that step's environment.
+
 - `.github/workflows/astrarium-ci.yaml` runs the Astrarium formatting, Clippy,
   test, documentation, and release-build checks.
 - `.github/workflows/astrarium-e2e.yaml` runs the changed-application e2e

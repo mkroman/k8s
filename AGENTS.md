@@ -132,6 +132,9 @@ git diff --check
   `mise.lock`. After changing a tool, refresh them with `mise lock`, never by
   hand. The mise CLI version lives in the `jdx/mise-action` `version` inputs
   and `renovate.json`'s `constraints.mise`; `min_version` is only a floor.
+- CI sets `MISE_TASK_RUN_AUTO_INSTALL=false`. `jdx/mise-action` installs each
+  job's tools with the workflow token; do not rely on `mise run` to install
+  missing tools in CI, because later steps use GitHub's anonymous rate limit.
 
 ## E2E (kind + Argo CD)
 

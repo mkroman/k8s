@@ -37,6 +37,12 @@ defaults:
   run:
     shell: bash
 
+env:
+  # The mise-action installs helm and vector with GITHUB_TOKEN. A later
+  # `mise run` must not lazily install the rest of mise.toml: those requests are
+  # unauthenticated and hit GitHub's 60-requests-per-hour IP limit.
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
 jobs:
   vector-config:
     name: Check Vector config
