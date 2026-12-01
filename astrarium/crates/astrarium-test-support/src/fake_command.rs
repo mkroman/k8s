@@ -146,7 +146,6 @@ fn fake_success(stdout: String) -> CommandOutput {
         status: ExitStatus::default(),
         stdout,
         stderr: String::new(),
-        command: "fake".to_owned(),
     }
 }
 

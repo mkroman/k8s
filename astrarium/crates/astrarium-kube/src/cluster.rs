@@ -673,7 +673,6 @@ mod tests {
             status: std::process::ExitStatus::from_raw(0),
             stdout: stdout.to_owned(),
             stderr: String::new(),
-            command: "kind".to_owned(),
         }
     }
 

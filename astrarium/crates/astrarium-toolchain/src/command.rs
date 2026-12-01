@@ -2,8 +2,10 @@
 //!
 //! Astrarium is deliberately restricted to `helm`, `kustomize` and `kind`.
 //! Everything else — Git, Kubernetes API access and HTTP — goes through Rust
-//! libraries. The [`Tool`] enum makes that restriction part of the API: there
-//! is no way to construct a command for another executable.
+//! libraries. [`Tool`] identifies the external tool and supplies its default
+//! program name. A manifest may configure an executable path for a tool (for
+//! example `/usr/local/bin/helm`), so [`CommandSpec::with_program`]
+//! deliberately accepts that path instead of the default name.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -48,8 +50,8 @@ impl Tool {
 /// A fully described external command.
 #[derive(Clone, Debug, Default)]
 pub struct CommandSpec {
-    /// The tool being invoked.
-    pub tool: Option<Tool>,
+    /// The tool being invoked, when the spec was built for one.
+    tool: Option<Tool>,
     /// The executable path or name. Defaults to the tool's program name.
     pub program: String,
     /// Arguments, passed without shell interpolation.
@@ -83,6 +85,15 @@ impl CommandSpec {
             program: program.into(),
             ..Self::default()
         }
+    }
+
+    /// Returns the tool this command targets, when the spec names one.
+    ///
+    /// [`CommandSpec::new`] and [`CommandSpec::with_program`] always set the
+    /// tool; a default-constructed spec has none.
+    #[must_use]
+    pub const fn tool(&self) -> Option<Tool> {
+        self.tool
     }
 
     /// Appends one argument.
@@ -170,8 +181,6 @@ pub struct CommandOutput {
     pub stdout: String,
     /// UTF-8 lossy standard error.
     pub stderr: String,
-    /// The command that produced the output, with arguments redacted.
-    pub command: String,
 }
 
 impl CommandOutput {
@@ -179,18 +188,6 @@ impl CommandOutput {
     #[must_use]
     pub fn success(&self) -> bool {
         self.status.success()
-    }
-
-    /// Returns a bounded tail of standard error, useful for diagnostics.
-    #[must_use]
-    pub fn stderr_tail(&self, max_lines: usize) -> String {
-        tail_lines(&self.stderr, max_lines)
-    }
-
-    /// Returns a bounded tail of standard output, useful for diagnostics.
-    #[must_use]
-    pub fn stdout_tail(&self, max_lines: usize) -> String {
-        tail_lines(&self.stdout, max_lines)
     }
 }
 
@@ -321,7 +318,6 @@ async fn run_real(spec: CommandSpec) -> Result<CommandOutput, CommandError> {
         status: output.status,
         stdout,
         stderr,
-        command: command_line,
     })
 }
 
@@ -334,6 +330,40 @@ fn tail_lines(value: &str, max_lines: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_supplies_the_default_program() {
+        for (tool, program) in [
+            (Tool::Helm, "helm"),
+            (Tool::Kustomize, "kustomize"),
+            (Tool::Kind, "kind"),
+        ] {
+            let spec = CommandSpec::new(tool);
+            assert_eq!(spec.tool(), Some(tool));
+            assert_eq!(spec.program, program);
+            assert_eq!(tool.default_program(), program);
+            assert_eq!(tool.as_str(), program);
+        }
+    }
+
+    #[test]
+    fn configured_program_keeps_the_tool() {
+        let spec = CommandSpec::with_program(Tool::Helm, "/usr/local/bin/helm")
+            .arg("version")
+            .arg("--password")
+            .arg("hunter2");
+        assert_eq!(spec.tool(), Some(Tool::Helm));
+        assert_eq!(spec.program, "/usr/local/bin/helm");
+
+        let display = spec.display_command();
+        assert!(display.starts_with("/usr/local/bin/helm version"));
+        assert!(!display.contains("hunter2"));
+    }
+
+    #[test]
+    fn default_spec_has_no_tool() {
+        assert_eq!(CommandSpec::default().tool(), None);
+    }
 
     #[test]
     fn display_command_redacts_secrets() {
