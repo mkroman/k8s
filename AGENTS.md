@@ -1,7 +1,7 @@
 # Agent notes
 
 GitOps app-of-apps for a home-lab Kubernetes cluster managed by Argo CD.
-Deeper docs: `hack/ci/README.md` (CI scripts, tool manifest),
+Deeper docs: `hack/ci/README.md` (CI scripts, mise-managed tools),
 `astrium/README.md` (Astrarium e2e runner), `hack/e2e/README.md` (shared e2e
 inputs), `spegel/README.md` (containerd).
 
@@ -75,9 +75,10 @@ inputs), `spegel/README.md` (containerd).
   concurrency.
 - CI/release: project CI builds/tests/checks the workspace. Release tags are
   `astrarium-vX.Y.Z`; release binaries are uploaded to GitHub Releases and
-  cached via a local composite action. No new third-party Actions; pin runner
-  images and action SHAs. E2E and the Renovate container job need repository
-  secrets, so workflows skip them for fork pull requests.
+  cached via a local composite action. No new third-party Actions beyond the
+  pinned `jdx/mise-action`; pin runner images and action SHAs. E2E and the
+  Renovate container job need repository secrets, so workflows skip them for
+  fork pull requests.
 - Do not add new shell e2e scripts; extend Astrarium instead. `hack/e2e`
   contains only shared inputs (catalogue, kind config and Argo CD overlay).
 - Agent workflow: define shared interfaces first, then parallelize by module
@@ -86,9 +87,8 @@ inputs), `spegel/README.md` (containerd).
 
 ## Checks
 
-Install the pinned CI tools with
-`./hack/ci/install-tools.sh ~/.local/bin [tool ...]`. Helm, kubectl and
-yamllint must be installed separately.
+Install the pinned CI tools with `mise install --locked`. `kubectl` and
+`yamllint` are not managed by mise and must be installed separately.
 
 Astrarium workspace checks (from `astrium/`):
 
@@ -100,21 +100,23 @@ cargo build --locked --release
 ./target/release/astrarium doctor
 ```
 
-Repository checks:
+The same gates run through mise from the repository root (`rust:fmt`,
+`rust:clippy`, `rust:test` and `rust:build` use `astrium/Cargo.toml`). Run
+`mise tasks` to list the available tasks and their descriptions. Repository
+checks:
 
 ```bash
-./hack/ci/lint-yaml.sh                      # plain YAML; skips templates/, charts/, workflows
-./hack/ci/validate-helm.sh spegel           # one chart: dep build, lint, render, kubeconform
-./hack/ci/validate-helm.sh                  # every chart (CI)
-./hack/ci/validate-chart-cases.sh           # data-driven render/negative chart cases
-./hack/ci/validate-e2e-contract.sh          # shared Argo CD e2e probe contract
+mise run lint                               # jactionlint, ShellCheck, YAML
+mise run validate                           # Kustomize, Helm, chart cases, e2e contract, dashboards
+mise run validate:helm                      # every chart
+mise run validate:helm spegel               # one chart, useful while iterating
+mise run validate:vector                    # needs PyYAML and helm repos from hack/e2e/apps.yaml
+mise run rust                               # Astrarium fmt, Clippy and tests
+mise run check                              # lint + validate + rust
+mise run 'lint:*'                           # run a task group
+mise run --tag validate                     # select every validation task
 ./hack/ci/validate-ci-images.sh stalwart    # registry image preflight (needs registry login)
 ./hack/ci/prepare-ci-images.sh              # pre-pull host images through the registry
-./hack/ci/validate-kustomize.sh             # every kustomization.yaml
-./hack/ci/validate-app-of-apps.sh           # root app keeps SSA + server-side diff
-./hack/ci/validate-dashboards.py            # grafana/dashboards/*.json; datasources must use $datasource
-python3 hack/ci/test-vector-config.py       # vector/quickwit; needs helm repos from hack/e2e/apps.yaml, vector, PyYAML
-shellcheck hack/ci/*.sh
 git diff --check
 ```
 
@@ -123,12 +125,13 @@ git diff --check
   `values-magistr.yaml`, `values-topic-metrics.yaml` and `values-kind.yaml`.
   When you change one, check it with
   `helm template <chart> -f <chart>/<file>`.
-- CI also runs actionlint, zizmor and
+- CI also runs jactionlint, zizmor and
   `renovate-config-validator --strict renovate.json`. Pin workflow actions to
   commit SHAs.
-- Tools are pinned in `hack/ci/tools.txt`. Keep `repo`, `version` and
-  `sha256` directly after the `[tool]` header, because Renovate's regex
-  depends on that order.
+- Tools are pinned in `mise.toml`; checksums and download URLs live in
+  `mise.lock`. After changing a tool, refresh them with `mise lock`, never by
+  hand. The mise CLI version lives in the `jdx/mise-action` `version` inputs
+  and `renovate.json`'s `constraints.mise`; `min_version` is only a floor.
 
 ## E2E (kind + Argo CD)
 

@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/jdx/jactionlint/main/schema/jactionlint-config.json
+#
+# Keep the checks that actionlint ran. The security and policy rules of the
+# default profile are already covered by zizmor.
+profile: correctness
+
+ignores:
+  # The tag-only release caller never runs pin-digest, which is gated to pushes
+  # on main. Granting its write permissions here would widen the token for
+  # every image release, so accept the finding instead.
+  - rule: workflow-call-permissions
+    file: .github/workflows/container-images-release.yaml
+    job: ser2net
+    reason: pin-digest only runs on main and is intentionally not reachable from tag releases

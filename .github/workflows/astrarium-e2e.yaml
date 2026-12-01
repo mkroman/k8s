@@ -232,23 +232,11 @@ jobs:
       with:
         version: ${{ steps.version.outputs.version }}
         token: ${{ github.token }}
-    - name: Install Helm
-      env:
-        HELM_VERSION: v4.3.0
-        HELM_SHA256: 86584a54def73570558f66f5111cc53dfed56689637ae32c1201205d494f54fb
-      run: |
-        set -euo pipefail
-        tmp="$(mktemp -d)"
-        trap 'rm -rf "${tmp}"' EXIT
-        archive="helm-${HELM_VERSION}-linux-amd64.tar.gz"
-        curl -fsSL "https://get.helm.sh/${archive}" -o "${tmp}/${archive}"
-        printf '%s  %s\n' "${HELM_SHA256}" "${tmp}/${archive}" |
-          sha256sum --check --status
-        tar -xzf "${tmp}/${archive}" -C "${tmp}"
-        install -m 0755 "${tmp}/linux-amd64/helm" "${HOME}/.local/bin/helm"
-        helm version --short
-    - name: Install kind, kustomize and yq
-      run: ./hack/ci/install-tools.sh "${HOME}/.local/bin" kind kustomize yq
+    - name: Set up mise
+      uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      with:
+        version: "2026.11.16"
+        install_args: "helm kind kustomize yq"
     - name: Log in to the registry
       uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
       with:

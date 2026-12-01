@@ -20,7 +20,6 @@ defaults:
 env:
   YAMLLINT_VERSION: "1.38.0"
   KUBECTL_VERSION: "v1.37.1"
-  HELM_VERSION: "v3.22.1"
 
 jobs:
   yaml:
@@ -52,13 +51,15 @@ jobs:
         uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
         with:
           version: ${{ env.KUBECTL_VERSION }}
-      - name: Install kubeconform and yq
-        # GitHub-hosted ubuntu-latest already has $HOME/.local/bin on PATH.
-        run: ./hack/ci/install-tools.sh "${HOME}/.local/bin" kubeconform yq
+      - name: Set up mise
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: "2026.11.16"
+          install_args: "kubeconform yq"
       - name: Build and validate
-        run: ./hack/ci/validate-kustomize.sh
+        run: mise run validate:kustomize
       - name: Validate app-of-apps sync policy
-        run: ./hack/ci/validate-app-of-apps.sh
+        run: mise run validate:app-of-apps
 
   helm:
     name: Helm templates
@@ -69,16 +70,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: Set up mise
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
-          version: ${{ env.HELM_VERSION }}
-      - name: Install kubeconform and yq
-        # GitHub-hosted ubuntu-latest already has $HOME/.local/bin on PATH.
-        run: ./hack/ci/install-tools.sh "${HOME}/.local/bin" kubeconform yq
+          version: "2026.11.16"
+          install_args: "helm kubeconform yq"
       - name: Render and validate every chart
-        run: ./hack/ci/validate-helm.sh
+        run: mise run validate:helm
       - name: Validate chart cases
-        run: ./hack/ci/validate-chart-cases.sh
+        run: mise run validate:chart-cases
       - name: Validate e2e probe contract
-        run: ./hack/ci/validate-e2e-contract.sh
+        run: mise run validate:e2e-contract
