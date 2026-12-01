@@ -16,7 +16,7 @@ root.
 
 The workspace, native manifest, command-line shell, telemetry bootstrap and
 the local compose stack are in place. `astrarium run --app <name>` is working
-end-to-end for the Kustomize and Helm smoke apps (`mosquitto`, `zigbee2mqtt`,
+end-to-end for the Kustomize and Helm smoke apps (`mosquitto`,
 `cert-manager`, `prometheus-operator`, `monitoring`, and the cold-image
 `spegel` probe). See `rfd/README.md` and the RFDs for the design, and
 `../astrarium.toml` for this repository's suite.
