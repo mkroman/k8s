@@ -26,7 +26,7 @@ pub mod telemetry;
 pub mod upgrade;
 
 pub use astrarium_kube::argocd::{AppProject, AppProjectSpec, Application, ApplicationSpec};
-pub use astrarium_kube::cluster::{ClusterError, ClusterHandle, ClusterOptions, ClusterProvider};
+pub use astrarium_kube::cluster::{ClusterError, ClusterHandle, ClusterOptions};
 pub use astrarium_kube::{argocd, cluster, kube, probe};
 pub use astrarium_suite::BoxFuture;
 pub use astrarium_suite::clock::{Clock, SystemClock};

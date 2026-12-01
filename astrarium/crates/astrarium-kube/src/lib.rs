@@ -22,5 +22,5 @@ pub mod kube;
 pub mod probe;
 
 pub use argocd::{AppProject, AppProjectSpec, Application, ApplicationSpec};
-pub use cluster::{ClusterError, ClusterHandle, ClusterOptions, ClusterProvider};
+pub use cluster::{ClusterError, ClusterHandle, ClusterOptions};
 pub use kube::{KubeApi, KubeClient, KubeError};

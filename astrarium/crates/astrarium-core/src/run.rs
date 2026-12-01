@@ -27,7 +27,7 @@ use crate::argocd::{
     apply_app_project, apply_application, apply_namespace, install_argo_cd,
 };
 use crate::clock::Clock;
-use crate::cluster::{ClusterError, ClusterOptions, ClusterProvider, KindCluster};
+use crate::cluster::{ClusterError, ClusterOptions, KindCluster};
 use crate::command::CommandRunner;
 use crate::diagnostics::DiagnosticsError;
 use crate::kube::{ApplyOptions, KubeApi, KubeClient, KubeError};
@@ -213,7 +213,7 @@ pub async fn run_suite(
 
     let cluster = KindCluster::new(runner.clone());
     let handle = cluster
-        .create(ClusterOptions {
+        .create_cluster(ClusterOptions {
             name: cluster_name.clone(),
             kind_config,
             kubeconfig: kubeconfig.clone(),
