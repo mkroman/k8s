@@ -1,0 +1,84 @@
+{{/*
+Least-privilege replacement for the upstream ClusterRole. The upstream role
+grants cluster-wide CRUD on pods, services, endpoints, PVCs, configmaps,
+namespaces, daemonsets, replicasets, statefulsets, servicemonitors and
+onepassword.com/*, but the Operator only uses the resources below:
+  - OnePasswordItem reconciler (informer, finalizers, status)
+  - Secrets (materialize items, poll for updates, clean up)
+  - Deployments (annotation reconciler, finalizer, automatic rollout restart)
+  - Namespaces (auto-restart annotation lookup)
+  - Events (recorder)
+The chart disables connect.operator.clusterRole.create; the upstream chart
+renders the ClusterRoleBinding itself and binds it to this role name (and, when
+connect.operator.watchNamespace is set, one RoleBinding per namespace instead).
+*/}}
+{{- if and .Values.connect.operator.create .Values.rbac.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Values.connect.operator.clusterRole.name }}
+  labels:
+    {{- include "onepassword-connect.wrapper.labels" . | nindent 4 }}
+    app.kubernetes.io/component: operator
+rules:
+  - apiGroups:
+      - onepassword.com
+    resources:
+      - onepassworditems
+    verbs:
+      - get
+      - list
+      - watch
+      - update
+      - patch
+  - apiGroups:
+      - onepassword.com
+    resources:
+      - onepassworditems/status
+    verbs:
+      - get
+      - update
+      - patch
+  - apiGroups:
+      - ""
+    resources:
+      - secrets
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+  - apiGroups:
+      - apps
+    resources:
+      - deployments
+    verbs:
+      - get
+      - list
+      - watch
+      - update
+  - apiGroups:
+      - ""
+    resources:
+      - namespaces
+    verbs:
+      - get
+      - list
+      # The auto-restart poller reads namespace annotations through the
+      # controller-runtime cache, whose Namespace informer needs watch as well
+      # as list.
+      - watch
+  - apiGroups:
+      - ""
+    resources:
+      - events
+    verbs:
+      - create
+      - patch
+  {{- with .Values.rbac.extraRules }}
+  {{- toYaml . | nindent 2 }}
+  {{- end }}
+{{- end }}

@@ -1,0 +1,17 @@
+1Password Connect and the Kubernetes Operator are deployed to namespace
+{{ .Release.Namespace }}.
+
+Before the pods can start, these Secrets must exist in the namespace:
+
+  {{ .Values.connect.connect.credentialsName }}
+    key {{ .Values.connect.connect.credentialsKey }} - contents of 1password-credentials.json
+  {{ .Values.connect.operator.token.name }}
+    key {{ .Values.connect.operator.token.key }} - a Connect access token for the Operator
+
+Commit both as SealedSecrets; see onepassword-connect/README.md. The chart
+refuses to render plaintext credentials.
+
+Connect API (cluster-internal): http://{{ .Values.connect.connect.host }}:{{ .Values.connect.connect.api.httpPort }}
+Check status:
+  kubectl -n {{ .Release.Namespace }} get pods,secrets
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ .Values.connect.connect.applicationName }} -c {{ .Values.connect.connect.api.name }}

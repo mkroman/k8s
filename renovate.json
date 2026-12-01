@@ -59,6 +59,16 @@
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*[A-Za-z0-9_]+: [^:\\s]+:(?<currentValue>\\S+)"
       ]
+    },
+    {
+      "customType": "regex",
+      "description": "Update image versions pinned in the 1Password Connect wrapper values",
+      "managerFilePatterns": [
+        "/^onepassword-connect\\/values\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?:\\s+versioning=(?<versioning>\\S+))?\\r?\\n\\s+version: [\"']?(?<currentValue>[^\\s\"']+)[\"']?"
+      ]
     }
   ],
   "packageRules": [
@@ -77,6 +87,16 @@
       "matchFileNames": [
         "**/values-kind.yaml",
         "hack/e2e/values-common.yaml"
+      ],
+      "pinDigests": false
+    },
+    {
+      "description": "Do not add image digests to the 1Password Connect wrapper values: one connect version drives both Connect images",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchFileNames": [
+        "onepassword-connect/values.yaml"
       ],
       "pinDigests": false
     },
@@ -120,6 +140,17 @@
       ],
       "groupName": "grafana",
       "groupSlug": "grafana"
+    },
+    {
+      "description": "Keep the 1Password Connect chart and images in one PR and let releases settle before deploying",
+      "matchPackageNames": [
+        "connect",
+        "1password/connect-api",
+        "1password/onepassword-operator"
+      ],
+      "groupName": "1password-connect",
+      "groupSlug": "1password-connect",
+      "minimumReleaseAge": "3 days"
     },
     {
       "description": "The self-hosted Renovate image is controlled by the chart appVersion",
