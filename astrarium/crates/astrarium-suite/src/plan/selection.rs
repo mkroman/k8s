@@ -6,12 +6,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use gix::ObjectId;
 use gix::bstr::ByteSlice;
 
-use crate::manifest::{AppSpec, Manifest};
+use crate::manifest::{AppSpec, Manifest, normalize_lexically};
 use crate::plan::{
     Plan, PreviousResults, SelectionError, SelectionReason, SelectionRequest, build_plan,
 };
@@ -225,22 +225,6 @@ fn repo_path(manifest: &Manifest, work_dir: &Path, path: &Path) -> PathBuf {
         .strip_prefix(work_dir)
         .unwrap_or_else(|_| Path::new(""));
     normalize_lexically(&root.join(path))
-}
-
-fn normalize_lexically(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
-            Component::RootDir => normalized.push(Path::new("/")),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            Component::Normal(part) => normalized.push(part),
-        }
-    }
-    normalized
 }
 
 fn path_matches(path: &Path, candidate: &Path) -> bool {

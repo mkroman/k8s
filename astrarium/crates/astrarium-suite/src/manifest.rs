@@ -884,9 +884,6 @@ impl Manifest {
                 });
             }
 
-            if app.requires_fresh_image && app.stale_probe_resources.is_none() {
-                // This is allowed: a cold-image app may have no stale resources.
-            }
             if app.stale_probe_resources.as_ref().is_some_and(|stale| {
                 stale.resource_names.is_empty() && stale.pod_label_selectors.is_empty()
             }) {
@@ -1135,7 +1132,7 @@ impl AppSpec {
     }
 }
 
-fn normalize_lexically(path: &Path) -> PathBuf {
+pub(crate) fn normalize_lexically(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {

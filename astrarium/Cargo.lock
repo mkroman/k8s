@@ -181,11 +181,11 @@ dependencies = [
 name = "astrarium-core"
 version = "0.1.2"
 dependencies = [
+ "astrarium-suite",
  "axum",
  "base64 0.23.1",
  "bollard",
  "futures",
- "gix",
  "http",
  "insta",
  "jiff 1.0.3",
@@ -196,7 +196,6 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "reqwest",
- "schemars",
  "semver",
  "serde",
  "serde_json",
@@ -205,10 +204,26 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-util",
- "toml",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+ "url",
+ "yaml_serde",
+]
+
+[[package]]
+name = "astrarium-suite"
+version = "0.1.2"
+dependencies = [
+ "gix",
+ "schemars",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "toml",
  "url",
  "yaml_serde",
 ]

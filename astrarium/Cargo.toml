@@ -2,6 +2,7 @@
 members = [
   "crates/astrarium",
   "crates/astrarium-core",
+  "crates/astrarium-suite",
   "crates/astrarium-test-support",
 ]
 resolver = "3"
@@ -20,6 +21,7 @@ categories = ["development-tools::testing"]
 
 [workspace.dependencies]
 astrarium-core = { version = "0.1.2", path = "crates/astrarium-core" }
+astrarium-suite = { version = "0.1.2", path = "crates/astrarium-suite" }
 astrarium-test-support = { version = "0.1.2", path = "crates/astrarium-test-support" }
 
 axum = "0.8.9"
