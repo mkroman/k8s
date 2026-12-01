@@ -92,3 +92,26 @@ format_push_string = "allow"
 
 [workspace.lints.cargo]
 unused_dependencies = "warn"
+
+# Cargo's recommended debug-info trade-off for development builds. Workspace
+# crates keep just enough debug info for file:line panic backtraces, while
+# dependencies are compiled with none, which speeds up code generation and
+# linking and shrinks the target directory. Dependency frames in a backtrace
+# therefore lose variable and type information; panics in workspace crates
+# still report file:line. `cargo test` inherits this through the `test`
+# profile. Build with `--profile debugging` to restore full debug info for
+# workspace crates when a debugger session needs it; the dependency override
+# below still applies.
+[profile.dev]
+# Keep file:line backtraces for workspace crates, but not variables/types.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+# `"*"` matches dependencies only, never workspace members.
+debug = false
+
+# Opt into full debug info when a debugger is actually needed:
+#   cargo build --profile debugging
+[profile.debugging]
+inherits = "dev"
+debug = true
