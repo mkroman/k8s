@@ -14,56 +14,14 @@ impl Manifest {
     /// Returns [`ManifestError::Unknown`] for an undeclared app and
     /// [`ManifestError::Cycle`] for a cycle.
     pub fn dependency_order(&self, selected: &[AppName]) -> Result<Vec<AppName>, ManifestError> {
-        let mut order = Vec::new();
-        let mut state = HashMap::<String, VisitState>::new();
+        let mut memo = HashMap::new();
         let mut stack = Vec::new();
+        let mut order = Vec::new();
 
         for name in selected {
-            self.visit(name, &mut state, &mut stack, &mut order)?;
+            self.resolve(name, &mut memo, &mut stack, &mut order)?;
         }
         Ok(order)
-    }
-
-    fn visit(
-        &self,
-        name: &AppName,
-        state: &mut HashMap<String, VisitState>,
-        stack: &mut Vec<String>,
-        order: &mut Vec<AppName>,
-    ) -> Result<(), ManifestError> {
-        match state.get(name.as_str()) {
-            Some(VisitState::Done) => return Ok(()),
-            Some(VisitState::Visiting) => {
-                let cycle_start = stack
-                    .iter()
-                    .position(|entry| entry == name.as_str())
-                    .unwrap_or(0);
-                let mut cycle = stack[cycle_start..].to_vec();
-                cycle.push(name.to_string());
-                return Err(ManifestError::Cycle {
-                    path: cycle.join(" -> "),
-                });
-            }
-            None => {}
-        }
-
-        let app = self
-            .app(name.as_str())
-            .ok_or_else(|| ManifestError::Unknown {
-                kind: "app",
-                name: name.to_string(),
-                context: "dependency graph".to_owned(),
-            })?;
-
-        state.insert(name.to_string(), VisitState::Visiting);
-        stack.push(name.to_string());
-        for requirement in &app.requires {
-            self.visit(requirement, state, stack, order)?;
-        }
-        stack.pop();
-        state.insert(name.to_string(), VisitState::Done);
-        order.push(name.clone());
-        Ok(())
     }
 
     /// Returns the dependency depth of an app, used to derive sync waves.
@@ -74,47 +32,56 @@ impl Manifest {
     /// unknown or part of a cycle.
     pub fn depth(&self, name: &AppName) -> Result<u32, ManifestError> {
         let mut memo = HashMap::new();
-        self.depth_inner(name, &mut memo, &mut Vec::new())
+        self.resolve(name, &mut memo, &mut Vec::new(), &mut Vec::new())
     }
 
-    fn depth_inner(
+    /// Resolves the dependency depth of `name`, appending it to `order` after
+    /// its prerequisites.
+    ///
+    /// `memo` holds the depths of fully resolved apps, `stack` the apps on the
+    /// current path and `order` the post-order traversal. A memo hit returns
+    /// the recorded depth, so an app already present in `order` is not
+    /// appended a second time.
+    fn resolve(
         &self,
         name: &AppName,
-        memo: &mut HashMap<String, u32>,
-        stack: &mut Vec<String>,
+        memo: &mut HashMap<AppName, u32>,
+        stack: &mut Vec<AppName>,
+        order: &mut Vec<AppName>,
     ) -> Result<u32, ManifestError> {
-        if let Some(depth) = memo.get(name.as_str()) {
+        if let Some(depth) = memo.get(name) {
             return Ok(*depth);
         }
-        if stack.iter().any(|entry| entry == name.as_str()) {
-            let mut cycle = stack.clone();
+        if let Some(cycle_start) = stack.iter().position(|entry| entry == name) {
+            let mut cycle = stack[cycle_start..]
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>();
             cycle.push(name.to_string());
             return Err(ManifestError::Cycle {
                 path: cycle.join(" -> "),
             });
         }
+
         let app = self
             .app(name.as_str())
             .ok_or_else(|| ManifestError::Unknown {
                 kind: "app",
                 name: name.to_string(),
-                context: "dependency depth".to_owned(),
+                context: "dependency graph".to_owned(),
             })?;
-        stack.push(name.to_string());
+
+        stack.push(name.clone());
         let mut depth = 0;
         for requirement in &app.requires {
-            depth = depth.max(self.depth_inner(requirement, memo, stack)? + 1);
+            depth = depth.max(self.resolve(requirement, memo, stack, order)? + 1);
         }
         stack.pop();
-        memo.insert(name.to_string(), depth);
+
+        memo.insert(name.clone(), depth);
+        order.push(name.clone());
         Ok(depth)
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VisitState {
-    Visiting,
-    Done,
 }
 
 #[cfg(test)]
@@ -223,6 +190,106 @@ requires = ["beta", "gamma"]
     }
 
     #[test]
+    fn orders_shared_prerequisites_once_across_selections() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = base_manifest(
+            r#"
+[[apps]]
+name = "beta"
+namespace = "alpha"
+source = "beta"
+requires = ["alpha"]
+
+[[apps]]
+name = "gamma"
+namespace = "alpha"
+source = "gamma"
+requires = ["alpha"]
+"#,
+        );
+        let manifest = Manifest::from_toml_str(&source, dir.path()).unwrap();
+        let order = manifest
+            .dependency_order(&[
+                AppName::new("beta").unwrap(),
+                AppName::new("gamma").unwrap(),
+            ])
+            .unwrap();
+        assert_eq!(
+            order.iter().map(AppName::as_str).collect::<Vec<_>>(),
+            vec!["alpha", "beta", "gamma"]
+        );
+    }
+
+    #[test]
+    fn depth_counts_a_deep_chain() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = base_manifest(
+            r#"
+[[apps]]
+name = "beta"
+namespace = "alpha"
+source = "beta"
+requires = ["alpha"]
+
+[[apps]]
+name = "gamma"
+namespace = "alpha"
+source = "gamma"
+requires = ["beta"]
+
+[[apps]]
+name = "delta"
+namespace = "alpha"
+project = "alpha"
+source = "delta"
+requires = ["gamma"]
+
+[[apps]]
+name = "epsilon"
+namespace = "alpha"
+project = "alpha"
+source = "epsilon"
+requires = ["delta"]
+"#,
+        );
+        let manifest = Manifest::from_toml_str(&source, dir.path()).unwrap();
+        assert_eq!(
+            manifest.depth(&AppName::new("epsilon").unwrap()).unwrap(),
+            4
+        );
+        assert_eq!(manifest.depth(&AppName::new("alpha").unwrap()).unwrap(), 0);
+    }
+
+    #[test]
+    fn depth_rejects_cycles() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = base_manifest(
+            r#"
+[[apps]]
+name = "beta"
+namespace = "alpha"
+source = "beta"
+"#,
+        );
+        let mut manifest = Manifest::from_toml_str(&source, dir.path()).unwrap();
+        // Introduce a cycle after validation; the loader rejects cycles.
+        let alpha = AppName::new("alpha").unwrap();
+        let beta = AppName::new("beta").unwrap();
+        for app in &mut manifest.apps {
+            match app.name.as_str() {
+                "alpha" => app.requires = vec![beta.clone()],
+                "beta" => app.requires = vec![alpha.clone()],
+                _ => {}
+            }
+        }
+        let error = manifest.depth(&alpha).unwrap_err();
+        assert!(
+            matches!(error, ManifestError::Cycle { ref path } if path == "alpha -> beta -> alpha"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
     fn dependency_order_rejects_unknown_apps() {
         let dir = tempfile::tempdir().unwrap();
         let manifest = Manifest::from_toml_str(&base_manifest(""), dir.path()).unwrap();
@@ -259,6 +326,55 @@ requires = ["beta", "gamma"]
                 } if name == "missing"
             ),
             "{error:?}"
+        );
+    }
+
+    #[test]
+    fn both_entry_points_reject_unknown_requirements() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = base_manifest(
+            r#"
+[[apps]]
+name = "beta"
+namespace = "alpha"
+source = "beta"
+"#,
+        );
+        let mut manifest = Manifest::from_toml_str(&source, dir.path()).unwrap();
+        // Add an unknown requirement after validation; the loader rejects it.
+        let beta = AppName::new("beta").unwrap();
+        for app in &mut manifest.apps {
+            if app.name == beta {
+                app.requires = vec![AppName::new("missing").unwrap()];
+            }
+        }
+
+        let order_error = manifest
+            .dependency_order(std::slice::from_ref(&beta))
+            .unwrap_err();
+        assert!(
+            matches!(
+                order_error,
+                ManifestError::Unknown {
+                    kind: "app",
+                    ref name,
+                    ..
+                } if name == "missing"
+            ),
+            "{order_error:?}"
+        );
+
+        let depth_error = manifest.depth(&beta).unwrap_err();
+        assert!(
+            matches!(
+                depth_error,
+                ManifestError::Unknown {
+                    kind: "app",
+                    ref name,
+                    ..
+                } if name == "missing"
+            ),
+            "{depth_error:?}"
         );
     }
 }
