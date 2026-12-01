@@ -22,7 +22,7 @@ use astrarium_toolchain::render::{RenderError, split_kubernetes_documents};
 
 use crate::kube::{
     ApplyOptions, CUSTOM_RESOURCE_DEFINITION, DEPLOYMENT, KubeApi, KubeError, NAMESPACE,
-    ResourceKey, STATEFUL_SET, object,
+    ResourceKey, STATEFUL_SET, condition_is_true, object,
 };
 
 /// An error while installing Argo CD.
@@ -192,7 +192,7 @@ async fn wait_for_crds(
                 name,
             );
             if let Some(current) = api.get_object(reference).await?
-                && condition_true(&current, "Established")
+                && condition_is_true(&current, "Established")
             {
                 break;
             }
@@ -251,19 +251,6 @@ fn workload_ready(resource: crate::kube::ResourceType, object: &DynamicObject) -
             .is_some_and(|ready| ready >= 1)
 }
 
-fn condition_true(object: &DynamicObject, condition: &str) -> bool {
-    object
-        .data
-        .pointer("/status/conditions")
-        .and_then(Value::as_array)
-        .is_some_and(|conditions| {
-            conditions.iter().any(|entry| {
-                entry.get("type").and_then(Value::as_str) == Some(condition)
-                    && entry.get("status").and_then(Value::as_str) == Some("True")
-            })
-        })
-}
-
 fn apply_priority(kind: &str) -> u8 {
     match kind {
         "Namespace" => 0,
@@ -307,19 +294,6 @@ mod tests {
         assert!(apply_priority("Namespace") < apply_priority("ServiceAccount"));
         assert!(apply_priority("ServiceAccount") < apply_priority("Service"));
         assert!(apply_priority("Service") < apply_priority("Deployment"));
-    }
-
-    #[test]
-    fn condition_matching_requires_true() {
-        let object: DynamicObject = serde_json::from_value(serde_json::json!({
-            "apiVersion": "apiextensions.k8s.io/v1",
-            "kind": "CustomResourceDefinition",
-            "metadata": {"name": "applications.argoproj.io"},
-            "status": {"conditions": [{"type": "Established", "status": "True"}]}
-        }))
-        .expect("object");
-        assert!(condition_true(&object, "Established"));
-        assert!(!condition_true(&object, "NamesAccepted"));
     }
 
     #[test]
