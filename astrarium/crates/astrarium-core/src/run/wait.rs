@@ -2,12 +2,13 @@
 
 use std::time::Duration;
 
-use kube::core::DynamicObject;
 use tracing::warn;
 
 use crate::argocd::ApplicationStatus;
 use crate::clock::Clock;
-use crate::kube::{APPLICATION, CUSTOM_RESOURCE_DEFINITION, KubeApi, KubeError, POD, ResourceKey};
+use crate::kube::{
+    APPLICATION, CUSTOM_RESOURCE_DEFINITION, KubeApi, KubeError, POD, ResourceKey, crd_established,
+};
 use crate::manifest::AppSpec;
 use crate::poll::Poll;
 use crate::probe::{ProbeOutcome, check_app};
@@ -186,18 +187,6 @@ pub(super) async fn wait_for_cluster_crds(
     }
 }
 
-fn crd_established(crd: &DynamicObject) -> bool {
-    crd.data
-        .pointer("/status/conditions")
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|conditions| {
-            conditions.iter().any(|condition| {
-                condition.get("type").and_then(serde_json::Value::as_str) == Some("Established")
-                    && condition.get("status").and_then(serde_json::Value::as_str) == Some("True")
-            })
-        })
-}
-
 /// Retries the generic post-sync checks until they pass or the two-minute
 /// window closes.
 pub(super) async fn wait_for_probe(
@@ -219,26 +208,6 @@ mod tests {
     use super::*;
     use crate::run::testing::{failed, healthy, test_manifest};
     use astrarium_test_support::{FakeClock, FakeKubeApi};
-
-    #[test]
-    fn crd_established_requires_the_true_condition() {
-        let established: DynamicObject = serde_json::from_value(serde_json::json!({
-            "apiVersion": "apiextensions.k8s.io/v1",
-            "kind": "CustomResourceDefinition",
-            "metadata": {"name": "widgets.example.com"},
-            "status": {"conditions": [{"type": "Established", "status": "True"}]}
-        }))
-        .expect("crd");
-        let pending: DynamicObject = serde_json::from_value(serde_json::json!({
-            "apiVersion": "apiextensions.k8s.io/v1",
-            "kind": "CustomResourceDefinition",
-            "metadata": {"name": "widgets.example.com"},
-            "status": {"conditions": [{"type": "Established", "status": "False"}]}
-        }))
-        .expect("crd");
-        assert!(crd_established(&established));
-        assert!(!crd_established(&pending));
-    }
 
     #[tokio::test]
     async fn application_wait_succeeds_on_healthy_synced_revision() {
