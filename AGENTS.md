@@ -128,6 +128,10 @@ mise run --tag validate                     # select every validation task
 git diff --check
 ```
 
+- `astrarium/Cargo.toml` limits `dev`/`test` debug info to
+  `line-tables-only` for workspace crates and disables it for dependencies, so
+  backtraces keep file:line only. Use `cargo build --profile debugging` (or
+  `cargo test --profile debugging`) for full workspace debug info.
 - `validate-helm.sh` renders each chart only with its default `values.yaml`.
   Other values files are never validated: `values-prod.yaml`,
   `values-magistr.yaml`, `values-topic-metrics.yaml` and `values-kind.yaml`.
