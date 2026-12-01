@@ -181,9 +181,9 @@ impl HelmRenderer {
         // Load values before touching the network so a bad values file fails
         // fast instead of after a dependency build.
         let values = merged_values(
-            request.common_values.as_deref(),
-            &request.values_files,
-            &request.inline_values,
+            request.values.common_values.as_deref(),
+            &request.values.values_files,
+            &request.values.inline_values,
         )?;
         let values_bytes = serde_json::to_vec(&values)?;
         let values_path = work.path().join("values.json");
