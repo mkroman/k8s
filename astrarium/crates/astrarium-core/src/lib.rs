@@ -25,9 +25,6 @@ pub mod run;
 pub mod telemetry;
 pub mod upgrade;
 
-#[cfg(any(test, feature = "testing"))]
-pub mod testing;
-
 pub use astrarium_kube::argocd::{AppProject, AppProjectSpec, Application, ApplicationSpec};
 pub use astrarium_kube::cluster::{ClusterError, ClusterHandle, ClusterOptions, ClusterProvider};
 pub use astrarium_kube::{argocd, cluster, kube, probe};

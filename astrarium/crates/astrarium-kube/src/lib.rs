@@ -21,9 +21,6 @@ pub mod cluster;
 pub mod kube;
 pub mod probe;
 
-#[cfg(any(test, feature = "testing"))]
-pub mod testing;
-
 pub use argocd::{AppProject, AppProjectSpec, Application, ApplicationSpec};
 pub use cluster::{ClusterError, ClusterHandle, ClusterOptions, ClusterProvider};
 pub use kube::{KubeApi, KubeClient, KubeError};

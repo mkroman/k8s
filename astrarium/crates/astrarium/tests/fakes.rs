@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-//! The reusable fakes implement the public Astrarium traits.
+//! The centralized fakes in `astrarium-test-support` implement the public
+//! Astrarium traits, so they can replace the production implementation.
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -11,12 +11,6 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
-[features]
-# Compiles the reusable fakes in `testing` for external test crates.
-# `astrarium-test-support` enables this feature, which also compiles the
-# Kubernetes fake in `astrarium-kube`.
-testing = ["astrarium-kube/testing"]
-
 [dependencies]
 astrarium-kube.workspace = true
 astrarium-suite.workspace = true
@@ -40,10 +34,7 @@ tracing-subscriber.workspace = true
 yaml_serde.workspace = true
 
 [dev-dependencies]
-# The normal dependency stays feature-free. Cargo unifies this entry into the
-# test build, so the crate's `cfg(test)` fakes can use `astrarium-kube/testing`
-# without enabling the feature for release builds.
-astrarium-kube = { workspace = true, features = ["testing"] }
+astrarium-test-support.workspace = true
 
 [lints]
 workspace = true

@@ -507,30 +507,6 @@ mod tests {
         assert!(sanitize_relative_path("").is_none());
     }
 
-    #[tokio::test]
-    async fn indexes_the_directory_with_the_bound_url() {
-        let directory = tempfile::tempdir().expect("tempdir");
-        let runner = std::sync::Arc::new(crate::render::testing::FakeCommandRunner::new());
-        let server = HttpChartRepository::new(runner.clone())
-            .with_host("127.0.0.1")
-            .serve_with_index(directory.path())
-            .await
-            .expect("server");
-        let calls = runner.calls();
-        assert_eq!(calls.len(), 1);
-        assert_eq!(
-            calls[0].args,
-            vec![
-                "repo".to_owned(),
-                "index".to_owned(),
-                server.directory.display().to_string(),
-                "--url".to_owned(),
-                server.url.clone(),
-            ]
-        );
-        server.shutdown();
-    }
-
     #[test]
     fn formats_ipv4_and_ipv6_urls() {
         assert_eq!(

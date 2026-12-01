@@ -10,7 +10,15 @@ homepage.workspace = true
 description.workspace = true
 
 [dependencies]
-astrarium-core = { workspace = true, features = ["testing"] }
+astrarium-kube.workspace = true
+astrarium-suite.workspace = true
+astrarium-toolchain.workspace = true
+jiff.workspace = true
+kube.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+futures.workspace = true
 
 [lints]
 workspace = true

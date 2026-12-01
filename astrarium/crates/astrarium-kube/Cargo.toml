@@ -11,11 +11,6 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
-[features]
-# Compiles the reusable `FakeKubeApi` for external test crates.
-# `astrarium-core` enables this feature for its `testing` module.
-testing = []
-
 [dependencies]
 astrarium-suite.workspace = true
 astrarium-toolchain.workspace = true
@@ -35,6 +30,7 @@ url.workspace = true
 yaml_serde.workspace = true
 
 [dev-dependencies]
+astrarium-test-support.workspace = true
 insta.workspace = true
 jiff.workspace = true
 tempfile.workspace = true
