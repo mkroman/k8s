@@ -121,6 +121,11 @@ dns_label!(
     "A Kubernetes namespace name."
 );
 dns_label!(ProjectName, "project name", "An Argo CD AppProject name.");
+dns_label!(
+    ClusterName,
+    "cluster name",
+    "The name of an Astrarium kind cluster."
+);
 
 /// A Git revision: a commit ID, branch, tag or other revision expression.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -475,6 +480,35 @@ mod tests {
         assert!(AppName::new("trailing-").is_err());
         assert!(AppName::new("under_score").is_err());
         assert!(AppName::new("a".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn cluster_names_accept_kind_cluster_names() {
+        assert_eq!(ClusterName::new("astrarium").unwrap().as_str(), "astrarium");
+        assert!(ClusterName::new("astrarium-mosquitto").is_ok());
+        assert_eq!(
+            "astrarium-spegel"
+                .parse::<ClusterName>()
+                .unwrap()
+                .to_string(),
+            "astrarium-spegel"
+        );
+    }
+
+    #[test]
+    fn cluster_names_reject_invalid_kind_cluster_names() {
+        for input in [
+            "",
+            "Astrarium",
+            "astrarium_mosquitto",
+            "-astrarium",
+            "astrarium-",
+            "astrarium mosquitto",
+        ] {
+            assert!(ClusterName::new(input).is_err(), "accepted {input:?}");
+        }
+        assert!(ClusterName::new("a".repeat(63)).is_ok());
+        assert!(ClusterName::new("a".repeat(64)).is_err());
     }
 
     #[test]

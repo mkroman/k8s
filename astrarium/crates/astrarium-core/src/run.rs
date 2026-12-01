@@ -39,7 +39,7 @@ use crate::render::{
     RenderRequest, RenderedApp, Renderers,
 };
 use crate::telemetry::{ErrorType, RunResult, record_task_error, record_task_result, task_span};
-use crate::types::{AppName, ProjectName, ValueError};
+use crate::types::{AppName, ClusterName, ProjectName, ValueError};
 
 use cold_start::prepare_cold_start_apps;
 use failure::collect_diagnostics;
@@ -80,7 +80,7 @@ pub struct AppRunResult {
 #[derive(Clone, Debug)]
 pub struct RunReport {
     /// The cluster name.
-    pub cluster: String,
+    pub cluster: ClusterName,
     /// Per-app results in dependency order.
     pub apps: Vec<AppRunResult>,
     /// Whether the cluster was left running.
@@ -201,7 +201,7 @@ pub async fn run_suite(
 ) -> Result<RunReport, RunError> {
     let root = manifest.project.root.clone();
     let cluster_name = manifest.cluster.name.clone();
-    let work_dir = root.join(".astrarium/clusters").join(&cluster_name);
+    let work_dir = root.join(".astrarium/clusters").join(cluster_name.as_str());
     fs::create_dir_all(&work_dir).map_err(|source| RunError::io(&work_dir, source))?;
     let kind_config = manifest
         .cluster

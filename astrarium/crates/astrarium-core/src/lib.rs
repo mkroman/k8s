@@ -31,10 +31,10 @@ pub use astrarium_kube::{argocd, cluster, kube, probe};
 pub use astrarium_suite::BoxFuture;
 pub use astrarium_suite::clock::{Clock, SystemClock};
 pub use astrarium_suite::{
-    AppName, AppSpec, ChartVersion, ContentHash, HumanDuration, Manifest, ManifestError,
-    NamespaceName, NamespaceSpec, Plan, PlannedApp, PreviousResults, PreviousRunStatus,
-    ProjectName, ProjectSpec, RendererKind, Revision, SelectionReason, SelectionRequest,
-    ValueError,
+    AppName, AppSpec, ChartVersion, ClusterName, ContentHash, HumanDuration, Manifest,
+    ManifestError, NamespaceName, NamespaceSpec, Plan, PlannedApp, PreviousResults,
+    PreviousRunStatus, ProjectName, ProjectSpec, RendererKind, Revision, SelectionReason,
+    SelectionRequest, ValueError,
 };
 pub use astrarium_suite::{clock, manifest, plan, poll, types};
 pub use astrarium_toolchain::command::{

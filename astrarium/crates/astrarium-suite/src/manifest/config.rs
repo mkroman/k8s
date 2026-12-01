@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::default_true;
-use crate::types::{HumanDuration, NamespaceName};
+use crate::types::{ClusterName, HumanDuration, NamespaceName};
 
 /// Suite-wide configuration.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -50,7 +50,7 @@ pub struct ClusterConfig {
     /// The cluster name. Astrarium only deletes clusters with this name or the
     /// `astrarium-` prefix.
     #[serde(default = "default_cluster_name")]
-    pub name: String,
+    pub name: ClusterName,
     /// The kind configuration file, relative to the repository root.
     pub kind_config: Option<PathBuf>,
     /// Where to write the cluster kubeconfig. Relative paths are resolved
@@ -188,8 +188,9 @@ fn default_main() -> String {
     "main".to_owned()
 }
 
-fn default_cluster_name() -> String {
-    "astrarium".to_owned()
+fn default_cluster_name() -> ClusterName {
+    ClusterName::new("astrarium")
+        .unwrap_or_else(|_| unreachable!("astrarium is a static cluster name"))
 }
 
 fn default_kubeconfig() -> PathBuf {
@@ -344,8 +345,8 @@ impl Default for RegistryConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Manifest;
     use super::super::test_support::base_manifest;
+    use super::super::{Manifest, ManifestError};
 
     #[test]
     fn registry_defaults_have_mirrors() {
@@ -353,5 +354,24 @@ mod tests {
         let manifest = Manifest::from_toml_str(&base_manifest(""), dir.path()).unwrap();
         assert_eq!(manifest.registry.mirrors.len(), 4);
         assert_eq!(manifest.registry.mirrors[0].endpoint, "http://{host}:5000");
+    }
+
+    #[test]
+    fn the_cluster_name_defaults_to_astrarium() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = Manifest::from_toml_str(&base_manifest(""), dir.path()).unwrap();
+        assert_eq!(manifest.cluster.name.as_str(), "astrarium");
+    }
+
+    #[test]
+    fn an_invalid_cluster_name_is_rejected_at_parse_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = format!("{}\n[cluster]\nname = \"Bad_Name\"\n", base_manifest(""));
+        let error = Manifest::from_toml_str(&source, dir.path()).unwrap_err();
+        assert!(matches!(error, ManifestError::Name(_)), "{error}");
+        assert!(
+            error.to_string().contains("invalid cluster name"),
+            "{error}"
+        );
     }
 }

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use astrarium_core::cluster::{ClusterOptions, KindCluster, is_owned_cluster_name};
 use astrarium_core::command::RealCommandRunner;
 use astrarium_core::manifest::{ClusterProvider, Manifest};
+use astrarium_core::types::ClusterName;
 use miette::{IntoDiagnostic, Result, miette};
 
 use crate::cli::{ClusterArgs, ClusterCommand};
@@ -29,7 +30,10 @@ pub async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Result<()> 
             }
 
             let name = name
-                .clone()
+                .as_deref()
+                .map(ClusterName::new)
+                .transpose()
+                .into_diagnostic()?
                 .unwrap_or_else(|| manifest.cluster.name.clone());
             let kubeconfig = kubeconfig_path(manifest, kubeconfig.as_deref())?;
             let work_dir = manifest
@@ -37,7 +41,7 @@ pub async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Result<()> 
                 .root
                 .join(".astrarium")
                 .join("clusters")
-                .join(&name);
+                .join(name.as_str());
             let options = ClusterOptions {
                 name: name.clone(),
                 kind_config: manifest
@@ -79,12 +83,14 @@ pub async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Result<()> 
             Ok(())
         }
         ClusterCommand::Delete { name } => {
-            if !is_owned_cluster_name(name) {
+            let name = ClusterName::new(name.clone()).into_diagnostic()?;
+            if !is_owned_cluster_name(&name) {
                 return Err(miette!(
-                    "refusing to delete cluster {name:?}: Astrarium only deletes clusters named \"astrarium\" or prefixed with \"astrarium-\""
+                    "refusing to delete cluster {:?}: Astrarium only deletes clusters named \"astrarium\" or prefixed with \"astrarium-\"",
+                    name.as_str()
                 ));
             }
-            cluster.delete_cluster(name).await.into_diagnostic()?;
+            cluster.delete_cluster(&name).await.into_diagnostic()?;
             println!("Deleted kind cluster {name}");
             Ok(())
         }
