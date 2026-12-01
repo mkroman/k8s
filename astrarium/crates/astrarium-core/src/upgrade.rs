@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use jiff::Timestamp;
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 use tracing::{info, warn};
@@ -30,6 +29,7 @@ use crate::manifest::{
     AppSpec, Manifest, ManifestError, RendererKind, UpgradeSecurityProfile, UpgradeSpec,
 };
 use crate::plan::Plan;
+use crate::poll::Poll;
 use crate::render::{ChartRenderer, HelmHome, HelmRenderer, RenderError, RenderRequest};
 use crate::run::{RunError, RunOptions, RunReport, run_suite};
 use crate::types::{AppName, NamespaceName, ValueError};
@@ -591,7 +591,7 @@ async fn wait_for_ready_pod(
     timeout: Duration,
     clock: &dyn Clock,
 ) -> Result<kube::core::DynamicObject, UpgradeError> {
-    let deadline = deadline_after(clock, timeout);
+    let poll = Poll::new(clock, timeout);
     loop {
         let pods = kube
             .list(POD, Some(namespace.to_owned()), Some(selector.to_owned()))
@@ -599,13 +599,13 @@ async fn wait_for_ready_pod(
         if let Some(pod) = pods.iter().find(|pod| pod_ready(pod)) {
             return Ok(pod.clone());
         }
-        if clock.now() >= deadline {
+        if poll.expired() {
             return Err(UpgradeError::Check(format!(
                 "no Ready pod appeared for {selector} in {namespace} within {}s",
                 timeout.as_secs()
             )));
         }
-        clock.sleep(Duration::from_secs(2)).await;
+        poll.sleep(Duration::from_secs(2)).await;
     }
 }
 
@@ -617,7 +617,7 @@ async fn wait_for_replacement_pod(
     timeout: Duration,
     clock: &dyn Clock,
 ) -> Result<kube::core::DynamicObject, UpgradeError> {
-    let deadline = deadline_after(clock, timeout);
+    let poll = Poll::new(clock, timeout);
     loop {
         let pods = kube
             .list(POD, Some(namespace.to_owned()), Some(selector.to_owned()))
@@ -629,13 +629,13 @@ async fn wait_for_replacement_pod(
         }) {
             return Ok(pod.clone());
         }
-        if clock.now() >= deadline {
+        if poll.expired() {
             return Err(UpgradeError::Check(format!(
                 "no replacement pod became Ready for {selector} in {namespace} within {}s",
                 timeout.as_secs()
             )));
         }
-        clock.sleep(Duration::from_secs(2)).await;
+        poll.sleep(Duration::from_secs(2)).await;
     }
 }
 
@@ -757,41 +757,26 @@ async fn delete_namespace(
 ) -> Result<(), UpgradeError> {
     let key = ResourceKey::cluster(NAMESPACE, namespace.to_owned());
     kube.delete(key.clone(), DeleteOptions::default()).await?;
-    let deadline = deadline_after(clock, timeout);
+    let poll = Poll::new(clock, timeout);
     loop {
         if kube.get(key.clone()).await?.is_none() {
             return Ok(());
         }
-        if clock.now() >= deadline {
+        if poll.expired() {
             return Err(UpgradeError::Check(format!(
                 "namespace {namespace} did not disappear within {}s",
                 timeout.as_secs()
             )));
         }
-        clock.sleep(Duration::from_secs(2)).await;
+        poll.sleep(Duration::from_secs(2)).await;
     }
-}
-
-fn deadline_after(clock: &dyn Clock, timeout: Duration) -> Timestamp {
-    clock
-        .now()
-        .saturating_add(timeout)
-        .unwrap_or(Timestamp::MAX)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
-    use std::sync::{Mutex, MutexGuard, PoisonError};
-
     use super::*;
-    use crate::BoxFuture;
-    use crate::kube::{
-        ApplyOptions, DeleteOptions, ExecOutput, KubeError, LogRequest, ObjectReference,
-        ProxyRequest, ResourceType,
-    };
     use crate::manifest::Manifest;
-    use crate::testing::FakeClock;
+    use crate::testing::{FakeClock, FakeKubeApi};
 
     const MANIFEST: &str = r#"
 [project]
@@ -872,135 +857,25 @@ upgrade = { from_values = ["values-upgrade-from.yaml"], container = "app", data_
         pvc
     }
 
-    #[derive(Debug)]
-    struct FakeKube {
-        state: Mutex<FakeState>,
+    /// Builds a fake with queued pod and PVC batches.
+    fn fake_kube(
+        pods: Vec<Vec<kube::core::DynamicObject>>,
+        pvcs: Vec<Vec<kube::core::DynamicObject>>,
+    ) -> FakeKubeApi {
+        let mut kube = FakeKubeApi::new();
+        for batch in pods {
+            kube = kube.push_pod_batch(batch);
+        }
+        for batch in pvcs {
+            kube = kube.push_pvc_batch(batch);
+        }
+        kube
     }
 
-    #[derive(Debug, Default)]
-    struct FakeState {
-        pod_batches: VecDeque<Vec<kube::core::DynamicObject>>,
-        pvc_batches: VecDeque<Vec<kube::core::DynamicObject>>,
-        execs: Vec<ExecRequest>,
-        marker: Option<String>,
-        deletes: Vec<ResourceKey>,
-    }
-
-    impl FakeKube {
-        fn new(
-            pods: Vec<Vec<kube::core::DynamicObject>>,
-            pvcs: Vec<Vec<kube::core::DynamicObject>>,
-        ) -> Self {
-            Self {
-                state: Mutex::new(FakeState {
-                    pod_batches: pods.into(),
-                    pvc_batches: pvcs.into(),
-                    ..FakeState::default()
-                }),
-            }
-        }
-
-        fn with_marker(self, marker: &str) -> Self {
-            self.lock().marker = Some(marker.to_owned());
-            self
-        }
-
-        fn execs(&self) -> Vec<ExecRequest> {
-            self.lock().execs.clone()
-        }
-
-        fn deletes(&self) -> Vec<ResourceKey> {
-            self.lock().deletes.clone()
-        }
-
-        fn lock(&self) -> MutexGuard<'_, FakeState> {
-            self.state.lock().unwrap_or_else(PoisonError::into_inner)
-        }
-    }
-
-    impl KubeApi for FakeKube {
-        fn apply(
-            &self,
-            _key: ResourceKey,
-            object: kube::core::DynamicObject,
-            _options: ApplyOptions,
-        ) -> BoxFuture<'_, Result<kube::core::DynamicObject, KubeError>> {
-            Box::pin(async move { Ok(object) })
-        }
-
-        fn get(
-            &self,
-            _key: ResourceKey,
-        ) -> BoxFuture<'_, Result<Option<kube::core::DynamicObject>, KubeError>> {
-            Box::pin(async { Ok(None) })
-        }
-
-        fn get_object(
-            &self,
-            _reference: ObjectReference,
-        ) -> BoxFuture<'_, Result<Option<kube::core::DynamicObject>, KubeError>> {
-            Box::pin(async { Ok(None) })
-        }
-
-        fn service_proxy(
-            &self,
-            _request: ProxyRequest,
-        ) -> BoxFuture<'_, Result<String, KubeError>> {
-            Box::pin(async { Ok(String::new()) })
-        }
-
-        fn list(
-            &self,
-            resource: ResourceType,
-            _namespace: Option<String>,
-            _label_selector: Option<String>,
-        ) -> BoxFuture<'_, Result<Vec<kube::core::DynamicObject>, KubeError>> {
-            Box::pin(async move {
-                let mut state = self.lock();
-                let batch = if resource == POD {
-                    state.pod_batches.pop_front()
-                } else if resource == PERSISTENT_VOLUME_CLAIM {
-                    state.pvc_batches.pop_front()
-                } else {
-                    None
-                };
-                Ok(batch.unwrap_or_default())
-            })
-        }
-
-        fn delete(
-            &self,
-            key: ResourceKey,
-            _options: DeleteOptions,
-        ) -> BoxFuture<'_, Result<(), KubeError>> {
-            Box::pin(async move {
-                self.lock().deletes.push(key);
-                Ok(())
-            })
-        }
-
-        fn logs(&self, _request: LogRequest) -> BoxFuture<'_, Result<String, KubeError>> {
-            Box::pin(async { Ok(String::new()) })
-        }
-
-        fn exec(&self, request: ExecRequest) -> BoxFuture<'_, Result<ExecOutput, KubeError>> {
-            Box::pin(async move {
-                let marker = self.lock().marker.clone().unwrap_or_default();
-                self.lock().execs.push(request.clone());
-                let stdout = match request.command.first().map(String::as_str) {
-                    Some("cat") => marker,
-                    _ => String::new(),
-                };
-                Ok(ExecOutput {
-                    stdout,
-                    stderr: String::new(),
-                    success: true,
-                })
-            })
-        }
-    }
-
-    fn run_upgrade(manifest: &Manifest, kube: &FakeKube) -> Result<UpgradeOutcome, UpgradeError> {
+    fn run_upgrade(
+        manifest: &Manifest,
+        kube: &FakeKubeApi,
+    ) -> Result<UpgradeOutcome, UpgradeError> {
         let app = manifest.app("demo").expect("app");
         let upgrade = app.upgrade.as_ref().expect("upgrade");
         let runner: Arc<dyn CommandRunner> = Arc::new(crate::testing::FakeCommandRunner::new());
@@ -1021,7 +896,7 @@ upgrade = { from_values = ["values-upgrade-from.yaml"], container = "app", data_
     fn upgrade_checks_pod_marker_and_pvc_retention() {
         let (_directory, manifest) = manifest();
         let pvcs = vec![vec![pvc("data-demo-0", "pvc-1", "Bound")]; 3];
-        let kube = FakeKube::new(
+        let kube = fake_kube(
             vec![vec![pod("pod-1", true)], vec![pod("pod-2", true)]],
             pvcs,
         )
@@ -1033,7 +908,7 @@ upgrade = { from_values = ["values-upgrade-from.yaml"], container = "app", data_
         assert_eq!(outcome.pod, "demo-rollout-0");
         assert_eq!(kube.execs().len(), 2);
         assert!(
-            !kube.deletes().iter().any(|key| key.resource == POD),
+            !kube.deletes().iter().any(|call| call.key.resource == POD),
             "the normal upgrade must let the StatefulSet replace the pod"
         );
     }
@@ -1042,7 +917,7 @@ upgrade = { from_values = ["values-upgrade-from.yaml"], container = "app", data_
     fn upgrade_fails_when_the_marker_is_lost() {
         let (_directory, manifest) = manifest();
         let pvcs = vec![vec![pvc("data-demo-0", "pvc-1", "Bound")]; 3];
-        let kube = FakeKube::new(
+        let kube = fake_kube(
             vec![vec![pod("pod-1", true)], vec![pod("pod-2", true)]],
             pvcs,
         )
@@ -1059,7 +934,7 @@ upgrade = { from_values = ["values-upgrade-from.yaml"], container = "app", data_
             vec![pvc("data-demo-0", "pvc-1", "Bound")],
             vec![pvc("data-demo-0", "pvc-2", "Bound")],
         ];
-        let kube = FakeKube::new(
+        let kube = fake_kube(
             vec![vec![pod("pod-1", true)], vec![pod("pod-2", true)]],
             pvcs,
         )
@@ -1079,7 +954,7 @@ upgrade = { from_values = ["values-upgrade-from.yaml"], container = "app", data_
         insecure.data["spec"]["containers"][0]["securityContext"]["readOnlyRootFilesystem"] =
             serde_json::Value::Bool(false);
         let pvcs = vec![vec![pvc("data-demo-0", "pvc-1", "Bound")]; 3];
-        let kube = FakeKube::new(
+        let kube = fake_kube(
             vec![
                 vec![insecure],
                 vec![pod("pod-1", true)],

@@ -7,6 +7,8 @@ pub mod render;
 pub mod run;
 pub mod upgrade;
 
+mod telemetry;
+
 use std::path::PathBuf;
 
 use miette::{IntoDiagnostic, Result};

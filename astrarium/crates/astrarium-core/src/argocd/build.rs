@@ -382,10 +382,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::kube::testing::FakeKubeApi;
     use crate::kube::{APP_PROJECT, APPLICATION, ApplyOptions, NAMESPACE};
     use crate::manifest::Manifest;
     use crate::render::testing::version;
+    use crate::testing::FakeKubeApi;
 
     const MANIFEST: &str = r#"
 [project]

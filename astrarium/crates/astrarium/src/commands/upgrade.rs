@@ -6,13 +6,15 @@ use astrarium_core::Manifest;
 use astrarium_core::clock::{Clock, SystemClock};
 use astrarium_core::command::{CommandRunner, RealCommandRunner};
 use astrarium_core::plan::{SelectionRequest, select};
-use astrarium_core::telemetry::{ErrorType, RunResult, RunSpan, new_run_id};
+use astrarium_core::telemetry::{RunResult, RunSpan, new_run_id};
 use astrarium_core::types::AppName;
 use astrarium_core::upgrade::{UpgradeOptions, upgrade_suite};
 use miette::{IntoDiagnostic, Result};
 use tracing::Instrument as _;
 
 use crate::cli::UpgradeArgs;
+
+use super::telemetry::upgrade_error_type;
 
 /// Deploys the app and its prerequisites, then runs the in-cluster upgrade
 /// test.
@@ -68,43 +70,9 @@ pub async fn run(manifest: Option<&Manifest>, args: &UpgradeArgs) -> Result<()> 
             Ok(())
         }
         Err(error) => {
-            span.record_error(error_type(&error));
+            span.record_error(upgrade_error_type(&error));
             span.record_result(RunResult::Error);
             Err(miette::miette!("{error}"))
         }
-    }
-}
-
-fn error_type(error: &astrarium_core::upgrade::UpgradeError) -> ErrorType {
-    use astrarium_core::upgrade::UpgradeError;
-    match error {
-        UpgradeError::Run(error) => match error {
-            astrarium_core::run::RunError::Cluster(_) => ErrorType::Cluster,
-            astrarium_core::run::RunError::Render(_) => ErrorType::Render,
-            astrarium_core::run::RunError::Install(_)
-            | astrarium_core::run::RunError::Argo(_)
-            | astrarium_core::run::RunError::AppFailed { .. } => ErrorType::Argocd,
-            astrarium_core::run::RunError::Kube(_) => ErrorType::Kubernetes,
-            astrarium_core::run::RunError::Probe(_) => ErrorType::Probe,
-            astrarium_core::run::RunError::Diagnostics(_) => ErrorType::Diagnostics,
-            astrarium_core::run::RunError::Manifest(_)
-            | astrarium_core::run::RunError::ValueError(_)
-            | astrarium_core::run::RunError::Config(_)
-            | astrarium_core::run::RunError::MissingApp(_)
-            | astrarium_core::run::RunError::MissingNamespace(_)
-            | astrarium_core::run::RunError::MissingProject(_)
-            | astrarium_core::run::RunError::MissingChart(_) => ErrorType::Manifest,
-            astrarium_core::run::RunError::Io { .. } => ErrorType::Internal,
-        },
-        UpgradeError::Kube(_) | UpgradeError::Check(_) => ErrorType::Kubernetes,
-        UpgradeError::Render(_) => ErrorType::Render,
-        UpgradeError::Cluster(_) => ErrorType::Cluster,
-        UpgradeError::Manifest(_)
-        | UpgradeError::Value(_)
-        | UpgradeError::MissingApp(_)
-        | UpgradeError::NotConfigured { .. }
-        | UpgradeError::Disabled { .. }
-        | UpgradeError::NotHelm { .. } => ErrorType::Manifest,
-        UpgradeError::Command(_) | UpgradeError::Io { .. } => ErrorType::Internal,
     }
 }
