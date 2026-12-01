@@ -22,8 +22,8 @@ use futures::StreamExt as _;
 use thiserror::Error;
 use tracing::{info, warn};
 
+use astrarium_suite::ClusterName;
 use astrarium_suite::manifest::RegistryMirror;
-use astrarium_suite::{BoxFuture, ClusterName};
 use astrarium_toolchain::command::{CommandOutput, CommandRunner, CommandSpec, Tool};
 
 pub use registry::resolve_registry_host;
@@ -163,19 +163,6 @@ impl ClusterError {
     }
 }
 
-/// Creates, reuses and deletes test clusters.
-pub trait ClusterProvider: Send + Sync {
-    /// Creates or reuses a cluster.
-    fn create(&self, options: ClusterOptions)
-    -> BoxFuture<'_, Result<ClusterHandle, ClusterError>>;
-
-    /// Deletes a cluster.
-    fn delete(&self, name: &ClusterName) -> BoxFuture<'_, Result<(), ClusterError>>;
-
-    /// Lists clusters.
-    fn list(&self) -> BoxFuture<'_, Result<Vec<ClusterName>, ClusterError>>;
-}
-
 /// Returns true when the cluster name is safe for Astrarium to delete.
 #[must_use]
 pub fn is_owned_cluster_name(name: &ClusterName) -> bool {
@@ -192,7 +179,7 @@ pub struct KindCluster<R> {
 }
 
 impl<R> KindCluster<R> {
-    /// Creates a provider that invokes kind through `runner`.
+    /// Creates a cluster manager that invokes kind through `runner`.
     pub const fn new(runner: R) -> Self {
         Self { runner }
     }
@@ -527,24 +514,6 @@ exit 1
             .args(arguments)
             .timeout(timeout);
         self.runner.run(spec).await.map_err(ClusterError::from)
-    }
-}
-
-impl<R: CommandRunner> ClusterProvider for KindCluster<R> {
-    fn create(
-        &self,
-        options: ClusterOptions,
-    ) -> BoxFuture<'_, Result<ClusterHandle, ClusterError>> {
-        Box::pin(self.create_cluster(options))
-    }
-
-    fn delete(&self, name: &ClusterName) -> BoxFuture<'_, Result<(), ClusterError>> {
-        let name = name.clone();
-        Box::pin(async move { self.delete_cluster(&name).await })
-    }
-
-    fn list(&self) -> BoxFuture<'_, Result<Vec<ClusterName>, ClusterError>> {
-        Box::pin(self.list_clusters())
     }
 }
 
