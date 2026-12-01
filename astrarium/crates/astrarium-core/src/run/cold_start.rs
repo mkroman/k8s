@@ -165,7 +165,7 @@ mod tests {
 
     use crate::plan::{PlannedApp, SelectionReason};
     use crate::run::testing::test_manifest;
-    use crate::types::{AppName, Revision};
+    use crate::types::{AppName, ClusterName, Revision};
 
     use super::*;
 
@@ -315,7 +315,7 @@ mod tests {
         let runner: Arc<dyn CommandRunner> = Arc::new(FakeCommandRunner::new());
         let cluster = KindCluster::new(runner);
         let handle = ClusterHandle {
-            name: "astrarium-test".to_owned(),
+            name: ClusterName::new("astrarium-test").expect("valid cluster name"),
             kubeconfig: PathBuf::from("/tmp/kubeconfig"),
             created: true,
             work_dir: PathBuf::from("/tmp/work"),

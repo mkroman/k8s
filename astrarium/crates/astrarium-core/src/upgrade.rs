@@ -202,10 +202,10 @@ pub async fn upgrade_suite(
         let clusters = KindCluster::new(Arc::clone(&runner))
             .list_clusters()
             .await?;
-        if !clusters.iter().any(|name| name == &manifest.cluster.name) {
+        if !clusters.contains(&manifest.cluster.name) {
             return Err(UpgradeError::Check(format!(
                 "refusing to run --no-deploy against a kubeconfig that is not the kind cluster {:?}",
-                manifest.cluster.name
+                manifest.cluster.name.as_str()
             )));
         }
     }

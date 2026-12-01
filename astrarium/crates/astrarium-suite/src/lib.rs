@@ -28,8 +28,8 @@ pub use plan::{
 };
 pub use poll::Poll;
 pub use types::{
-    AppName, ChartVersion, ContentHash, HumanDuration, NamespaceName, ProjectName, Revision,
-    ValueError,
+    AppName, ChartVersion, ClusterName, ContentHash, HumanDuration, NamespaceName, ProjectName,
+    Revision, ValueError,
 };
 
 /// A boxed, sendable future used by object-safe async traits.

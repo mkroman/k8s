@@ -22,8 +22,8 @@ use futures::StreamExt as _;
 use thiserror::Error;
 use tracing::{info, warn};
 
-use astrarium_suite::BoxFuture;
 use astrarium_suite::manifest::RegistryMirror;
+use astrarium_suite::{BoxFuture, ClusterName};
 use astrarium_toolchain::command::{CommandOutput, CommandRunner, CommandSpec, Tool};
 
 pub use registry::resolve_registry_host;
@@ -44,7 +44,7 @@ pub struct ClusterOptions {
     ///
     /// Astrarium only deletes clusters named `astrarium` or prefixed with
     /// `astrarium-`.
-    pub name: String,
+    pub name: ClusterName,
     /// The kind configuration file.
     ///
     /// The file is used as a base: nodes, kubeadm patches and other settings are
@@ -79,7 +79,7 @@ pub struct ClusterOptions {
 #[derive(Clone, Debug)]
 pub struct ClusterHandle {
     /// The cluster name.
-    pub name: String,
+    pub name: ClusterName,
     /// The kubeconfig path.
     pub kubeconfig: PathBuf,
     /// Whether Astrarium created the cluster in this run.
@@ -170,16 +170,16 @@ pub trait ClusterProvider: Send + Sync {
     -> BoxFuture<'_, Result<ClusterHandle, ClusterError>>;
 
     /// Deletes a cluster.
-    fn delete(&self, name: &str) -> BoxFuture<'_, Result<(), ClusterError>>;
+    fn delete(&self, name: &ClusterName) -> BoxFuture<'_, Result<(), ClusterError>>;
 
     /// Lists clusters.
-    fn list(&self) -> BoxFuture<'_, Result<Vec<String>, ClusterError>>;
+    fn list(&self) -> BoxFuture<'_, Result<Vec<ClusterName>, ClusterError>>;
 }
 
 /// Returns true when the cluster name is safe for Astrarium to delete.
 #[must_use]
-pub fn is_owned_cluster_name(name: &str) -> bool {
-    name == "astrarium" || name.starts_with("astrarium-")
+pub fn is_owned_cluster_name(name: &ClusterName) -> bool {
+    name.as_str() == "astrarium" || name.as_str().starts_with("astrarium-")
 }
 
 /// Creates and deletes kind clusters with a [`CommandRunner`].
@@ -223,14 +223,13 @@ impl<R: CommandRunner> KindCluster<R> {
         &self,
         options: ClusterOptions,
     ) -> Result<ClusterHandle, ClusterError> {
-        validate_cluster_name(&options.name)?;
-
         let clusters = self.list_clusters().await?;
-        let exists = clusters.iter().any(|cluster| cluster == &options.name);
+        let exists = clusters.contains(&options.name);
         if exists && !options.reuse {
             return Err(ClusterError::State(format!(
                 "kind cluster {:?} already exists; delete it with `astrarium cluster delete {}` or set reuse",
-                options.name, options.name
+                options.name.as_str(),
+                options.name
             )));
         }
 
@@ -288,7 +287,7 @@ impl<R: CommandRunner> KindCluster<R> {
             "create".to_owned(),
             "cluster".to_owned(),
             "--name".to_owned(),
-            options.name.clone(),
+            options.name.as_str().to_owned(),
             "--config".to_owned(),
             config_path.display().to_string(),
             "--kubeconfig".to_owned(),
@@ -324,16 +323,16 @@ impl<R: CommandRunner> KindCluster<R> {
             astrarium.phase = "cluster.delete",
         )
     )]
-    pub async fn delete_cluster(&self, name: &str) -> Result<(), ClusterError> {
+    pub async fn delete_cluster(&self, name: &ClusterName) -> Result<(), ClusterError> {
         if !is_owned_cluster_name(name) {
-            return Err(ClusterError::NotOwned(name.to_owned()));
+            return Err(ClusterError::NotOwned(name.as_str().to_owned()));
         }
         self.run_kind(
             vec![
                 "delete".to_owned(),
                 "cluster".to_owned(),
                 "--name".to_owned(),
-                name.to_owned(),
+                name.as_str().to_owned(),
             ],
             DELETE_TIMEOUT,
         )
@@ -345,18 +344,23 @@ impl<R: CommandRunner> KindCluster<R> {
     ///
     /// # Errors
     ///
-    /// Returns [`ClusterError`] when kind fails.
-    pub async fn list_clusters(&self) -> Result<Vec<String>, ClusterError> {
+    /// Returns [`ClusterError::InvalidName`] when kind reports a cluster name
+    /// that is not a DNS-1123 label, and [`ClusterError`] when kind fails.
+    pub async fn list_clusters(&self) -> Result<Vec<ClusterName>, ClusterError> {
         let output = self
             .run_kind(vec!["get".to_owned(), "clusters".to_owned()], QUERY_TIMEOUT)
             .await?;
-        let mut clusters: Vec<String> = output
+        let mut clusters = output
             .stdout
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty())
-            .map(str::to_owned)
-            .collect();
+            .map(ClusterName::new)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| ClusterError::InvalidName {
+                name: error.value,
+                reason: error.reason,
+            })?;
         clusters.sort();
         Ok(clusters)
     }
@@ -373,14 +377,15 @@ impl<R: CommandRunner> KindCluster<R> {
     /// [`ClusterError::State`] when an image cannot be removed.
     pub async fn remove_image_from_nodes(
         &self,
-        cluster: &str,
+        cluster: &ClusterName,
         image: &str,
     ) -> Result<(), ClusterError> {
         let docker = docker_client()?;
         let containers = node_containers(&docker, cluster).await?;
         if containers.is_empty() {
             return Err(ClusterError::State(format!(
-                "kind cluster {cluster:?} has no node containers"
+                "kind cluster {:?} has no node containers",
+                cluster.as_str()
             )));
         }
         for container in containers {
@@ -430,7 +435,10 @@ exit 1
     /// # Errors
     ///
     /// Returns [`ClusterError::Containerd`] when a required setting is absent.
-    pub async fn verify_containerd_config(&self, cluster: &str) -> Result<(), ClusterError> {
+    pub async fn verify_containerd_config(
+        &self,
+        cluster: &ClusterName,
+    ) -> Result<(), ClusterError> {
         let docker = docker_client()?;
         let containers = node_containers(&docker, cluster).await?;
         for container in containers {
@@ -490,13 +498,17 @@ exit 1
         self.delete_cluster(&handle.name).await
     }
 
-    async fn export_kubeconfig(&self, name: &str, kubeconfig: &Path) -> Result<(), ClusterError> {
+    async fn export_kubeconfig(
+        &self,
+        name: &ClusterName,
+        kubeconfig: &Path,
+    ) -> Result<(), ClusterError> {
         self.run_kind(
             vec![
                 "export".to_owned(),
                 "kubeconfig".to_owned(),
                 "--name".to_owned(),
-                name.to_owned(),
+                name.as_str().to_owned(),
                 "--kubeconfig".to_owned(),
                 kubeconfig.display().to_string(),
             ],
@@ -526,38 +538,13 @@ impl<R: CommandRunner> ClusterProvider for KindCluster<R> {
         Box::pin(self.create_cluster(options))
     }
 
-    fn delete(&self, name: &str) -> BoxFuture<'_, Result<(), ClusterError>> {
-        let name = name.to_owned();
+    fn delete(&self, name: &ClusterName) -> BoxFuture<'_, Result<(), ClusterError>> {
+        let name = name.clone();
         Box::pin(async move { self.delete_cluster(&name).await })
     }
 
-    fn list(&self) -> BoxFuture<'_, Result<Vec<String>, ClusterError>> {
+    fn list(&self) -> BoxFuture<'_, Result<Vec<ClusterName>, ClusterError>> {
         Box::pin(self.list_clusters())
-    }
-}
-
-fn validate_cluster_name(name: &str) -> Result<(), ClusterError> {
-    let reason = if name.is_empty() {
-        Some("must not be empty")
-    } else if name.len() > 63 {
-        Some("must be at most 63 bytes")
-    } else if !name
-        .bytes()
-        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    {
-        Some("must contain only lowercase ASCII letters, digits and '-'")
-    } else if name.starts_with('-') || name.ends_with('-') {
-        Some("must start and end with a letter or digit")
-    } else {
-        None
-    };
-
-    match reason {
-        Some(reason) => Err(ClusterError::InvalidName {
-            name: name.to_owned(),
-            reason,
-        }),
-        None => Ok(()),
     }
 }
 
@@ -565,7 +552,10 @@ fn docker_client() -> Result<Docker, ClusterError> {
     Docker::connect_with_local_defaults().map_err(|error| ClusterError::Docker(error.to_string()))
 }
 
-async fn node_containers(docker: &Docker, cluster: &str) -> Result<Vec<String>, ClusterError> {
+async fn node_containers(
+    docker: &Docker,
+    cluster: &ClusterName,
+) -> Result<Vec<String>, ClusterError> {
     let mut filters = HashMap::new();
     filters.insert(
         "label".to_owned(),
@@ -676,6 +666,10 @@ mod tests {
         }
     }
 
+    fn name(value: &str) -> ClusterName {
+        ClusterName::new(value).expect("valid cluster name")
+    }
+
     impl CommandRunner for FakeRunner {
         fn run(
             &self,
@@ -696,7 +690,7 @@ mod tests {
 
     fn options(work_dir: &Path) -> ClusterOptions {
         ClusterOptions {
-            name: "astrarium-test".to_owned(),
+            name: name("astrarium-test"),
             kind_config: None,
             kubeconfig: work_dir.join("kubeconfig"),
             node_image: None,
@@ -723,21 +717,21 @@ mod tests {
 
     #[test]
     fn only_astrarium_clusters_are_owned() {
-        assert!(is_owned_cluster_name("astrarium"));
-        assert!(is_owned_cluster_name("astrarium-mosquitto"));
-        assert!(!is_owned_cluster_name("e2e-mosquitto"));
-        assert!(!is_owned_cluster_name("kind"));
-        assert!(!is_owned_cluster_name("astrariumx"));
+        assert!(is_owned_cluster_name(&name("astrarium")));
+        assert!(is_owned_cluster_name(&name("astrarium-mosquitto")));
+        assert!(!is_owned_cluster_name(&name("e2e-mosquitto")));
+        assert!(!is_owned_cluster_name(&name("kind")));
+        assert!(!is_owned_cluster_name(&name("astrariumx")));
     }
 
     #[test]
     fn cluster_names_are_validated() {
-        assert!(validate_cluster_name("astrarium").is_ok());
-        assert!(validate_cluster_name("astrarium-mosquitto").is_ok());
-        assert!(validate_cluster_name("").is_err());
-        assert!(validate_cluster_name("Astrarium").is_err());
-        assert!(validate_cluster_name("-astrarium").is_err());
-        assert!(validate_cluster_name("astrarium_").is_err());
+        assert!(ClusterName::new("astrarium").is_ok());
+        assert!(ClusterName::new("astrarium-mosquitto").is_ok());
+        assert!(ClusterName::new("").is_err());
+        assert!(ClusterName::new("Astrarium").is_err());
+        assert!(ClusterName::new("-astrarium").is_err());
+        assert!(ClusterName::new("astrarium_").is_err());
     }
 
     #[tokio::test]
@@ -751,7 +745,7 @@ mod tests {
             .await
             .expect("cluster created");
         assert!(handle.created);
-        assert_eq!(handle.name, "astrarium-test");
+        assert_eq!(handle.name.as_str(), "astrarium-test");
 
         let calls = runner.calls();
         assert_eq!(calls.len(), 2);
@@ -818,7 +812,7 @@ mod tests {
         let runner = FakeRunner::default();
         let cluster = KindCluster::new(runner.clone());
         let error = cluster
-            .delete_cluster("e2e-mosquitto")
+            .delete_cluster(&name("e2e-mosquitto"))
             .await
             .expect_err("unowned cluster rejected");
         assert!(matches!(error, ClusterError::NotOwned(_)));
@@ -830,7 +824,7 @@ mod tests {
         let runner = FakeRunner::with_stdout([""]);
         let cluster = KindCluster::new(runner.clone());
         cluster
-            .delete_cluster("astrarium-mosquitto")
+            .delete_cluster(&name("astrarium-mosquitto"))
             .await
             .expect("deleted");
         assert_eq!(
@@ -844,7 +838,7 @@ mod tests {
         let runner = FakeRunner::with_stdout([""]);
         let cluster = KindCluster::new(runner.clone());
         let created = ClusterHandle {
-            name: "astrarium-test".to_owned(),
+            name: name("astrarium-test"),
             kubeconfig: PathBuf::from("/tmp/kubeconfig"),
             created: true,
             work_dir: PathBuf::from("/tmp/work"),
@@ -869,7 +863,27 @@ mod tests {
         let cluster = KindCluster::new(runner);
         assert_eq!(
             cluster.list_clusters().await.expect("list"),
-            ["alpha", "zeta"]
+            [name("alpha"), name("zeta")]
         );
+    }
+
+    #[tokio::test]
+    async fn list_clusters_rejects_invalid_kind_output() {
+        let runner = FakeRunner::with_stdout(["astrarium\nNot_A_Cluster\n"]);
+        let cluster = KindCluster::new(runner);
+        let error = cluster
+            .list_clusters()
+            .await
+            .expect_err("invalid kind output rejected");
+        match error {
+            ClusterError::InvalidName { name, reason } => {
+                assert_eq!(name, "Not_A_Cluster");
+                assert_eq!(
+                    reason,
+                    "must contain only lowercase ASCII letters, digits and '-'"
+                );
+            }
+            other => panic!("expected InvalidName, got {other:?}"),
+        }
     }
 }
