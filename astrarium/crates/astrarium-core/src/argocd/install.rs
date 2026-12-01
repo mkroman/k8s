@@ -7,20 +7,21 @@
 //! become established, then applies the remaining objects with server-side
 //! apply.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use kube::core::DynamicObject;
 use serde_json::Value;
 use thiserror::Error;
-use tokio::time::sleep;
 use tracing::{debug, info};
 
+use crate::clock::Clock;
 use crate::command::{CommandError, CommandRunner, CommandSpec, Tool};
 use crate::kube::{
     ApplyOptions, CUSTOM_RESOURCE_DEFINITION, DEPLOYMENT, KubeApi, KubeError, NAMESPACE,
     ResourceKey, STATEFUL_SET, object,
 };
 use crate::manifest::Manifest;
+use crate::poll::Poll;
 use crate::render::{RenderError, split_kubernetes_documents};
 
 /// An error while installing Argo CD.
@@ -53,6 +54,9 @@ pub enum InstallError {
 
 /// Installs Argo CD and waits for the controller and repo server.
 ///
+/// `clock` supplies every wait, including the CRD and workload deadlines, so
+/// tests can drive the installation without real time passing.
+///
 /// # Errors
 ///
 /// Returns [`InstallError`] when kustomize fails, a manifest cannot be applied,
@@ -61,6 +65,7 @@ pub async fn install_argo_cd(
     runner: &dyn CommandRunner,
     api: &dyn KubeApi,
     manifest: &Manifest,
+    clock: &dyn Clock,
 ) -> Result<(), InstallError> {
     let install_path = manifest.resolve_path(&manifest.argocd.install)?;
     info!(
@@ -104,7 +109,7 @@ pub async fn install_argo_cd(
     }
 
     apply_all(api, &crds).await?;
-    wait_for_crds(api, &crds, manifest.argocd.wait_timeout.get()).await?;
+    wait_for_crds(api, &crds, manifest.argocd.wait_timeout.get(), clock).await?;
 
     // Namespace and RBAC before workloads. Everything is server-side applied,
     // so the order only matters for controllers that observe partially
@@ -123,6 +128,7 @@ pub async fn install_argo_cd(
         manifest.argocd.namespace.as_str(),
         "argocd-redis",
         manifest.argocd.wait_timeout.get(),
+        clock,
     )
     .await?;
     wait_for_workload(
@@ -131,6 +137,7 @@ pub async fn install_argo_cd(
         manifest.argocd.namespace.as_str(),
         "argocd-repo-server",
         manifest.argocd.wait_timeout.get(),
+        clock,
     )
     .await?;
     wait_for_workload(
@@ -139,6 +146,7 @@ pub async fn install_argo_cd(
         manifest.argocd.namespace.as_str(),
         "argocd-application-controller",
         manifest.argocd.wait_timeout.get(),
+        clock,
     )
     .await?;
 
@@ -169,8 +177,9 @@ async fn wait_for_crds(
     api: &dyn KubeApi,
     crds: &[DynamicObject],
     timeout: Duration,
+    clock: &dyn Clock,
 ) -> Result<(), InstallError> {
-    let deadline = Instant::now() + timeout;
+    let poll = Poll::new(clock, timeout);
     for crd in crds {
         let Some(name) = crd.metadata.name.as_deref() else {
             continue;
@@ -186,13 +195,13 @@ async fn wait_for_crds(
             {
                 break;
             }
-            if Instant::now() >= deadline {
+            if poll.expired() {
                 return Err(InstallError::Timeout {
                     what: format!("CustomResourceDefinition {name}"),
                     timeout,
                 });
             }
-            sleep(Duration::from_millis(250)).await;
+            poll.sleep(Duration::from_millis(250)).await;
         }
     }
     Ok(())
@@ -204,8 +213,9 @@ async fn wait_for_workload(
     namespace: &str,
     name: &str,
     timeout: Duration,
+    clock: &dyn Clock,
 ) -> Result<(), InstallError> {
-    let deadline = Instant::now() + timeout;
+    let poll = Poll::new(clock, timeout);
     loop {
         let key = ResourceKey::namespaced(resource, namespace, name);
         if let Some(object) = api.get(key).await?
@@ -213,13 +223,13 @@ async fn wait_for_workload(
         {
             return Ok(());
         }
-        if Instant::now() >= deadline {
+        if poll.expired() {
             return Err(InstallError::Timeout {
                 what: format!("{}/{}", resource.kind, name),
                 timeout,
             });
         }
-        sleep(Duration::from_millis(500)).await;
+        poll.sleep(Duration::from_millis(500)).await;
     }
 }
 
@@ -267,7 +277,108 @@ fn apply_priority(kind: &str) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    use tempfile::TempDir;
+
     use super::*;
+    use crate::testing::{FakeClock, FakeCommandRunner, FakeKubeApi};
+
+    const INSTALL_OUTPUT: &str = r"
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: applications.argoproj.io
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-redis
+  namespace: argocd
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-repo-server
+  namespace: argocd
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: argocd-application-controller
+  namespace: argocd
+";
+
+    fn install_manifest() -> (TempDir, Manifest) {
+        let directory = tempfile::tempdir().expect("temp project");
+        let manifest = Manifest::from_toml_str(
+            r#"
+[project]
+name = "install-test"
+root = "."
+
+[telemetry]
+enabled = false
+
+[registry]
+enabled = false
+mirrors = []
+
+[argocd]
+install = "argocd"
+wait_timeout = "10s"
+"#,
+            directory.path(),
+        )
+        .expect("manifest");
+        (directory, manifest)
+    }
+
+    fn dynamic_object(value: Value) -> DynamicObject {
+        serde_json::from_value(value).expect("dynamic object")
+    }
+
+    fn established_crd(name: &str) -> DynamicObject {
+        dynamic_object(serde_json::json!({
+            "apiVersion": "apiextensions.k8s.io/v1",
+            "kind": "CustomResourceDefinition",
+            "metadata": {"name": name},
+            "status": {"conditions": [{"type": "Established", "status": "True"}]},
+        }))
+    }
+
+    fn ready_deployment(name: &str) -> DynamicObject {
+        dynamic_object(serde_json::json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": name, "namespace": "argocd"},
+            "status": {"availableReplicas": 1},
+        }))
+    }
+
+    fn ready_stateful_set(name: &str) -> DynamicObject {
+        dynamic_object(serde_json::json!({
+            "apiVersion": "apps/v1",
+            "kind": "StatefulSet",
+            "metadata": {"name": name, "namespace": "argocd"},
+            "status": {"readyReplicas": 1},
+        }))
+    }
+
+    fn object_kind(object: &DynamicObject) -> Option<&str> {
+        object.types.as_ref().map(|types| types.kind.as_str())
+    }
+
+    fn assert_timeout(error: InstallError, what: &str, timeout: Duration) {
+        match error {
+            InstallError::Timeout {
+                what: actual,
+                timeout: actual_timeout,
+            } => {
+                assert_eq!(actual, what);
+                assert_eq!(actual_timeout, timeout);
+            }
+            other => panic!("expected a timeout, got {other:?}"),
+        }
+    }
 
     #[test]
     fn apply_priority_is_stable() {
@@ -287,5 +398,137 @@ mod tests {
         .expect("object");
         assert!(condition_true(&object, "Established"));
         assert!(!condition_true(&object, "NamesAccepted"));
+    }
+
+    #[test]
+    fn workload_ready_checks_available_and_ready_replicas() {
+        let pending = dynamic_object(serde_json::json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": "argocd-redis", "namespace": "argocd"},
+            "status": {},
+        }));
+        let ready_deployment = ready_deployment("argocd-redis");
+        let ready_stateful_set = ready_stateful_set("argocd-application-controller");
+
+        assert!(workload_ready(DEPLOYMENT, &ready_deployment));
+        assert!(workload_ready(STATEFUL_SET, &ready_stateful_set));
+        assert!(!workload_ready(DEPLOYMENT, &pending));
+        assert!(!workload_ready(STATEFUL_SET, &pending));
+    }
+
+    #[tokio::test]
+    async fn install_applies_crds_first_and_waits_on_the_injected_clock() {
+        let (_directory, manifest) = install_manifest();
+        let runner = FakeCommandRunner::new();
+        runner.push_output_for("build", INSTALL_OUTPUT);
+        let kube = FakeKubeApi::new()
+            .with_object_data(established_crd("applications.argoproj.io"))
+            .with_object_data(ready_deployment("argocd-redis"))
+            .with_object_data(ready_deployment("argocd-repo-server"))
+            .with_object_data(ready_stateful_set("argocd-application-controller"));
+        let clock = FakeClock::default();
+
+        install_argo_cd(&runner, &kube, &manifest, &clock)
+            .await
+            .expect("install");
+
+        assert_eq!(clock.sleep_count(), 0);
+
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 1);
+        let call = &calls[0];
+        assert_eq!(call.tool, Some(Tool::Kustomize));
+        assert_eq!(call.args.first().map(String::as_str), Some("build"));
+        let install_path = manifest
+            .resolve_path(&manifest.argocd.install)
+            .expect("path");
+        assert_eq!(
+            call.args.get(1).map(String::as_str),
+            Some(install_path.to_str().expect("utf-8 path"))
+        );
+        assert_eq!(call.cwd.as_deref(), Some(manifest.project.root.as_path()));
+
+        let applied = kube.dynamic_applied();
+        assert_eq!(applied.len(), 5);
+
+        let namespace = applied.first().expect("namespace apply");
+        assert_eq!(object_kind(&namespace.object), Some("Namespace"));
+        assert_eq!(namespace.object.metadata.name.as_deref(), Some("argocd"));
+        assert_eq!(namespace.options.field_manager, "astrarium");
+        assert!(namespace.options.strict);
+
+        let documents = &applied[1..];
+        assert_eq!(
+            object_kind(&documents.first().expect("crd apply").object),
+            Some("CustomResourceDefinition")
+        );
+        let mut seen_non_crd = false;
+        for call in documents {
+            if object_kind(&call.object) == Some("CustomResourceDefinition") {
+                assert!(!seen_non_crd, "CRDs must be applied before other objects");
+            } else {
+                seen_non_crd = true;
+            }
+        }
+
+        let applied_names: Vec<(&str, Option<&str>)> = documents
+            .iter()
+            .map(|call| {
+                (
+                    object_kind(&call.object).unwrap_or("<unknown>"),
+                    call.object.metadata.name.as_deref(),
+                )
+            })
+            .collect();
+        assert!(applied_names.contains(&("Deployment", Some("argocd-redis"))));
+        assert!(applied_names.contains(&("Deployment", Some("argocd-repo-server"))));
+        assert!(applied_names.contains(&("StatefulSet", Some("argocd-application-controller"))));
+    }
+
+    #[tokio::test]
+    async fn wait_for_crds_times_out_on_the_injected_clock() {
+        let timeout = Duration::from_secs(10);
+        let clock = FakeClock::default();
+        let crd = object(CUSTOM_RESOURCE_DEFINITION, None, "applications.argoproj.io");
+        let kube = FakeKubeApi::new().with_object_data(dynamic_object(serde_json::json!({
+            "apiVersion": "apiextensions.k8s.io/v1",
+            "kind": "CustomResourceDefinition",
+            "metadata": {"name": "applications.argoproj.io"},
+            "status": {"conditions": [{"type": "Established", "status": "False"}]},
+        })));
+
+        let error = wait_for_crds(&kube, &[crd], timeout, &clock)
+            .await
+            .expect_err("crd timeout");
+
+        assert_timeout(
+            error,
+            "CustomResourceDefinition applications.argoproj.io",
+            timeout,
+        );
+        assert_eq!(clock.sleep_count(), 40);
+        assert_eq!(clock.total_slept(), Duration::from_secs(10));
+        assert_eq!(kube.object_gets(), 41);
+    }
+
+    #[tokio::test]
+    async fn wait_for_workload_times_out_on_the_injected_clock() {
+        let timeout = Duration::from_secs(10);
+        let clock = FakeClock::default();
+        let kube = FakeKubeApi::new().with_object_data(dynamic_object(serde_json::json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": "argocd-redis", "namespace": "argocd"},
+            "status": {"availableReplicas": 0},
+        })));
+
+        let error = wait_for_workload(&kube, DEPLOYMENT, "argocd", "argocd-redis", timeout, &clock)
+            .await
+            .expect_err("workload timeout");
+
+        assert_timeout(error, "Deployment/argocd-redis", timeout);
+        assert_eq!(clock.sleep_count(), 20);
+        assert_eq!(clock.total_slept(), Duration::from_secs(10));
     }
 }

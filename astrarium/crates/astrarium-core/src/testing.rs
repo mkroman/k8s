@@ -11,7 +11,7 @@
 
 mod fake_kube;
 
-pub use fake_kube::{ApplyCall, DeleteCall, FakeKubeApi};
+pub use fake_kube::{ApplyCall, DeleteCall, DynamicApplyCall, FakeKubeApi};
 
 use std::collections::VecDeque;
 use std::process::ExitStatus;
