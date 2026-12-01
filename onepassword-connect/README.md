@@ -162,8 +162,13 @@ The ServiceMonitor scrapes `connect-api` (`/metrics`) and sets
 pod not ready, container restarts, Operator not ready, and pods stuck waiting
 for configuration or an image.
 
-The upstream Connect server also exposes `/health` and `/heartbeat` on the API
-port and `/health` on the sync port, which the Deployment probes use.
+Connect logs every probe request at info level: `/health` every 10 seconds and
+`/heartbeat` every 30 seconds, two lines each. Both containers run with
+`OP_LOG_LEVEL=warn` (`connect.connect.api.logLevel` and
+`connect.connect.sync.logLevel`) so the request logs do not flood the log
+store; warnings and errors are still emitted. Set either back to `info` when
+debugging, and use `/v1/apiactivity` on the Connect API for the request audit
+trail rather than stdout.
 
 ## Upgrade and rollback
 

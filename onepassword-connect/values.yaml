@@ -50,6 +50,11 @@ connect:
       name: connect-api
       httpPort: 8080
       httpsPort: 8443
+      # -- The kubelet probes /health and /heartbeat every 10-30 seconds and
+      #    Connect logs each request at info (two lines per probe). `warn`
+      #    keeps warnings and errors while dropping the request log; set it
+      #    back to `info` when debugging API calls.
+      logLevel: warn
       resources:
         requests:
           cpu: 200m
@@ -65,6 +70,9 @@ connect:
     sync:
       name: connect-sync
       httpPort: 8081
+      # -- The sync container has its own /health and /heartbeat probes; see
+      #    the api logLevel comment.
+      logLevel: warn
       resources:
         requests:
           cpu: 50m
