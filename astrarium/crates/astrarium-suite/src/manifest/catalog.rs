@@ -272,7 +272,7 @@ fn read_yaml<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, CatalogEr
 mod tests {
     use std::path::PathBuf;
 
-    use super::test_support::{MANIFEST, repository_root, write_catalogs};
+    use super::test_support::{APPS, E2E, MANIFEST, repository_root, write_catalogs, write_chart};
     use super::*;
     use crate::manifest::{Manifest, ManifestError, UpgradeSecurityProfile};
     use crate::types::{AppName, NamespaceName};
@@ -562,6 +562,96 @@ apps:
                     if required == "missing"
             ),
             "{error:?}"
+        );
+    }
+
+    #[test]
+    fn serializes_catalog_manifests_as_native_suites() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        write_chart(directory.path(), "alpha");
+        write_catalogs(directory.path(), APPS, E2E);
+
+        let manifest =
+            Manifest::from_toml_str(MANIFEST, directory.path()).expect("catalog manifest");
+        assert!(manifest.catalog.is_some());
+
+        let serialized = toml::to_string(&manifest).expect("serialize manifest");
+        assert!(!serialized.contains("[catalog]"), "{serialized}");
+
+        let reloaded =
+            Manifest::from_toml_str(&serialized, directory.path()).expect("native manifest");
+        assert!(reloaded.catalog.is_none());
+        assert_eq!(
+            reloaded
+                .apps
+                .iter()
+                .map(|app| app.name.as_str())
+                .collect::<Vec<_>>(),
+            manifest
+                .apps
+                .iter()
+                .map(|app| app.name.as_str())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            reloaded
+                .projects
+                .iter()
+                .map(|project| project.name.as_str())
+                .collect::<Vec<_>>(),
+            manifest
+                .projects
+                .iter()
+                .map(|project| project.name.as_str())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            reloaded
+                .namespaces
+                .iter()
+                .map(|namespace| namespace.name.as_str())
+                .collect::<Vec<_>>(),
+            manifest
+                .namespaces
+                .iter()
+                .map(|namespace| namespace.name.as_str())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn catalog_paths_are_shared_inputs() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        write_chart(directory.path(), "alpha");
+        write_catalogs(directory.path(), APPS, E2E);
+
+        let manifest =
+            Manifest::from_toml_str(MANIFEST, directory.path()).expect("catalog manifest");
+        assert_eq!(
+            manifest.project.shared_paths,
+            vec![PathBuf::from("apps.yaml"), PathBuf::from("e2e.yaml")]
+        );
+
+        // An already-listed catalogue path must not be added twice, and a
+        // configured shared values file is shared as well.
+        let source = MANIFEST
+            .replace(
+                "root = \".\"",
+                "root = \".\"\nshared_paths = [\"apps.yaml\"]",
+            )
+            .replace(
+                "e2e = \"e2e.yaml\"",
+                "e2e = \"e2e.yaml\"\ncommon_values = \"values-common.yaml\"",
+            );
+        let manifest =
+            Manifest::from_toml_str(&source, directory.path()).expect("catalog manifest");
+        assert_eq!(
+            manifest.project.shared_paths,
+            vec![
+                PathBuf::from("apps.yaml"),
+                PathBuf::from("e2e.yaml"),
+                PathBuf::from("values-common.yaml"),
+            ]
         );
     }
 }

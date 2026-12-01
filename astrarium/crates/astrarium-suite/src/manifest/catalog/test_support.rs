@@ -23,10 +23,42 @@ enabled = false
 mirrors = []
 "#;
 
+/// A minimal production catalogue with one application.
+pub(super) const APPS: &str = r"
+projects:
+  - name: alpha
+    destinations:
+      - namespace: alpha
+namespaces:
+  - name: alpha
+applications:
+  - name: alpha
+    project: alpha
+    source:
+      path: alpha
+";
+
+/// A minimal e2e catalogue that selects the application in [`APPS`].
+pub(super) const E2E: &str = r"
+apps:
+  alpha: {}
+";
+
 /// Writes the production and e2e catalogues into `directory`.
 pub(super) fn write_catalogs(directory: &Path, apps: &str, e2e: &str) {
     fs::write(directory.join("apps.yaml"), apps).expect("apps catalog");
     fs::write(directory.join("e2e.yaml"), e2e).expect("e2e catalog");
+}
+
+/// Creates a Helm chart source for a catalogue application.
+pub(super) fn write_chart(directory: &Path, name: &str) {
+    let chart = directory.join(name);
+    fs::create_dir_all(&chart).expect("chart directory");
+    fs::write(
+        chart.join("Chart.yaml"),
+        format!("apiVersion: v2\nname: {name}\nversion: 0.1.0\n"),
+    )
+    .expect("chart metadata");
 }
 
 /// The repository checkout that contains `astrarium.toml`.
