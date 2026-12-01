@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::clock::Clock;
-use crate::kube::{KubeApi, PERSISTENT_VOLUME_CLAIM, POD};
+use crate::kube::{KubeApi, PERSISTENT_VOLUME_CLAIM, POD, condition_is_true};
 use crate::poll::Poll;
 
 use super::UpgradeError;
@@ -67,14 +67,7 @@ pub(super) async fn wait_for_replacement_pod(
 }
 
 fn pod_ready(pod: &kube::core::DynamicObject) -> bool {
-    let status = &pod.data["status"];
-    status["phase"].as_str() == Some("Running")
-        && status["conditions"].as_array().is_some_and(|conditions| {
-            conditions.iter().any(|condition| {
-                condition["type"].as_str() == Some("Ready")
-                    && condition["status"].as_str() == Some("True")
-            })
-        })
+    pod.data["status"]["phase"].as_str() == Some("Running") && condition_is_true(pod, "Ready")
 }
 
 /// Returns the configured container name, or the pod's first container.
@@ -180,4 +173,36 @@ pub(super) async fn pvc_snapshot(
         snapshot.insert(name, format!("{uid} {phase}"));
     }
     Ok(snapshot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pod_ready;
+    use crate::kube::{POD, object};
+
+    fn pod(phase: &str, ready: &str) -> kube::core::DynamicObject {
+        let mut pod = object(POD, Some("demo-rollout"), "demo-rollout-0");
+        pod.data = serde_json::json!({
+            "status": {
+                "phase": phase,
+                "conditions": [{"type": "Ready", "status": ready}],
+            },
+        });
+        pod
+    }
+
+    #[test]
+    fn pod_ready_accepts_a_running_pod_with_ready_true() {
+        assert!(pod_ready(&pod("Running", "True")));
+    }
+
+    #[test]
+    fn pod_ready_rejects_a_false_ready_condition() {
+        assert!(!pod_ready(&pod("Running", "False")));
+    }
+
+    #[test]
+    fn pod_ready_rejects_a_non_running_phase() {
+        assert!(!pod_ready(&pod("Pending", "True")));
+    }
 }
