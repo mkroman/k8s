@@ -89,8 +89,9 @@ pub(super) async fn perform_upgrade(
     let mut baseline_request = base_request.clone();
     baseline_request.namespace = NamespaceName::new(namespace.clone())?;
     baseline_request.release_name = release.clone();
-    baseline_request.inline_values = disable_e2e(baseline_request.inline_values.clone());
-    baseline_request.values_files.extend(
+    baseline_request.values.inline_values =
+        disable_e2e(baseline_request.values.inline_values.clone());
+    baseline_request.values.values_files.extend(
         upgrade
             .from_values
             .iter()
@@ -101,7 +102,7 @@ pub(super) async fn perform_upgrade(
     let mut current_request = base_request;
     current_request.namespace = NamespaceName::new(namespace.clone())?;
     current_request.release_name = release.clone();
-    current_request.inline_values = disable_e2e(current_request.inline_values);
+    current_request.values.inline_values = disable_e2e(current_request.values.inline_values);
 
     let renderer = HelmRenderer::new(Arc::clone(&runner)).with_home(HelmHome::temporary()?);
     let baseline = renderer.render(baseline_request).await?;

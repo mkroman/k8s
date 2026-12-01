@@ -11,8 +11,9 @@
 //!
 //! Values are merged as JSON, not as strings, so booleans and numbers survive
 //! when they are sent to Argo CD as `source.helm.valuesObject`. The merge order
-//! is: chart defaults (implicit, never read here), `common_values`, the listed
-//! `values` files, then `inline_values`.
+//! is: chart defaults (implicit, never read here),
+//! [`RenderValues::common_values`], [`RenderValues::values_files`], then
+//! [`RenderValues::inline_values`].
 
 mod chart;
 mod helm;
@@ -74,6 +75,22 @@ pub struct RenderToolchain {
     pub timeout: Duration,
 }
 
+/// Helm values inputs merged in order before rendering.
+///
+/// The bundled fields are merged by [`merged_values`]: the shared file first,
+/// then the listed files in order, then the inline values. They travel
+/// together so a request carries the whole values input as one replaceable
+/// unit instead of three unrelated fields.
+#[derive(Clone, Debug)]
+pub struct RenderValues {
+    /// A values file shared by several apps, merged before `values_files`.
+    pub common_values: Option<PathBuf>,
+    /// Helm values files, merged in order.
+    pub values_files: Vec<PathBuf>,
+    /// Inline values, merged last.
+    pub inline_values: serde_json::Value,
+}
+
 /// A request to render one app into a Helm chart.
 #[derive(Clone, Debug)]
 pub struct RenderRequest {
@@ -83,12 +100,8 @@ pub struct RenderRequest {
     pub source: PathBuf,
     /// The renderer.
     pub renderer: RendererKind,
-    /// A values file shared by several apps, merged before `values_files`.
-    pub common_values: Option<PathBuf>,
-    /// Helm values files, merged in order.
-    pub values_files: Vec<PathBuf>,
-    /// Inline values, merged last.
-    pub inline_values: serde_json::Value,
+    /// The values inputs, merged in merge order before rendering.
+    pub values: RenderValues,
     /// The directory that receives the packaged chart.
     pub output_dir: PathBuf,
     /// The packaged chart version. `None` uses the chart's own version, or
@@ -162,9 +175,11 @@ impl RenderRequest {
             app: app.name.clone(),
             source,
             renderer: app.renderer,
-            common_values,
-            values_files,
-            inline_values,
+            values: RenderValues {
+                common_values,
+                values_files,
+                inline_values,
+            },
             output_dir,
             chart_version: None,
             release_name: app.release_name().to_owned(),
@@ -594,9 +609,12 @@ renderer = "kustomize"
             directory.path().join("out"),
         )
         .expect("request");
-        assert_eq!(request.values_files, vec![chart.join("values-kind.yaml")]);
         assert_eq!(
-            request.common_values,
+            request.values.values_files,
+            vec![chart.join("values-kind.yaml")]
+        );
+        assert_eq!(
+            request.values.common_values,
             Some(directory.path().join("common.yaml"))
         );
 
@@ -607,6 +625,60 @@ renderer = "kustomize"
         )
         .expect("request");
         assert_eq!(kustomize.source, overlay);
+    }
+
+    #[test]
+    fn request_bundles_the_values_inputs() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        write_minimal_chart(directory.path());
+        std::fs::write(directory.path().join("common.yaml"), "global: {}\n").expect("common");
+        std::fs::write(directory.path().join("base.yaml"), "replicas: 1\n").expect("base");
+        std::fs::write(directory.path().join("overlay.yaml"), "replicas: 2\n").expect("overlay");
+
+        let source = r#"
+[project]
+name = "test"
+root = "."
+
+[[projects]]
+name = "chart"
+source_repositories = ["*"]
+destinations = [{ namespace = "chart" }]
+
+[[namespaces]]
+name = "chart"
+
+[[apps]]
+name = "chart"
+namespace = "chart"
+source = "chart"
+common_values = "common.yaml"
+values = ["base.yaml", "overlay.yaml"]
+inline_values = { enabled = true, replicas = 3 }
+"#;
+        let manifest = Manifest::from_toml_str(source, directory.path()).expect("manifest");
+        let request = RenderRequest::from_manifest(
+            &manifest,
+            manifest.app("chart").expect("chart app"),
+            directory.path().join("out"),
+        )
+        .expect("request");
+
+        assert_eq!(
+            request.values.common_values,
+            Some(directory.path().join("common.yaml"))
+        );
+        assert_eq!(
+            request.values.values_files,
+            vec![
+                directory.path().join("base.yaml"),
+                directory.path().join("overlay.yaml"),
+            ]
+        );
+        assert_eq!(
+            request.values.inline_values,
+            serde_json::json!({"enabled": true, "replicas": 3})
+        );
     }
 
     fn chart_manifest(extra: &str) -> String {

@@ -11,7 +11,8 @@ use astrarium_suite::types::{AppName, ChartVersion, NamespaceName};
 use astrarium_test_support::{FakeCommandRunner, transient_error};
 use astrarium_toolchain::render::{
     ChartRenderer, HelmRenderer, HttpChartRepository, KustomizeRenderer, RenderError,
-    RenderRequest, RenderToolchain, RetryPolicy, WRAPPER_CHART_TEMPLATE, write_wrapper_chart,
+    RenderRequest, RenderToolchain, RenderValues, RetryPolicy, WRAPPER_CHART_TEMPLATE,
+    write_wrapper_chart,
 };
 
 const MANIFESTS: &str = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: one\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: two\n";
@@ -21,9 +22,11 @@ fn request(app: &str, source: &Path, output: &Path) -> RenderRequest {
         app: AppName::new(app).expect("app name"),
         source: source.to_path_buf(),
         renderer: RendererKind::Helm,
-        common_values: None,
-        values_files: Vec::new(),
-        inline_values: serde_json::Value::Object(serde_json::Map::new()),
+        values: RenderValues {
+            common_values: None,
+            values_files: Vec::new(),
+            inline_values: serde_json::Value::Object(serde_json::Map::new()),
+        },
         output_dir: output.to_path_buf(),
         chart_version: None,
         release_name: app.to_owned(),
@@ -144,7 +147,7 @@ async fn template_output_sets_the_manifest_count() {
     );
     let renderer = HelmRenderer::new(runner);
     let mut render_request = request("demo", &source, &output);
-    render_request.inline_values = serde_json::json!({"enabled": true, "replicas": 2});
+    render_request.values.inline_values = serde_json::json!({"enabled": true, "replicas": 2});
     let chart_output = renderer.render(render_request).await.expect("rendered");
     assert_eq!(chart_output.manifest_count, Some(2));
     assert_eq!(chart_output.values["enabled"], true);
@@ -163,7 +166,7 @@ async fn rejects_non_mapping_values() {
     let renderer = HelmRenderer::new(runner);
     let mut render_request = request("demo", &source, &output);
     render_request.dry_run = false;
-    render_request.values_files = vec![values];
+    render_request.values.values_files = vec![values];
     let error = renderer.render(render_request).await.unwrap_err();
     assert!(matches!(error, RenderError::Values { .. }), "{error}");
 }

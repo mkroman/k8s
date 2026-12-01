@@ -41,7 +41,7 @@ pub use astrarium_toolchain::command::{
     CommandError, CommandOutput, CommandRunner, CommandSpec, RealCommandRunner, Tool,
 };
 pub use astrarium_toolchain::render::{
-    ChartRenderer, RenderError, RenderRequest, RenderToolchain, RenderedApp,
+    ChartRenderer, RenderError, RenderRequest, RenderToolchain, RenderValues, RenderedApp,
 };
 pub use astrarium_toolchain::{command, render};
 pub use upgrade::{UpgradeError, UpgradeOptions, UpgradeReport};
