@@ -522,7 +522,11 @@ async fn perform_upgrade(
 
 fn rollout_names(app: &AppSpec, run_id: &str) -> Result<(NamespaceName, String), UpgradeError> {
     let digest = Sha256::digest(run_id.as_bytes());
-    let suffix: String = format!("{digest:x}").chars().take(8).collect();
+    let mut suffix = String::with_capacity(8);
+    for byte in &digest[..4] {
+        use std::fmt::Write as _;
+        let _ = write!(suffix, "{byte:02x}");
+    }
     let namespace = format!("{}-rollout-{}", app.namespace.as_str(), suffix);
     let namespace = NamespaceName::new(namespace.clone()).map_err(|error| {
         UpgradeError::Check(format!(
