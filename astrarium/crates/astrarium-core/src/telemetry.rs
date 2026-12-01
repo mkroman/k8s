@@ -16,6 +16,7 @@ use opentelemetry::trace::{Status, TracerProvider as _};
 use opentelemetry_otlp::WithExportConfig;
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::trace::SdkTracerProvider;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tracing::{Span, Subscriber};
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
@@ -61,7 +62,8 @@ pub enum TelemetryError {
 ///
 /// The values match the OpenTelemetry CI/CD conventions and are part of the
 /// trace contract; do not add free-form messages here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RunResult {
     /// The run or task succeeded.
     Success,
@@ -74,6 +76,7 @@ pub enum RunResult {
     /// An unexpected error occurred.
     Error,
     /// The run or task was skipped.
+    #[default]
     Skip,
 }
 

@@ -14,7 +14,7 @@ use thiserror::Error;
 use tokio::process::Command;
 use tracing::{debug, warn};
 
-use crate::BoxFuture;
+use crate::{BoxFuture, redact};
 
 /// The only external programs Astrarium may run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -148,14 +148,13 @@ impl CommandSpec {
 
             if argument.starts_with('-') {
                 rendered.push_str(argument);
-                let lower = argument.to_ascii_lowercase();
-                if lower.contains("kubeconfig") {
+                if redact::is_kubeconfig(argument) {
                     next_redaction = Some("<kubeconfig>");
-                } else if is_sensitive(&lower) {
+                } else if redact::key_is_sensitive(argument) {
                     next_redaction = Some("<redacted>");
                 }
             } else {
-                rendered.push_str(&redact_argument(argument));
+                rendered.push_str(&redact::argument(argument));
             }
         }
         rendered
@@ -326,36 +325,10 @@ async fn run_real(spec: CommandSpec) -> Result<CommandOutput, CommandError> {
     })
 }
 
-fn is_sensitive(value: &str) -> bool {
-    [
-        "password",
-        "token",
-        "secret",
-        "apikey",
-        "api-key",
-        "authorization",
-    ]
-    .iter()
-    .any(|needle| value.contains(needle))
-}
-
 fn tail_lines(value: &str, max_lines: usize) -> String {
     let lines: Vec<&str> = value.lines().collect();
     let start = lines.len().saturating_sub(max_lines);
     lines[start..].join("\n")
-}
-
-/// Redacts an argument that looks like a credential or a kubeconfig path.
-#[must_use]
-pub fn redact_argument(argument: &str) -> String {
-    let lower = argument.to_ascii_lowercase();
-    if is_sensitive(&lower) {
-        return "<redacted>".to_owned();
-    }
-    if lower.contains("kubeconfig") {
-        return "<kubeconfig>".to_owned();
-    }
-    argument.to_owned()
 }
 
 #[cfg(test)]

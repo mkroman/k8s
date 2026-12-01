@@ -33,6 +33,8 @@ pub mod telemetry;
 pub mod types;
 pub mod upgrade;
 
+mod redact;
+
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
