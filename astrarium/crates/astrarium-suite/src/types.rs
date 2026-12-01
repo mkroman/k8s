@@ -138,7 +138,7 @@ dns_label!(
 );
 
 /// A Git revision: a commit ID, branch, tag or other revision expression.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct Revision(String);
 
@@ -195,6 +195,16 @@ impl FromStr for Revision {
     }
 }
 
+impl<'de> Deserialize<'de> for Revision {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        value.parse().map_err(serde::de::Error::custom)
+    }
+}
+
 impl JsonSchema for Revision {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         "Revision".into()
@@ -206,7 +216,7 @@ impl JsonSchema for Revision {
 }
 
 /// A content hash, for example a SHA-256 digest.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct ContentHash(String);
 
@@ -251,8 +261,18 @@ impl fmt::Display for ContentHash {
     }
 }
 
+impl<'de> Deserialize<'de> for ContentHash {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Self::new(value).map_err(serde::de::Error::custom)
+    }
+}
+
 /// A semantic Helm chart version.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct ChartVersion(Version);
 
@@ -281,6 +301,16 @@ impl FromStr for ChartVersion {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         Version::parse(value).map(Self)
+    }
+}
+
+impl<'de> Deserialize<'de> for ChartVersion {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        value.parse().map_err(serde::de::Error::custom)
     }
 }
 
@@ -603,6 +633,92 @@ mod tests {
     fn durations_reject_invalid_forms() {
         for input in ["", "10", "10x", "-1s", "1.5h", "s"] {
             assert!(input.parse::<HumanDuration>().is_err(), "{input}");
+        }
+    }
+
+    /// Round-trips a value through a TOML document.
+    fn round_trip_through_toml<T>(value: T) -> T
+    where
+        T: Serialize + serde::de::DeserializeOwned,
+    {
+        let source = toml::to_string(&Named { name: value }).unwrap();
+        toml::from_str::<Named<T>>(&source).unwrap().name
+    }
+
+    /// Asserts a value is rejected on deserialize, using the TOML serializer
+    /// so that control characters are escaped instead of being copied from
+    /// [`std::fmt::Debug`].
+    fn assert_rejected_on_deserialize<T>(kind: &str, input: &str)
+    where
+        T: serde::de::DeserializeOwned + fmt::Debug,
+    {
+        let source = toml::to_string(&Named { name: input }).unwrap();
+        let error = toml::from_str::<Named<T>>(&source).unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains(&format!("invalid {kind} {input:?}")),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn revisions_reject_invalid_values_on_deserialize() {
+        for input in ["", "HEAD branch", "feature\tbranch", "a\u{7}b"] {
+            assert_rejected_on_deserialize::<Revision>("revision", input);
+        }
+        let too_long = "a".repeat(1025);
+        assert_rejected_on_deserialize::<Revision>("revision", &too_long);
+    }
+
+    #[test]
+    fn revisions_round_trip_through_serde() {
+        for input in [
+            "HEAD",
+            "refs/heads/main",
+            "0123456789abcdef0123456789abcdef01234567",
+        ] {
+            let revision = round_trip_through_toml(Revision::new(input).unwrap());
+            assert_eq!(revision.as_str(), input);
+        }
+    }
+
+    #[test]
+    fn content_hashes_reject_invalid_values_on_deserialize() {
+        for input in ["", "not-a-hash", "abcxyz", "a b"] {
+            assert_rejected_on_deserialize::<ContentHash>("content hash", input);
+        }
+        let too_long = "a".repeat(129);
+        assert_rejected_on_deserialize::<ContentHash>("content hash", &too_long);
+    }
+
+    #[test]
+    fn content_hashes_round_trip_through_serde() {
+        for input in [
+            "abc123",
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        ] {
+            let hash = round_trip_through_toml(ContentHash::new(input).unwrap());
+            assert_eq!(hash.as_str(), input);
+        }
+    }
+
+    #[test]
+    fn chart_versions_reject_invalid_values_on_deserialize() {
+        for input in ["", "1.2", "1.2.3.4", "v1.2.3", "not-a-version"] {
+            let source = toml::to_string(&Named { name: input }).unwrap();
+            let error = toml::from_str::<Named<ChartVersion>>(&source).unwrap_err();
+            let expected = Version::parse(input).unwrap_err().to_string();
+            let message = error.to_string();
+            assert!(message.contains(&expected), "{message}");
+        }
+    }
+
+    #[test]
+    fn chart_versions_round_trip_through_serde() {
+        for input in ["0.0.0", "0.1.0", "1.2.3-rc.1"] {
+            let version =
+                round_trip_through_toml(ChartVersion::new(Version::parse(input).unwrap()));
+            assert_eq!(version.to_string(), input);
         }
     }
 }
