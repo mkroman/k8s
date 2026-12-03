@@ -5,7 +5,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use super::DiagnosticsError;
-use super::model::DiagnosticsReport;
+use super::report::DiagnosticsReport;
 
 impl DiagnosticsReport {
     /// Writes `diagnostics.json` and `summary.md` into `directory`.
@@ -67,7 +67,7 @@ mod tests {
 
     use jiff::Timestamp;
 
-    use crate::diagnostics::model::{AppDiagnostics, ArgoCdDiagnostics, ResourceDiagnostic};
+    use crate::diagnostics::report::{AppDiagnostics, ArgoCdDiagnostics, ResourceDiagnostic};
     use crate::telemetry::RunResult;
     use astrarium_suite::AppName;
 

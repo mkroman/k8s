@@ -6,7 +6,7 @@ use std::time::Duration;
 use astrarium_suite::manifest::Manifest;
 use astrarium_toolchain::command::{CommandRunner, CommandSpec, Tool};
 
-use super::UpgradeError;
+use super::error::UpgradeError;
 
 /// Runs Helm with `args` against the target cluster's kubeconfig.
 pub(super) async fn helm(

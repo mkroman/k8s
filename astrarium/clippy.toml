@@ -1,0 +1,6 @@
+# Apply the multiple-inherent-impl lint per module instead of per crate.
+#
+# The workspace enables `clippy::multiple_inherent_impl` as a warning, so CI's
+# `-D warnings` rejects two inherent impls for the same type in one module while
+# still allowing deliberate protocol or feature splits across modules.
+inherent-impl-lint-scope = "module"

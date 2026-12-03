@@ -21,10 +21,10 @@ use astrarium_suite::manifest::{AppSpec, Manifest, UpgradeSecurityProfile, Upgra
 use astrarium_suite::poll::Poll;
 use astrarium_toolchain::command::CommandRunner;
 
-use super::UpgradeError;
 use super::checks::{
     check_restricted, container_name, pvc_snapshot, wait_for_ready_pod, wait_for_replacement_pod,
 };
+use super::error::UpgradeError;
 use super::helm::helm;
 use super::names::{disable_e2e, marker_path, rollout_names, write_values};
 

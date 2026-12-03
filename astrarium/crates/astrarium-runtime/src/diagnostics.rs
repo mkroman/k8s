@@ -6,7 +6,7 @@
 //!
 //! The root module owns [`DiagnosticsError`] and re-exports the report model
 //! and collector. Collection lives in `collector`, the report model in
-//! `model`, Markdown rendering in `render`, GitHub Actions output in `ci` and
+//! `report`, Markdown rendering in `render`, GitHub Actions output in `ci` and
 //! file IO in `write`.
 
 use std::io;
@@ -16,12 +16,12 @@ use thiserror::Error;
 
 mod ci;
 mod collector;
-mod model;
 mod render;
+mod report;
 mod write;
 
 pub use collector::DiagnosticsCollector;
-pub use model::{
+pub use report::{
     AppDiagnostics, AppRequest, ArgoCdDiagnostics, ContainerDiagnostic, DiagnosticsReport,
     DiagnosticsRequest, EventDiagnostic, PodDiagnostic, ResourceDiagnostic,
 };

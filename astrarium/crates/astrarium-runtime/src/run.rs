@@ -4,187 +4,54 @@
 //! into a temporary Helm chart repository, creates the namespaces, projects and
 //! Applications directly, waits for each Application in dependency order, runs
 //! the generic post-sync checks, and writes diagnostics when something fails.
+//!
+//! The root module owns the pipeline and re-exports the options, report and
+//! error types. Those types live in `options`, `report` and `error`; the waits,
+//! cold-start preparation and failure diagnostics live in their own leaves.
 
 mod cold_start;
+mod error;
 mod failure;
+mod options;
+mod report;
 mod wait;
 
 #[cfg(test)]
 pub(crate) mod testing;
 
+pub use error::RunError;
+pub use options::RunOptions;
+pub use report::{AppRunResult, RunReport};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::{StreamExt as _, TryStreamExt as _};
-use thiserror::Error;
 use tracing::{Instrument as _, info, warn};
 
 use astrarium_kube::argocd::{
-    ArgoError, InstallError, PublishedChart, app_project, application_for_manifest,
-    apply_app_project, apply_application, apply_namespace, install_argo_cd,
+    PublishedChart, app_project, application_for_manifest, apply_app_project, apply_application,
+    apply_namespace, install_argo_cd,
 };
-use astrarium_kube::cluster::{ClusterError, ClusterOptions, KindCluster};
-use astrarium_kube::kube::{ApplyOptions, KubeApi, KubeClient, KubeError};
-use astrarium_kube::probe::{ProbeError, ProbeOutcome};
+use astrarium_kube::cluster::{ClusterOptions, KindCluster};
+use astrarium_kube::kube::{ApplyOptions, KubeApi, KubeClient};
 use astrarium_render::{
-    ChartRenderer, ChartRepositoryServer, HelmHome, HttpChartRepository, RenderError,
-    RenderRequest, RenderedApp, Renderers,
+    ChartRenderer, ChartRepositoryServer, HelmHome, HttpChartRepository, RenderRequest,
+    RenderedApp, Renderers,
 };
+use astrarium_suite::NamespaceName;
 use astrarium_suite::clock::Clock;
 use astrarium_suite::manifest::Manifest;
 use astrarium_suite::plan::Plan;
-use astrarium_suite::{AppName, ClusterName, NamespaceName, ProjectName, ValueError};
 use astrarium_toolchain::command::CommandRunner;
 
-use crate::diagnostics::DiagnosticsError;
 use crate::telemetry::{ErrorType, RunResult, record_task_error, record_task_result, task_span};
 
 use cold_start::prepare_cold_start_apps;
 use failure::collect_diagnostics;
 use wait::{wait_for_application, wait_for_cluster_crds, wait_for_probe};
-
-/// Options for one suite run.
-#[derive(Clone, Debug)]
-pub struct RunOptions {
-    /// Keep the cluster after a successful run.
-    ///
-    /// This is the run-level control: [`run_suite`] passes it to
-    /// [`KindCluster::cleanup`], which never deletes a cluster this run reused.
-    /// A manifest's `cluster.keep` is a command-line convenience that front ends
-    /// fold into this field.
-    pub keep_cluster: bool,
-    /// Reuse an existing cluster instead of creating one.
-    pub reuse_cluster: bool,
-    /// Fail as soon as a pod is in a fatal crash loop.
-    pub fast_fail: bool,
-    /// The unique run ID, shared with telemetry and diagnostics.
-    pub run_id: String,
-}
-
-/// The result of one app.
-#[derive(Clone, Debug)]
-pub struct AppRunResult {
-    /// The app name.
-    pub app: AppName,
-    /// The app result.
-    pub result: RunResult,
-    /// How long the app took to become healthy.
-    pub duration: Duration,
-    /// The generic checks that passed.
-    pub probe: Option<ProbeOutcome>,
-}
-
-/// A completed suite run.
-#[derive(Clone, Debug)]
-pub struct RunReport {
-    /// The cluster name.
-    pub cluster: ClusterName,
-    /// Per-app results in dependency order.
-    pub apps: Vec<AppRunResult>,
-    /// Whether the cluster was left running.
-    pub kept_cluster: bool,
-    /// Diagnostics written for a failure.
-    pub diagnostics: Option<PathBuf>,
-}
-
-impl RunReport {
-    /// Renders a concise human-readable summary.
-    #[must_use]
-    pub fn summary(&self) -> String {
-        let mut output = format!("Astrarium run: {}\n", self.cluster);
-        for app in &self.apps {
-            output.push_str(&format!(
-                "  {:<28} {:<10} {:>6.1}s\n",
-                app.app.as_str(),
-                app.result.as_str(),
-                app.duration.as_secs_f64()
-            ));
-        }
-        if self.kept_cluster {
-            output.push_str("  cluster kept for inspection\n");
-        }
-        if let Some(diagnostics) = &self.diagnostics {
-            output.push_str(&format!("  diagnostics: {}\n", diagnostics.display()));
-        }
-        output
-    }
-}
-
-/// An error from the run orchestrator.
-#[derive(Debug, Error)]
-pub enum RunError {
-    /// The cluster could not be created or deleted.
-    #[error(transparent)]
-    Cluster(#[from] ClusterError),
-    /// A manifest path or reference is invalid.
-    #[error(transparent)]
-    Manifest(#[from] astrarium_suite::manifest::ManifestError),
-    /// A chart could not be rendered.
-    #[error(transparent)]
-    Render(#[from] RenderError),
-    /// Argo CD could not be installed.
-    #[error(transparent)]
-    Install(#[from] InstallError),
-    /// An Argo CD resource could not be built or applied.
-    #[error(transparent)]
-    Argo(#[from] ArgoError),
-    /// A Kubernetes API request failed.
-    #[error(transparent)]
-    Kube(#[from] KubeError),
-    /// A generic probe failed.
-    #[error(transparent)]
-    Probe(#[from] ProbeError),
-    /// Diagnostics could not be collected.
-    #[error(transparent)]
-    Diagnostics(#[from] DiagnosticsError),
-    /// An app did not become healthy.
-    #[error("app {app} failed: {message}")]
-    AppFailed {
-        /// The app name.
-        app: AppName,
-        /// A human-readable failure message.
-        message: String,
-    },
-    /// A manifest value is invalid.
-    #[error(transparent)]
-    ValueError(#[from] ValueError),
-    /// The suite configuration cannot satisfy a run precondition.
-    #[error("{0}")]
-    Config(String),
-    /// A filesystem operation failed.
-    #[error("I/O error at {path}: {source}")]
-    Io {
-        /// The path involved.
-        path: PathBuf,
-        /// The underlying error.
-        #[source]
-        source: std::io::Error,
-    },
-    /// An app has no rendered chart.
-    #[error("app {0} has no rendered chart")]
-    MissingChart(AppName),
-    /// An app is missing from the manifest.
-    #[error("app {0} is not declared in the manifest")]
-    MissingApp(String),
-    /// A namespace is missing from the manifest.
-    #[error("namespace {0} is not declared in the manifest")]
-    MissingNamespace(String),
-    /// A project is missing from the manifest.
-    #[error("project {0} is not declared in the manifest")]
-    MissingProject(ProjectName),
-}
-
-impl RunError {
-    fn io(path: impl Into<PathBuf>, source: std::io::Error) -> Self {
-        Self::Io {
-            path: path.into(),
-            source,
-        }
-    }
-}
 
 /// Runs the selected suite.
 ///
@@ -495,18 +362,4 @@ async fn apply_namespaces_and_projects(
     }
 
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn run_error_keeps_app_name() {
-        let error = RunError::AppFailed {
-            app: AppName::new("demo").unwrap(),
-            message: "boom".to_owned(),
-        };
-        assert!(error.to_string().contains("demo"));
-    }
 }
