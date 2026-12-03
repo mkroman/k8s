@@ -11,6 +11,7 @@ homepage.workspace = true
 
 [dependencies]
 base64.workspace = true
+comrak.workspace = true
 jiff.workspace = true
 miette.workspace = true
 regex.workspace = true
