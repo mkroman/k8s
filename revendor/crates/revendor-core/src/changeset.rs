@@ -519,7 +519,7 @@ fn render_release_notes(notes: &[ReleaseNote]) -> String {
 }
 
 /// Parses a release-note body, drops raw HTML nodes (including comments such as
-/// `<!-- 1.28 -->`), and renders safe HTML.
+/// `<!-- 1.28 -->`), and renders CommonMark.
 fn sanitize_release_note(body: &str) -> String {
     let mut options = comrak::Options::default();
     options.extension.table = true;
@@ -546,33 +546,10 @@ fn sanitize_release_note(body: &str) -> String {
     }
 
     let mut output = String::new();
-    if comrak::format_html(root, &options, &mut output).is_err() {
+    if comrak::format_commonmark(root, &options, &mut output).is_err() {
         output.clear();
     }
-    encode_html_text(&output)
-}
-
-/// Encodes mentions and issue references in HTML text so they cannot ping or
-/// close issues, without touching link destinations.
-fn encode_html_text(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut in_tag = false;
-    for character in html.chars() {
-        match character {
-            '<' => {
-                in_tag = true;
-                out.push(character);
-            }
-            '>' => {
-                in_tag = false;
-                out.push(character);
-            }
-            '@' if !in_tag => out.push_str("&#64;"),
-            '#' if !in_tag => out.push_str("&#35;"),
-            other => out.push(other),
-        }
-    }
-    out
+    output
 }
 
 fn assemble_body(prefix: &str, notes: &str, suffix: &str) -> String {
@@ -878,8 +855,8 @@ count = 1
         assert!(!sanitized.contains("<!--"));
         assert!(!sanitized.contains("<b>"));
         assert!(sanitized.contains("kept"));
-        assert!(sanitized.contains("&#35;12"));
-        assert!(sanitized.contains("&#64;team"));
+        assert!(sanitized.contains("Fixes \\#12"));
+        assert!(sanitized.contains("\\@team"));
         assert!(!sanitized.contains("&lt;b&gt;"));
     }
 }
