@@ -2,7 +2,7 @@
 //! API. No local git repository or `gh` binary is involved.
 
 use reqwest::Method;
-use revendor_core::{ChangeSet, FileChange};
+use revendor_core::{ChangeSet, FileChange, PullInfo};
 use serde::{Deserialize, Serialize};
 
 use crate::Client;
@@ -119,6 +119,11 @@ impl Client {
         let base_url = git_ref_endpoint(repo, &["git", "ref", "heads"], default_branch)?;
         let base_ref: RawRef = self.get_json(&base_url).await?;
         let base = base_ref.object.sha;
+        if !changeset.base.is_empty() && changeset.base != base {
+            return Err(GithubError::BranchMoved {
+                branch: default_branch.to_owned(),
+            });
+        }
 
         let commit_url = repo_endpoint(repo, &["git", "commits", base.as_str()])?;
         let base_commit: RawCommit = self.get_json(&commit_url).await?;
@@ -166,10 +171,11 @@ impl Client {
             .await?;
 
         let branch = format!("vendor/{}", changeset.component);
-        self.ensure_branch(repo, &branch, &commit.sha).await?;
+        self.ensure_branch(repo, &branch, &commit.sha, default_branch)
+            .await?;
 
         let pulls = self.open_pulls(repo).await?;
-        if let Some(existing) = pulls.iter().find(|pull| pull.head == branch) {
+        if let Some(existing) = bot_pull(&pulls, repo, &branch, default_branch) {
             let number = existing.number.to_string();
             let url = repo_endpoint(repo, &["pulls", number.as_str()])?;
             let body = serde_json::json!({
@@ -191,6 +197,13 @@ impl Client {
         created.into_outcome(branch, true)
     }
 
+    /// Returns the current commit of a branch.
+    pub async fn branch_head(&self, repo: &str, branch: &str) -> Result<String> {
+        let url = git_ref_endpoint(repo, &["git", "ref", "heads"], branch)?;
+        let base_ref: RawRef = self.get_json(&url).await?;
+        Ok(base_ref.object.sha)
+    }
+
     /// Uploads one file body and returns its blob SHA.
     async fn create_blob(&self, repo: &str, content_base64: &str) -> Result<String> {
         let url = repo_endpoint(repo, &["git", "blobs"])?;
@@ -207,7 +220,13 @@ impl Client {
     ///
     /// No other branch is ever updated. A branch left over from a merged or
     /// abandoned pull request is reported to the operator instead.
-    async fn ensure_branch(&self, repo: &str, branch: &str, commit: &str) -> Result<()> {
+    async fn ensure_branch(
+        &self,
+        repo: &str,
+        branch: &str,
+        commit: &str,
+        default_branch: &str,
+    ) -> Result<()> {
         let url = repo_endpoint(repo, &["git", "refs"])?;
         let body = serde_json::json!({
             "ref": format!("refs/heads/{branch}"),
@@ -220,7 +239,7 @@ impl Client {
             Ok(_) => Ok(()),
             Err(GithubError::Http { status: 422, .. }) => {
                 let pulls = self.open_pulls(repo).await?;
-                if !pulls.iter().any(|pull| pull.head.as_str() == branch) {
+                if bot_pull(&pulls, repo, branch, default_branch).is_none() {
                     return Err(GithubError::BranchExists {
                         branch: branch.to_owned(),
                     });
@@ -238,9 +257,54 @@ impl Client {
     }
 }
 
+fn bot_pull<'a>(
+    pulls: &'a [PullInfo],
+    repo: &str,
+    branch: &str,
+    default_branch: &str,
+) -> Option<&'a PullInfo> {
+    pulls.iter().find(|pull| {
+        pull.head == branch
+            && pull.head_repo.as_deref() == Some(repo)
+            && pull.base_ref == default_branch
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_accepts_bot_pulls_from_the_target_repository() {
+        let target = PullInfo {
+            number: 1,
+            head: "vendor/demo".to_owned(),
+            head_repo: Some("mkroman/k8s".to_owned()),
+            base_ref: "main".to_owned(),
+            title: "demo: Update to v1.0.0".to_owned(),
+            draft: false,
+        };
+        let fork = PullInfo {
+            number: 2,
+            head: "vendor/demo".to_owned(),
+            head_repo: Some("attacker/fork".to_owned()),
+            base_ref: "main".to_owned(),
+            title: "demo: Update to v1.0.0".to_owned(),
+            draft: false,
+        };
+        let wrong_base = PullInfo {
+            number: 3,
+            head: "vendor/demo".to_owned(),
+            head_repo: Some("mkroman/k8s".to_owned()),
+            base_ref: "release".to_owned(),
+            title: "demo: Update to v1.0.0".to_owned(),
+            draft: false,
+        };
+        let pulls = vec![fork, wrong_base, target];
+        let found = bot_pull(&pulls, "mkroman/k8s", "vendor/demo", "main").expect("target pull");
+        assert_eq!(found.number, 1);
+        assert!(bot_pull(&pulls, "mkroman/k8s", "vendor/other", "main").is_none());
+    }
 
     #[test]
     fn shapes_tree_entries_for_writes_and_deletes()

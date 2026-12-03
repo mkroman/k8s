@@ -121,6 +121,7 @@ struct RawBlob {
 struct RawPull {
     number: u64,
     head: RawPullHead,
+    base: RawPullBase,
     title: String,
     #[serde(default)]
     draft: bool,
@@ -130,6 +131,18 @@ struct RawPull {
 struct RawPullHead {
     #[serde(rename = "ref")]
     reference: String,
+    repo: Option<RawRepo>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawPullBase {
+    #[serde(rename = "ref")]
+    reference: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawRepo {
+    full_name: String,
 }
 
 /// A tag listing from the Quay API.
@@ -279,6 +292,8 @@ impl Client {
             .map(|pull| PullInfo {
                 number: pull.number,
                 head: pull.head.reference,
+                head_repo: pull.head.repo.map(|repo| repo.full_name),
+                base_ref: pull.base.reference,
                 title: pull.title,
                 draft: pull.draft,
             })
