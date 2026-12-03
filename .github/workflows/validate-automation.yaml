@@ -40,6 +40,7 @@ jobs:
         with:
           version: "2026.12.0"
           install_args: "jactionlint"
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - name: Lint workflows
         run: mise run lint:workflows
 
@@ -57,6 +58,7 @@ jobs:
         with:
           version: "2026.12.0"
           install_args: "shellcheck"
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - name: Lint scripts
         run: mise run lint:shell
 

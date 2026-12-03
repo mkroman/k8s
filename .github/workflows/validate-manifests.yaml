@@ -62,6 +62,7 @@ jobs:
         with:
           version: "2026.12.0"
           install_args: "kubeconform yq"
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - name: Build and validate
         run: mise run validate:kustomize
       - name: Validate app-of-apps sync policy
@@ -81,6 +82,7 @@ jobs:
         with:
           version: "2026.12.0"
           install_args: "helm kubeconform yq"
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - name: Render and validate every chart
         run: mise run validate:helm
       - name: Validate chart cases

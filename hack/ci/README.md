@@ -184,8 +184,9 @@ incremental output and stale artifacts before saving, and sets
 `CARGO_INCREMENTAL=0`. Each Rust workflow has its own pruned key
 (`astrarium-ci`, `astrarium-e2e`, `revendor-ci`, `revendor-vendored`) because
 jobs that build different profiles should not share one entry. Only `main`
-saves; pull requests restore. `cache-on-failure` is used only for caches that
-contain one profile. The combined Astrarium and Revendor jobs leave it off:
+saves; pull requests restore. The `jdx/mise-action` cache follows the same rule:
+`cache_save` is enabled only on `main`. `cache-on-failure` is used only for
+caches that contain one profile. The combined Astrarium and Revendor jobs leave it off:
 a failed run could otherwise save an immutable debug-only cache before the
 release build, and the next successful run could not replace it. Do not replace
 this with a raw `actions/cache` of `target/`, which grows without pruning and
