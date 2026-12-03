@@ -11,26 +11,41 @@
 # treats the first non-zero component as breaking.
 
 [settings]
+# Branch read as the base and targeted by update pull requests.
 default_branch = "main"
+# Directory holding one lock file per component, relative to the repo root.
 lock_dir = "revendor/locks"
+# Minimum release age before an update is proposed; "0s" disables the cooldown.
 min_age = "0s"
+# A release is ready only after its asset and digest exist for this long;
+# upstreams upload assets minutes after publishing and sometimes replace them.
 ready_after = "10m"
+# Release pages read per component (100 releases each) when finding the newest.
 release_pages = 10
 # Repository that receives update branches and pull requests.
 publish_repository = "mkroman/k8s"
 
 [[components]]
+# Stable name: lock file stem and `vendor/<name>` branch.
 name = "argo-cd"
+# Shown in reports and pull request bodies.
 description = "Argo CD install manifest"
+# Upstream GitHub repository in owner/name form.
 repository = "argoproj/argo-cd"
+# Vendored path; `{version}` is the release version without the tag prefix.
 file = "argo-cd/base/manifests/install-v{version}.yaml"
+# Files mentioning the versioned filename that must be rewritten on update.
 references = ["argo-cd/base/kustomization.yaml"]
+# Files this component owns; `check` rejects any other match in that directory.
 owned = ["argo-cd/base/manifests/install-v*.yaml"]
+# mise tasks run after an update and before publishing.
 validate = ["validate:kustomize", "lint:yaml"]
+# Substrings that must occur in the downloaded file with the exact count.
 assertions = [
   { text = "# This is an auto-generated file. DO NOT EDIT", count = 1 },
   { text = "quay.io/argoproj/argocd:v{version}", count = 8 },
 ]
+# `git-file` fetches the file at the tag's commit; `release-asset` uses an asset.
 source = { kind = "git-file", path = "manifests/install.yaml" }
 
 [[components]]
@@ -46,11 +61,15 @@ assertions = [
   { text = "operator.prometheus.io/version: {version}", count = 10 },
 ]
 source = { kind = "release-asset", asset = "bundle.yaml" }
+# Refuse the whole update when the matching quay image tag does not exist.
 preflight = { kind = "quay-tag", repository = "prometheus-operator/admission-webhook", tag = "v{version}" }
 
 # The admission webhook ships from the same release but only as a quay image,
 # so its hand-written manifests are kept hard-coupled to the operator version:
 # if the matching image tag does not exist, the operator update is refused.
+#
+# Each edit replaces `find` (rendered with the locked version) with `replace`
+# (rendered with the target version) and must match `count` times.
 [[components.edits]]
 path = "prometheus-operator/admission-webhook/manifests/deployment.admission-webhook.yaml"
 find = "admission-webhook:v{current_version}"
@@ -99,6 +118,7 @@ validate = ["validate:kustomize", "lint:yaml"]
 assertions = [
   { text = "image: ghcr.io/cloudnative-pg/cloudnative-pg:{version}", count = 1 },
 ]
+# The release asset name includes the version.
 source = { kind = "release-asset", asset = "cnpg-{version}.yaml" }
 
 [[components]]
@@ -112,6 +132,7 @@ validate = ["validate:kustomize", "lint:yaml"]
 assertions = [
   { text = "ghcr.io/cloudnative-pg/plugin-barman-cloud:v{version}", count = 1 },
 ]
+# Upstream publishes this bundle as manifest.yaml; the local name is ours.
 source = { kind = "release-asset", asset = "manifest.yaml" }
 
 [[components]]
