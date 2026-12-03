@@ -62,17 +62,17 @@ jobs:
 
   renovate:
     name: Validate Renovate config
-    # The registry login uses repository secrets, which are unavailable to
-    # fork pull requests. Do not check out or run fork code with those secrets.
-    if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository
+    # The proxy needs repository secrets, which fork pull requests do not
+    # receive. Fall back to the public image there so the required check still
+    # runs, and keep the proxy cache for trusted runs.
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     env:
       REGISTRY: registry.rwx.im
-      # Pinned to a full version and digest; the github-actions manager updates
-      # both when a new Renovate release is available.
+      REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+      REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+      # Pinned to a full version and digest; the regex manager in renovate.json
+      # updates both when a new Renovate release is available.
       RENOVATE_IMAGE: ghcr.io/renovatebot/renovate:44.257.9
       RENOVATE_DIGEST: sha256:d6b65ff3562dd499240b23d34ef806ec7e5fd2675e4236a027dfb36774f2aa75
     steps:
@@ -81,16 +81,27 @@ jobs:
         with:
           persist-credentials: false
       - name: Log in to the registry
+        if: env.REGISTRY_USER != ''
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
-          username: ${{ secrets.REGISTRY_USER }}
-          password: ${{ secrets.REGISTRY_PASSWORD }}
-      - name: Pull the Renovate image through the registry proxy
+          username: ${{ env.REGISTRY_USER }}
+          password: ${{ env.REGISTRY_PASSWORD }}
+      - name: Pull the Renovate image
         run: |
           set -euo pipefail
-          docker pull "${REGISTRY}/${RENOVATE_IMAGE}@${RENOVATE_DIGEST}"
-          docker tag "${REGISTRY}/${RENOVATE_IMAGE}@${RENOVATE_DIGEST}" "${RENOVATE_IMAGE}"
+          if [[ -n "${REGISTRY_USER}" ]]; then
+            prefixed="${REGISTRY}/${RENOVATE_IMAGE}"
+            if docker pull "${prefixed}@${RENOVATE_DIGEST}"; then
+              docker tag "${prefixed}@${RENOVATE_DIGEST}" "${RENOVATE_IMAGE}"
+            else
+              echo "::warning::registry proxy pull failed; pulling the public image"
+              docker pull "${RENOVATE_IMAGE}@${RENOVATE_DIGEST}"
+            fi
+          else
+            echo "Registry credentials are unavailable; pulling the public image."
+            docker pull "${RENOVATE_IMAGE}@${RENOVATE_DIGEST}"
+          fi
       - name: Validate configuration
         run: |
           set -euo pipefail
@@ -101,7 +112,7 @@ jobs:
             --entrypoint renovate-config-validator \
             -v "${PWD}:/workspace" -w /workspace \
             -u 1001:0 --group-add 1000 --group-add 12021 --group-add 127 \
-            "${RENOVATE_IMAGE}" \
+            "${RENOVATE_IMAGE}@${RENOVATE_DIGEST}" \
             --no-global --strict renovate.json
 
   zizmor:

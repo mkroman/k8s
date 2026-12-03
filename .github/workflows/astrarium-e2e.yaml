@@ -39,6 +39,11 @@ defaults:
   run:
     shell: bash
 
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_VERSION: "1.100.0"
+
 jobs:
   changes:
     name: Detect Astrarium changes
@@ -63,7 +68,7 @@ jobs:
         if [[ "${EVENT_NAME}" != "workflow_dispatch" &&
           -n "${BASE_SHA}" && ! "${BASE_SHA}" =~ ^0+$ ]]; then
           if git diff --name-only "${BASE_SHA}" HEAD |
-            grep -qE '^(astrarium\.toml$|astrarium/(crates/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|rustfmt\.toml$))'; then
+            grep -qE '^(astrarium\.toml$|astrarium/(\.cargo/|(.*/)?build\.rs$|clippy\.toml$|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|rustfmt\.toml$|crates/))'; then
             source=true
           fi
         fi
@@ -83,21 +88,21 @@ jobs:
       if: needs.changes.outputs.source == 'true'
       run: |
         set -euo pipefail
-        if ! rustup toolchain list | grep -q '^1.100.0'; then
-          rustup toolchain install 1.100.0 --profile minimal
+        if ! rustup toolchain list | grep -q "^${RUST_VERSION}"; then
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
         fi
-        rustup default 1.100.0
-    - name: Cache Cargo and target
+        rustup default "${RUST_VERSION}"
+    - name: Cache Cargo registry
       if: needs.changes.outputs.source == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          astrarium/target
-        key: ${{ runner.os }}-astrarium-e2e-${{ hashFiles('astrarium/Cargo.lock') }}
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+        key: ${{ runner.os }}-cargo-registry-${{ env.RUST_VERSION }}-${{ hashFiles('astrarium/Cargo.lock') }}
         restore-keys: |
-          ${{ runner.os }}-astrarium-e2e-
+          ${{ runner.os }}-cargo-registry-${{ env.RUST_VERSION }}-
     - name: Build release binary
       if: needs.changes.outputs.source == 'true'
       timeout-minutes: 12
