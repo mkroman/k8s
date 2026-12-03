@@ -84,7 +84,9 @@ the tag's commit.
 
 The scheduled `Revendor Updates` workflow runs `outdated`, then one job per
 component with an update: plan, apply, run the catalog's validation tasks
-(`validate:kustomize`, `lint:yaml`), and publish. Publishing creates or updates
+(`validate:kustomize`, `lint:yaml`), and publish. If the bot's open pull
+request has become conflicting, the branch is regenerated from `main` instead
+of being skipped. Publishing creates or updates
 one mutable `vendor/<component>` branch and one pull request titled
 `<component>: Update to vX.Y.Z`. The body is generated from the change set:
 versions, commit, digest, CRD and image deltas, line counts.

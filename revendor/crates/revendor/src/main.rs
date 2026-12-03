@@ -67,6 +67,9 @@ enum Command {
         /// Ignore an open human pull request for this component.
         #[arg(long)]
         ignore_in_flight: bool,
+        /// Refresh an open bot pull request even when it is mergeable.
+        #[arg(long)]
+        refresh: bool,
         /// Write the change set to this path instead of only printing it.
         #[arg(long)]
         changeset: Option<PathBuf>,
@@ -96,6 +99,9 @@ enum Command {
         /// Ignore an open human pull request for this component.
         #[arg(long)]
         ignore_in_flight: bool,
+        /// Refresh an open bot pull request even when it is mergeable.
+        #[arg(long)]
+        refresh: bool,
         /// Skip the catalog's validation tasks.
         #[arg(long)]
         no_validate: bool,
@@ -191,6 +197,7 @@ async fn run(cli: Cli) -> miette::Result<i32> {
             allow_major,
             allow_crd_removal,
             ignore_in_flight,
+            refresh,
             changeset,
         } => {
             let plan = plan(
@@ -204,6 +211,7 @@ async fn run(cli: Cli) -> miette::Result<i32> {
                         allow_crd_removal,
                     },
                     ignore_in_flight,
+                    refresh,
                 },
             )
             .await?;
@@ -242,6 +250,7 @@ async fn run(cli: Cli) -> miette::Result<i32> {
             allow_major,
             allow_crd_removal,
             ignore_in_flight,
+            refresh,
             no_validate,
         } => {
             let name = component.clone();
@@ -256,6 +265,7 @@ async fn run(cli: Cli) -> miette::Result<i32> {
                         allow_crd_removal,
                     },
                     ignore_in_flight,
+                    refresh,
                 },
             )
             .await?;
@@ -652,6 +662,7 @@ struct PlanRequest<'a> {
     latest: bool,
     policy: PlanPolicy,
     ignore_in_flight: bool,
+    refresh: bool,
 }
 
 async fn plan(context: &Context, request: &PlanRequest<'_>) -> miette::Result<Option<ChangeSet>> {
@@ -661,6 +672,7 @@ async fn plan(context: &Context, request: &PlanRequest<'_>) -> miette::Result<Op
         latest,
         policy,
         ignore_in_flight,
+        refresh,
     } = *request;
     if to.is_none() && !latest {
         return Err(miette::miette!("pass --to <version> or --latest"));
@@ -728,14 +740,25 @@ async fn plan(context: &Context, request: &PlanRequest<'_>) -> miette::Result<Op
     let title = component.title_for(&version.to_string());
     if let Some(target) = target {
         let branch = format!("vendor/{name}");
-        if pulls.iter().any(|pull| {
+        if let Some(candidate) = pulls.iter().find(|pull| {
             pull.head == branch
                 && pull.head_repo.as_deref() == Some(target)
                 && pull.base_ref == default_branch
                 && pull.title == title
         }) {
-            println!("skip: {name} already has an open update pull request for {title}");
-            return Ok(None);
+            let pull = if candidate.mergeable.is_none() {
+                context.client.pull(target, candidate.number).await?
+            } else {
+                candidate.clone()
+            };
+            if !needs_refresh(&pull, refresh) {
+                println!("skip: {name} already has an open update pull request for {title}");
+                return Ok(None);
+            }
+            println!(
+                "refreshing {name}: regenerating pull request #{} from {default_branch}",
+                pull.number
+            );
         }
     }
     let fetched = fetch(context, component, &version, &tag).await?;
@@ -1010,4 +1033,36 @@ fn validate(component: &Component) -> miette::Result<()> {
         }
     }
     Ok(())
+}
+
+fn needs_refresh(pull: &revendor_core::PullInfo, force: bool) -> bool {
+    force || pull.mergeable == Some(false) || pull.merge_state_status.as_deref() == Some("dirty")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_refresh;
+    use revendor_core::PullInfo;
+
+    fn pull(mergeable: Option<bool>, state: Option<&str>) -> PullInfo {
+        PullInfo {
+            number: 1,
+            head: "vendor/demo".to_owned(),
+            head_repo: Some("mkroman/k8s".to_owned()),
+            base_ref: "main".to_owned(),
+            title: "demo: Update to v1.0.0".to_owned(),
+            draft: false,
+            mergeable,
+            merge_state_status: state.map(ToOwned::to_owned),
+        }
+    }
+
+    #[test]
+    fn refreshes_conflicting_or_forced_pulls() {
+        assert!(!needs_refresh(&pull(Some(true), Some("clean")), false));
+        assert!(needs_refresh(&pull(Some(false), Some("dirty")), false));
+        assert!(needs_refresh(&pull(Some(true), Some("dirty")), false));
+        assert!(needs_refresh(&pull(Some(true), Some("clean")), true));
+        assert!(!needs_refresh(&pull(None, None), false));
+    }
 }

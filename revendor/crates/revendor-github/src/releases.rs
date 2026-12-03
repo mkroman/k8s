@@ -125,6 +125,25 @@ struct RawPull {
     title: String,
     #[serde(default)]
     draft: bool,
+    #[serde(default)]
+    mergeable: Option<bool>,
+    #[serde(default)]
+    mergeable_state: Option<String>,
+}
+
+impl RawPull {
+    fn into_pull(self) -> PullInfo {
+        PullInfo {
+            number: self.number,
+            head: self.head.reference,
+            head_repo: self.head.repo.map(|repo| repo.full_name),
+            base_ref: self.base.reference,
+            title: self.title,
+            draft: self.draft,
+            mergeable: self.mergeable,
+            merge_state_status: self.mergeable_state,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -287,17 +306,19 @@ impl Client {
             &[("state", "open"), ("per_page", per_page.as_str())],
         )?;
         let raw: Vec<RawPull> = self.get_json(&url).await?;
-        Ok(raw
-            .into_iter()
-            .map(|pull| PullInfo {
-                number: pull.number,
-                head: pull.head.reference,
-                head_repo: pull.head.repo.map(|repo| repo.full_name),
-                base_ref: pull.base.reference,
-                title: pull.title,
-                draft: pull.draft,
-            })
-            .collect())
+        Ok(raw.into_iter().map(RawPull::into_pull).collect())
+    }
+
+    /// Returns a single pull request, including GitHub's computed mergeability.
+    ///
+    /// The list endpoint leaves `mergeable` and `mergeable_state` null, so the
+    /// updater reads the individual pull request before deciding whether a
+    /// branch needs to be regenerated.
+    pub async fn pull(&self, repo: &str, number: u64) -> Result<PullInfo> {
+        let number = number.to_string();
+        let url = repo_endpoint(repo, &["pulls", number.as_str()])?;
+        let raw: RawPull = self.get_json(&url).await?;
+        Ok(raw.into_pull())
     }
 
     /// Returns the login of the user the configured token belongs to.

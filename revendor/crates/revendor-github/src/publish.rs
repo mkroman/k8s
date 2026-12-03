@@ -283,6 +283,8 @@ mod tests {
             base_ref: "main".to_owned(),
             title: "demo: Update to v1.0.0".to_owned(),
             draft: false,
+            mergeable: None,
+            merge_state_status: None,
         };
         let fork = PullInfo {
             number: 2,
@@ -291,6 +293,8 @@ mod tests {
             base_ref: "main".to_owned(),
             title: "demo: Update to v1.0.0".to_owned(),
             draft: false,
+            mergeable: None,
+            merge_state_status: None,
         };
         let wrong_base = PullInfo {
             number: 3,
@@ -299,6 +303,8 @@ mod tests {
             base_ref: "release".to_owned(),
             title: "demo: Update to v1.0.0".to_owned(),
             draft: false,
+            mergeable: None,
+            merge_state_status: None,
         };
         let pulls = vec![fork, wrong_base, target];
         let found = bot_pull(&pulls, "mkroman/k8s", "vendor/demo", "main").expect("target pull");

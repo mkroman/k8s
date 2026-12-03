@@ -7,7 +7,7 @@ members = [
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -16,8 +16,8 @@ repository = "https://github.com/mkroman/k8s"
 homepage = "https://github.com/mkroman/k8s/tree/main/revendor"
 
 [workspace.dependencies]
-revendor-core = { version = "0.1.0", path = "crates/revendor-core" }
-revendor-github = { version = "0.1.0", path = "crates/revendor-github" }
+revendor-core = { version = "0.2.0", path = "crates/revendor-core" }
+revendor-github = { version = "0.2.0", path = "crates/revendor-github" }
 
 base64 = "0.23.0"
 clap = { version = "4.6.10", features = ["derive", "env", "wrap_help"] }
