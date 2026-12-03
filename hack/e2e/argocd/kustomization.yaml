@@ -38,13 +38,3 @@ patches:
       - op: replace
         path: /spec/replicas
         value: 0
-
-  # public.ecr.aws rate-limits anonymous pulls from shared GitHub runner IPs.
-  # The Google mirror serves the same Docker Hub image.
-  - target:
-      kind: Deployment
-      name: argocd-redis
-    patch: |-
-      - op: replace
-        path: /spec/template/spec/containers/0/image
-        value: mirror.gcr.io/library/redis:8.2.3-alpine
