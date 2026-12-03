@@ -1,9 +1,8 @@
 //! Cold-start preparation before the suite deploys its Applications.
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use astrarium_kube::cluster::{ClusterHandle, KindCluster};
+use astrarium_kube::cluster::{ClusterHandle, remove_image_from_nodes, verify_containerd_config};
 use astrarium_kube::kube::{
     DAEMON_SET, DEPLOYMENT, DeleteOptions, JOB, KubeApi, NAMESPACE, POD, ResourceKey, ResourceType,
     STATEFUL_SET,
@@ -12,7 +11,6 @@ use astrarium_suite::clock::Clock;
 use astrarium_suite::manifest::{AppSpec, Manifest};
 use astrarium_suite::plan::Plan;
 use astrarium_suite::poll::Poll;
-use astrarium_toolchain::command::CommandRunner;
 
 use super::RunError;
 
@@ -21,7 +19,6 @@ use super::RunError;
 pub(super) async fn prepare_cold_start_apps(
     manifest: &Manifest,
     plan: &Plan,
-    cluster: &KindCluster<Arc<dyn CommandRunner>>,
     handle: &ClusterHandle,
     kube: &dyn KubeApi,
     clock: &dyn Clock,
@@ -32,7 +29,7 @@ pub(super) async fn prepare_cold_start_apps(
             .app(planned.name.as_str())
             .ok_or_else(|| RunError::MissingApp(planned.name.to_string()))?;
         if app.requires_containerd_config && !verified_containerd {
-            cluster.verify_containerd_config(&handle.name).await?;
+            verify_containerd_config(&handle.name).await?;
             verified_containerd = true;
         }
         if app.stale_probe_resources.is_some() {
@@ -40,9 +37,7 @@ pub(super) async fn prepare_cold_start_apps(
         }
         if app.requires_fresh_image {
             let image = fresh_image(manifest, app)?;
-            cluster
-                .remove_image_from_nodes(&handle.name, &image)
-                .await?;
+            remove_image_from_nodes(&handle.name, &image).await?;
         }
     }
     Ok(())
@@ -161,7 +156,7 @@ fn stale_resource_type(kind: &str) -> Option<ResourceType> {
 mod tests {
     use std::path::PathBuf;
 
-    use astrarium_test_support::{FakeClock, FakeCommandRunner, FakeKubeApi};
+    use astrarium_test_support::{FakeClock, FakeKubeApi};
 
     use crate::run::testing::test_manifest;
     use astrarium_suite::plan::{PlannedApp, SelectionReason};
@@ -312,8 +307,6 @@ mod tests {
             .push_pod_batch(vec![pod.clone()])
             .push_pod_batch(vec![pod]);
         let clock = FakeClock::default();
-        let runner: Arc<dyn CommandRunner> = Arc::new(FakeCommandRunner::new());
-        let cluster = KindCluster::new(runner);
         let handle = ClusterHandle {
             name: ClusterName::new("astrarium-test").expect("valid cluster name"),
             kubeconfig: PathBuf::from("/tmp/kubeconfig"),
@@ -321,7 +314,7 @@ mod tests {
             work_dir: PathBuf::from("/tmp/work"),
         };
 
-        prepare_cold_start_apps(&manifest, &plan, &cluster, &handle, &kube, &clock)
+        prepare_cold_start_apps(&manifest, &plan, &handle, &kube, &clock)
             .await
             .expect("cold-start preparation");
 

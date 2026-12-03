@@ -70,6 +70,69 @@ impl KubeClient {
             (false, _) => Ok(Api::all_with(self.client.clone(), &api_resource)),
         }
     }
+
+    async fn exec_command(&self, request: ExecRequest) -> Result<ExecOutput, KubeError> {
+        use tokio::io::AsyncReadExt as _;
+
+        let api: Api<Pod> = Api::namespaced(self.client.clone(), &request.namespace);
+        let mut params = kube::api::AttachParams::default().stdout(true).stderr(true);
+        if let Some(container) = &request.container {
+            params = params.container(container.clone());
+        }
+        let mut process = api
+            .exec(&request.pod, request.command.clone(), &params)
+            .await
+            .map_err(|source| KubeError::api(POD.kind, request.pod.clone(), source))?;
+
+        // Read streams to EOF before joining, then inspect the status
+        // object. A non-zero exit is reported through the status, not as
+        // a transport error.
+        let status = process.take_status();
+        let mut stdout = String::new();
+        if let Some(mut reader) = process.stdout() {
+            reader
+                .read_to_string(&mut stdout)
+                .await
+                .map_err(|source| KubeError::Exec {
+                    pod: request.pod.clone(),
+                    message: source.to_string(),
+                })?;
+        }
+        let mut stderr = String::new();
+        if let Some(mut reader) = process.stderr() {
+            reader
+                .read_to_string(&mut stderr)
+                .await
+                .map_err(|source| KubeError::Exec {
+                    pod: request.pod.clone(),
+                    message: source.to_string(),
+                })?;
+        }
+        // The remote-command protocol sends a Status object on success as
+        // well as on failure, so inspect it instead of treating every
+        // status as an error.
+        let success = match status {
+            Some(status) => match status.await {
+                Some(status) if status.status.as_deref() == Some("Failure") => {
+                    if stderr.is_empty() {
+                        stderr = status.message.unwrap_or_default();
+                    }
+                    false
+                }
+                _ => true,
+            },
+            None => true,
+        };
+        process.join().await.map_err(|source| KubeError::Exec {
+            pod: request.pod.clone(),
+            message: source.to_string(),
+        })?;
+        Ok(ExecOutput {
+            stdout,
+            stderr,
+            success,
+        })
+    }
 }
 
 impl KubeApi for KubeClient {
@@ -322,71 +385,6 @@ impl KubeApi for KubeClient {
                     pod,
                     message: format!("command timed out after {timeout:?}"),
                 })?
-        })
-    }
-}
-
-impl KubeClient {
-    async fn exec_command(&self, request: ExecRequest) -> Result<ExecOutput, KubeError> {
-        use tokio::io::AsyncReadExt as _;
-
-        let api: Api<Pod> = Api::namespaced(self.client.clone(), &request.namespace);
-        let mut params = kube::api::AttachParams::default().stdout(true).stderr(true);
-        if let Some(container) = &request.container {
-            params = params.container(container.clone());
-        }
-        let mut process = api
-            .exec(&request.pod, request.command.clone(), &params)
-            .await
-            .map_err(|source| KubeError::api(POD.kind, request.pod.clone(), source))?;
-
-        // Read streams to EOF before joining, then inspect the status
-        // object. A non-zero exit is reported through the status, not as
-        // a transport error.
-        let status = process.take_status();
-        let mut stdout = String::new();
-        if let Some(mut reader) = process.stdout() {
-            reader
-                .read_to_string(&mut stdout)
-                .await
-                .map_err(|source| KubeError::Exec {
-                    pod: request.pod.clone(),
-                    message: source.to_string(),
-                })?;
-        }
-        let mut stderr = String::new();
-        if let Some(mut reader) = process.stderr() {
-            reader
-                .read_to_string(&mut stderr)
-                .await
-                .map_err(|source| KubeError::Exec {
-                    pod: request.pod.clone(),
-                    message: source.to_string(),
-                })?;
-        }
-        // The remote-command protocol sends a Status object on success as
-        // well as on failure, so inspect it instead of treating every
-        // status as an error.
-        let success = match status {
-            Some(status) => match status.await {
-                Some(status) if status.status.as_deref() == Some("Failure") => {
-                    if stderr.is_empty() {
-                        stderr = status.message.unwrap_or_default();
-                    }
-                    false
-                }
-                _ => true,
-            },
-            None => true,
-        };
-        process.join().await.map_err(|source| KubeError::Exec {
-            pod: request.pod.clone(),
-            message: source.to_string(),
-        })?;
-        Ok(ExecOutput {
-            stdout,
-            stderr,
-            success,
         })
     }
 }
