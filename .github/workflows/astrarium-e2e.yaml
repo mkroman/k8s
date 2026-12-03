@@ -42,7 +42,6 @@ defaults:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  RUST_VERSION: "1.100.0"
 
 jobs:
   changes:
@@ -86,12 +85,14 @@ jobs:
         persist-credentials: false
     - name: Install Rust
       if: needs.changes.outputs.source == 'true'
+      working-directory: astrarium
       run: |
         set -euo pipefail
-        if ! rustup toolchain list | grep -q "^${RUST_VERSION}"; then
-          rustup toolchain install "${RUST_VERSION}" --profile minimal
-        fi
-        rustup default "${RUST_VERSION}"
+        # Honor astrarium/rust-toolchain.toml so the e2e build uses the same
+        # compiler as the CI and release workflows.
+        rustup toolchain install --no-self-update --profile minimal
+        rustc --version
+        cargo --version
     - name: Cache Cargo registry
       if: needs.changes.outputs.source == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -100,13 +101,14 @@ jobs:
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           ~/.cargo/git/db
-        key: ${{ runner.os }}-cargo-registry-${{ env.RUST_VERSION }}-${{ hashFiles('astrarium/Cargo.lock') }}
+        key: ${{ runner.os }}-cargo-registry-${{ hashFiles('astrarium/rust-toolchain.toml') }}-${{ hashFiles('astrarium/Cargo.lock') }}
         restore-keys: |
-          ${{ runner.os }}-cargo-registry-${{ env.RUST_VERSION }}-
+          ${{ runner.os }}-cargo-registry-${{ hashFiles('astrarium/rust-toolchain.toml') }}-
     - name: Build release binary
       if: needs.changes.outputs.source == 'true'
+      working-directory: astrarium
       timeout-minutes: 12
-      run: cargo build --locked --release --manifest-path astrarium/Cargo.toml
+      run: cargo build --locked --release
     - name: Upload binary
       if: needs.changes.outputs.source == 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

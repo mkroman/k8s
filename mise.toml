@@ -130,48 +130,48 @@ run = [
 [tasks."rust:fmt"]
 description = "Check Astrarium Rust formatting"
 tags = "rust"
-run = "cargo fmt --manifest-path astrarium/Cargo.toml --all -- --check"
+run = "cd astrarium && cargo fmt --all -- --check"
 
 [tasks."rust:clippy"]
 description = "Run Clippy over the Astrarium workspace"
 tags = "rust"
 lock = "mkroman-k8s-astrarium-target"
-run = "cargo clippy --locked --manifest-path astrarium/Cargo.toml --all-targets --all-features -- -D warnings"
+run = "cd astrarium && cargo clippy --locked --all-targets --all-features -- -D warnings"
 
 [tasks."rust:test"]
 description = "Run the Astrarium test suite"
 tags = "rust"
 lock = "mkroman-k8s-astrarium-target"
-run = "cargo test --locked --manifest-path astrarium/Cargo.toml --all-features"
+run = "cd astrarium && cargo test --locked --all-features"
 
 [tasks."rust:build"]
 description = "Build Astrarium in release mode"
 tags = "rust"
 lock = "mkroman-k8s-astrarium-target"
-run = "cargo build --locked --release --manifest-path astrarium/Cargo.toml"
+run = "cd astrarium && cargo build --locked --release"
 
 [tasks."revendor:fmt"]
 description = "Check Revendor Rust formatting"
 tags = "rust"
-run = "cargo fmt --manifest-path revendor/Cargo.toml --all -- --check"
+run = "cd revendor && cargo fmt --all -- --check"
 
 [tasks."revendor:clippy"]
 description = "Run Clippy over the Revendor workspace"
 tags = "rust"
 lock = "mkroman-k8s-revendor-target"
-run = "cargo clippy --locked --manifest-path revendor/Cargo.toml --all-targets --all-features -- -D warnings"
+run = "cd revendor && cargo clippy --locked --all-targets --all-features -- -D warnings"
 
 [tasks."revendor:test"]
 description = "Run the Revendor test suite"
 tags = "rust"
 lock = "mkroman-k8s-revendor-target"
-run = "cargo test --locked --manifest-path revendor/Cargo.toml --all-features"
+run = "cd revendor && cargo test --locked --all-features"
 
 [tasks."revendor:build"]
 description = "Build Revendor in release mode"
 tags = "rust"
 lock = "mkroman-k8s-revendor-target"
-run = "cargo build --locked --release --manifest-path revendor/Cargo.toml"
+run = "cd revendor && cargo build --locked --release"
 
 [tasks.rust]
 description = "Run the Astrarium and Revendor format, Clippy and test gates"
