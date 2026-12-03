@@ -6,9 +6,9 @@
 mod cli;
 mod commands;
 
-use astrarium_core::Manifest;
-use astrarium_core::manifest::TelemetryConfig;
 use astrarium_core::telemetry::{self, TelemetryOptions};
+use astrarium_suite::Manifest;
+use astrarium_suite::manifest::TelemetryConfig;
 use clap::Parser;
 use miette::{IntoDiagnostic, Result, miette};
 use tracing::info;

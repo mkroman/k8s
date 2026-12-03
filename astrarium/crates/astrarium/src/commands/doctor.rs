@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use astrarium_core::Manifest;
-use astrarium_core::cluster::resolve_registry_host;
-use astrarium_core::command::{CommandRunner, CommandSpec, RealCommandRunner, Tool};
+use astrarium_kube::cluster::resolve_registry_host;
+use astrarium_suite::Manifest;
+use astrarium_toolchain::command::{CommandRunner, CommandSpec, RealCommandRunner, Tool};
 use miette::{IntoDiagnostic, Result};
 use serde::Serialize;
 use tokio::net::TcpStream;

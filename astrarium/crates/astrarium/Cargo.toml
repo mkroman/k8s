@@ -17,6 +17,10 @@ path = "src/main.rs"
 
 [dependencies]
 astrarium-core.workspace = true
+astrarium-kube.workspace = true
+astrarium-render.workspace = true
+astrarium-suite.workspace = true
+astrarium-toolchain.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 miette.workspace = true

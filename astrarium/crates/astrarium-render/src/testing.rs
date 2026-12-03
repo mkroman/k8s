@@ -5,7 +5,7 @@
 //! request helper in their own test module, because the request type is only
 //! reachable from the public API there.
 //!
-//! [`RenderRequest`]: crate::render::RenderRequest
+//! [`RenderRequest`]: crate::RenderRequest
 
 use astrarium_suite::types::ChartVersion;
 

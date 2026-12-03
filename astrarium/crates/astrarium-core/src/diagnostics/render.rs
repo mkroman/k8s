@@ -3,7 +3,7 @@
 use astrarium_toolchain::redact;
 
 use super::model::DiagnosticsReport;
-use crate::types::AppName;
+use astrarium_suite::types::AppName;
 
 impl DiagnosticsReport {
     /// Renders a Markdown summary suitable for `$GITHUB_STEP_SUMMARY`.
@@ -228,6 +228,7 @@ mod tests {
 
     use super::*;
     use crate::diagnostics::model::{AppDiagnostics, ArgoCdDiagnostics};
+    use astrarium_suite::types::AppName;
 
     fn report() -> DiagnosticsReport {
         DiagnosticsReport {

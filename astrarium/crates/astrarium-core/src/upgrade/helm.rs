@@ -3,8 +3,8 @@
 use std::path::Path;
 use std::time::Duration;
 
-use crate::command::{CommandRunner, CommandSpec, Tool};
-use crate::manifest::Manifest;
+use astrarium_suite::manifest::Manifest;
+use astrarium_toolchain::command::{CommandRunner, CommandSpec, Tool};
 
 use super::UpgradeError;
 

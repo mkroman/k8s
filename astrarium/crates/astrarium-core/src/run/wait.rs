@@ -4,14 +4,14 @@ use std::time::Duration;
 
 use tracing::warn;
 
-use crate::argocd::ApplicationStatus;
-use crate::clock::Clock;
-use crate::kube::{
+use astrarium_kube::argocd::ApplicationStatus;
+use astrarium_kube::kube::{
     APPLICATION, CUSTOM_RESOURCE_DEFINITION, KubeApi, KubeError, POD, ResourceKey, crd_established,
 };
-use crate::manifest::AppSpec;
-use crate::poll::Poll;
-use crate::probe::{ProbeOutcome, check_app};
+use astrarium_kube::probe::{ProbeOutcome, check_app};
+use astrarium_suite::clock::Clock;
+use astrarium_suite::manifest::AppSpec;
+use astrarium_suite::poll::Poll;
 
 /// Waits until an Application reports the expected revision as Synced and
 /// Healthy.

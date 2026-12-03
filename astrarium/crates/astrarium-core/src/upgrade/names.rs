@@ -5,8 +5,8 @@ use std::path::Path;
 
 use sha2::{Digest as _, Sha256};
 
-use crate::manifest::AppSpec;
-use crate::types::NamespaceName;
+use astrarium_suite::manifest::AppSpec;
+use astrarium_suite::types::NamespaceName;
 
 use super::UpgradeError;
 

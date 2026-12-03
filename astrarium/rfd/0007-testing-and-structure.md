@@ -9,10 +9,13 @@ labels: [software, testing, process]
 
 ## Summary
 
-Astrarium is a Cargo workspace with a thin binary, a domain library, and a
-test-support crate for fakes and fixtures. The library is split by domain
-(`manifest`, `selection`, `render`, `cluster`, `argocd`, `kube`, `probe`,
-`diagnostics`, `telemetry`, `command`), not by technical layer.
+Astrarium is a Cargo workspace with a thin binary, layered domain libraries,
+and a test-support crate for fakes and fixtures. The libraries are split by
+domain (`manifest`, `selection`, `render`, `cluster`, `argocd`, `kube`,
+`probe`, `diagnostics`, `telemetry`, `command`) and by whose dependencies that
+domain needs, not by technical layer. Dependencies point one way: the suite
+model, then the process toolchain and rendering, then the Kubernetes layer, and
+finally orchestration.
 
 Modules use `foo.rs` plus `foo/` and never `foo/mod.rs`. The rule is enforced
 with `clippy::mod_module_files`, which bans `mod.rs`. It is **not**
@@ -54,28 +57,43 @@ astrarium/
   compose.yaml
   crates/
     astrarium/               # binary: CLI, miette fancy, telemetry init
-    astrarium-core/          # domain library
+    astrarium-suite/         # manifest, types, selection, clock/poll, documents
+    astrarium-toolchain/     # command, host, redact
+    astrarium-render/        # render, chart repository
+    astrarium-kube/          # kube, probe, argocd, cluster
+    astrarium-core/          # run, upgrade, diagnostics, telemetry
     astrarium-test-support/  # fakes, fixtures, snapshot helpers
 ```
 
 A new module is a file, not a directory with a `mod.rs`. The layout is regular:
 
 ```text
-crates/astrarium-core/src/
-  lib.rs  error.rs  result.rs
+crates/astrarium-suite/src/
+  lib.rs  types.rs  clock.rs  poll.rs  documents.rs
   manifest.rs  manifest/schema.rs  manifest/validate.rs
-  selection.rs  selection/diff.rs  selection/matrix.rs
-  render.rs  render/helm.rs  render/kustomize.rs  render/chart_repo.rs
-  cluster.rs  cluster/kind.rs  cluster/registry.rs
+  plan.rs  plan/selection.rs
+crates/astrarium-toolchain/src/
+  lib.rs  command.rs  host.rs  redact.rs
+crates/astrarium-render/src/
+  lib.rs  chart.rs  helm.rs  kustomize.rs  repository.rs  values.rs
+crates/astrarium-kube/src/
+  lib.rs  kube.rs  probe.rs
   argocd.rs  argocd/install.rs  argocd/application.rs
-  kube.rs  probe.rs  probe/resources.rs  probe/prometheus.rs
-  diagnostics.rs  diagnostics/redact.rs
-  telemetry.rs  command.rs  command/runner.rs
+  cluster.rs  cluster/kind.rs  cluster/registry.rs
+crates/astrarium-core/src/
+  lib.rs
+  run.rs  run/cold_start.rs  run/failure.rs  run/wait.rs
+  upgrade.rs  upgrade/checks.rs  upgrade/helm.rs  upgrade/names.rs  upgrade/rollout.rs
+  diagnostics.rs  diagnostics/ci.rs  diagnostics/collector.rs  diagnostics/model.rs
+  diagnostics/render.rs  diagnostics/write.rs
+  telemetry.rs  telemetry/init.rs  telemetry/options.rs  telemetry/outcome.rs
+  telemetry/span.rs  telemetry/trace_file.rs
 ```
 
 `lib.rs` declares the modules and re-exports a minimal public API. The binary
 crate parses arguments with `clap`, initializes telemetry once, calls the
-library, and renders errors with `miette`. It contains no domain logic.
+orchestration library, and renders errors with `miette`. It contains no domain
+logic.
 
 Tests are chosen by scope:
 
@@ -97,12 +115,17 @@ workflow, not in `cargo test`.
 | Crate | Published | Responsibility |
 | --- | --- | --- |
 | `astrarium` | binary | `clap` CLI, telemetry initialization, `miette` rendering, exit codes. |
-| `astrarium-core` | library | Manifest, selection, render, cluster, Argo CD, kube, probes, diagnostics, telemetry, command, errors. |
+| `astrarium-suite` | library | Manifest, semantic types, selection, `Clock`/`Poll`/`BoxFuture`, Kubernetes document splitting. |
+| `astrarium-toolchain` | library | External command execution, credential redaction, host discovery. |
+| `astrarium-render` | library | Helm and Kustomize rendering, the local chart repository. |
+| `astrarium-kube` | library | Kubernetes API, probes, Argo CD resources and installation, kind clusters. |
+| `astrarium-core` | library | Run and upgrade orchestration, diagnostics, telemetry. |
 | `astrarium-test-support` | no (v0.1) | Fake `CommandRunner`, `KubeApi`, `DockerApi`, `Clock`; manifest builders; fixtures; snapshot helpers. |
 
-The binary depends on `astrarium-core`; the library never depends on the
-binary. `astrarium-test-support` depends on the library for its types and is a
-dev-dependency of both. No dependency cycles.
+The binary depends on `astrarium-core` for orchestration and on the lower
+crates whose types it names directly; the libraries never depend on the binary.
+`astrarium-test-support` depends on the libraries for their types and is a
+dev-dependency of the test suites. No dependency cycles.
 
 ### Modules and `mod.rs`
 
@@ -325,8 +348,9 @@ smoke e2e locally after each merge.
 
 ## Drawbacks
 
-- Three crates add ceremony for a young project. The split is justified by the
-  binary/library boundary and the test-support crate, not by publishability.
+- Several crates add ceremony for a young project. The split is justified by
+  the one-way layering, the binary/library boundary and the test-support crate,
+  not by publishability.
 - Hand-written fakes can drift from the real client; a fake that is too
   permissive can make a unit test pass while the real command fails. The
   integration and e2e layers are the only defence.

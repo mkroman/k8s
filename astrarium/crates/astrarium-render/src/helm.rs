@@ -7,13 +7,13 @@ use std::time::Duration;
 use tempfile::TempDir;
 use tracing::{debug, warn};
 
+use astrarium_suite::BoxFuture;
 use astrarium_suite::manifest::RendererKind;
 use astrarium_suite::types::ContentHash;
+use astrarium_toolchain::command::{CommandError, CommandOutput, CommandRunner, CommandSpec, Tool};
 
-use crate::BoxFuture;
-use crate::command::{CommandError, CommandOutput, CommandRunner, CommandSpec, Tool};
-use crate::render::chart::{ChartMetadata, repositories_for_chart, resolve_version};
-use crate::render::{
+use crate::chart::{ChartMetadata, repositories_for_chart, resolve_version};
+use crate::{
     ChartRenderer, RenderError, RenderRequest, RenderedApp, content_hash, manifest_count,
     merged_values,
 };
@@ -456,7 +456,7 @@ fn read_tree(root: &Path) -> Result<Vec<(String, Vec<u8>)>, RenderError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::testing::version;
+    use crate::testing::version;
 
     #[test]
     fn retry_backoff_is_bounded() {

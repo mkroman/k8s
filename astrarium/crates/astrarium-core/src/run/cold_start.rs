@@ -3,16 +3,16 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::clock::Clock;
-use crate::cluster::{ClusterHandle, KindCluster};
-use crate::command::CommandRunner;
-use crate::kube::{
+use astrarium_kube::cluster::{ClusterHandle, KindCluster};
+use astrarium_kube::kube::{
     DAEMON_SET, DEPLOYMENT, DeleteOptions, JOB, KubeApi, NAMESPACE, POD, ResourceKey, ResourceType,
     STATEFUL_SET,
 };
-use crate::manifest::{AppSpec, Manifest};
-use crate::plan::Plan;
-use crate::poll::Poll;
+use astrarium_suite::clock::Clock;
+use astrarium_suite::manifest::{AppSpec, Manifest};
+use astrarium_suite::plan::Plan;
+use astrarium_suite::poll::Poll;
+use astrarium_toolchain::command::CommandRunner;
 
 use super::RunError;
 
@@ -163,9 +163,9 @@ mod tests {
 
     use astrarium_test_support::{FakeClock, FakeCommandRunner, FakeKubeApi};
 
-    use crate::plan::{PlannedApp, SelectionReason};
     use crate::run::testing::test_manifest;
-    use crate::types::{AppName, ClusterName, Revision};
+    use astrarium_suite::plan::{PlannedApp, SelectionReason};
+    use astrarium_suite::types::{AppName, ClusterName, Revision};
 
     use super::*;
 
@@ -254,7 +254,7 @@ mod tests {
             r#"stale_probe_resources = { namespace = "demo", pod_label_selectors = ["app=demo"] }"#,
         );
         let app = manifest.app("demo").expect("app");
-        let pod = crate::kube::object(POD, Some("demo"), "probe-pod");
+        let pod = astrarium_kube::kube::object(POD, Some("demo"), "probe-pod");
         let kube = FakeKubeApi::new()
             .with_namespace("demo")
             .push_pod_batch(vec![pod.clone()])
@@ -306,7 +306,7 @@ mod tests {
             r#"stale_probe_resources = { namespace = "demo", pod_label_selectors = ["app=demo"] }"#,
         );
         let plan = plan_for("demo");
-        let pod = crate::kube::object(POD, Some("demo"), "probe-pod");
+        let pod = astrarium_kube::kube::object(POD, Some("demo"), "probe-pod");
         let kube = FakeKubeApi::new()
             .with_namespace("demo")
             .push_pod_batch(vec![pod.clone()])

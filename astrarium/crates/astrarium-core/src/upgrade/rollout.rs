@@ -11,15 +11,15 @@ use std::time::Duration;
 
 use tracing::{info, warn};
 
-use crate::clock::Clock;
-use crate::command::CommandRunner;
-use crate::kube::{
+use astrarium_kube::kube::{
     DEFAULT_EXEC_TIMEOUT, DeleteOptions, ExecRequest, KubeApi, NAMESPACE, ResourceKey,
 };
-use crate::manifest::{AppSpec, Manifest, UpgradeSecurityProfile, UpgradeSpec};
-use crate::poll::Poll;
-use crate::render::{ChartRenderer, HelmHome, HelmRenderer, RenderRequest};
-use crate::types::NamespaceName;
+use astrarium_render::{ChartRenderer, HelmHome, HelmRenderer, RenderRequest};
+use astrarium_suite::clock::Clock;
+use astrarium_suite::manifest::{AppSpec, Manifest, UpgradeSecurityProfile, UpgradeSpec};
+use astrarium_suite::poll::Poll;
+use astrarium_suite::types::NamespaceName;
+use astrarium_toolchain::command::CommandRunner;
 
 use super::UpgradeError;
 use super::checks::{
@@ -302,8 +302,8 @@ async fn delete_namespace(
 
 #[cfg(test)]
 mod tests {
-    use crate::kube::POD;
     use crate::upgrade::test_support::{fake_kube, manifest, pod, pvc, run_upgrade};
+    use astrarium_kube::kube::POD;
 
     #[test]
     fn upgrade_checks_pod_marker_and_pvc_retention() {

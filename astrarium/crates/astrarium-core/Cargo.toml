@@ -13,6 +13,7 @@ categories.workspace = true
 
 [dependencies]
 astrarium-kube.workspace = true
+astrarium-render.workspace = true
 astrarium-suite.workspace = true
 astrarium-toolchain.workspace = true
 futures.workspace = true

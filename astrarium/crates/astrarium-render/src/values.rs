@@ -9,7 +9,9 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
-use crate::render::{RenderError, json_type};
+use astrarium_suite::documents::json_type;
+
+use crate::RenderError;
 
 /// Recursively merges `overlay` into `base`.
 ///
