@@ -94,9 +94,10 @@ one mutable `vendor/<component>` branch and one pull request titled
 `<component>: Update to vX.Y.Z`. The body is generated from the change set:
 versions, commit, digest, CRD and image deltas, line counts, and the release
 notes for every version between the locked version and the target. Upstream notes are parsed with comrak, raw HTML
-(including comments such as `<!-- 1.28 -->`) is dropped, mentions and issue
-references are escaped, and the snippets are truncated at a line boundary if
-the body would exceed GitHub's pull request limit.
+(including comments such as `<!-- 1.28 -->`) is dropped, and the snippets are
+rendered back as Markdown with mentions and issue references escaped. Long
+notes are truncated at a line boundary if the body would exceed GitHub's pull
+request limit.
 
 Planning needs `REVENDOR_TOKEN`, a fine-grained personal access token that can
 read public repositories (for upstream releases) and has Contents and Pull
