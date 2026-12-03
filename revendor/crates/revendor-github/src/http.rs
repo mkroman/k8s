@@ -6,8 +6,11 @@ use reqwest::{Method, Response};
 use serde::de::DeserializeOwned;
 use url::Url;
 
-use crate::Client;
+use crate::client::Client;
 use crate::error::{GithubError, Result, sanitize_url};
+
+/// Base URL of the GitHub API.
+pub(crate) const API: &str = "https://api.github.com";
 
 /// Accept header that asks the GitHub API for its stable JSON representation.
 pub(crate) const JSON_ACCEPT: &str = "application/vnd.github+json";
@@ -70,7 +73,7 @@ pub(crate) fn repo_endpoint(repo: &str, suffix: &[&str]) -> Result<String> {
     let (owner, name) = repo_parts(repo)?;
     let mut segments = vec!["repos", owner, name];
     segments.extend_from_slice(suffix);
-    endpoint(crate::API, &segments)
+    endpoint(API, &segments)
 }
 
 /// Builds an API URL for a git ref whose remaining path may contain slashes.

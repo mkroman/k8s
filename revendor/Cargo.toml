@@ -1,9 +1,5 @@
 [workspace]
-members = [
-  "crates/revendor",
-  "crates/revendor-core",
-  "crates/revendor-github",
-]
+members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]

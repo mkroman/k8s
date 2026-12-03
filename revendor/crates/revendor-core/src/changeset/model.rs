@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::digest::sha256_hex;
 use crate::error::{CoreError, Result};
 use crate::lock::DigestKind;
-use crate::model::ReleaseNote;
+use crate::release::ReleaseNote;
 use crate::summary::Summary;
 
 /// Schema version of the change set format.
