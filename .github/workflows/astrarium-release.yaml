@@ -18,7 +18,6 @@ defaults:
 
 env:
   CARGO_TERM_COLOR: always
-  RUST_VERSION: "1.100.0"
 
 jobs:
   verify:
@@ -46,8 +45,15 @@ jobs:
           exit 1
         fi
         echo "Tag ${TAG} is on main."
+    - name: Install Rust
+      working-directory: astrarium
+      run: |
+        set -euo pipefail
+        rustup toolchain install --no-self-update --profile minimal
+        rustc --version
     - name: Check tag against workspace version
       id: version
+      working-directory: astrarium
       env:
         TAG: ${{ github.ref_name }}
       run: |
@@ -58,8 +64,7 @@ jobs:
         fi
         version="${TAG#astrarium-v}"
         manifest_version="$(
-          cargo metadata --no-deps --format-version 1 \
-            --manifest-path astrarium/Cargo.toml |
+          cargo metadata --locked --no-deps --format-version 1 |
             jq -r '.packages[] | select(.name == "astrarium") | .version'
         )"
         if [[ -z "${manifest_version}" || "${version}" != "${manifest_version}" ]]; then
@@ -97,22 +102,19 @@ jobs:
         persist-credentials: false
         fetch-depth: 1
     - name: Install Rust
+      working-directory: astrarium
       run: |
         set -euo pipefail
-        if ! rustup toolchain list | grep -q "^${RUST_VERSION}"; then
-          rustup toolchain install "${RUST_VERSION}" \
-            --component clippy,rustfmt --profile minimal
-        fi
-        rustup component add --toolchain "${RUST_VERSION}" clippy rustfmt
-        rustup default "${RUST_VERSION}"
+        # Use the toolchain pinned by astrarium/rust-toolchain.toml, the same
+        # one the CI checks use.
+        rustup toolchain install --no-self-update --profile minimal
         rustc --version
     - name: Build release binary
+      working-directory: astrarium
       timeout-minutes: 25
       run: |
         set -euo pipefail
-        cargo build --locked --release \
-          --manifest-path astrarium/Cargo.toml \
-          --target "${TARGET}"
+        cargo build --locked --release --target "${TARGET}"
     - name: Package release
       run: |
         set -euo pipefail
