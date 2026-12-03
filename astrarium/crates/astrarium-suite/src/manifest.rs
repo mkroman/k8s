@@ -41,7 +41,7 @@ pub use config::{
     ArgoCdConfig, ClusterConfig, ClusterProvider, HelmRepository, ProjectConfig, RegistryConfig,
     RegistryMirror, RenderConfig, TelemetryConfig,
 };
-pub(crate) use paths::normalize_lexically;
+pub use paths::normalize_lexically;
 pub use project::{NamespaceSpec, ProjectDestination, ProjectSpec, ResourceKind};
 
 /// An error while reading, parsing or validating an Astrarium manifest.

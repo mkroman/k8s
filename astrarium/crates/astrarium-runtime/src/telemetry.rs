@@ -12,7 +12,7 @@
 //! exporter setup, `options` owns options, errors and run identifiers,
 //! `outcome` owns the result and error values, `span` owns the span helpers and
 //! `trace_file` owns the OTLP JSON exporter. Everything public is re-exported
-//! here, so callers keep using the `astrarium_core::telemetry` paths.
+//! here, so callers keep using the `astrarium_runtime::telemetry` paths.
 
 mod init;
 mod options;

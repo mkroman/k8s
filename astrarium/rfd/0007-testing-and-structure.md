@@ -57,11 +57,12 @@ astrarium/
   compose.yaml
   crates/
     astrarium/               # binary: CLI, miette fancy, telemetry init
-    astrarium-suite/         # manifest, types, selection, clock/poll, documents
+    astrarium-suite/         # manifest, types, plan, clock/poll, documents
+    astrarium-selection/     # gix-backed change selection
     astrarium-toolchain/     # command, host, redact
     astrarium-render/        # render, chart repository
     astrarium-kube/          # kube, probe, argocd, cluster
-    astrarium-core/          # run, upgrade, diagnostics, telemetry
+    astrarium-runtime/       # run, upgrade, diagnostics, telemetry
     astrarium-test-support/  # fakes, fixtures, snapshot helpers
 ```
 
@@ -71,7 +72,9 @@ A new module is a file, not a directory with a `mod.rs`. The layout is regular:
 crates/astrarium-suite/src/
   lib.rs  types.rs  clock.rs  poll.rs  documents.rs
   manifest.rs  manifest/schema.rs  manifest/validate.rs
-  plan.rs  plan/selection.rs
+  plan.rs
+crates/astrarium-selection/src/
+  lib.rs  selection.rs
 crates/astrarium-toolchain/src/
   lib.rs  command.rs  host.rs  redact.rs
 crates/astrarium-render/src/
@@ -80,7 +83,7 @@ crates/astrarium-kube/src/
   lib.rs  kube.rs  probe.rs
   argocd.rs  argocd/install.rs  argocd/application.rs
   cluster.rs  cluster/kind.rs  cluster/registry.rs
-crates/astrarium-core/src/
+crates/astrarium-runtime/src/
   lib.rs
   run.rs  run/cold_start.rs  run/failure.rs  run/wait.rs
   upgrade.rs  upgrade/checks.rs  upgrade/helm.rs  upgrade/names.rs  upgrade/rollout.rs
@@ -115,15 +118,17 @@ workflow, not in `cargo test`.
 | Crate | Published | Responsibility |
 | --- | --- | --- |
 | `astrarium` | binary | `clap` CLI, telemetry initialization, `miette` rendering, exit codes. |
-| `astrarium-suite` | library | Manifest, semantic types, selection, `Clock`/`Poll`/`BoxFuture`, Kubernetes document splitting. |
+| `astrarium-suite` | library | Manifest, semantic types, plan model, `Clock`/`Poll`/`BoxFuture`, Kubernetes document splitting. |
+| `astrarium-selection` | library | Git-backed change selection over the suite plan model. |
 | `astrarium-toolchain` | library | External command execution, credential redaction, host discovery. |
 | `astrarium-render` | library | Helm and Kustomize rendering, the local chart repository. |
 | `astrarium-kube` | library | Kubernetes API, probes, Argo CD resources and installation, kind clusters. |
-| `astrarium-core` | library | Run and upgrade orchestration, diagnostics, telemetry. |
+| `astrarium-runtime` | library | Run and upgrade orchestration, diagnostics, telemetry. |
 | `astrarium-test-support` | no (v0.1) | Fake `CommandRunner`, `KubeApi`, `DockerApi`, `Clock`; manifest builders; fixtures; snapshot helpers. |
 
-The binary depends on `astrarium-core` for orchestration and on the lower
-crates whose types it names directly; the libraries never depend on the binary.
+The binary depends on `astrarium-runtime` for orchestration,
+`astrarium-selection` for change selection, and on the lower crates whose types
+it names directly; the libraries never depend on the binary.
 `astrarium-test-support` depends on the libraries for their types and is a
 dev-dependency of the test suites. No dependency cycles.
 
@@ -170,8 +175,8 @@ rejected on principle.
 
 ### Errors
 
-Each module has one `thiserror` enum: `ManifestError`, `SelectionError`,
-`RenderError`, `ClusterError`, `ArgoError`, `KubeError`, `ProbeError`,
+Each module has one `thiserror` enum: `ManifestError`, `PlanError`,
+`SelectionError`, `RenderError`, `ClusterError`, `ArgoError`, `KubeError`, `ProbeError`,
 `DiagnosticsError`, `TelemetryError`, `CommandError`. The library has a
 crate-level `Error` and a `Result<T>` alias. The binary has `error.rs` and
 `result.rs` for `miette` rendering.
@@ -321,7 +326,7 @@ repository README to point at Astrarium.
 
 The manager defines shared interfaces before parallel work starts:
 
-1. Workspace, `astrarium-core` traits and types, native manifest structs, CLI
+1. Workspace, `astrarium-runtime` traits and types, native manifest structs, CLI
    skeleton, RFD 0001/0002, compose skeleton.
 2. A one-time conversion of the test-relevant apps into `astrarium.toml`.
 3. Typed Namespace/AppProject/Application models and the

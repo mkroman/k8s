@@ -4,9 +4,10 @@
 //! The workspace separates the pure suite model, the external toolchain, chart
 //! rendering, the cluster layer and runtime orchestration. The
 //! `astrarium-suite` crate owns the native suite manifest, the semantic value
-//! types, change selection, the shared time primitives and Kubernetes document
+//! types, the plan model, the shared time primitives and Kubernetes document
 //! splitting, so it can be tested and versioned without the Kubernetes, Docker
-//! and telemetry stacks. The `astrarium-toolchain` crate owns external command
+//! and telemetry stacks. The `astrarium-selection` crate owns Git-backed change
+//! selection. The `astrarium-toolchain` crate owns external command
 //! execution, credential redaction and host discovery. The `astrarium-render`
 //! crate owns Helm and Kustomize rendering and the local chart repository. The
 //! `astrarium-kube` crate owns the Kubernetes API boundary, probes, Argo CD

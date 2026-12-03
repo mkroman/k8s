@@ -1,11 +1,8 @@
-//! Suite planning and change selection.
+//! Suite planning.
 //!
 //! A plan is the set of apps a run should deploy. Apps can be selected
-//! explicitly, as the whole suite, or from the current Git change set. Change
-//! selection is implemented in the private `selection` module with `gix`; it
-//! never shells out to `git`.
-
-mod selection;
+//! explicitly or as the whole suite; Git-backed change selection lives in
+//! `astrarium-selection`, which builds on this module's plan model.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -126,6 +123,16 @@ pub struct SelectionRequest {
     pub apps: Vec<AppName>,
     /// Select every app.
     pub all: bool,
+}
+
+impl SelectionRequest {
+    /// Returns the requested head revision, defaulting to `HEAD`.
+    #[must_use]
+    pub fn head_or_default(&self) -> Revision {
+        self.head.clone().unwrap_or_else(|| {
+            Revision::new("HEAD").unwrap_or_else(|_| unreachable!("HEAD is a valid revision"))
+        })
+    }
 }
 
 /// An app in a plan, with the reason it was selected and its sync wave.
@@ -255,9 +262,9 @@ impl Plan {
     }
 }
 
-/// An error while selecting apps.
+/// An error while building a plan.
 #[derive(Debug, Error)]
-pub enum SelectionError {
+pub enum PlanError {
     /// The manifest is invalid.
     #[error(transparent)]
     Manifest(#[from] ManifestError),
@@ -270,24 +277,6 @@ pub enum SelectionError {
     /// `--all` and `--app` were both supplied.
     #[error("select either every app or specific apps, not both")]
     ConflictingSelection,
-    /// The previous-run JSON could not be read.
-    #[error("failed to read previous results {path}: {source}")]
-    PreviousResults {
-        /// The JSON path.
-        path: PathBuf,
-        /// The underlying error.
-        #[source]
-        source: io::Error,
-    },
-    /// The previous-run JSON is invalid.
-    #[error("invalid previous results: {0}")]
-    PreviousResultsJson(#[from] serde_json::Error),
-    /// A Git operation failed.
-    #[error("git operation failed: {0}")]
-    Git(String),
-    /// The blocking selection task panicked or was cancelled.
-    #[error("selection task failed: {0}")]
-    Join(String),
     /// A GitHub Actions output file could not be written.
     #[error("failed to write {what} {path}: {source}")]
     Output {
@@ -305,8 +294,8 @@ pub enum SelectionError {
 ///
 /// # Errors
 ///
-/// Returns [`SelectionError::Manifest`] for an invalid dependency graph.
-pub fn select_all(manifest: &Manifest, head: Revision) -> Result<Plan, SelectionError> {
+/// Returns [`PlanError::Manifest`] for an invalid dependency graph.
+pub fn select_all(manifest: &Manifest, head: Revision) -> Result<Plan, PlanError> {
     let selected = manifest
         .apps
         .iter()
@@ -319,16 +308,16 @@ pub fn select_all(manifest: &Manifest, head: Revision) -> Result<Plan, Selection
 ///
 /// # Errors
 ///
-/// Returns [`SelectionError::UnknownApp`] for an undeclared app and
-/// [`SelectionError::Manifest`] for an invalid dependency graph.
+/// Returns [`PlanError::UnknownApp`] for an undeclared app and
+/// [`PlanError::Manifest`] for an invalid dependency graph.
 pub fn select_explicit(
     manifest: &Manifest,
     selected: &[AppName],
     head: Revision,
-) -> Result<Plan, SelectionError> {
+) -> Result<Plan, PlanError> {
     for app in selected {
         if manifest.app(app.as_str()).is_none() {
-            return Err(SelectionError::UnknownApp(app.to_string()));
+            return Err(PlanError::UnknownApp(app.to_string()));
         }
     }
     let selected = selected
@@ -338,59 +327,13 @@ pub fn select_explicit(
     build_plan(manifest, selected, None, head)
 }
 
-/// Selects apps synchronously. This performs blocking Git I/O and must not be
-/// called from an async task without [`tokio::task::spawn_blocking`].
-///
-/// # Errors
-///
-/// Returns [`SelectionError`] when the request is invalid, the repository
-/// cannot be read, or the manifest dependency graph is invalid.
-pub fn select_blocking(
-    manifest: &Manifest,
-    request: &SelectionRequest,
-) -> Result<Plan, SelectionError> {
-    if request.all && !request.apps.is_empty() {
-        return Err(SelectionError::ConflictingSelection);
-    }
-    if request.all {
-        return select_all(manifest, head_or_default(request));
-    }
-    if !request.apps.is_empty() {
-        return select_explicit(manifest, &request.apps, head_or_default(request));
-    }
-    selection::select_changes(manifest, request)
-}
-
-/// Selects apps without blocking the async runtime.
-///
-/// Explicit and whole-suite selections are resolved immediately. Change
-/// selection runs the `gix` work in [`tokio::task::spawn_blocking`].
-///
-/// # Errors
-///
-/// Returns [`SelectionError`] when the request is invalid, the repository
-/// cannot be read, or the manifest dependency graph is invalid.
-pub async fn select(
-    manifest: &Manifest,
-    request: &SelectionRequest,
-) -> Result<Plan, SelectionError> {
-    if request.all || !request.apps.is_empty() {
-        return select_blocking(manifest, request);
-    }
-    let manifest = manifest.clone();
-    let request = request.clone();
-    tokio::task::spawn_blocking(move || select_blocking(&manifest, &request))
-        .await
-        .map_err(|error| SelectionError::Join(error.to_string()))?
-}
-
 /// Writes `matrix` and `has_apps` to a GitHub Actions output file, appending
 /// when the file already exists.
 ///
 /// # Errors
 ///
-/// Returns [`SelectionError::Output`] when the file cannot be written.
-pub fn write_github_output(plan: &Plan, path: impl AsRef<Path>) -> Result<(), SelectionError> {
+/// Returns [`PlanError::Output`] when the file cannot be written.
+pub fn write_github_output(plan: &Plan, path: impl AsRef<Path>) -> Result<(), PlanError> {
     append_output(path.as_ref(), &plan.github_output(), "GitHub output")
 }
 
@@ -398,44 +341,42 @@ pub fn write_github_output(plan: &Plan, path: impl AsRef<Path>) -> Result<(), Se
 ///
 /// # Errors
 ///
-/// Returns [`SelectionError::Output`] when the file cannot be written.
-pub fn append_step_summary(plan: &Plan, path: impl AsRef<Path>) -> Result<(), SelectionError> {
+/// Returns [`PlanError::Output`] when the file cannot be written.
+pub fn append_step_summary(plan: &Plan, path: impl AsRef<Path>) -> Result<(), PlanError> {
     let summary = format!("\n{}\n", plan.step_summary());
     append_output(path.as_ref(), &summary, "GitHub step summary")
 }
 
-fn append_output(path: &Path, contents: &str, what: &'static str) -> Result<(), SelectionError> {
+fn append_output(path: &Path, contents: &str, what: &'static str) -> Result<(), PlanError> {
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
-        .map_err(|source| SelectionError::Output {
+        .map_err(|source| PlanError::Output {
             what,
             path: path.to_path_buf(),
             source,
         })?;
     file.write_all(contents.as_bytes())
-        .map_err(|source| SelectionError::Output {
+        .map_err(|source| PlanError::Output {
             what,
             path: path.to_path_buf(),
             source,
         })
 }
 
-fn head_or_default(request: &SelectionRequest) -> Revision {
-    request
-        .head
-        .clone()
-        .unwrap_or_else(|| Revision::new("HEAD").unwrap_or_else(|_| unreachable!("HEAD is valid")))
-}
-
 /// Adds transitive prerequisites and orders the selected apps.
-pub(crate) fn build_plan(
+///
+/// # Errors
+///
+/// Returns [`PlanError::UnknownApp`] when a selected app or prerequisite is not
+/// declared, and [`PlanError::Manifest`] when the dependency graph is invalid.
+pub fn build_plan(
     manifest: &Manifest,
     selected: Vec<(AppName, SelectionReason)>,
     base: Option<Revision>,
     head: Revision,
-) -> Result<Plan, SelectionError> {
+) -> Result<Plan, PlanError> {
     let mut reasons: BTreeMap<AppName, SelectionReason> = selected.into_iter().collect();
     let mut queue: VecDeque<AppName> = manifest
         .apps
@@ -447,7 +388,7 @@ pub(crate) fn build_plan(
     while let Some(name) = queue.pop_front() {
         let spec = manifest
             .app(name.as_str())
-            .ok_or_else(|| SelectionError::UnknownApp(name.to_string()))?;
+            .ok_or_else(|| PlanError::UnknownApp(name.to_string()))?;
         for requirement in &spec.requires {
             if !reasons.contains_key(requirement) {
                 reasons.insert(
@@ -471,10 +412,10 @@ pub(crate) fn build_plan(
     for name in ordered {
         let spec = manifest
             .app(name.as_str())
-            .ok_or_else(|| SelectionError::UnknownApp(name.to_string()))?;
+            .ok_or_else(|| PlanError::UnknownApp(name.to_string()))?;
         let reason = reasons
             .remove(&name)
-            .ok_or_else(|| SelectionError::UnknownApp(name.to_string()))?;
+            .ok_or_else(|| PlanError::UnknownApp(name.to_string()))?;
         let depth = manifest.depth(&name)?;
         apps.push(PlannedApp {
             name,

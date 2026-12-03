@@ -1,6 +1,6 @@
 [package]
 name = "astrarium-suite"
-description = "Suite manifest, semantic types and change selection for Astrarium"
+description = "Suite manifest, semantic types and plan model for Astrarium"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,6 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-gix.workspace = true
 jiff.workspace = true
 schemars.workspace = true
 semver.workspace = true

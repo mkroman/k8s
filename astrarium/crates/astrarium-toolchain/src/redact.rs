@@ -4,7 +4,7 @@
 //! contains a credential word, or `KEY` as a whole token, is replaced with
 //! `<redacted>`. Kubeconfig arguments use the `<kubeconfig>` placeholder.
 //!
-//! The module is public so that diagnostics in `astrarium-core` and
+//! The module is public so that diagnostics in `astrarium-runtime` and
 //! [`crate::command::CommandSpec::display_command`] apply the same rules.
 
 /// Redacts credential-shaped key/value pairs and bearer tokens.

@@ -2,11 +2,12 @@
 
 use std::sync::Arc;
 
-use astrarium_core::telemetry::{RunResult, RunSpan, new_run_id};
-use astrarium_core::upgrade::{UpgradeOptions, upgrade_suite};
+use astrarium_runtime::telemetry::{RunResult, RunSpan, new_run_id};
+use astrarium_runtime::upgrade::{UpgradeOptions, upgrade_suite};
+use astrarium_selection::select;
 use astrarium_suite::Manifest;
 use astrarium_suite::clock::{Clock, SystemClock};
-use astrarium_suite::plan::{SelectionRequest, select};
+use astrarium_suite::plan::SelectionRequest;
 use astrarium_suite::types::AppName;
 use astrarium_toolchain::command::{CommandRunner, RealCommandRunner};
 use miette::{IntoDiagnostic, Result};
