@@ -85,9 +85,10 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
 - CI/release: project CI builds/tests/checks the workspace. Release tags are
   `astrarium-vX.Y.Z`; release binaries are uploaded to GitHub Releases and
   cached via a local composite action. No new third-party Actions beyond the
-  pinned `jdx/mise-action`; pin runner images and action SHAs. E2E and the
-  Renovate container job need repository secrets, so workflows skip them for
-  fork pull requests.
+  pinned `jdx/mise-action` and `Swatinem/rust-cache`; pin runner images and
+  action SHAs. E2E app jobs need repository secrets and skip fork pull requests;
+  the Renovate validator uses the registry proxy when secrets are available and
+  otherwise pulls the public image.
 - Do not add new shell e2e scripts; extend Astrarium instead. `hack/e2e`
   contains only shared inputs (catalogue, kind config and Argo CD overlay).
 - Agent workflow: define shared interfaces first, then parallelize by module

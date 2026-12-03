@@ -178,21 +178,25 @@ install a tool, persist the token with `persist_github_token: true` or set
 - `.github/workflows/validate-vector-config.yaml` validates the Vector
   configuration contracts.
 
-Rust jobs cache only the Cargo registry and git checkouts. GitHub limits the
-repository cache to 10 GB by default with seven-day retention, while a raw
-`target/` cache is several gigabytes and a debug/release split multiplies that,
-so it evicts more useful entries and is often slower than a cold build. Rust
-jobs set `CARGO_INCREMENTAL=0`; CI is a from-scratch build, and incremental
-artifacts only add size. If compiled-artifact caching is needed later, use a
-Rust-aware cache that prunes workspace crates and incremental output instead of
-caching `target/` directly.
+Rust jobs use the pinned `Swatinem/rust-cache`. It caches the Cargo registry and
+dependency artifacts in each workspace target, prunes workspace crates,
+incremental output and stale artifacts before saving, and sets
+`CARGO_INCREMENTAL=0`. Each Rust workflow has its own pruned key
+(`astrarium-ci`, `astrarium-e2e`, `revendor-ci`, `revendor-vendored`) because
+jobs that build different profiles should not share one entry. Only `main`
+saves; pull requests restore. `cache-on-failure` is used only for caches that
+contain one profile. The combined Astrarium and Revendor jobs leave it off:
+a failed run could otherwise save an immutable debug-only cache before the
+release build, and the next successful run could not replace it. Do not replace
+this with a raw `actions/cache` of `target/`, which grows without pruning and
+evicts more useful entries from the 10 GB repository cache.
 
 The workflows use official `actions/*` and `azure/*` actions, `jdx/mise-action`,
-the official zizmor action, and the pinned `docker/login-action` used by the
-image build. The e2e job pulls its host images through the configured registry
-proxy; kind nodes pull workload images through the containerd mirror
-configuration. The CLI tools are installed by `jdx/mise-action` from
-`mise.toml` and verified against `mise.lock`.
+`Swatinem/rust-cache`, the official zizmor action, and the pinned
+`docker/login-action` used by the image build. The e2e job pulls its host
+images through the configured registry proxy; kind nodes pull workload images
+through the containerd mirror configuration. The CLI tools are installed by
+`jdx/mise-action` from `mise.toml` and verified against `mise.lock`.
 
 All actions are pinned to commit SHAs. Workflows use read-only `contents`
 permissions, `persist-credentials: false`, per-workflow concurrency, and
