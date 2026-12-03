@@ -1,5 +1,5 @@
 resources:
-  - ./base/controller-v0.36.6.yaml
+  - ./base/controller-v0.41.2.yaml
   - ./podmonitor.yaml
 
 namespace: kube-system
