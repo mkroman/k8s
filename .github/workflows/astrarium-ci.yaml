@@ -54,10 +54,22 @@ jobs:
           elif ! changed="$(git diff --name-only "${BASE_SHA}" HEAD)"; then
             echo "::warning::cannot diff ${BASE_SHA}..HEAD; running the checks"
             rust=true
-          elif grep -qE '^(astrarium/|astrarium\.toml$|\.github/workflows/astrarium-|\.github/actions/setup-astrarium/)' <<<"${changed}"; then
-            rust=true
           else
-            rust=false
+            # Astrarium docs, RFDs, examples and the e2e compose file do not
+            # affect the Rust build. Any other astrarium path, or a workflow /
+            # setup-action change, still runs the checks.
+            if grep -qE '^(astrarium\.toml$|\.github/workflows/astrarium-|\.github/actions/setup-astrarium/)' <<<"${changed}"; then
+              rust=true
+            else
+              astrarium_paths="$(grep '^astrarium/' <<<"${changed}" || true)"
+              if [[ -z "${astrarium_paths}" ]]; then
+                rust=false
+              elif grep -qvE '^astrarium/(README\.md|rfd/.*|examples/.*|compose\.yaml)$' <<<"${astrarium_paths}"; then
+                rust=true
+              else
+                rust=false
+              fi
+            fi
           fi
         fi
         echo "rust=${rust}" >>"${GITHUB_OUTPUT}"

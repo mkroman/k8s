@@ -55,10 +55,22 @@ jobs:
           elif ! changed="$(git diff --name-only "${BASE_SHA}" HEAD)"; then
             echo "::warning::cannot diff ${BASE_SHA}..HEAD; running the checks"
             rust=true
-          elif grep -qE '^(revendor/|\.github/workflows/revendor-|\.github/actions/setup-revendor/)' <<<"${changed}"; then
-            rust=true
           else
-            rust=false
+            # Revendor's README does not affect the Rust build. Any other
+            # revendor path, or a workflow / setup-action change, still runs
+            # the checks.
+            if grep -qE '^(\.github/workflows/revendor-|\.github/actions/setup-revendor/)' <<<"${changed}"; then
+              rust=true
+            else
+              revendor_paths="$(grep '^revendor/' <<<"${changed}" || true)"
+              if [[ -z "${revendor_paths}" ]]; then
+                rust=false
+              elif grep -qvE '^revendor/README\.md$' <<<"${revendor_paths}"; then
+                rust=true
+              else
+                rust=false
+              fi
+            fi
           fi
         fi
         echo "rust=${rust}" >>"${GITHUB_OUTPUT}"
