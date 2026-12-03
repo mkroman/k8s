@@ -1,0 +1,13 @@
+format = 1
+tool_version = "0.1.0"
+name = "argo-cd"
+version = "3.6.4"
+tag = "v3.6.4"
+commit = "79451a971995f2e3d61cb6dd222755f78c172afd"
+verified = true
+digest = "sha256:e26d1a14dac27b38af2929a6936954da00f00d4b9721acae37d2fd1c59b2f88d"
+digest_kind = "git-blob"
+source_ref = "git-blob:0167d3d548c63e711a9d8487d8d1d8a8ddc3187f"
+file = "argo-cd/base/manifests/install-v3.6.4.yaml"
+size = 2117024
+hold = false

@@ -1,0 +1,128 @@
+# Upstream manifests vendored into this repository.
+#
+# `revendor check` verifies every component below against its lock in
+# `revendor/locks/`. `revendor plan <component> --latest` proposes the next
+# allowed release, and the scheduled `revendor-updates` workflow opens one pull
+# request per component.
+#
+# Policy defaults live in `[settings]`; a component can override `min_age` and
+# `breaking`. `breaking = "major"` lets 0.x minors through (the maintainer
+# upgrades those routinely) and only stops a new major; `breaking = "caret"`
+# treats the first non-zero component as breaking.
+
+[settings]
+default_branch = "main"
+lock_dir = "revendor/locks"
+min_age = "0s"
+ready_after = "10m"
+release_pages = 10
+# Repository that receives update branches and pull requests.
+publish_repository = "mkroman/k8s"
+
+[[components]]
+name = "argo-cd"
+description = "Argo CD install manifest"
+repository = "argoproj/argo-cd"
+file = "argo-cd/base/manifests/install-v{version}.yaml"
+references = ["argo-cd/base/kustomization.yaml"]
+owned = ["argo-cd/base/manifests/install-v*.yaml"]
+validate = ["validate:kustomize", "lint:yaml"]
+assertions = [
+  { text = "# This is an auto-generated file. DO NOT EDIT", count = 1 },
+  { text = "quay.io/argoproj/argocd:v{version}", count = 8 },
+]
+source = { kind = "git-file", path = "manifests/install.yaml" }
+
+[[components]]
+name = "prometheus-operator"
+description = "Prometheus Operator bundle and admission webhook"
+repository = "prometheus-operator/prometheus-operator"
+file = "prometheus-operator/base/manifests/prometheus-operator-v{version}.yaml"
+references = ["prometheus-operator/base/kustomization.yaml"]
+owned = ["prometheus-operator/base/manifests/prometheus-operator-v*.yaml"]
+validate = ["validate:kustomize", "lint:yaml"]
+assertions = [
+  { text = "quay.io/prometheus-operator/prometheus-operator:v{version}", count = 1 },
+  { text = "operator.prometheus.io/version: {version}", count = 10 },
+]
+source = { kind = "release-asset", asset = "bundle.yaml" }
+preflight = { kind = "quay-tag", repository = "prometheus-operator/admission-webhook", tag = "v{version}" }
+
+# The admission webhook ships from the same release but only as a quay image,
+# so its hand-written manifests are kept hard-coupled to the operator version:
+# if the matching image tag does not exist, the operator update is refused.
+[[components.edits]]
+path = "prometheus-operator/admission-webhook/manifests/deployment.admission-webhook.yaml"
+find = "admission-webhook:v{current_version}"
+replace = "admission-webhook:v{version}"
+count = 1
+
+[[components.edits]]
+path = "prometheus-operator/admission-webhook/manifests/deployment.admission-webhook.yaml"
+find = "app.kubernetes.io/version: {current_version}"
+replace = "app.kubernetes.io/version: {version}"
+count = 2
+
+[[components.edits]]
+path = "prometheus-operator/admission-webhook/manifests/service.admission-webhook.yaml"
+find = "app.kubernetes.io/version: {current_version}"
+replace = "app.kubernetes.io/version: {version}"
+count = 1
+
+[[components.edits]]
+path = "prometheus-operator/admission-webhook/manifests/serviceaccount.admission-webhook.yaml"
+find = "app.kubernetes.io/version: {current_version}"
+replace = "app.kubernetes.io/version: {version}"
+count = 1
+
+[[components]]
+name = "gateway-api"
+description = "Gateway API standard channel CRDs"
+repository = "kubernetes-sigs/gateway-api"
+file = "gateway-api/manifests/standard-install-v{version}.yaml"
+references = ["gateway-api/kustomization.yaml"]
+owned = ["gateway-api/manifests/standard-install-v*.yaml"]
+validate = ["validate:kustomize", "lint:yaml"]
+assertions = [
+  { text = "Copyright The Kubernetes Authors", count = 1 },
+]
+source = { kind = "release-asset", asset = "standard-install.yaml" }
+
+[[components]]
+name = "cloudnative-pg"
+description = "CloudNativePG operator"
+repository = "cloudnative-pg/cloudnative-pg"
+file = "cloudnative-pg/manifests/cnpg-{version}.yaml"
+references = ["cloudnative-pg/kustomization.yaml"]
+owned = ["cloudnative-pg/manifests/cnpg-*.yaml"]
+validate = ["validate:kustomize", "lint:yaml"]
+assertions = [
+  { text = "image: ghcr.io/cloudnative-pg/cloudnative-pg:{version}", count = 1 },
+]
+source = { kind = "release-asset", asset = "cnpg-{version}.yaml" }
+
+[[components]]
+name = "plugin-barman-cloud"
+description = "CloudNativePG Barman Cloud plugin"
+repository = "cloudnative-pg/plugin-barman-cloud"
+file = "cloudnative-pg/manifests/plugin-barman-cloud-{version}.yaml"
+references = ["cloudnative-pg/kustomization.yaml"]
+owned = ["cloudnative-pg/manifests/plugin-barman-cloud-*.yaml"]
+validate = ["validate:kustomize", "lint:yaml"]
+assertions = [
+  { text = "ghcr.io/cloudnative-pg/plugin-barman-cloud:v{version}", count = 1 },
+]
+source = { kind = "release-asset", asset = "manifest.yaml" }
+
+[[components]]
+name = "sealed-secrets"
+description = "Sealed Secrets controller"
+repository = "bitnami/sealed-secrets"
+file = "sealed-secrets/base/controller-v{version}.yaml"
+references = ["sealed-secrets/kustomization.yaml"]
+owned = ["sealed-secrets/base/controller-v*.yaml"]
+validate = ["validate:kustomize", "lint:yaml"]
+assertions = [
+  { text = "docker.io/bitnami/sealed-secrets-controller:{version}", count = 1 },
+]
+source = { kind = "release-asset", asset = "controller.yaml" }

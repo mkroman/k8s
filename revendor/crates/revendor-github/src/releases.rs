@@ -1,0 +1,331 @@
+//! Release, commit, repository metadata, and registry queries.
+
+use base64::Engine as _;
+use jiff::Timestamp;
+use revendor_core::{AssetInfo, CommitInfo, PullInfo, ReleaseInfo};
+use serde::Deserialize;
+
+use crate::Client;
+use crate::error::{GithubError, Result};
+use crate::http::{endpoint, repo_endpoint, with_query};
+
+/// Page size requested from the releases and pulls APIs.
+const PER_PAGE: usize = 100;
+
+/// Base URL of the Quay registry API.
+const QUAY: &str = "https://quay.io";
+
+/// A release as returned by the GitHub API.
+#[derive(Debug, Deserialize)]
+struct RawRelease {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    published_at: Option<String>,
+    #[serde(default)]
+    assets: Vec<RawAsset>,
+}
+
+impl RawRelease {
+    fn into_release(self) -> ReleaseInfo {
+        let Self {
+            tag_name,
+            draft,
+            prerelease,
+            published_at,
+            assets,
+        } = self;
+        ReleaseInfo {
+            tag: tag_name,
+            draft,
+            prerelease,
+            published_at: parse_timestamp(published_at.as_deref()),
+            assets: assets.into_iter().map(RawAsset::into_asset).collect(),
+        }
+    }
+}
+
+/// A release asset as returned by the GitHub API.
+#[derive(Debug, Deserialize)]
+struct RawAsset {
+    name: String,
+    id: u64,
+    #[serde(default)]
+    digest: Option<String>,
+    size: u64,
+    #[serde(default)]
+    created_at: Option<String>,
+}
+
+impl RawAsset {
+    fn into_asset(self) -> AssetInfo {
+        let Self {
+            name,
+            id,
+            digest,
+            size,
+            created_at,
+        } = self;
+        AssetInfo {
+            name,
+            id,
+            digest,
+            size,
+            created_at: parse_timestamp(created_at.as_deref()),
+        }
+    }
+}
+
+/// A commit as returned by the GitHub API.
+#[derive(Debug, Deserialize)]
+struct RawCommit {
+    sha: String,
+    commit: RawCommitDetail,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawCommitDetail {
+    #[serde(default)]
+    verification: RawVerification,
+    committer: RawCommitter,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawVerification {
+    #[serde(default)]
+    verified: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawCommitter {
+    date: String,
+}
+
+/// A file or directory entry from the contents API.
+#[derive(Debug, Deserialize)]
+struct RawContent {
+    sha: String,
+}
+
+/// A blob returned by the Git Data API.
+#[derive(Debug, Deserialize)]
+struct RawBlob {
+    content: String,
+}
+
+/// A pull request as returned by the GitHub API.
+#[derive(Debug, Deserialize)]
+struct RawPull {
+    number: u64,
+    head: RawPullHead,
+    title: String,
+    #[serde(default)]
+    draft: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawPullHead {
+    #[serde(rename = "ref")]
+    reference: String,
+}
+
+/// A tag listing from the Quay API.
+#[derive(Debug, Deserialize)]
+struct RawTagList {
+    #[serde(default)]
+    tags: Vec<serde_json::Value>,
+}
+
+/// The authenticated user.
+#[derive(Debug, Deserialize)]
+struct RawUser {
+    login: Option<String>,
+}
+
+impl Client {
+    /// Lists up to `pages` pages of releases, newest first.
+    ///
+    /// Each page holds at most 100 releases. Paging stops early when GitHub
+    /// returns a short page and never exceeds `pages` requests.
+    pub async fn releases(&self, repo: &str, pages: usize) -> Result<Vec<ReleaseInfo>> {
+        let mut releases = Vec::new();
+        for page in 1..=pages {
+            let page_number = page.to_string();
+            let per_page = PER_PAGE.to_string();
+            let url = with_query(
+                &repo_endpoint(repo, &["releases"])?,
+                &[
+                    ("per_page", per_page.as_str()),
+                    ("page", page_number.as_str()),
+                ],
+            )?;
+            let batch: Vec<RawRelease> = self.get_json(&url).await?;
+            let short = batch.len() < PER_PAGE;
+            releases.extend(batch.into_iter().map(RawRelease::into_release));
+            if short {
+                break;
+            }
+        }
+        Ok(releases)
+    }
+
+    /// Fetches a single release by tag.
+    pub async fn release(&self, repo: &str, tag: &str) -> Result<ReleaseInfo> {
+        let url = repo_endpoint(repo, &["releases", "tags", tag])?;
+        let raw: RawRelease = self.get_json(&url).await?;
+        Ok(raw.into_release())
+    }
+
+    /// Resolves a revision to the commit it points at.
+    ///
+    /// GitHub peels annotated tags, so the returned SHA is always the commit.
+    pub async fn resolve_commit(&self, repo: &str, rev: &str) -> Result<CommitInfo> {
+        let url = repo_endpoint(repo, &["commits", rev])?;
+        let raw: RawCommit = self.get_json(&url).await?;
+        let RawCommit {
+            sha,
+            commit:
+                RawCommitDetail {
+                    verification,
+                    committer,
+                },
+        } = raw;
+        let committed_at =
+            committer
+                .date
+                .parse::<Timestamp>()
+                .map_err(|_| GithubError::Timestamp {
+                    value: committer.date,
+                })?;
+        Ok(CommitInfo {
+            sha,
+            verified: verification.verified,
+            committed_at,
+        })
+    }
+
+    /// Returns the Git blob SHA of a file at a revision.
+    ///
+    /// The contents API reports the same object id as the blob API. Its
+    /// response is not used for the file body, which may be omitted for files
+    /// larger than one megabyte.
+    pub async fn file_blob_sha(&self, repo: &str, path: &str, rev: &str) -> Result<String> {
+        let mut suffix = vec!["contents"];
+        suffix.extend(path.split('/').filter(|part| !part.is_empty()));
+        let url = with_query(&repo_endpoint(repo, &suffix)?, &[("ref", rev)])?;
+        let raw: RawContent = self.get_json(&url).await?;
+        Ok(raw.sha)
+    }
+
+    /// Fetches and decodes a Git blob by SHA.
+    pub async fn blob(&self, repo: &str, sha: &str) -> Result<Vec<u8>> {
+        let url = repo_endpoint(repo, &["git", "blobs", sha])?;
+        let raw: RawBlob = self.get_json(&url).await?;
+        decode_blob(&raw.content).map_err(|error| GithubError::Base64 {
+            context: format!("blob {sha}"),
+            message: error.to_string(),
+        })
+    }
+
+    /// Reports whether a Quay repository already has a tag.
+    ///
+    /// A missing tag is not an error; callers use `false` to wait for an image
+    /// to appear.
+    pub async fn quay_tag_exists(&self, repository: &str, tag: &str) -> Result<bool> {
+        let mut segments = vec!["api", "v1", "repository"];
+        segments.extend(repository.split('/').filter(|part| !part.is_empty()));
+        segments.push("tag");
+        // Keep the trailing slash the Quay API documents.
+        segments.push("");
+        let url = with_query(&endpoint(QUAY, &segments)?, &[("specificTag", tag)])?;
+        let response = self
+            .send_raw(
+                &self.download,
+                reqwest::Method::GET,
+                &url,
+                "application/json",
+                None,
+                crate::http::Auth::Anonymous,
+            )
+            .await?;
+        let status = response.status();
+        match status.as_u16() {
+            200 => {
+                let body = response.text().await?;
+                let raw: RawTagList = serde_json::from_str(&body)?;
+                Ok(!raw.tags.is_empty())
+            }
+            404 => Ok(false),
+            _ => Err(GithubError::Http {
+                status: status.as_u16(),
+                url: crate::error::sanitize_url(&url),
+            }),
+        }
+    }
+
+    /// Lists open pull requests, up to the API's first page.
+    pub async fn open_pulls(&self, repo: &str) -> Result<Vec<PullInfo>> {
+        let per_page = PER_PAGE.to_string();
+        let url = with_query(
+            &repo_endpoint(repo, &["pulls"])?,
+            &[("state", "open"), ("per_page", per_page.as_str())],
+        )?;
+        let raw: Vec<RawPull> = self.get_json(&url).await?;
+        Ok(raw
+            .into_iter()
+            .map(|pull| PullInfo {
+                number: pull.number,
+                head: pull.head.reference,
+                title: pull.title,
+                draft: pull.draft,
+            })
+            .collect())
+    }
+
+    /// Returns the login of the user the configured token belongs to.
+    pub async fn current_user(&self) -> Result<String> {
+        let url = endpoint(crate::API, &["user"])?;
+        let raw: RawUser = self.get_json(&url).await?;
+        raw.login
+            .filter(|login| !login.is_empty())
+            .ok_or(GithubError::MissingUser)
+    }
+}
+
+/// Decodes the base64 body of a Git blob, ignoring line breaks.
+fn decode_blob(content: &str) -> std::result::Result<Vec<u8>, base64::DecodeError> {
+    let compact: String = content
+        .chars()
+        .filter(|character| !character.is_ascii_whitespace())
+        .collect();
+    base64::engine::general_purpose::STANDARD.decode(compact)
+}
+
+/// Parses a GitHub timestamp, returning `None` when the value is malformed.
+fn parse_timestamp(value: Option<&str>) -> Option<Timestamp> {
+    value.and_then(|value| value.parse::<Timestamp>().ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_base64_blobs_with_line_breaks() -> std::result::Result<(), Box<dyn std::error::Error>>
+    {
+        let decoded = decode_blob("aGVs\nbG8=\r\n")?;
+        assert_eq!(decoded, b"hello");
+        assert!(decode_blob("not base64!").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_release_timestamps_become_none() {
+        assert!(parse_timestamp(Some("not a timestamp")).is_none());
+        assert!(parse_timestamp(None).is_none());
+        assert!(parse_timestamp(Some("2026-01-02T03:04:05Z")).is_some());
+    }
+}

@@ -1,0 +1,13 @@
+format = 1
+tool_version = "0.1.0"
+name = "plugin-barman-cloud"
+version = "0.15.1"
+tag = "v0.15.1"
+commit = "6216b7dd552f389952d3de77712d9522a79d9548"
+verified = true
+digest = "sha256:8f377ff4a7d0d3f74fc64b0f7ac4f449fc38ca9e83a40107cca2f9315a9bd920"
+digest_kind = "asset"
+source_ref = "release-asset:601043546"
+file = "cloudnative-pg/manifests/plugin-barman-cloud-0.15.1.yaml"
+size = 45029
+hold = false

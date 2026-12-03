@@ -1,0 +1,13 @@
+format = 1
+tool_version = "0.1.0"
+name = "prometheus-operator"
+version = "0.95.2"
+tag = "v0.95.2"
+commit = "a77fdf1862a4b99af15373607435d93af40d1646"
+verified = true
+digest = "sha256:4bc269572c7b0a6849a6933eef2843bf2a0eaa6e55eb5d7b185efe1d2dc44335"
+digest_kind = "asset"
+source_ref = "release-asset:739531088"
+file = "prometheus-operator/base/manifests/prometheus-operator-v0.95.2.yaml"
+size = 4647094
+hold = false

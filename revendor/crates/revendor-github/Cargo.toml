@@ -1,0 +1,27 @@
+[package]
+name = "revendor-github"
+description = "GitHub client and publisher for revendor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+revendor-core.workspace = true
+
+base64.workspace = true
+jiff.workspace = true
+miette.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

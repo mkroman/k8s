@@ -1,4 +1,5 @@
 **/charts/*.tgz
 astrarium/target/
+revendor/target/
 .astrarium/
 /diagnostics/
