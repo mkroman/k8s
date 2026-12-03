@@ -82,24 +82,3 @@ jobs:
       working-directory: astrarium
       timeout-minutes: 15
       run: cargo build --locked --release
-    - name: Write summary
-      if: always()
-      env:
-        JOB_STATUS: ${{ job.status }}
-      run: |
-        set -euo pipefail
-        {
-          echo "## Astrarium CI"
-          echo
-          echo "Rust \`${RUST_VERSION}\` in \`astrarium/\`."
-          echo
-          echo "| Check | Command |"
-          echo "| --- | --- |"
-          echo "| Format | \`cargo fmt --all --check\` |"
-          echo "| Lints | \`cargo clippy --locked --all-targets --all-features -- -D warnings\` |"
-          echo "| Tests | \`cargo test --locked --all-features\` |"
-          echo "| Docs | \`cargo doc --locked --no-deps\` |"
-          echo "| Release build | \`cargo build --locked --release\` |"
-          echo
-          echo "Result: **${JOB_STATUS}**."
-        } >>"${GITHUB_STEP_SUMMARY}"

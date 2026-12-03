@@ -194,16 +194,3 @@ jobs:
     - name: Clean up a failed draft
       if: failure()
       run: gh release delete "${TAG}" --yes || true
-    - name: Write summary
-      if: always()
-      env:
-        JOB_STATUS: ${{ job.status }}
-      run: |
-        set -euo pipefail
-        {
-          echo "## Revendor Release ${VERSION}"
-          echo
-          echo "Tag: \`${TAG}\`"
-          echo
-          echo "Result: **${JOB_STATUS}**."
-        } >>"${GITHUB_STEP_SUMMARY}"
