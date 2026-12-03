@@ -116,10 +116,13 @@ impl Client {
         default_branch: &str,
         changeset: &ChangeSet,
     ) -> Result<PublishOutcome> {
+        if changeset.base.is_empty() {
+            return Err(GithubError::MissingBase);
+        }
         let base_url = git_ref_endpoint(repo, &["git", "ref", "heads"], default_branch)?;
         let base_ref: RawRef = self.get_json(&base_url).await?;
         let base = base_ref.object.sha;
-        if !changeset.base.is_empty() && changeset.base != base {
+        if changeset.base != base {
             return Err(GithubError::BranchMoved {
                 branch: default_branch.to_owned(),
             });
@@ -195,13 +198,6 @@ impl Client {
         });
         let created: RawPull = self.request_json(Method::POST, &url, Some(&body)).await?;
         created.into_outcome(branch, true)
-    }
-
-    /// Returns the current commit of a branch.
-    pub async fn branch_head(&self, repo: &str, branch: &str) -> Result<String> {
-        let url = git_ref_endpoint(repo, &["git", "ref", "heads"], branch)?;
-        let base_ref: RawRef = self.get_json(&url).await?;
-        Ok(base_ref.object.sha)
     }
 
     /// Uploads one file body and returns its blob SHA.

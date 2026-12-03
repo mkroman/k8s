@@ -6,8 +6,9 @@ name: Revendor Updates
 # dispatches default to a dry run; publishing needs the fine-grained
 # `REVENDOR_TOKEN` secret and the `REVENDOR_PUBLISH` variable.
 #
-# Refresh `.github/revendor-version` and the `revendor` package version together;
-# the release workflow refuses a tag that does not match the package version.
+# The pin must name a published release: bump the workspace version, tag and
+# publish, then move `.github/revendor-version`. The release workflow refuses a
+# tag that does not match the package version.
 
 on:
   schedule:
@@ -28,6 +29,11 @@ on:
         required: false
         type: boolean
         default: true
+      refresh:
+        description: "Force-refresh bot pull requests even when they are mergeable"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -145,6 +151,7 @@ jobs:
       COMPONENT: ${{ matrix.component }}
       DRY_RUN: ${{ inputs.dry_run || 'false' }}
       ALLOW_MAJOR: ${{ inputs.allow_major || 'false' }}
+      REFRESH: ${{ inputs.refresh || 'false' }}
       REVENDOR_PUBLISH: ${{ vars.REVENDOR_PUBLISH }}
       KUBECTL_VERSION: "v1.37.1"
       YAMLLINT_VERSION: "1.38.0"
@@ -189,9 +196,12 @@ jobs:
       run: |
         set -euo pipefail
         changeset="${RUNNER_TEMP}/revendor-changeset.json"
-        args=("${COMPONENT}" --latest --changeset "${changeset}")
+        args=("${COMPONENT}" --latest --changeset "${changeset}" --base "$(git rev-parse HEAD)")
         if [[ "${ALLOW_MAJOR}" == "true" ]]; then
           args+=(--allow-major)
+        fi
+        if [[ "${REFRESH}" == "true" ]]; then
+          args+=(--refresh)
         fi
         set +e
         revendor plan "${args[@]}"

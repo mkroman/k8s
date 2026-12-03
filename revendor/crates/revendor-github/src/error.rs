@@ -100,6 +100,9 @@ pub enum GithubError {
         /// The field that was absent.
         field: String,
     },
+    /// A change set does not record the commit it was planned against.
+    #[error("change set has no base commit; re-plan from a default-branch checkout")]
+    MissingBase,
     /// The default branch moved between reading and creating a commit.
     #[error("branch {branch} moved while publishing; no commit or branch was created")]
     BranchMoved {

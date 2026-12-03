@@ -364,4 +364,25 @@ mod tests {
         assert!(parse_timestamp(None).is_none());
         assert!(parse_timestamp(Some("2026-01-02T03:04:05Z")).is_some());
     }
+    #[test]
+    fn maps_single_pull_mergeability() {
+        let value = serde_json::json!({
+            "number": 508,
+            "head": {
+                "ref": "vendor/cloudnative-pg",
+                "repo": {"full_name": "mkroman/k8s"}
+            },
+            "base": {"ref": "main"},
+            "title": "cloudnative-pg: Update to v1.30.2",
+            "draft": false,
+            "mergeable": false,
+            "mergeable_state": "dirty"
+        });
+        let raw: RawPull = serde_json::from_value(value).expect("pull");
+        let pull = raw.into_pull();
+        assert_eq!(pull.mergeable, Some(false));
+        assert_eq!(pull.merge_state_status.as_deref(), Some("dirty"));
+        assert_eq!(pull.head_repo.as_deref(), Some("mkroman/k8s"));
+        assert_eq!(pull.base_ref, "main");
+    }
 }

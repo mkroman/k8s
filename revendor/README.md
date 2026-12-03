@@ -78,7 +78,8 @@ the tag's commit.
 - An open human pull request with a `<component>/vX.Y.Z` branch in this
   repository makes the component "in flight"; the updater skips it instead of
   opening a duplicate. An open bot pull request already carrying the same
-  target version is also left untouched.
+  target version is left untouched unless it has become conflicting (then its
+  branch is regenerated) or `--refresh` is passed.
 
 ## Pull requests
 
@@ -86,7 +87,9 @@ The scheduled `Revendor Updates` workflow runs `outdated`, then one job per
 component with an update: plan, apply, run the catalog's validation tasks
 (`validate:kustomize`, `lint:yaml`), and publish. If the bot's open pull
 request has become conflicting, the branch is regenerated from `main` instead
-of being skipped. Publishing creates or updates
+of being skipped. `plan` records the local `HEAD` as the change set base;
+`publish` refuses if the default branch no longer matches, so plan and publish
+from an up-to-date default-branch checkout. Publishing creates or updates
 one mutable `vendor/<component>` branch and one pull request titled
 `<component>: Update to vX.Y.Z`. The body is generated from the change set:
 versions, commit, digest, CRD and image deltas, line counts.
@@ -113,7 +116,8 @@ mise run validate:vendored
 Releases are cut with a `revendor-vX.Y.Z` tag. The release workflow publishes
 `revendor-<version>-<target>.tar.gz` plus `SHA256SUMS`; `setup-revendor` installs
 a pinned, checksum-verified binary from `.github/revendor-version`. The scheduled
-updater uses that release, so bump the pin and the workspace version together.
+updater uses that release. Bump the workspace version, publish the release, then
+move the pin to that published version; the pin must name a release that exists.
 
 ## Adding a component
 
