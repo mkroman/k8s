@@ -506,8 +506,9 @@ fn render_release_notes(notes: &[ReleaseNote]) -> String {
         ));
         match &note.body {
             Some(body) => {
-                out.push_str(&escape_release_notes(body));
-                if !body.ends_with('\n') {
+                let sanitized = sanitize_release_note(body);
+                out.push_str(&sanitized);
+                if !sanitized.ends_with('\n') {
                     out.push('\n');
                 }
             }
@@ -517,16 +518,57 @@ fn render_release_notes(notes: &[ReleaseNote]) -> String {
     out
 }
 
-fn escape_release_notes(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for character in text.chars() {
+/// Parses a release-note body, drops raw HTML nodes (including comments such as
+/// `<!-- 1.28 -->`), and renders safe HTML.
+fn sanitize_release_note(body: &str) -> String {
+    let mut options = comrak::Options::default();
+    options.extension.table = true;
+    options.extension.strikethrough = true;
+    options.extension.autolink = true;
+    options.extension.tasklist = true;
+    options.extension.footnotes = true;
+    options.extension.description_lists = true;
+
+    let arena = comrak::Arena::new();
+    let root = comrak::parse_document(&arena, body, &options);
+    let mut html_nodes = Vec::new();
+    for node in root.descendants() {
+        let is_html = matches!(
+            node.data.borrow().value,
+            comrak::nodes::NodeValue::HtmlBlock(_) | comrak::nodes::NodeValue::HtmlInline(_)
+        );
+        if is_html {
+            html_nodes.push(node);
+        }
+    }
+    for node in html_nodes {
+        node.detach();
+    }
+
+    let mut output = String::new();
+    if comrak::format_html(root, &options, &mut output).is_err() {
+        output.clear();
+    }
+    encode_html_text(&output)
+}
+
+/// Encodes mentions and issue references in HTML text so they cannot ping or
+/// close issues, without touching link destinations.
+fn encode_html_text(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for character in html.chars() {
         match character {
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '@' | '#' => {
-                out.push('\\');
+            '<' => {
+                in_tag = true;
                 out.push(character);
             }
+            '>' => {
+                in_tag = false;
+                out.push(character);
+            }
+            '@' if !in_tag => out.push_str("&#64;"),
+            '#' if !in_tag => out.push_str("&#35;"),
             other => out.push(other),
         }
     }
@@ -830,8 +872,14 @@ count = 1
     }
 
     #[test]
-    fn escapes_release_note_mentions_and_html() {
-        let escaped = escape_release_notes("Fixes #12, pings @team and <b>");
-        assert_eq!(escaped, "Fixes \\#12, pings \\@team and &lt;b&gt;");
+    fn strips_release_note_html_comments() {
+        let sanitized =
+            sanitize_release_note("Fixes #12, pings @team and <b>bold</b>\n<!-- 1.28 -->\nkept");
+        assert!(!sanitized.contains("<!--"));
+        assert!(!sanitized.contains("<b>"));
+        assert!(sanitized.contains("kept"));
+        assert!(sanitized.contains("&#35;12"));
+        assert!(sanitized.contains("&#64;team"));
+        assert!(!sanitized.contains("&lt;b&gt;"));
     }
 }
