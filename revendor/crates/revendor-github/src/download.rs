@@ -4,13 +4,20 @@ use reqwest::Method;
 use reqwest::header::LOCATION;
 use url::Url;
 
-use crate::Client;
-use crate::DOWNLOAD_HOSTS;
+use crate::client::Client;
 use crate::error::{GithubError, Result, sanitize_url};
 use crate::http::{Auth, repo_endpoint};
 
 /// Number of redirects a single asset download may follow.
 const MAX_REDIRECTS: usize = 3;
+
+/// Hosts a release asset redirect may point at.
+const DOWNLOAD_HOSTS: &[&str] = &[
+    "github.com",
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "raw.githubusercontent.com",
+];
 
 /// Accept header that asks the releases API for the asset bytes.
 const ASSET_ACCEPT: &str = "application/octet-stream";

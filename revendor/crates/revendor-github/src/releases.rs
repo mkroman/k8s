@@ -5,9 +5,9 @@ use jiff::Timestamp;
 use revendor_core::{AssetInfo, CommitInfo, PullInfo, ReleaseInfo};
 use serde::Deserialize;
 
-use crate::Client;
+use crate::client::Client;
 use crate::error::{GithubError, Result};
-use crate::http::{endpoint, repo_endpoint, with_query};
+use crate::http::{API, endpoint, repo_endpoint, with_query};
 
 /// Page size requested from the releases and pulls APIs.
 const PER_PAGE: usize = 100;
@@ -327,7 +327,7 @@ impl Client {
 
     /// Returns the login of the user the configured token belongs to.
     pub async fn current_user(&self) -> Result<String> {
-        let url = endpoint(crate::API, &["user"])?;
+        let url = endpoint(API, &["user"])?;
         let raw: RawUser = self.get_json(&url).await?;
         raw.login
             .filter(|login| !login.is_empty())

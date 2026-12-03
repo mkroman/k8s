@@ -5,7 +5,7 @@ use reqwest::Method;
 use revendor_core::{ChangeSet, FileChange, PullInfo};
 use serde::{Deserialize, Serialize};
 
-use crate::Client;
+use crate::client::Client;
 use crate::error::{GithubError, Result};
 use crate::http::{git_ref_endpoint, repo_endpoint};
 

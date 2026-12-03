@@ -4,7 +4,7 @@ use semver::Version;
 
 use crate::catalog::Breaking;
 use crate::error::{CoreError, Result};
-use crate::model::ReleaseInfo;
+use crate::release::ReleaseInfo;
 
 /// A release tag parsed into a semantic version.
 #[derive(Debug, Clone, PartialEq, Eq)]

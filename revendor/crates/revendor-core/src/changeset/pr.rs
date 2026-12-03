@@ -3,7 +3,7 @@
 use super::model::ChangeSet;
 use crate::catalog::Component;
 use crate::markdown::escape_markdown;
-use crate::model::ReleaseNote;
+use crate::release::ReleaseNote;
 
 /// GitHub's maximum pull request body length, in characters.
 pub const PR_BODY_LIMIT: usize = 65_536;

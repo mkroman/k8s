@@ -9,8 +9,8 @@ use crate::catalog::Component;
 use crate::digest::sha256_hex;
 use crate::error::{CoreError, Result};
 use crate::lock::{DigestKind, LOCK_FORMAT, Lock};
-use crate::model::{CommitInfo, ReleaseNote};
 use crate::path::{basename, read_bytes, read_text};
+use crate::release::{CommitInfo, ReleaseNote};
 use crate::summary::summarize;
 use crate::template::render;
 
