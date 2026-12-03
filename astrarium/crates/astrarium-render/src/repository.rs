@@ -24,7 +24,7 @@ use astrarium_suite::manifest::Manifest;
 use astrarium_toolchain::command::{CommandRunner, CommandSpec, RealCommandRunner, Tool};
 use astrarium_toolchain::host;
 
-use crate::RenderError;
+use crate::error::RenderError;
 
 /// A chart repository served over HTTP for Argo CD.
 #[derive(Debug)]

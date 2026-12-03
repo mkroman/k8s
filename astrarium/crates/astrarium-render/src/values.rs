@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 
 use astrarium_suite::documents::json_type;
 
-use crate::RenderError;
+use crate::error::RenderError;
 
 /// Recursively merges `overlay` into `base`.
 ///

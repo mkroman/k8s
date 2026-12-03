@@ -10,15 +10,18 @@
 //! apply, so the same code path works against a real cluster and a fake in
 //! tests.
 
+mod apply;
 mod build;
+mod error;
 mod install;
 mod resources;
 
+pub use apply::{apply_app_project, apply_application, apply_namespace};
 pub use build::{
     DEFAULT_DESTINATION_SERVER, PublishedChart, app_project, application, application_annotations,
-    application_for_manifest, apply_app_project, apply_application, apply_namespace, namespace,
-    sync_wave, sync_wave_for_depth,
+    application_for_manifest, namespace, sync_wave, sync_wave_for_depth,
 };
+pub use error::ArgoError;
 pub use install::{InstallError, install_argo_cd};
 pub use resources::{
     ARGOCD_GROUP, ARGOCD_VERSION, AppProject, AppProjectSpec, Application, ApplicationDestination,
@@ -26,41 +29,3 @@ pub use resources::{
     ApplicationSyncPolicy, AutomatedSync, HealthStatus, OperationState, ResourceKind,
     SYNC_WAVE_ANNOTATION, SyncRetry, SyncRetryBackoff, SyncStatus,
 };
-
-use thiserror::Error;
-
-use astrarium_suite::manifest::ManifestError;
-
-use crate::kube::KubeError;
-
-/// An error while building or applying an Argo CD resource.
-#[derive(Debug, Error)]
-pub enum ArgoError {
-    /// A Kubernetes API request failed.
-    #[error(transparent)]
-    Kube(#[from] KubeError),
-    /// The dependency graph could not be resolved.
-    #[error(transparent)]
-    Manifest(#[from] ManifestError),
-    /// A typed resource could not be encoded as a dynamic object.
-    #[error("failed to encode {kind}: {source}")]
-    Encode {
-        /// The resource kind.
-        kind: &'static str,
-        /// The JSON error.
-        #[source]
-        source: serde_json::Error,
-    },
-    /// A resource has no name.
-    #[error("{kind} has no metadata.name")]
-    MissingName {
-        /// The resource kind.
-        kind: &'static str,
-    },
-    /// A namespaced resource has no namespace.
-    #[error("{kind} is namespaced but metadata.namespace is empty")]
-    MissingNamespace {
-        /// The resource kind.
-        kind: &'static str,
-    },
-}

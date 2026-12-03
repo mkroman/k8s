@@ -8,10 +8,11 @@ use astrarium_suite::manifest::RendererKind;
 use astrarium_suite::types::{AppName, ChartVersion};
 use astrarium_toolchain::command::{CommandRunner, CommandSpec, Tool};
 
-use crate::{
-    ChartRenderer, RenderError, RenderRequest, RenderedApp, content_hash, default_chart_version,
-    manifest_count,
-};
+use crate::error::RenderError;
+use crate::output::{content_hash, manifest_count};
+use crate::rendered::{RenderedApp, default_chart_version};
+use crate::renderer::ChartRenderer;
+use crate::request::RenderRequest;
 
 /// The template file that copies the pre-rendered manifests verbatim.
 ///

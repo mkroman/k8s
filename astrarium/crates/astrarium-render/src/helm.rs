@@ -13,10 +13,12 @@ use astrarium_suite::types::ContentHash;
 use astrarium_toolchain::command::{CommandError, CommandOutput, CommandRunner, CommandSpec, Tool};
 
 use crate::chart::{ChartMetadata, repositories_for_chart, resolve_version};
-use crate::{
-    ChartRenderer, RenderError, RenderRequest, RenderedApp, content_hash, manifest_count,
-    merged_values,
-};
+use crate::error::RenderError;
+use crate::output::{content_hash, manifest_count};
+use crate::rendered::RenderedApp;
+use crate::renderer::ChartRenderer;
+use crate::request::RenderRequest;
+use crate::values::merged_values;
 
 /// The default number of `helm dependency build` attempts.
 pub const DEFAULT_DEPENDENCY_ATTEMPTS: u32 = 5;
