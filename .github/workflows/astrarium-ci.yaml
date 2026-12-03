@@ -128,21 +128,3 @@ jobs:
       run: |
         echo "::error::an Astrarium Rust dependency failed or was cancelled"
         exit 1
-    - name: Write summary
-      if: always()
-      env:
-        JOB_STATUS: ${{ job.status }}
-        CHANGES: ${{ needs.changes.result }}
-        CHECK: ${{ needs.check.result }}
-      run: |
-        set -euo pipefail
-        {
-          echo "## Astrarium Rust result"
-          echo
-          echo "| Job | Result |"
-          echo "| --- | --- |"
-          echo "| Detect Astrarium Rust changes | ${CHANGES} |"
-          echo "| Rust checks | ${CHECK} |"
-          echo
-          echo "Result: **${JOB_STATUS}**."
-        } >>"${GITHUB_STEP_SUMMARY}"

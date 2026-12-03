@@ -123,21 +123,3 @@ jobs:
       run: |
         echo "::error::a Revendor Rust dependency failed or was cancelled"
         exit 1
-    - name: Write summary
-      if: always()
-      env:
-        JOB_STATUS: ${{ job.status }}
-        CHANGES: ${{ needs.changes.result }}
-        CHECK: ${{ needs.revendor.result }}
-      run: |
-        set -euo pipefail
-        {
-          echo "## Revendor Rust result"
-          echo
-          echo "| Job | Result |"
-          echo "| --- | --- |"
-          echo "| Detect Revendor Rust changes | ${CHANGES} |"
-          echo "| Revendor Rust checks | ${CHECK} |"
-          echo
-          echo "Result: **${JOB_STATUS}**."
-        } >>"${GITHUB_STEP_SUMMARY}"
