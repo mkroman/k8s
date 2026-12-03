@@ -155,7 +155,7 @@ dependencies = [
 
 [[package]]
 name = "astrarium"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "assert_cmd",
  "astrarium-core",
@@ -180,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "astrarium-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "astrarium-kube",
  "astrarium-suite",
@@ -207,7 +207,7 @@ dependencies = [
 
 [[package]]
 name = "astrarium-kube"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "astrarium-suite",
  "astrarium-test-support",
@@ -232,7 +232,7 @@ dependencies = [
 
 [[package]]
 name = "astrarium-suite"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "gix",
  "jiff 1.1.0",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "astrarium-test-support"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "astrarium-kube",
  "astrarium-suite",
@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "astrarium-toolchain"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "astrarium-suite",
  "astrarium-test-support",

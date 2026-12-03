@@ -8,10 +8,6 @@ on:
 permissions:
   contents: write
 
-# Build provenance attestation is deliberately left out of the first release.
-# Add actions/attest-build-provenance with a job-scoped `id-token: write` once
-# signing is required; do not broaden this workflow's default permissions.
-
 concurrency:
   group: revendor-release
   cancel-in-progress: false
