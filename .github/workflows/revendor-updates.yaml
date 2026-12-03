@@ -1,0 +1,342 @@
+name: Revendor Updates
+
+# Scheduled vendored-manifest updater. It builds the workspace binary, asks the
+# catalog which components are behind, and opens one pull request per component
+# through `revendor publish`. Manual dispatches default to a dry run; publishing
+# needs the fine-grained `REVENDOR_TOKEN` secret.
+#
+# Refresh `.github/revendor-version` and the `revendor` package version together;
+# the release workflow refuses a tag that does not match the package version.
+
+on:
+  schedule:
+  - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      component:
+        description: "Only update this component; leave empty for every component"
+        required: false
+        type: string
+      allow_major:
+        description: "Allow breaking version bumps"
+        required: false
+        type: boolean
+        default: false
+      dry_run:
+        description: "Plan and validate without publishing"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: revendor-updates
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  # jdx/mise-action installs each job's tools with GITHUB_TOKEN. A later
+  # `mise run` must not lazily install the rest of mise.toml.
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+  RUST_VERSION: "1.100.1"
+
+jobs:
+  # Bootstrap build. Once `revendor-v0.1.0` is released, switch this workflow
+  # (and the validation job) to the cached `.github/actions/setup-revendor`
+  # action pinned by `.github/revendor-version`.
+  build:
+    name: Build Revendor
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 1
+    - name: Install Rust
+      run: |
+        set -euo pipefail
+        if ! rustup toolchain list | grep -q "^${RUST_VERSION}"; then
+          rustup toolchain install "${RUST_VERSION}" \
+            --component clippy,rustfmt --profile minimal
+        fi
+        rustup component add --toolchain "${RUST_VERSION}" clippy rustfmt
+        rustup default "${RUST_VERSION}"
+        rustc --version
+    - name: Cache Cargo and target
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          revendor/target
+        key: ${{ runner.os }}-cargo-revendor-${{ env.RUST_VERSION }}-${{ hashFiles('revendor/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-revendor-${{ env.RUST_VERSION }}-
+    - name: Build release binary
+      timeout-minutes: 20
+      run: cargo build --locked --release --manifest-path revendor/Cargo.toml
+    - name: Upload binary
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: revendor
+        path: revendor/target/release/revendor
+        if-no-files-found: error
+        retention-days: 1
+
+  plan:
+    name: Plan vendored updates
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      has_updates: ${{ steps.plan.outputs.has_updates }}
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 1
+    - name: Download Revendor
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: revendor
+        path: revendor/target/release
+    - name: Make Revendor executable
+      run: chmod +x revendor/target/release/revendor
+    - name: Build the update matrix
+      id: plan
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        INPUT_COMPONENT: ${{ inputs.component }}
+        ALLOW_MAJOR: ${{ inputs.allow_major || 'false' }}
+      run: |
+        set -euo pipefail
+        report="${RUNNER_TEMP}/revendor-outdated.json"
+        normalized="${RUNNER_TEMP}/revendor-report.json"
+        args=(outdated --json)
+        if [[ "${ALLOW_MAJOR}" == "true" ]]; then
+          args+=(--allow-major)
+        fi
+        ./revendor/target/release/revendor "${args[@]}" >"${report}"
+        # `outdated --json` returns one row per component with the current and
+        # latest versions and a status of current, update, unlocked, not-ready
+        # or refused. Normalize the names for the summary tables.
+        jq '
+          map({
+            name: .component,
+            current: (.current // "none"),
+            latest: (.latest // "none"),
+            status: .status,
+            reason: (.reason // "")
+          })
+        ' "${report}" >"${normalized}"
+        names="$(jq -c '[.[] | select(.status == "update") | .name] | unique' "${normalized}")"
+        if [[ -n "${INPUT_COMPONENT}" ]]; then
+          # A dispatched component always runs; its plan step reports exit 2
+          # when the catalog has nothing ready.
+          names="$(jq -cn --arg component "${INPUT_COMPONENT}" '[$component]')"
+        fi
+        matrix="$(jq -cn --argjson names "${names}" '{component: $names}')"
+        count="$(jq -r '.component | length' <<<"${matrix}")"
+        echo "matrix=${matrix}" >>"${GITHUB_OUTPUT}"
+        if [[ "${count}" -gt 0 ]]; then
+          echo "has_updates=true" >>"${GITHUB_OUTPUT}"
+        else
+          echo "has_updates=false" >>"${GITHUB_OUTPUT}"
+        fi
+        {
+          echo "## Revendor update plan"
+          echo
+          echo "Selected ${count} component(s)."
+          echo
+          echo "| Component | Current | Latest | Status |"
+          echo "| --- | --- | --- | --- |"
+          jq -r '.[] | "| \(.name) | \(.current) | \(.latest) | \(.status)\(if .reason != "" then " (" + .reason + ")" else "" end) |"' "${normalized}"
+        } >>"${GITHUB_STEP_SUMMARY}"
+    - name: Upload plan report
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: revendor-outdated
+        path: ${{ runner.temp }}/revendor-report.json
+        if-no-files-found: error
+        retention-days: 7
+
+  component:
+    name: Update ${{ matrix.component }}
+    needs: plan
+    if: needs.plan.outputs.has_updates == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      COMPONENT: ${{ matrix.component }}
+      DRY_RUN: ${{ inputs.dry_run || 'false' }}
+      ALLOW_MAJOR: ${{ inputs.allow_major || 'false' }}
+      REVENDOR_PUBLISH: ${{ vars.REVENDOR_PUBLISH }}
+      KUBECTL_VERSION: "v1.37.1"
+      YAMLLINT_VERSION: "1.38.0"
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 1
+    - name: Install kubectl
+      uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+      with:
+        version: ${{ env.KUBECTL_VERSION }}
+    - name: Set up mise
+      uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      with:
+        version: "2026.12.0"
+        install_args: "kubeconform yq"
+    - name: Install yamllint
+      run: |
+        set -euo pipefail
+        pipx install "yamllint==${YAMLLINT_VERSION}"
+        echo "${HOME}/.local/bin" >>"${GITHUB_PATH}"
+    - name: Download Revendor
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: revendor
+        path: revendor/target/release
+    - name: Make Revendor executable
+      run: chmod +x revendor/target/release/revendor
+    - name: Plan the update
+      id: plan
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        changeset="${RUNNER_TEMP}/revendor-changeset.json"
+        args=("${COMPONENT}" --latest --changeset "${changeset}")
+        if [[ "${ALLOW_MAJOR}" == "true" ]]; then
+          args+=(--allow-major)
+        fi
+        set +e
+        ./revendor/target/release/revendor plan "${args[@]}"
+        status=$?
+        set -e
+        if [[ "${status}" -eq 2 ]]; then
+          : >"${RUNNER_TEMP}/revendor-nothing-to-do"
+          echo "changed=false" >>"${GITHUB_OUTPUT}"
+          {
+            echo "### ${COMPONENT}"
+            echo
+            echo "| Result |"
+            echo "| --- |"
+            echo "| Nothing to do: no update is ready within the allowed range. |"
+          } >>"${GITHUB_STEP_SUMMARY}"
+          exit 0
+        fi
+        if [[ "${status}" -ne 0 ]]; then
+          echo "::error::revendor plan failed with status ${status}"
+          exit "${status}"
+        fi
+        echo "changed=true" >>"${GITHUB_OUTPUT}"
+    - name: Apply the change set
+      if: steps.plan.outputs.changed == 'true'
+      run: |
+        set -euo pipefail
+        ./revendor/target/release/revendor apply \
+          --changeset "${RUNNER_TEMP}/revendor-changeset.json"
+    - name: Validate Kustomize
+      if: steps.plan.outputs.changed == 'true'
+      run: mise run validate:kustomize
+    - name: Lint YAML
+      if: steps.plan.outputs.changed == 'true'
+      run: mise run lint:yaml
+    - name: Check vendored manifests
+      if: steps.plan.outputs.changed == 'true'
+      run: ./revendor/target/release/revendor check --repo-root .
+    - name: Publish the update
+      if: steps.plan.outputs.changed == 'true' && env.DRY_RUN != 'true' && env.REVENDOR_PUBLISH == 'true'
+      env:
+        REVENDOR_TOKEN: ${{ secrets.REVENDOR_TOKEN }}
+      run: |
+        set -euo pipefail
+        if [[ -z "${REVENDOR_TOKEN}" ]]; then
+          # Without the fine-grained PAT the workflow is limited to a dry run.
+          echo "::warning::REVENDOR_TOKEN is not configured; skipping publish"
+          : >"${RUNNER_TEMP}/revendor-no-token"
+          exit 0
+        fi
+        output="$(./revendor/target/release/revendor publish \
+          --changeset "${RUNNER_TEMP}/revendor-changeset.json")"
+        printf '%s\n' "${output}"
+        url="$(grep -oE 'https://[^[:space:]]+/pull/[0-9]+' <<<"${output}" | tail -n 1 || true)"
+        if [[ -n "${url}" ]]; then
+          printf '%s\n' "${url}" >"${RUNNER_TEMP}/revendor-pr-url"
+        fi
+    - name: Write summary
+      if: always()
+      env:
+        JOB_STATUS: ${{ job.status }}
+      run: |
+        set -euo pipefail
+        {
+          echo "## Revendor update: ${COMPONENT}"
+          echo
+          if [[ -f "${RUNNER_TEMP}/revendor-nothing-to-do" ]]; then
+            echo "Nothing to do: no update is ready within the allowed range."
+          elif [[ "${DRY_RUN}" == "true" ]]; then
+            echo "Dry run: the change set was applied and validated; nothing was published."
+          elif [[ -f "${RUNNER_TEMP}/revendor-no-token" ]]; then
+            echo "Not published: REVENDOR_TOKEN is not configured."
+          elif [[ "${REVENDOR_PUBLISH}" != "true" ]]; then
+            echo "Publishing is disabled: set the REVENDOR_PUBLISH repository variable to true."
+          elif [[ -f "${RUNNER_TEMP}/revendor-pr-url" ]]; then
+            echo "Published: $(<"${RUNNER_TEMP}/revendor-pr-url")"
+          else
+            echo "No pull request was created."
+          fi
+          echo
+          echo "Result: **${JOB_STATUS}**."
+        } >>"${GITHUB_STEP_SUMMARY}"
+
+  summary:
+    name: Summarize vendored updates
+    needs: plan
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+    - name: Download plan report
+      continue-on-error: true
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: revendor-outdated
+        path: ${{ runner.temp }}/revendor-outdated
+    - name: Write summary
+      env:
+        PLAN_RESULT: ${{ needs.plan.result }}
+      run: |
+        set -euo pipefail
+        {
+          echo "## Vendored update report"
+          echo
+          report="${RUNNER_TEMP}/revendor-outdated/revendor-report.json"
+          if [[ -f "${report}" ]]; then
+            echo "| Component | Current | Latest | Status |"
+            echo "| --- | --- | --- | --- |"
+            jq -r '.[] | "| \(.name) | \(.current) | \(.latest) | \(.status)\(if .reason != "" then " (" + .reason + ")" else "" end) |"' "${report}"
+          else
+            echo "No update report was produced."
+          fi
+          echo
+          echo "Plan result: **${PLAN_RESULT}**."
+        } >>"${GITHUB_STEP_SUMMARY}"

@@ -1,0 +1,206 @@
+name: Revendor Release
+
+on:
+  push:
+    tags:
+    - "revendor-v*"
+
+permissions:
+  contents: write
+
+# Build provenance attestation is deliberately left out of the first release.
+# Add actions/attest-build-provenance with a job-scoped `id-token: write` once
+# signing is required; do not broaden this workflow's default permissions.
+
+concurrency:
+  group: revendor-release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: "1.100.1"
+
+jobs:
+  verify:
+    name: Verify Revendor tag
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 1
+    - name: Check tag against workspace version
+      id: version
+      env:
+        TAG: ${{ github.ref_name }}
+      run: |
+        set -euo pipefail
+        if [[ "${TAG}" != revendor-v* ]]; then
+          echo "::error::unexpected tag ${TAG}; expected revendor-v<version>"
+          exit 1
+        fi
+        version="${TAG#revendor-v}"
+        manifest_version="$(
+          cargo metadata --no-deps --format-version 1 \
+            --manifest-path revendor/Cargo.toml |
+            jq -r '.packages[] | select(.name == "revendor") | .version'
+        )"
+        if [[ -z "${manifest_version}" || "${version}" != "${manifest_version}" ]]; then
+          echo "::error::tag ${TAG} does not match the revendor workspace version ${manifest_version:-<unknown>}"
+          exit 1
+        fi
+        echo "version=${version}" >>"${GITHUB_OUTPUT}"
+        echo "Tag ${TAG} matches Revendor ${version}."
+
+  build:
+    name: Build Revendor ${{ matrix.target }}
+    needs: verify
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - target: x86_64-unknown-linux-gnu
+          runner: ubuntu-24.04
+        # ubuntu-24.04-arm is available for public repositories. Drop this
+        # entry (or self-host the runner) if the repository ever moves to a
+        # private plan without arm64 runners.
+        - target: aarch64-unknown-linux-gnu
+          runner: ubuntu-24.04-arm
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 1
+    - name: Install Rust
+      run: |
+        set -euo pipefail
+        if ! rustup toolchain list | grep -q "^${RUST_VERSION}"; then
+          rustup toolchain install "${RUST_VERSION}" \
+            --component clippy,rustfmt --profile minimal
+        fi
+        rustup component add --toolchain "${RUST_VERSION}" clippy rustfmt
+        rustup default "${RUST_VERSION}"
+        rustc --version
+    - name: Build release binary
+      timeout-minutes: 25
+      run: |
+        set -euo pipefail
+        cargo build --locked --release \
+          --manifest-path revendor/Cargo.toml \
+          --target "${TARGET}"
+    - name: Package release
+      run: |
+        set -euo pipefail
+        binary="revendor/target/${TARGET}/release/revendor"
+        package="revendor-${VERSION}-${TARGET}"
+        staging="dist/${package}"
+        mkdir -p "${staging}"
+        install -m 0755 "${binary}" "${staging}/revendor"
+        cp revendor/README.md "${staging}/README.md"
+        for license in LICENSE-MIT LICENSE-APACHE; do
+          if [[ -f "${license}" ]]; then
+            cp "${license}" "${staging}/${license}"
+          elif [[ -f "revendor/${license}" ]]; then
+            cp "revendor/${license}" "${staging}/${license}"
+          fi
+        done
+        tar -C dist -czf "dist/${package}.tar.gz" "${package}"
+        ls -lh "dist/${package}.tar.gz"
+    - name: Upload package
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: revendor-${{ matrix.target }}
+        path: dist/*.tar.gz
+        if-no-files-found: error
+        retention-days: 1
+
+  release:
+    name: Publish Revendor release
+    needs: [verify, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+    - name: Download packages
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: revendor-*
+        path: dist
+        merge-multiple: true
+    - name: Generate checksums
+      run: |
+        set -euo pipefail
+        cd dist
+        sha256sum -- *.tar.gz >SHA256SUMS
+        cat SHA256SUMS
+    - name: Write release notes
+      run: |
+        set -euo pipefail
+        cat >release-notes.md <<EOF
+        ## Revendor ${VERSION}
+
+        Keep vendored upstream manifests in step with their releases.
+
+        Each archive contains the \`revendor\` binary, the README, and the license
+        files. Verify downloads with \`sha256sum -c SHA256SUMS\`, then run
+        \`./revendor --version\`.
+
+        See \`README.md\` in the archive for usage.
+        EOF
+    - name: Create draft release
+      run: |
+        set -euo pipefail
+        if gh release view "${TAG}" >/dev/null 2>&1; then
+          echo "::error::release ${TAG} already exists; refusing to overwrite its assets"
+          exit 1
+        fi
+        gh release create "${TAG}" \
+          --verify-tag \
+          --draft \
+          --title "Revendor ${VERSION}" \
+          --notes-file release-notes.md
+    - name: Upload assets
+      run: |
+        set -euo pipefail
+        gh release upload "${TAG}" dist/*.tar.gz dist/SHA256SUMS --clobber=false
+    - name: Publish release
+      run: |
+        set -euo pipefail
+        gh release edit "${TAG}" --draft=false
+    - name: Write summary
+      if: always()
+      env:
+        JOB_STATUS: ${{ job.status }}
+      run: |
+        set -euo pipefail
+        {
+          echo "## Revendor Release ${VERSION}"
+          echo
+          echo "Tag: \`${TAG}\`"
+          echo
+          echo "Result: **${JOB_STATUS}**."
+        } >>"${GITHUB_STEP_SUMMARY}"
