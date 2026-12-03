@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::default_true;
+use super::config::default_true;
 use crate::{AppName, HumanDuration, NamespaceName, ProjectName, Revision, ValueError};
 
 /// An application in the suite.
