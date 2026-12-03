@@ -66,7 +66,8 @@ select a group:
 The Argo CD application tests live in [`hack/e2e/`](../e2e/). The workflow runs
 only the applications changed in a pull request, creates a throwaway kind
 cluster, and deploys them through Argo CD using the normal `apps` chart and
-kind-specific values or overlays.
+kind-specific values or overlays. `E2E required` aggregates the plan, build and
+matrix jobs; it always reports and is the check to require in the ruleset.
 
 See [`hack/e2e/README.md`](../e2e/README.md) for the flow, the kind support
 conventions, and how to add an app or a prerequisite.
