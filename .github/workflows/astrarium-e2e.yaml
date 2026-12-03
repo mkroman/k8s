@@ -41,7 +41,6 @@ defaults:
 
 env:
   CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: "0"
 
 jobs:
   changes:
@@ -93,17 +92,15 @@ jobs:
         rustup toolchain install --no-self-update --profile minimal
         rustc --version
         cargo --version
-    - name: Cache Cargo registry
+    - name: Cache Rust
       if: needs.changes.outputs.source == 'true'
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        path: |
-          ~/.cargo/registry/index
-          ~/.cargo/registry/cache
-          ~/.cargo/git/db
-        key: ${{ runner.os }}-cargo-registry-${{ hashFiles('astrarium/rust-toolchain.toml') }}-${{ hashFiles('astrarium/Cargo.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-cargo-registry-${{ hashFiles('astrarium/rust-toolchain.toml') }}-
+        workspaces: astrarium -> target
+        shared-key: astrarium-e2e
+        cache-bin: false
+        cache-on-failure: true
+        save-if: ${{ github.ref == 'refs/heads/main' }}
     - name: Build release binary
       if: needs.changes.outputs.source == 'true'
       working-directory: astrarium
