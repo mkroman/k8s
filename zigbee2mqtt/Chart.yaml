@@ -8,7 +8,7 @@ description: >-
 type: application
 version: 0.1.0
 # renovate: datasource=github-releases depName=Koenkk/zigbee2mqtt
-appVersion: "2.14.3"
+appVersion: "2.14.4"
 kubeVersion: ">=1.26.0-0"
 
 home: https://www.zigbee2mqtt.io/
