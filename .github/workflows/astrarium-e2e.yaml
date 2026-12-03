@@ -116,6 +116,10 @@ jobs:
     needs: [changes, build]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      # Required by `gh attestation verify` in setup-astrarium.
+      attestations: read
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       has_apps: ${{ steps.plan.outputs.has_apps }}
@@ -150,6 +154,9 @@ jobs:
       with:
         version: ${{ steps.version.outputs.version }}
         token: ${{ github.token }}
+        # The current pin predates build provenance. Remove this opt-out
+        # once .github/astrarium-version names a release cut with attestations.
+        verify-attestation: "false"
     - name: Add released Astrarium to PATH
       if: needs.changes.outputs.source != 'true'
       env:
@@ -207,6 +214,8 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
+      # Required by `gh attestation verify` in setup-astrarium.
+      attestations: read
     env:
       REGISTRY: registry.rwx.im
     strategy:
@@ -244,6 +253,9 @@ jobs:
       with:
         version: ${{ steps.version.outputs.version }}
         token: ${{ github.token }}
+        # The current pin predates build provenance. Remove this opt-out
+        # once .github/astrarium-version names a release cut with attestations.
+        verify-attestation: "false"
     - name: Add released Astrarium to PATH
       if: needs.changes.outputs.source != 'true'
       env:

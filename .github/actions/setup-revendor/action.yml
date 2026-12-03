@@ -9,6 +9,10 @@ inputs:
     description: GitHub token used to download the release assets.
     required: false
     default: ""
+  verify-attestation:
+    description: Require and verify a build provenance attestation for the release archive.
+    required: false
+    default: "true"
 
 outputs:
   cache-hit:
@@ -53,6 +57,7 @@ runs:
       REPO: ${{ github.repository }}
       VERSION: ${{ inputs.version }}
       TARGET: ${{ steps.target.outputs.target }}
+      VERIFY_ATTESTATION: ${{ inputs.verify-attestation }}
     run: |
       set -euo pipefail
       tag="revendor-v${VERSION}"
@@ -72,6 +77,14 @@ runs:
       if ! printf '%s  %s\n' "${expected}" "${tmp}/${asset}" | sha256sum --check --status; then
         echo "::error::checksum verification failed for ${asset}"
         exit 1
+      fi
+      if [[ "${VERIFY_ATTESTATION}" == "true" ]]; then
+        if ! gh attestation verify "${tmp}/${asset}" --repo "${REPO}"; then
+          echo "::error::attestation verification failed for ${asset}"
+          exit 1
+        fi
+      else
+        echo "::warning::attestation verification is disabled for ${tag}; remove the caller opt-out once the pin names an attested release"
       fi
       tar -xzf "${tmp}/${asset}" -C "${tmp}"
       mkdir -p "${HOME}/.local/bin"

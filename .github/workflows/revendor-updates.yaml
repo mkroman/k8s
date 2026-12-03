@@ -56,6 +56,10 @@ jobs:
     name: Plan vendored updates
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      # Required by `gh attestation verify` in setup-revendor.
+      attestations: read
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       has_updates: ${{ steps.plan.outputs.has_updates }}
@@ -73,6 +77,9 @@ jobs:
       uses: $/.github/actions/setup-revendor
       with:
         version: ${{ steps.version.outputs.version }}
+        # The current pin predates build provenance. Remove this opt-out
+        # once .github/revendor-version names a release cut with attestations.
+        verify-attestation: "false"
     - name: Add Revendor to PATH
       env:
         BIN: ${{ steps.setup.outputs.bin }}
@@ -143,6 +150,8 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+      # Required by `gh attestation verify` in setup-revendor.
+      attestations: read
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -183,6 +192,9 @@ jobs:
       uses: $/.github/actions/setup-revendor
       with:
         version: ${{ steps.version.outputs.version }}
+        # The current pin predates build provenance. Remove this opt-out
+        # once .github/revendor-version names a release cut with attestations.
+        verify-attestation: "false"
     - name: Add Revendor to PATH
       env:
         BIN: ${{ steps.setup.outputs.bin }}

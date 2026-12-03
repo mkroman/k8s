@@ -144,7 +144,9 @@ install a tool, persist the token with `persist_github_token: true` or set
   the Renovate container job are skipped for fork pull requests because
   repository secrets are not exposed there.
 - `.github/workflows/astrarium-release.yaml` publishes the `astrarium` binaries
-  for `astrarium-v*` tags.
+  for `astrarium-v*` tags. The publish job waits for the protected `release`
+  environment and attests the archives and `SHA256SUMS` with
+  `actions/attest-build-provenance`.
 - `.github/workflows/container-images.yaml` builds, signs, and pins the ser2net
   image; `.github/workflows/container-images-release.yaml` runs it for
   `ser2net-*` tags.
@@ -152,7 +154,12 @@ install a tool, persist the token with `persist_github_token: true` or set
   test, documentation, and release-build checks. `Revendor Rust required`
   aggregates the change detector and those checks.
 - `.github/workflows/revendor-release.yaml` publishes the `revendor` binaries
-  for `revendor-v*` tags.
+  for `revendor-v*` tags. It uses the same protected environment and
+  provenance attestation as the Astrarium release.
+- The `setup-astrarium` and `setup-revendor` composite actions verify the
+  downloaded archive with `gh attestation verify` before extracting it. A
+  caller can opt out with `verify-attestation: "false"` only while its pinned
+  release predates provenance support.
 - `.github/workflows/revendor-updates.yaml` runs the scheduled vendored-manifest
   updater. It publishes pull requests with `REVENDOR_TOKEN`; without the secret,
   updates are validated but not published.
