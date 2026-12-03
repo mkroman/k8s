@@ -16,6 +16,8 @@ pub struct ReleaseInfo {
     pub published_at: Option<Timestamp>,
     /// Release assets.
     pub assets: Vec<AssetInfo>,
+    /// Release notes body, when the release has one.
+    pub body: Option<String>,
 }
 
 /// A release asset.
@@ -42,6 +44,19 @@ pub struct CommitInfo {
     pub verified: bool,
     /// Commit timestamp.
     pub committed_at: Timestamp,
+}
+
+/// Release notes for one version, rendered into an update pull request.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReleaseNote {
+    /// Version without the tag prefix.
+    pub version: String,
+    /// Upstream tag.
+    pub tag: String,
+    /// Link to the release notes.
+    pub url: String,
+    /// Release notes body, escaped and truncated when rendered.
+    pub body: Option<String>,
 }
 
 /// An open pull request, reduced to the fields the planner needs.

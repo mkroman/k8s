@@ -92,7 +92,10 @@ of being skipped. `plan` records the local `HEAD` as the change set base;
 from an up-to-date default-branch checkout. Publishing creates or updates
 one mutable `vendor/<component>` branch and one pull request titled
 `<component>: Update to vX.Y.Z`. The body is generated from the change set:
-versions, commit, digest, CRD and image deltas, line counts.
+versions, commit, digest, CRD and image deltas, line counts, and the release
+notes for every version between the locked version and the target. Notes are
+escaped, linked to their GitHub release, and truncated at a line boundary if
+the body would exceed GitHub's pull request limit.
 
 Planning needs `REVENDOR_TOKEN`, a fine-grained personal access token that can
 read public repositories (for upstream releases) and has Contents and Pull

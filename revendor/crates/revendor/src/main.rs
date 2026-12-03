@@ -11,7 +11,7 @@ use miette::IntoDiagnostic;
 use revendor_core::catalog::{Catalog, Component, Preflight, Source};
 use revendor_core::changeset::{self, BuildOptions, ChangeSet, Upstream};
 use revendor_core::lock::{DigestKind, LOCK_FORMAT, Lock};
-use revendor_core::model::{CommitInfo, ReleaseInfo};
+use revendor_core::model::{CommitInfo, ReleaseInfo, ReleaseNote};
 use revendor_core::util::{git_blob_sha1, read_bytes, render, safe_join, sha256_hex};
 use revendor_core::version::{self, Candidate};
 use revendor_github::Client;
@@ -794,6 +794,15 @@ async fn plan(context: &Context, request: &PlanRequest<'_>) -> miette::Result<Op
             );
         }
     }
+    let current = lock
+        .as_ref()
+        .map(|lock| {
+            lock.version
+                .parse::<semver::Version>()
+                .map_err(|error| miette::miette!("{}: {error}", component.name))
+        })
+        .transpose()?;
+    let notes = release_notes(context, component, current.as_ref(), &version).await;
     let fetched = fetch(context, component, &version, &tag).await?;
     if let Some(Preflight::QuayTag {
         repository,
@@ -819,6 +828,7 @@ async fn plan(context: &Context, request: &PlanRequest<'_>) -> miette::Result<Op
         source_ref: fetched.source_ref.clone(),
         bytes: &fetched.bytes,
         release_url: fetched.release_url.clone(),
+        notes: &notes,
     };
     let changeset = changeset::build(
         &context.root,
@@ -867,6 +877,7 @@ async fn adopt(context: &Context, name: &str, text: &str) -> miette::Result<i32>
         size: bytes.len() as u64,
         hold: existing.is_some_and(|lock| lock.hold),
     };
+    let notes = release_notes(context, component, None, &version).await;
     let upstream = Upstream {
         version: &fetched.version,
         tag: &fetched.tag,
@@ -876,6 +887,7 @@ async fn adopt(context: &Context, name: &str, text: &str) -> miette::Result<i32>
         source_ref: fetched.source_ref.clone(),
         bytes: &fetched.bytes,
         release_url: fetched.release_url.clone(),
+        notes: &notes,
     };
     let base = context.base()?;
     let plan = changeset::build(
@@ -1058,6 +1070,63 @@ fn validate(component: &Component) -> miette::Result<()> {
         }
     }
     Ok(())
+}
+
+async fn release_notes(
+    context: &Context,
+    component: &Component,
+    current: Option<&semver::Version>,
+    target: &semver::Version,
+) -> Vec<ReleaseNote> {
+    let releases = match context
+        .client
+        .releases(
+            &component.repository,
+            context.catalog.settings.release_pages,
+        )
+        .await
+    {
+        Ok(releases) => releases,
+        Err(error) => {
+            eprintln!("warning: could not fetch release notes: {error}");
+            return Vec::new();
+        }
+    };
+    let mut selected: Vec<(semver::Version, ReleaseInfo)> = releases
+        .into_iter()
+        .filter(|release| !release.draft && !release.prerelease)
+        .filter_map(|release| {
+            let version = version::parse_tag(&release.tag, &component.tag_prefix)?;
+            if &version > target {
+                return None;
+            }
+            if current.is_some_and(|current| &version <= current) {
+                return None;
+            }
+            Some((version, release))
+        })
+        .collect();
+    if !selected.iter().any(|(version, _)| version == target) {
+        let tag = format!("{}{target}", component.tag_prefix);
+        if let Ok(release) = context.client.release(&component.repository, &tag).await
+            && let Some(version) = version::parse_tag(&release.tag, &component.tag_prefix)
+        {
+            selected.push((version, release));
+        }
+    }
+    selected.sort_by(|left, right| right.0.cmp(&left.0));
+    selected
+        .into_iter()
+        .map(|(version, release)| ReleaseNote {
+            version: version.to_string(),
+            tag: release.tag.clone(),
+            url: format!(
+                "https://github.com/{}/releases/tag/{}",
+                component.repository, release.tag
+            ),
+            body: release.body.filter(|body| !body.trim().is_empty()),
+        })
+        .collect()
 }
 
 fn needs_refresh(pull: &revendor_core::PullInfo, force: bool) -> bool {
