@@ -159,6 +159,7 @@ version = "0.1.3"
 dependencies = [
  "assert_cmd",
  "astrarium-kube",
+ "astrarium-observability",
  "astrarium-render",
  "astrarium-runtime",
  "astrarium-selection",
@@ -209,6 +210,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "astrarium-observability"
+version = "0.1.3"
+dependencies = [
+ "astrarium-kube",
+ "astrarium-suite",
+ "astrarium-toolchain",
+ "futures",
+ "jiff 1.1.0",
+ "k8s-openapi",
+ "kube",
+ "opentelemetry",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "astrarium-render"
 version = "0.1.3"
 dependencies = [
@@ -235,26 +260,19 @@ name = "astrarium-runtime"
 version = "0.1.3"
 dependencies = [
  "astrarium-kube",
+ "astrarium-observability",
  "astrarium-render",
  "astrarium-suite",
  "astrarium-test-support",
  "astrarium-toolchain",
  "futures",
- "jiff 1.1.0",
- "k8s-openapi",
  "kube",
- "opentelemetry",
- "opentelemetry-otlp",
- "opentelemetry_sdk",
- "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "thiserror",
  "tokio",
  "tracing",
- "tracing-opentelemetry",
- "tracing-subscriber",
  "yaml_serde",
 ]
 

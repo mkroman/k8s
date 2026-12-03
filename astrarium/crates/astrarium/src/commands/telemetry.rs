@@ -1,7 +1,7 @@
 //! Telemetry error classification for the orchestrator commands.
 
+use astrarium_observability::telemetry::ErrorType;
 use astrarium_runtime::run::RunError;
-use astrarium_runtime::telemetry::ErrorType;
 use astrarium_runtime::upgrade::UpgradeError;
 
 /// Maps a suite run failure onto its telemetry error type.

@@ -11,7 +11,7 @@ use astrarium_kube::probe::ProbeError;
 use astrarium_render::RenderError;
 use astrarium_suite::{AppName, ProjectName, ValueError};
 
-use crate::diagnostics::DiagnosticsError;
+use astrarium_observability::diagnostics::DiagnosticsError;
 
 /// An error from the run orchestrator.
 #[derive(Debug, Error)]

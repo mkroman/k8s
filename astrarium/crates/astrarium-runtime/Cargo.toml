@@ -13,25 +13,18 @@ categories.workspace = true
 
 [dependencies]
 astrarium-kube.workspace = true
+astrarium-observability = { workspace = true, default-features = false }
 astrarium-render.workspace = true
 astrarium-suite.workspace = true
 astrarium-toolchain.workspace = true
 futures.workspace = true
-jiff.workspace = true
-k8s-openapi.workspace = true
 kube.workspace = true
-opentelemetry.workspace = true
-opentelemetry-otlp.workspace = true
-opentelemetry_sdk.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-tracing-opentelemetry.workspace = true
-tracing-subscriber.workspace = true
 yaml_serde.workspace = true
 
 [dev-dependencies]

@@ -17,6 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 astrarium-kube.workspace = true
+astrarium-observability.workspace = true
 astrarium-render.workspace = true
 astrarium-runtime.workspace = true
 astrarium-selection.workspace = true

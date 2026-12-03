@@ -114,8 +114,9 @@ compose.yaml                 Jaeger
 rfd/                         Request for Discussion documents
 crates/astrarium/            CLI, telemetry bootstrap, miette diagnostics
 crates/astrarium-kube/       Kubernetes API, probes, Argo CD and kind clusters
+crates/astrarium-observability/ failure diagnostics and OpenTelemetry telemetry
 crates/astrarium-render/     Helm/Kustomize rendering and the local chart repository
-crates/astrarium-runtime/    diagnostics, telemetry, run and upgrade orchestration
+crates/astrarium-runtime/    run and upgrade orchestration
 crates/astrarium-selection/  Git-backed change selection
 crates/astrarium-suite/      suite manifest, semantic value types, plan model
 crates/astrarium-test-support/ centralized test fakes
@@ -141,13 +142,17 @@ a lower layer never imports a higher one:
 - `astrarium-kube` depends on `astrarium-suite` and `astrarium-toolchain` and
   owns the cluster boundary: the Kubernetes API, probes, Argo CD resources and
   installation, and the kind cluster lifecycle. It never depends on rendering.
-- `astrarium-runtime` depends on the four lower libraries and owns run and
-  upgrade orchestration, diagnostics and telemetry. It does not re-export the
-  lower crates; callers import each layer directly.
+- `astrarium-observability` depends on `astrarium-suite`, `astrarium-toolchain`
+  and `astrarium-kube` and owns failure diagnostics and the OpenTelemetry and
+  `tracing` stack. `astrarium-runtime` depends on it, so the orchestration crate
+  does not compile the exporter or subscriber.
+- `astrarium-runtime` depends on the lower libraries and owns run and upgrade
+  orchestration. It does not re-export the lower crates; callers import each
+  layer directly.
 - `astrarium` is the top layer: the `clap` CLI, the terminal and `miette`
   boundary, and process setup. It depends on `astrarium-runtime` for
-  orchestration, `astrarium-selection` for change selection, and on the lower
-  crates whose types it names directly.
+  orchestration, `astrarium-observability` for telemetry, `astrarium-selection`
+  for change selection, and on the lower crates whose types it names directly.
 - `astrarium-test-support` depends on the libraries and provides centralized
   fakes for the test suites. It is a dev-dependency only; production code never
   depends on it.

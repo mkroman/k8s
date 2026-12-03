@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
+use astrarium_observability::telemetry::{RunResult, RunSpan, new_run_id};
 use astrarium_runtime::run::{RunOptions, run_suite};
-use astrarium_runtime::telemetry::{RunResult, RunSpan, new_run_id};
 use astrarium_selection::select;
 use astrarium_suite::AppName;
 use astrarium_suite::Manifest;

@@ -47,7 +47,9 @@ use astrarium_suite::manifest::Manifest;
 use astrarium_suite::plan::Plan;
 use astrarium_toolchain::command::CommandRunner;
 
-use crate::telemetry::{ErrorType, RunResult, record_task_error, record_task_result, task_span};
+use astrarium_observability::telemetry::{
+    ErrorType, RunResult, record_task_error, record_task_result, task_span,
+};
 
 use cold_start::prepare_cold_start_apps;
 use failure::collect_diagnostics;
