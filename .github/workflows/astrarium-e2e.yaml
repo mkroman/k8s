@@ -31,7 +31,9 @@ permissions:
 
 concurrency:
   group: astrarium-e2e-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Pull requests supersede each other; main and manual runs queue so the next
+  # merge cannot cancel an in-flight e2e run and discard its diagnostics.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -198,7 +200,11 @@ jobs:
       (github.event_name != 'pull_request' ||
        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    # Above the sum of the explicit step budgets below (10 image validation +
+    # 20 image preparation + 10 services + 5 Jaeger + 20 run + 30 upgrade +
+    # 5 log collection) so a slow step is not killed by the job timeout before
+    # its diagnostics upload.
+    timeout-minutes: 120
     permissions:
       contents: read
     env:
@@ -255,10 +261,12 @@ jobs:
         username: ${{ secrets.REGISTRY_USER }}
         password: ${{ secrets.REGISTRY_PASSWORD }}
     - name: Validate CI images
+      timeout-minutes: 10
       env:
         APP: ${{ matrix.app }}
       run: ./hack/ci/validate-ci-images.sh "${APP}"
     - name: Prepare CI images
+      timeout-minutes: 20
       run: ./hack/ci/prepare-ci-images.sh
     - name: Start local services
       # Each matrix job has its own runner, so the fixed compose ports do not
@@ -320,7 +328,7 @@ jobs:
         if-no-files-found: warn
         retention-days: 7
     - name: Collect kind logs
-      if: failure()
+      if: cancelled() || failure()
       timeout-minutes: 5
       run: |
         set -euo pipefail
@@ -329,7 +337,9 @@ jobs:
           kind export logs "diagnostics/${cluster}" --name "${cluster}" || true
         done < <(kind get clusters | grep -E '^astrarium(-|$)' || true)
     - name: Upload diagnostics
-      if: failure()
+      # Keep logs and traces when a job is cancelled or hits its timeout, not
+      # only when a step reports failure.
+      if: cancelled() || failure()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: astrarium-${{ matrix.app }}-diagnostics

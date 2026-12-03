@@ -1,24 +1,22 @@
 name: Revendor CI
 
+# The workflow itself is unconditional so `Revendor Rust required` reports on
+# every pull request and can be a required check. A path detector skips the
+# expensive Rust jobs when nothing relevant changed; the aggregate still
+# reports success for that case.
 on:
   pull_request:
-    paths:
-    - "revendor/**"
-    - ".github/workflows/revendor-*.yaml"
-    - ".github/actions/setup-revendor/**"
   push:
     branches: [main]
-    paths:
-    - "revendor/**"
-    - ".github/workflows/revendor-*.yaml"
-    - ".github/actions/setup-revendor/**"
 
 permissions:
   contents: read
 
 concurrency:
   group: revendor-ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Pull requests supersede each other; main runs queue so the next merge
+  # cannot cancel an in-flight check.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -29,8 +27,45 @@ env:
   RUST_VERSION: "1.100.1"
 
 jobs:
+  changes:
+    name: Detect Revendor Rust changes
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.detect.outputs.rust }}
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Detect Revendor Rust changes
+      id: detect
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      run: |
+        set -euo pipefail
+        rust=true
+        if [[ "${EVENT_NAME}" == "pull_request" || "${EVENT_NAME}" == "push" ]]; then
+          if [[ -z "${BASE_SHA}" || "${BASE_SHA}" =~ ^0+$ ]]; then
+            # A new branch has no reliable base; run the checks.
+            rust=true
+          elif ! changed="$(git diff --name-only "${BASE_SHA}" HEAD)"; then
+            echo "::warning::cannot diff ${BASE_SHA}..HEAD; running the checks"
+            rust=true
+          elif grep -qE '^(revendor/|\.github/workflows/revendor-|\.github/actions/setup-revendor/)' <<<"${changed}"; then
+            rust=true
+          else
+            rust=false
+          fi
+        fi
+        echo "rust=${rust}" >>"${GITHUB_OUTPUT}"
+
   revendor:
     name: Revendor Rust checks
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -75,3 +110,34 @@ jobs:
     - name: Build release binary
       timeout-minutes: 15
       run: cargo build --locked --release --manifest-path revendor/Cargo.toml
+
+  required:
+    name: Revendor Rust required
+    needs: [changes, revendor]
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+    - name: Fail if Rust checks failed or were cancelled
+      if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      run: |
+        echo "::error::a Revendor Rust dependency failed or was cancelled"
+        exit 1
+    - name: Write summary
+      if: always()
+      env:
+        JOB_STATUS: ${{ job.status }}
+        CHANGES: ${{ needs.changes.result }}
+        CHECK: ${{ needs.revendor.result }}
+      run: |
+        set -euo pipefail
+        {
+          echo "## Revendor Rust result"
+          echo
+          echo "| Job | Result |"
+          echo "| --- | --- |"
+          echo "| Detect Revendor Rust changes | ${CHANGES} |"
+          echo "| Revendor Rust checks | ${CHECK} |"
+          echo
+          echo "Result: **${JOB_STATUS}**."
+        } >>"${GITHUB_STEP_SUMMARY}"
