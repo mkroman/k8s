@@ -110,7 +110,8 @@ mise run validate:vendored
 
 Releases are cut with a `revendor-vX.Y.Z` tag. The release workflow publishes
 `revendor-<version>-<target>.tar.gz` plus `SHA256SUMS`; `setup-revendor` installs
-a pinned, checksum-verified binary from `.github/revendor-version`.
+a pinned, checksum-verified binary from `.github/revendor-version`. The scheduled
+updater uses that release, so bump the pin and the workspace version together.
 
 ## Adding a component
 
