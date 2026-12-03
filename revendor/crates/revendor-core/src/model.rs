@@ -59,4 +59,8 @@ pub struct PullInfo {
     pub title: String,
     /// Whether the pull request is a draft.
     pub draft: bool,
+    /// Whether GitHub reports the pull request as mergeable.
+    pub mergeable: Option<bool>,
+    /// GitHub's merge-state classification, for example `dirty` or `clean`.
+    pub merge_state_status: Option<String>,
 }

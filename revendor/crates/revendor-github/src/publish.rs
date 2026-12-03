@@ -116,10 +116,13 @@ impl Client {
         default_branch: &str,
         changeset: &ChangeSet,
     ) -> Result<PublishOutcome> {
+        if changeset.base.is_empty() {
+            return Err(GithubError::MissingBase);
+        }
         let base_url = git_ref_endpoint(repo, &["git", "ref", "heads"], default_branch)?;
         let base_ref: RawRef = self.get_json(&base_url).await?;
         let base = base_ref.object.sha;
-        if !changeset.base.is_empty() && changeset.base != base {
+        if changeset.base != base {
             return Err(GithubError::BranchMoved {
                 branch: default_branch.to_owned(),
             });
@@ -195,13 +198,6 @@ impl Client {
         });
         let created: RawPull = self.request_json(Method::POST, &url, Some(&body)).await?;
         created.into_outcome(branch, true)
-    }
-
-    /// Returns the current commit of a branch.
-    pub async fn branch_head(&self, repo: &str, branch: &str) -> Result<String> {
-        let url = git_ref_endpoint(repo, &["git", "ref", "heads"], branch)?;
-        let base_ref: RawRef = self.get_json(&url).await?;
-        Ok(base_ref.object.sha)
     }
 
     /// Uploads one file body and returns its blob SHA.
@@ -283,6 +279,8 @@ mod tests {
             base_ref: "main".to_owned(),
             title: "demo: Update to v1.0.0".to_owned(),
             draft: false,
+            mergeable: None,
+            merge_state_status: None,
         };
         let fork = PullInfo {
             number: 2,
@@ -291,6 +289,8 @@ mod tests {
             base_ref: "main".to_owned(),
             title: "demo: Update to v1.0.0".to_owned(),
             draft: false,
+            mergeable: None,
+            merge_state_status: None,
         };
         let wrong_base = PullInfo {
             number: 3,
@@ -299,6 +299,8 @@ mod tests {
             base_ref: "release".to_owned(),
             title: "demo: Update to v1.0.0".to_owned(),
             draft: false,
+            mergeable: None,
+            merge_state_status: None,
         };
         let pulls = vec![fork, wrong_base, target];
         let found = bot_pull(&pulls, "mkroman/k8s", "vendor/demo", "main").expect("target pull");

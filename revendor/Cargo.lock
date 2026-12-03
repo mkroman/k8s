@@ -1301,7 +1301,7 @@ dependencies = [
 
 [[package]]
 name = "revendor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "jiff",
@@ -1318,7 +1318,7 @@ dependencies = [
 
 [[package]]
 name = "revendor-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "jiff",
@@ -1336,7 +1336,7 @@ dependencies = [
 
 [[package]]
 name = "revendor-github"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "jiff",

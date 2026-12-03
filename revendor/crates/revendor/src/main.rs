@@ -32,6 +32,9 @@ struct Cli {
     /// Emit machine-readable JSON where supported.
     #[arg(long, global = true)]
     json: bool,
+    /// Commit the change set is planned against; defaults to the local HEAD.
+    #[arg(long, global = true)]
+    base: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -67,6 +70,9 @@ enum Command {
         /// Ignore an open human pull request for this component.
         #[arg(long)]
         ignore_in_flight: bool,
+        /// Force a fresh change set even if the bot pull request is mergeable.
+        #[arg(long)]
+        refresh: bool,
         /// Write the change set to this path instead of only printing it.
         #[arg(long)]
         changeset: Option<PathBuf>,
@@ -96,6 +102,9 @@ enum Command {
         /// Ignore an open human pull request for this component.
         #[arg(long)]
         ignore_in_flight: bool,
+        /// Force a fresh change set even if the bot pull request is mergeable.
+        #[arg(long)]
+        refresh: bool,
         /// Skip the catalog's validation tasks.
         #[arg(long)]
         no_validate: bool,
@@ -145,6 +154,7 @@ struct Context {
     catalog: Catalog,
     token: Option<String>,
     client: Client,
+    base: Option<String>,
 }
 
 impl Context {
@@ -157,6 +167,7 @@ impl Context {
             catalog,
             token,
             client,
+            base: cli.base.clone(),
         })
     }
 
@@ -164,6 +175,23 @@ impl Context {
         self.catalog
             .component(name)
             .ok_or_else(|| miette::miette!("unknown component {name:?}"))
+    }
+
+    fn base(&self) -> miette::Result<String> {
+        if let Some(base) = &self.base {
+            return Ok(base.clone());
+        }
+        let output = std::process::Command::new("git")
+            .args(["-C", &self.root.to_string_lossy(), "rev-parse", "HEAD"])
+            .output()
+            .map_err(|error| miette::miette!("failed to run git: {error}"))?;
+        if !output.status.success() {
+            return Err(miette::miette!(
+                "git rev-parse HEAD failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     }
 
     fn lock(&self, name: &str) -> miette::Result<Option<Lock>> {
@@ -191,6 +219,7 @@ async fn run(cli: Cli) -> miette::Result<i32> {
             allow_major,
             allow_crd_removal,
             ignore_in_flight,
+            refresh,
             changeset,
         } => {
             let plan = plan(
@@ -204,6 +233,7 @@ async fn run(cli: Cli) -> miette::Result<i32> {
                         allow_crd_removal,
                     },
                     ignore_in_flight,
+                    refresh,
                 },
             )
             .await?;
@@ -242,6 +272,7 @@ async fn run(cli: Cli) -> miette::Result<i32> {
             allow_major,
             allow_crd_removal,
             ignore_in_flight,
+            refresh,
             no_validate,
         } => {
             let name = component.clone();
@@ -256,6 +287,7 @@ async fn run(cli: Cli) -> miette::Result<i32> {
                         allow_crd_removal,
                     },
                     ignore_in_flight,
+                    refresh,
                 },
             )
             .await?;
@@ -652,6 +684,7 @@ struct PlanRequest<'a> {
     latest: bool,
     policy: PlanPolicy,
     ignore_in_flight: bool,
+    refresh: bool,
 }
 
 async fn plan(context: &Context, request: &PlanRequest<'_>) -> miette::Result<Option<ChangeSet>> {
@@ -661,6 +694,7 @@ async fn plan(context: &Context, request: &PlanRequest<'_>) -> miette::Result<Op
         latest,
         policy,
         ignore_in_flight,
+        refresh,
     } = *request;
     if to.is_none() && !latest {
         return Err(miette::miette!("pass --to <version> or --latest"));
@@ -672,10 +706,7 @@ async fn plan(context: &Context, request: &PlanRequest<'_>) -> miette::Result<Op
         Some(repo) => context.client.open_pulls(repo).await?,
         None => Vec::new(),
     };
-    let base = match target {
-        Some(repo) => context.client.branch_head(repo, default_branch).await?,
-        None => String::new(),
-    };
+    let base = context.base()?;
     if !ignore_in_flight && let Some(target) = target {
         let prefix = format!("{name}/");
         if let Some(pull) = pulls.iter().find(|pull| {
@@ -728,14 +759,39 @@ async fn plan(context: &Context, request: &PlanRequest<'_>) -> miette::Result<Op
     let title = component.title_for(&version.to_string());
     if let Some(target) = target {
         let branch = format!("vendor/{name}");
-        if pulls.iter().any(|pull| {
+        if let Some(candidate) = pulls.iter().find(|pull| {
             pull.head == branch
                 && pull.head_repo.as_deref() == Some(target)
                 && pull.base_ref == default_branch
                 && pull.title == title
         }) {
-            println!("skip: {name} already has an open update pull request for {title}");
-            return Ok(None);
+            let pull = if candidate.mergeable.is_none() {
+                context.client.pull(target, candidate.number).await?
+            } else {
+                candidate.clone()
+            };
+            let still_matches = pull.head == branch
+                && pull.head_repo.as_deref() == Some(target)
+                && pull.base_ref == default_branch
+                && pull.title == title;
+            if !still_matches {
+                println!("skip: {name} pull request changed while planning");
+                return Ok(None);
+            }
+            if pull.mergeable.is_none() && pull.merge_state_status.is_none() {
+                println!(
+                    "skip: {name} mergeability is not computed yet; leaving it for the next run"
+                );
+                return Ok(None);
+            }
+            if !needs_refresh(&pull, refresh) {
+                println!("skip: {name} already has an open update pull request for {title}");
+                return Ok(None);
+            }
+            println!(
+                "refreshing {name}: regenerating pull request #{} from {default_branch}",
+                pull.number
+            );
         }
     }
     let fetched = fetch(context, component, &version, &tag).await?;
@@ -821,15 +877,7 @@ async fn adopt(context: &Context, name: &str, text: &str) -> miette::Result<i32>
         bytes: &fetched.bytes,
         release_url: fetched.release_url.clone(),
     };
-    let base = match context.catalog.settings.publish_repository.as_deref() {
-        Some(repo) => {
-            context
-                .client
-                .branch_head(repo, &context.catalog.settings.default_branch)
-                .await?
-        }
-        None => String::new(),
-    };
+    let base = context.base()?;
     let plan = changeset::build(
         &context.root,
         component,
@@ -1010,4 +1058,39 @@ fn validate(component: &Component) -> miette::Result<()> {
         }
     }
     Ok(())
+}
+
+fn needs_refresh(pull: &revendor_core::PullInfo, force: bool) -> bool {
+    force || pull.merge_state_status.as_deref() == Some("dirty")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_refresh;
+    use revendor_core::PullInfo;
+
+    fn pull(mergeable: Option<bool>, state: Option<&str>) -> PullInfo {
+        PullInfo {
+            number: 1,
+            head: "vendor/demo".to_owned(),
+            head_repo: Some("mkroman/k8s".to_owned()),
+            base_ref: "main".to_owned(),
+            title: "demo: Update to v1.0.0".to_owned(),
+            draft: false,
+            mergeable,
+            merge_state_status: state.map(ToOwned::to_owned),
+        }
+    }
+
+    #[test]
+    fn refreshes_conflicting_or_forced_pulls() {
+        assert!(!needs_refresh(&pull(Some(true), Some("clean")), false));
+        assert!(needs_refresh(&pull(Some(false), Some("dirty")), false));
+        assert!(needs_refresh(&pull(Some(true), Some("dirty")), false));
+        assert!(needs_refresh(&pull(Some(true), Some("clean")), true));
+        assert!(!needs_refresh(&pull(None, None), false));
+        assert!(!needs_refresh(&pull(Some(true), Some("blocked")), false));
+        assert!(!needs_refresh(&pull(Some(true), Some("behind")), false));
+        assert!(!needs_refresh(&pull(Some(true), Some("unstable")), false));
+    }
 }
