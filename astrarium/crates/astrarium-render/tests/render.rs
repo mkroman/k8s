@@ -6,14 +6,14 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use astrarium_suite::manifest::RendererKind;
-use astrarium_suite::types::{AppName, ChartVersion, NamespaceName};
-use astrarium_test_support::{FakeCommandRunner, transient_error};
-use astrarium_toolchain::render::{
+use astrarium_render::{
     ChartRenderer, HelmRenderer, HttpChartRepository, KustomizeRenderer, RenderError,
     RenderRequest, RenderToolchain, RenderValues, RetryPolicy, WRAPPER_CHART_TEMPLATE,
     write_wrapper_chart,
 };
+use astrarium_suite::manifest::RendererKind;
+use astrarium_suite::types::{AppName, ChartVersion, NamespaceName};
+use astrarium_test_support::{FakeCommandRunner, transient_error};
 
 const MANIFESTS: &str = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: one\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: two\n";
 

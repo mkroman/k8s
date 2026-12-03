@@ -3,10 +3,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::command::CommandRunner;
-use crate::kube::{PERSISTENT_VOLUME_CLAIM, POD};
-use crate::manifest::Manifest;
+use astrarium_kube::kube::{PERSISTENT_VOLUME_CLAIM, POD};
+use astrarium_suite::manifest::Manifest;
 use astrarium_test_support::{FakeClock, FakeCommandRunner, FakeKubeApi};
+use astrarium_toolchain::command::CommandRunner;
 
 use super::UpgradeError;
 use super::rollout::{UpgradeOutcome, perform_upgrade};
@@ -59,7 +59,7 @@ pub(super) fn manifest() -> (tempfile::TempDir, Manifest) {
 
 /// Builds a running pod with the restricted security profile.
 pub(super) fn pod(uid: &str, ready: bool) -> kube::core::DynamicObject {
-    let mut pod = crate::kube::object(POD, Some("demo-rollout"), "demo-rollout-0");
+    let mut pod = astrarium_kube::kube::object(POD, Some("demo-rollout"), "demo-rollout-0");
     pod.metadata.uid = Some(uid.to_owned());
     pod.data = serde_json::json!({
         "spec": {
@@ -87,7 +87,7 @@ pub(super) fn pod(uid: &str, ready: bool) -> kube::core::DynamicObject {
 
 /// Builds a PersistentVolumeClaim with the given identity and phase.
 pub(super) fn pvc(name: &str, uid: &str, phase: &str) -> kube::core::DynamicObject {
-    let mut pvc = crate::kube::object(PERSISTENT_VOLUME_CLAIM, Some("demo-rollout"), name);
+    let mut pvc = astrarium_kube::kube::object(PERSISTENT_VOLUME_CLAIM, Some("demo-rollout"), name);
     pvc.metadata.uid = Some(uid.to_owned());
     pvc.data = serde_json::json!({"status": {"phase": phase}});
     pvc

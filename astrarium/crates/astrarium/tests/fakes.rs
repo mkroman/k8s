@@ -6,10 +6,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use astrarium_core::clock::Clock;
-use astrarium_core::command::{CommandRunner, CommandSpec, Tool};
-use astrarium_core::kube::KubeApi;
+use astrarium_kube::kube::KubeApi;
+use astrarium_suite::clock::Clock;
 use astrarium_test_support::{FakeClock, FakeCommandRunner, FakeKubeApi};
+use astrarium_toolchain::command::{CommandRunner, CommandSpec, Tool};
 
 #[tokio::test]
 async fn fake_command_runner_implements_command_runner() {

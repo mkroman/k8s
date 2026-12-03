@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::manifest::Manifest;
+use astrarium_suite::manifest::Manifest;
 
 /// Builds a one-app manifest.
 ///

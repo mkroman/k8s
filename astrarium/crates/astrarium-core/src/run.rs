@@ -22,24 +22,25 @@ use futures::{StreamExt as _, TryStreamExt as _};
 use thiserror::Error;
 use tracing::{Instrument as _, info, warn};
 
-use crate::argocd::{
+use astrarium_kube::argocd::{
     ArgoError, InstallError, PublishedChart, app_project, application_for_manifest,
     apply_app_project, apply_application, apply_namespace, install_argo_cd,
 };
-use crate::clock::Clock;
-use crate::cluster::{ClusterError, ClusterOptions, KindCluster};
-use crate::command::CommandRunner;
-use crate::diagnostics::DiagnosticsError;
-use crate::kube::{ApplyOptions, KubeApi, KubeClient, KubeError};
-use crate::manifest::Manifest;
-use crate::plan::Plan;
-use crate::probe::{ProbeError, ProbeOutcome};
-use crate::render::{
+use astrarium_kube::cluster::{ClusterError, ClusterOptions, KindCluster};
+use astrarium_kube::kube::{ApplyOptions, KubeApi, KubeClient, KubeError};
+use astrarium_kube::probe::{ProbeError, ProbeOutcome};
+use astrarium_render::{
     ChartRenderer, ChartRepositoryServer, HelmHome, HttpChartRepository, RenderError,
     RenderRequest, RenderedApp, Renderers,
 };
+use astrarium_suite::clock::Clock;
+use astrarium_suite::manifest::Manifest;
+use astrarium_suite::plan::Plan;
+use astrarium_suite::types::{AppName, ClusterName, NamespaceName, ProjectName, ValueError};
+use astrarium_toolchain::command::CommandRunner;
+
+use crate::diagnostics::DiagnosticsError;
 use crate::telemetry::{ErrorType, RunResult, record_task_error, record_task_result, task_span};
-use crate::types::{AppName, ClusterName, ProjectName, ValueError};
 
 use cold_start::prepare_cold_start_apps;
 use failure::collect_diagnostics;
@@ -120,7 +121,7 @@ pub enum RunError {
     Cluster(#[from] ClusterError),
     /// A manifest path or reference is invalid.
     #[error(transparent)]
-    Manifest(#[from] crate::manifest::ManifestError),
+    Manifest(#[from] astrarium_suite::manifest::ManifestError),
     /// A chart could not be rendered.
     #[error(transparent)]
     Render(#[from] RenderError),
@@ -284,7 +285,12 @@ pub async fn run_suite(
         let rendered = rendered_by_name
             .get(app.name.as_str())
             .ok_or_else(|| RunError::MissingChart(app.name.clone()))?;
-        let chart = PublishedChart::from_rendered(rendered, &served.url);
+        let chart = PublishedChart::new(
+            served.url.clone(),
+            rendered.chart_name.clone(),
+            rendered.chart_version.clone(),
+            rendered.values.clone(),
+        );
         let resource = application_for_manifest(
             manifest,
             app,
@@ -462,7 +468,7 @@ async fn apply_namespaces_and_projects(
         if let Some(project) = manifest.project(project_name.as_str()) {
             for destination in &project.destinations {
                 if destination.namespace != "*" {
-                    namespaces.insert(crate::NamespaceName::new(destination.namespace.clone())?);
+                    namespaces.insert(NamespaceName::new(destination.namespace.clone())?);
                 }
             }
         }

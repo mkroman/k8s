@@ -14,9 +14,9 @@ use super::model::{
     AppDiagnostics, AppRequest, ArgoCdDiagnostics, ContainerDiagnostic, DiagnosticsReport,
     DiagnosticsRequest, EventDiagnostic, PodDiagnostic, ResourceDiagnostic,
 };
-use crate::argocd::ApplicationStatus;
-use crate::kube::{APPLICATION, EVENT, KubeApi, LogRequest, POD, ResourceKey};
-use crate::types::{AppName, NamespaceName};
+use astrarium_kube::argocd::ApplicationStatus;
+use astrarium_kube::kube::{APPLICATION, EVENT, KubeApi, LogRequest, POD, ResourceKey};
+use astrarium_suite::types::{AppName, NamespaceName};
 
 /// How many apps are collected at once.
 const APP_COLLECTION_CONCURRENCY: usize = 4;
@@ -433,8 +433,8 @@ mod tests {
 
     use serde_json::json;
 
-    use crate::kube::{ApplyOptions, DeleteOptions, KubeError, ResourceType};
     use crate::telemetry::RunResult;
+    use astrarium_kube::kube::{ApplyOptions, DeleteOptions, KubeError, ResourceType};
 
     use super::*;
 
@@ -470,14 +470,14 @@ mod tests {
             _key: ResourceKey,
             _object: DynamicObject,
             _options: ApplyOptions,
-        ) -> crate::BoxFuture<'_, Result<DynamicObject, KubeError>> {
+        ) -> astrarium_suite::BoxFuture<'_, Result<DynamicObject, KubeError>> {
             Box::pin(async { panic!("apply is not used by diagnostics tests") })
         }
 
         fn get(
             &self,
             key: ResourceKey,
-        ) -> crate::BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
+        ) -> astrarium_suite::BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
             Box::pin(async move {
                 Ok(self
                     .applications
@@ -492,15 +492,15 @@ mod tests {
 
         fn get_object(
             &self,
-            _reference: crate::kube::ObjectReference,
-        ) -> crate::BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
+            _reference: astrarium_kube::kube::ObjectReference,
+        ) -> astrarium_suite::BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
             Box::pin(async { Ok(None) })
         }
 
         fn service_proxy(
             &self,
-            _request: crate::kube::ProxyRequest,
-        ) -> crate::BoxFuture<'_, Result<String, KubeError>> {
+            _request: astrarium_kube::kube::ProxyRequest,
+        ) -> astrarium_suite::BoxFuture<'_, Result<String, KubeError>> {
             Box::pin(async { Ok(String::new()) })
         }
 
@@ -509,7 +509,7 @@ mod tests {
             resource: ResourceType,
             namespace: Option<String>,
             _label_selector: Option<String>,
-        ) -> crate::BoxFuture<'_, Result<Vec<DynamicObject>, KubeError>> {
+        ) -> astrarium_suite::BoxFuture<'_, Result<Vec<DynamicObject>, KubeError>> {
             Box::pin(async move {
                 let namespace = namespace.unwrap_or_default();
                 let objects = match resource.kind {
@@ -525,11 +525,14 @@ mod tests {
             &self,
             _key: ResourceKey,
             _options: DeleteOptions,
-        ) -> crate::BoxFuture<'_, Result<(), KubeError>> {
+        ) -> astrarium_suite::BoxFuture<'_, Result<(), KubeError>> {
             Box::pin(async { Ok(()) })
         }
 
-        fn logs(&self, request: LogRequest) -> crate::BoxFuture<'_, Result<String, KubeError>> {
+        fn logs(
+            &self,
+            request: LogRequest,
+        ) -> astrarium_suite::BoxFuture<'_, Result<String, KubeError>> {
             Box::pin(async move {
                 let key = log_key(
                     &request.namespace,

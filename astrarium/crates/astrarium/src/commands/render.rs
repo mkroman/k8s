@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use astrarium_core::Manifest;
-use astrarium_core::command::RealCommandRunner;
-use astrarium_core::render::{ChartRenderer as _, HelmHome, RenderRequest, Renderers};
+use astrarium_render::{ChartRenderer as _, HelmHome, RenderRequest, Renderers};
+use astrarium_suite::Manifest;
+use astrarium_toolchain::command::RealCommandRunner;
 use miette::{IntoDiagnostic, Result, miette};
 
 use crate::cli::RenderArgs;

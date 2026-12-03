@@ -69,7 +69,7 @@ mod tests {
 
     use crate::diagnostics::model::{AppDiagnostics, ArgoCdDiagnostics, ResourceDiagnostic};
     use crate::telemetry::RunResult;
-    use crate::types::AppName;
+    use astrarium_suite::types::AppName;
 
     use super::*;
 

@@ -15,10 +15,10 @@ use thiserror::Error;
 use tracing::{debug, info};
 
 use astrarium_suite::clock::Clock;
+use astrarium_suite::documents::{DocumentError, split_kubernetes_documents};
 use astrarium_suite::manifest::Manifest;
 use astrarium_suite::poll::Poll;
 use astrarium_toolchain::command::{CommandError, CommandRunner, CommandSpec, Tool};
-use astrarium_toolchain::render::{RenderError, split_kubernetes_documents};
 
 use crate::kube::{
     ApplyOptions, CUSTOM_RESOURCE_DEFINITION, DEPLOYMENT, KubeApi, KubeError, NAMESPACE,
@@ -31,9 +31,9 @@ pub enum InstallError {
     /// The kustomize command failed.
     #[error(transparent)]
     Command(#[from] CommandError),
-    /// The overlay could not be rendered.
+    /// The rendered overlay is not a sequence of Kubernetes objects.
     #[error(transparent)]
-    Render(#[from] RenderError),
+    Document(#[from] DocumentError),
     /// A manifest path could not be resolved.
     #[error(transparent)]
     ManifestPath(#[from] astrarium_suite::manifest::ManifestError),

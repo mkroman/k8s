@@ -13,10 +13,10 @@ use std::path::PathBuf;
 
 use miette::{IntoDiagnostic, Result};
 
-use astrarium_core::Manifest;
-use astrarium_core::plan;
-use astrarium_core::plan::SelectionRequest;
-use astrarium_core::types::{AppName, Revision};
+use astrarium_suite::Manifest;
+use astrarium_suite::plan;
+use astrarium_suite::plan::SelectionRequest;
+use astrarium_suite::types::{AppName, Revision};
 
 use crate::cli::{Cli, Command, ManifestCommand, PlanArgs};
 

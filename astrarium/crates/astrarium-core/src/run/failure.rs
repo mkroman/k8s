@@ -6,10 +6,10 @@ use std::path::PathBuf;
 use tracing::warn;
 
 use crate::diagnostics::{AppRequest, DiagnosticsCollector, DiagnosticsRequest};
-use crate::kube::KubeApi;
-use crate::manifest::{AppSpec, Manifest};
-use crate::plan::Plan;
 use crate::telemetry::RunResult;
+use astrarium_kube::kube::KubeApi;
+use astrarium_suite::manifest::{AppSpec, Manifest};
+use astrarium_suite::plan::Plan;
 
 use super::AppRunResult;
 

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use astrarium_core::Manifest;
+use astrarium_suite::Manifest;
 use miette::{IntoDiagnostic, Result};
 
 /// Validates a manifest and all paths it references.

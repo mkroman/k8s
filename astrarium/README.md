@@ -115,9 +115,10 @@ rfd/                         Request for Discussion documents
 crates/astrarium/            CLI, telemetry bootstrap, miette diagnostics
 crates/astrarium-core/       diagnostics, telemetry, run and upgrade orchestration
 crates/astrarium-kube/       Kubernetes API, probes, Argo CD and kind clusters
+crates/astrarium-render/     Helm/Kustomize rendering and the local chart repository
 crates/astrarium-suite/      suite manifest, semantic types, change selection
 crates/astrarium-test-support/ centralized test fakes
-crates/astrarium-toolchain/  command execution, redaction, Helm/Kustomize rendering
+crates/astrarium-toolchain/  command execution, redaction, host discovery
 examples/minimal/            a minimal manifest
 ```
 
@@ -125,23 +126,26 @@ The workspace is layered. Each crate depends only on the layers below it, and
 a lower layer never imports a higher one:
 
 - `astrarium-suite` is the base. It owns the pure suite model: the manifest,
-  semantic types, plan and change selection, and the shared `Clock`, `Poll` and
-  `BoxFuture` primitives. It depends on no other workspace crate.
+  semantic types, plan and change selection, the shared `Clock`, `Poll` and
+  `BoxFuture` primitives, and Kubernetes document splitting. It depends on no
+  other workspace crate.
 - `astrarium-toolchain` depends on `astrarium-suite` and owns the external
-  toolchain: command execution and credential redaction, Helm and Kustomize
-  rendering, and the local chart repository.
+  process boundary: command execution, credential redaction and host
+  discovery.
+- `astrarium-render` depends on `astrarium-suite` and `astrarium-toolchain` and
+  owns Helm and Kustomize rendering plus the local chart repository.
 - `astrarium-kube` depends on `astrarium-suite` and `astrarium-toolchain` and
   owns the cluster boundary: the Kubernetes API, probes, Argo CD resources and
-  installation, and the kind cluster lifecycle.
-- `astrarium-core` depends on the three libraries and owns run and upgrade
-  orchestration, diagnostics and telemetry. It re-exports the lower modules, so
-  paths such as `astrarium_core::manifest`, `astrarium_core::render` and
-  `astrarium_core::kube` keep working.
-- `astrarium` depends only on `astrarium-core` and is the top layer: the
-  `clap` CLI, the terminal and `miette` boundary, and process setup.
-- `astrarium-test-support` depends on the three libraries and provides
-  centralized fakes for the test suites. It is a dev-dependency only;
-  production code never depends on it.
+  installation, and the kind cluster lifecycle. It never depends on rendering.
+- `astrarium-core` depends on the four libraries and owns run and upgrade
+  orchestration, diagnostics and telemetry. It does not re-export the lower
+  crates; callers import each layer directly.
+- `astrarium` is the top layer: the `clap` CLI, the terminal and `miette`
+  boundary, and process setup. It depends on `astrarium-core` for orchestration
+  and on the lower crates whose types it names directly.
+- `astrarium-test-support` depends on the libraries and provides centralized
+  fakes for the test suites. It is a dev-dependency only; production code never
+  depends on it.
 
 ## Checks
 

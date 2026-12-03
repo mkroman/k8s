@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use crate::clock::Clock;
-use crate::kube::{KubeApi, PERSISTENT_VOLUME_CLAIM, POD, condition_is_true};
-use crate::poll::Poll;
+use astrarium_kube::kube::{KubeApi, PERSISTENT_VOLUME_CLAIM, POD, condition_is_true};
+use astrarium_suite::clock::Clock;
+use astrarium_suite::poll::Poll;
 
 use super::UpgradeError;
 
@@ -178,7 +178,7 @@ pub(super) async fn pvc_snapshot(
 #[cfg(test)]
 mod tests {
     use super::pod_ready;
-    use crate::kube::{POD, object};
+    use astrarium_kube::kube::{POD, object};
 
     fn pod(phase: &str, ready: &str) -> kube::core::DynamicObject {
         let mut pod = object(POD, Some("demo-rollout"), "demo-rollout-0");

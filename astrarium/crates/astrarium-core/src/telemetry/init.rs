@@ -19,7 +19,7 @@ use tracing_subscriber::{EnvFilter, fmt};
 
 use super::options::{TelemetryError, TelemetryOptions};
 use super::trace_file::TraceFileExporter;
-use crate::manifest::TelemetryConfig;
+use astrarium_suite::manifest::TelemetryConfig;
 
 /// Keeps the tracer provider alive for the duration of the run.
 #[derive(Debug)]

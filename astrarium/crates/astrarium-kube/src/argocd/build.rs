@@ -9,7 +9,6 @@ use serde::Serialize;
 
 use astrarium_suite::manifest::{AppSpec, Manifest, NamespaceSpec, ProjectSpec, SyncPolicySpec};
 use astrarium_suite::types::ChartVersion;
-use astrarium_toolchain::render::RenderedApp;
 
 use crate::kube::{
     APP_PROJECT, APPLICATION, ApplyOptions, KubeApi, NAMESPACE, ResourceKey, ResourceType,
@@ -26,9 +25,8 @@ pub const DEFAULT_DESTINATION_SERVER: &str = "https://kubernetes.default.svc";
 
 /// A chart that has been published to the local repository.
 ///
-/// This is the join between the render milestone and Argo CD: the chart name,
-/// exact chart version and merged `valuesObject` all come from one
-/// [`RenderedApp`] so they cannot drift apart.
+/// The chart name, exact chart version and merged `valuesObject` are supplied
+/// together so they cannot drift apart.
 #[derive(Clone, Debug)]
 pub struct PublishedChart {
     /// The repository base URL, without a trailing slash.
@@ -55,17 +53,6 @@ impl PublishedChart {
             chart_name: chart_name.into(),
             version,
             values,
-        }
-    }
-
-    /// Builds a reference from a rendered app and the served repository URL.
-    #[must_use]
-    pub fn from_rendered(rendered: &RenderedApp, repository_url: impl Into<String>) -> Self {
-        Self {
-            repository_url: repository_url.into(),
-            chart_name: rendered.chart_name.clone(),
-            version: rendered.chart_version.clone(),
-            values: rendered.values.clone(),
         }
     }
 }
