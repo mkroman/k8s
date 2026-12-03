@@ -46,8 +46,15 @@ jobs:
           exit 1
         fi
         echo "Tag ${TAG} is on main."
+    - name: Install Rust
+      working-directory: revendor
+      run: |
+        set -euo pipefail
+        rustup toolchain install --no-self-update --profile minimal
+        rustc --version
     - name: Check tag against workspace version
       id: version
+      working-directory: revendor
       env:
         TAG: ${{ github.ref_name }}
       run: |
@@ -58,8 +65,7 @@ jobs:
         fi
         version="${TAG#revendor-v}"
         manifest_version="$(
-          cargo metadata --no-deps --format-version 1 \
-            --manifest-path revendor/Cargo.toml |
+          cargo metadata --locked --no-deps --format-version 1 |
             jq -r '.packages[] | select(.name == "revendor") | .version'
         )"
         if [[ -z "${manifest_version}" || "${version}" != "${manifest_version}" ]]; then
