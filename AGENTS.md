@@ -185,6 +185,10 @@ git diff --check
 Astrarium is the only e2e runner. `astrarium.toml` uses the typed `[catalog]`
 adapter; `hack/e2e/apps.yaml` supplies the e2e metadata, `hack/e2e/kind.yaml`
 the cluster layout, and `hack/e2e/argocd` the headless Argo CD overlay.
+`E2E required` is the stable check for the branch ruleset: the workflow runs
+on every pull request (no path filter), the plan selects apps from the diff,
+and the aggregate fails if any matrix job fails or if apps were selected but
+could not run (fork pull requests without secrets).
 
 ```bash
 astrarium plan --all

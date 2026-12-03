@@ -9,17 +9,16 @@ name: Astrarium E2E
 # - pass previous-run results with `--previous-results` and grant `actions:
 #   read` for that lookup;
 # - gate the full suite on an `e2e/full` label, with the smoke set as default.
+#
+# The workflow runs on every pull request: `E2E required` is the stable check
+# for the branch ruleset, and a path-filtered workflow would leave that check
+# pending on unrelated changes. The plan job selects no apps when nothing
+# relevant changed, and the aggregate still reports success.
 
 on:
   pull_request:
-    paths-ignore:
-    - "**.md"
-    - ".github/ISSUE_TEMPLATE/**"
   push:
     branches: [main]
-    paths-ignore:
-    - "**.md"
-    - ".github/ISSUE_TEMPLATE/**"
   workflow_dispatch:
     inputs:
       app:
@@ -337,3 +336,47 @@ jobs:
         path: diagnostics/
         if-no-files-found: ignore
         retention-days: 7
+
+  required:
+    name: E2E required
+    needs: [changes, build, plan, app]
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+    - name: Fail if any e2e job failed or was cancelled
+      if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      run: |
+        echo "::error::an e2e dependency failed or was cancelled"
+        exit 1
+    - name: Fail when apps were selected but e2e could not run
+      if: >-
+        needs.plan.outputs.has_apps == 'true' &&
+        github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name != github.repository &&
+        needs.app.result == 'skipped'
+      run: |
+        echo "::error::E2E was selected but did not run for a fork pull request; run it from a branch in this repository"
+        exit 1
+    - name: Write summary
+      if: always()
+      env:
+        JOB_STATUS: ${{ job.status }}
+        CHANGES: ${{ needs.changes.result }}
+        BUILD: ${{ needs.build.result }}
+        PLAN: ${{ needs.plan.result }}
+        APP: ${{ needs.app.result }}
+      run: |
+        set -euo pipefail
+        {
+          echo "## Astrarium E2E result"
+          echo
+          echo "| Job | Result |"
+          echo "| --- | --- |"
+          echo "| Detect Astrarium changes | ${CHANGES} |"
+          echo "| Build Astrarium | ${BUILD} |"
+          echo "| Plan app matrix | ${PLAN} |"
+          echo "| Test apps | ${APP} |"
+          echo
+          echo "Result: **${JOB_STATUS}**."
+        } >>"${GITHUB_STEP_SUMMARY}"
