@@ -69,6 +69,11 @@ cluster, and deploys them through Argo CD using the normal `apps` chart and
 kind-specific values or overlays. `E2E required` aggregates the plan, build and
 matrix jobs; it always reports and is the check to require in the ruleset.
 
+`Astrarium Rust required` and `Revendor Rust required` do the same for the two
+Rust workspaces. Their workflows are unconditional; a path detector skips the
+expensive jobs when nothing relevant changed, and the aggregate reports success
+for that case. Require these aggregate names, not the path-filtered jobs.
+
 See [`hack/e2e/README.md`](../e2e/README.md) for the flow, the kind support
 conventions, and how to add an app or a prerequisite.
 
@@ -131,7 +136,8 @@ install a tool, persist the token with `persist_github_token: true` or set
 `GITHUB_TOKEN` in that step's environment.
 
 - `.github/workflows/astrarium-ci.yaml` runs the Astrarium formatting, Clippy,
-  test, documentation, and release-build checks.
+  test, documentation, and release-build checks. `Astrarium Rust required`
+  aggregates the change detector and those checks.
 - `.github/workflows/astrarium-e2e.yaml` runs the changed-application e2e
   tests on kind through Astrarium; see [`astrarium/README.md`](../../astrarium/README.md)
   and [`hack/e2e/README.md`](../e2e/README.md). The authenticated `app` job and
@@ -143,7 +149,8 @@ install a tool, persist the token with `persist_github_token: true` or set
   image; `.github/workflows/container-images-release.yaml` runs it for
   `ser2net-*` tags.
 - `.github/workflows/revendor-ci.yaml` runs the Revendor formatting, Clippy,
-  test, documentation, and release-build checks.
+  test, documentation, and release-build checks. `Revendor Rust required`
+  aggregates the change detector and those checks.
 - `.github/workflows/revendor-release.yaml` publishes the `revendor` binaries
   for `revendor-v*` tags.
 - `.github/workflows/revendor-updates.yaml` runs the scheduled vendored-manifest
@@ -151,10 +158,10 @@ install a tool, persist the token with `persist_github_token: true` or set
   updates are validated but not published.
 - `.github/workflows/validate-automation.yaml` runs `jactionlint` (the
   `correctness` profile), shellcheck, the Renovate config validator, and zizmor.
-- `.github/workflows/validate-grafana-dashboards.yaml` validates the dashboard
-  JSON when files under `grafana/dashboards/` or the validator change.
 - `.github/workflows/validate-manifests.yaml` runs the YAML, Kustomize,
-  app-of-apps, Helm, chart-case, and e2e-contract checks above.
+  app-of-apps, Helm, chart-case, e2e-contract, dashboard JSON, and vendored
+  manifest checks above. The vendored job also verifies that the release named
+  by `.github/revendor-version` exists on GitHub.
 - `.github/workflows/validate-vector-config.yaml` validates the Vector
   configuration contracts.
 

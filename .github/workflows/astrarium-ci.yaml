@@ -1,26 +1,22 @@
 name: Astrarium CI
 
+# The workflow itself is unconditional so `Astrarium Rust required` reports on
+# every pull request and can be a required check. A path detector skips the
+# expensive Rust jobs when nothing relevant changed; the aggregate still
+# reports success for that case.
 on:
   pull_request:
-    paths:
-    - "astrarium/**"
-    - "astrarium.toml"
-    - ".github/workflows/astrarium-*.yaml"
-    - ".github/actions/setup-astrarium/**"
   push:
     branches: [main]
-    paths:
-    - "astrarium/**"
-    - "astrarium.toml"
-    - ".github/workflows/astrarium-*.yaml"
-    - ".github/actions/setup-astrarium/**"
 
 permissions:
   contents: read
 
 concurrency:
   group: astrarium-ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Pull requests supersede each other; main runs queue so the next merge
+  # cannot cancel an in-flight check.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -31,8 +27,45 @@ env:
   RUST_VERSION: "1.100.0"
 
 jobs:
+  changes:
+    name: Detect Astrarium Rust changes
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.detect.outputs.rust }}
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Detect Astrarium Rust changes
+      id: detect
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      run: |
+        set -euo pipefail
+        rust=true
+        if [[ "${EVENT_NAME}" == "pull_request" || "${EVENT_NAME}" == "push" ]]; then
+          if [[ -z "${BASE_SHA}" || "${BASE_SHA}" =~ ^0+$ ]]; then
+            # A new branch has no reliable base; run the checks.
+            rust=true
+          elif ! changed="$(git diff --name-only "${BASE_SHA}" HEAD)"; then
+            echo "::warning::cannot diff ${BASE_SHA}..HEAD; running the checks"
+            rust=true
+          elif grep -qE '^(astrarium/|astrarium\.toml$|\.github/workflows/astrarium-|\.github/actions/setup-astrarium/)' <<<"${changed}"; then
+            rust=true
+          else
+            rust=false
+          fi
+        fi
+        echo "rust=${rust}" >>"${GITHUB_OUTPUT}"
+
   check:
     name: Rust checks
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -82,3 +115,16 @@ jobs:
       working-directory: astrarium
       timeout-minutes: 15
       run: cargo build --locked --release
+
+  required:
+    name: Astrarium Rust required
+    needs: [changes, check]
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+    - name: Fail if Rust checks failed or were cancelled
+      if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      run: |
+        echo "::error::an Astrarium Rust dependency failed or was cancelled"
+        exit 1

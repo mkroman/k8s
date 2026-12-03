@@ -11,7 +11,9 @@ permissions:
 
 concurrency:
   group: lint-ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Pull requests supersede each other; main and manual runs queue so the next
+  # merge cannot cancel an in-flight validation.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -26,7 +28,7 @@ env:
 jobs:
   actionlint:
     name: Lint workflows
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -43,7 +45,7 @@ jobs:
 
   shellcheck:
     name: Lint shell scripts
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - name: Checkout
@@ -65,7 +67,7 @@ jobs:
     if: >-
       github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     env:
       REGISTRY: registry.rwx.im
@@ -104,7 +106,7 @@ jobs:
 
   zizmor:
     name: Audit workflow security
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -117,4 +119,5 @@ jobs:
         uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           advanced-security: false
-          inputs: .github/workflows
+          # Audit composite actions too, not only the workflows.
+          inputs: .github

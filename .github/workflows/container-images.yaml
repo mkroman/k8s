@@ -154,7 +154,10 @@ jobs:
       - name: Open digest pull request
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
-          token: ${{ github.token }}
+          # The repository disables the GITHUB_TOKEN setting that lets actions
+          # create pull requests. Use the fine-grained automation PAT that
+          # already opens the vendored-update pull requests.
+          token: ${{ secrets.REVENDOR_TOKEN }}
           add-paths: ser2net/values.yaml
           branch: container-image/ser2net-digest
           delete-branch: true

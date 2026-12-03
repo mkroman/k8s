@@ -11,7 +11,9 @@ permissions:
 
 concurrency:
   group: validate-manifests-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Pull requests supersede each other; main and manual runs queue so the next
+  # merge cannot cancel an in-flight validation.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -29,7 +31,7 @@ env:
 jobs:
   yaml:
     name: Lint YAML
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -45,7 +47,7 @@ jobs:
 
   kustomize:
     name: Validate Kustomize
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -68,7 +70,7 @@ jobs:
 
   helm:
     name: Validate Helm charts
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -87,17 +89,46 @@ jobs:
       - name: Validate e2e probe contract
         run: mise run validate:e2e-contract
 
+  dashboards:
+    name: Dashboard JSON
+    # Unconditional on purpose: the repository ruleset's required checks cannot
+    # depend on a path filter, so this job must report on every pull request.
+    # The validator is a quick stdlib-only script, so folding it into this
+    # always-on workflow is cheaper than a separate path-filtered workflow.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate dashboards
+        run: ./hack/ci/validate-dashboards.py
+
   vendored:
     name: Validate vendored manifests
     # Unconditional on purpose: the repository ruleset's required checks cannot
     # depend on a path filter, so this job must report on every pull request.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify the pinned Revendor release
+        # This uses the GitHub API, not the private registry: a pin that names
+        # a missing release would make every setup-revendor step fail later.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="revendor-v$(tr -d '[:space:]' < .github/revendor-version)"
+          if ! gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null; then
+            echo "::error::pinned Revendor release ${tag} does not exist"
+            exit 1
+          fi
+          echo "Pinned Revendor release ${tag} exists."
       - name: Install Rust
         run: |
           set -euo pipefail
