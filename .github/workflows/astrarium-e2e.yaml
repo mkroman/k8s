@@ -49,6 +49,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       source: ${{ steps.detect.outputs.source }}
+      smoke: ${{ steps.detect.outputs.smoke }}
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,17 +61,30 @@ jobs:
       env:
         EVENT_NAME: ${{ github.event_name }}
         BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
       run: |
         set -euo pipefail
         source=false
+        smoke=false
         if [[ "${EVENT_NAME}" != "workflow_dispatch" &&
           -n "${BASE_SHA}" && ! "${BASE_SHA}" =~ ^0+$ ]]; then
           if git diff --name-only "${BASE_SHA}" HEAD |
             grep -qE '^(astrarium\.toml$|astrarium/(\.cargo/|(.*/)?build\.rs$|clippy\.toml$|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|rustfmt\.toml$|crates/))'; then
             source=true
           fi
+          # A workflow-only change selects no app by path. Exercise the changed
+          # e2e harness with one small app, but do not do that for fork PRs:
+          # the authenticated app job cannot run there.
+          if [[ "${EVENT_NAME}" != "pull_request" ||
+            "${PR_HEAD_REPO}" == "${GITHUB_REPOSITORY}" ]]; then
+            if git diff --name-only "${BASE_SHA}" HEAD |
+              grep -qE '^(\.github/workflows/astrarium-e2e\.yaml$|\.github/actions/setup-astrarium/)'; then
+              smoke=true
+            fi
+          fi
         fi
         echo "source=${source}" >>"${GITHUB_OUTPUT}"
+        echo "smoke=${smoke}" >>"${GITHUB_OUTPUT}"
 
   build:
     name: Build Astrarium
@@ -169,6 +183,7 @@ jobs:
         INPUT_APP: ${{ inputs.app }}
         EVENT_NAME: ${{ github.event_name }}
         BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        SMOKE: ${{ needs.changes.outputs.smoke }}
       run: |
         set -euo pipefail
         args=(--json)
@@ -182,6 +197,13 @@ jobs:
         plan_json="$(astrarium plan "${args[@]}")"
         matrix="$(jq -c '.matrix' <<<"${plan_json}")"
         count="$(jq -r '.include | length' <<<"${matrix}")"
+        if [[ "${SMOKE}" == "true" && "${count}" -eq 0 ]]; then
+          # Fill an empty selection from an e2e workflow/setup change. If the
+          # normal diff selected apps, those already exercise the harness.
+          plan_json="$(astrarium plan --json --app mosquitto)"
+          matrix="$(jq -c '.matrix' <<<"${plan_json}")"
+          count="$(jq -r '.include | length' <<<"${matrix}")"
+        fi
         echo "matrix=${matrix}" >>"${GITHUB_OUTPUT}"
         if [[ "${count}" -gt 0 ]]; then
           echo "has_apps=true" >>"${GITHUB_OUTPUT}"
