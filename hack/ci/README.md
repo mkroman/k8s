@@ -172,6 +172,9 @@ install a tool, persist the token with `persist_github_token: true` or set
   app-of-apps, Helm, chart-case, e2e-contract, dashboard JSON, and vendored
   manifest checks above. The vendored job also verifies that the release named
   by `.github/revendor-version` exists on GitHub.
+- `.github/astrarium-version` and `.github/revendor-version` are updated by
+  Renovate from published GitHub releases; the grouped pin PR auto-merges after
+  the required checks pass. Do not bump them by hand.
 - `.github/workflows/validate-vector-config.yaml` validates the Vector
   configuration contracts.
 

@@ -73,12 +73,55 @@
       ],
       "datasourceTemplate": "docker",
       "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Pin Astrarium to a published GitHub release",
+      "managerFilePatterns": [
+        "/^\\.github\\/astrarium-version$/"
+      ],
+      "matchStrings": [
+        "^(?<currentValue>\\d+\\.\\d+\\.\\d+)\\s*$"
+      ],
+      "depNameTemplate": "mkroman/k8s",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver",
+      "extractVersionTemplate": "^astrarium-v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Pin Revendor to a published GitHub release",
+      "managerFilePatterns": [
+        "/^\\.github\\/revendor-version$/"
+      ],
+      "matchStrings": [
+        "^(?<currentValue>\\d+\\.\\d+\\.\\d+)\\s*$"
+      ],
+      "depNameTemplate": "mkroman/k8s",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver",
+      "extractVersionTemplate": "^revendor-v(?<version>.+)$"
     }
   ],
   "lockFileMaintenance": {
     "enabled": false
   },
   "packageRules": [
+    {
+      "description": "Group and auto-merge CI tool pin updates from our own releases; required checks gate the merge",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchFileNames": [
+        ".github/astrarium-version",
+        ".github/revendor-version"
+      ],
+      "groupName": "CI tool pins",
+      "groupSlug": "ci-tool-pins",
+      "minimumReleaseAge": "0 days",
+      "automerge": true,
+      "platformAutomerge": true
+    },
     {
       "description": "Group pinned CI tool updates managed by mise",
       "matchManagers": [
