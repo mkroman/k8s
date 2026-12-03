@@ -38,3 +38,10 @@ patches:
       - op: replace
         path: /spec/replicas
         value: 0
+
+# Argo CD's install manifest pulls Redis from public.ecr.aws, which kind's nodes
+# cannot authenticate to. Rewrite only the registry; the tag stays whatever the
+# vendored Argo CD manifest chose, so it cannot drift with an Argo CD update.
+images:
+  - name: public.ecr.aws/docker/library/redis
+    newName: mirror.gcr.io/library/redis
