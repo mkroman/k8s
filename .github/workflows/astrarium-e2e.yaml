@@ -210,15 +210,6 @@ jobs:
         else
           echo "has_apps=false" >>"${GITHUB_OUTPUT}"
         fi
-        {
-          echo "## Astrarium E2E plan"
-          echo
-          echo "Selected ${count} app(s)."
-          echo
-          echo '```json'
-          echo "${matrix}"
-          echo '```'
-        } >>"${GITHUB_STEP_SUMMARY}"
 
   app:
     name: Test ${{ matrix.app }}
@@ -403,25 +394,3 @@ jobs:
       run: |
         echo "::error::E2E was selected but did not run for a fork pull request; run it from a branch in this repository"
         exit 1
-    - name: Write summary
-      if: always()
-      env:
-        JOB_STATUS: ${{ job.status }}
-        CHANGES: ${{ needs.changes.result }}
-        BUILD: ${{ needs.build.result }}
-        PLAN: ${{ needs.plan.result }}
-        APP: ${{ needs.app.result }}
-      run: |
-        set -euo pipefail
-        {
-          echo "## Astrarium E2E result"
-          echo
-          echo "| Job | Result |"
-          echo "| --- | --- |"
-          echo "| Detect Astrarium changes | ${CHANGES} |"
-          echo "| Build Astrarium | ${BUILD} |"
-          echo "| Plan app matrix | ${PLAN} |"
-          echo "| Test apps | ${APP} |"
-          echo
-          echo "Result: **${JOB_STATUS}**."
-        } >>"${GITHUB_STEP_SUMMARY}"
