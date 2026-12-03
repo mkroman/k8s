@@ -1,5 +1,5 @@
 resources:
-  - ./manifests/cnpg-1.30.0.yaml
+  - ./manifests/cnpg-1.30.2.yaml
   - ./manifests/plugin-barman-cloud-0.16.0.yaml
   - ./manifests/podmonitor.yaml
 namespace: cnpg-system
