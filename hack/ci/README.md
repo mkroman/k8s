@@ -157,9 +157,9 @@ install a tool, persist the token with `persist_github_token: true` or set
   for `revendor-v*` tags. It uses the same protected environment and
   provenance attestation as the Astrarium release.
 - The `setup-astrarium` and `setup-revendor` composite actions verify the
-  downloaded archive with `gh attestation verify` before extracting it. A
-  caller can opt out with `verify-attestation: "false"` only while its pinned
-  release predates provenance support.
+  downloaded archive with `gh attestation verify` before extracting it. The
+  pinned releases are attested; do not add a `verify-attestation: "false"`
+  opt-out to a caller.
 - `.github/workflows/revendor-updates.yaml` runs the scheduled vendored-manifest
   updater. It publishes pull requests with `REVENDOR_TOKEN`; without the secret,
   updates are validated but not published.
