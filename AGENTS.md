@@ -122,8 +122,8 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
 - `.github/workflows/revendor-ci.yaml` runs the Revendor format, Clippy, test,
   documentation, and release-build gates.
   `.github/workflows/revendor-release.yaml` publishes `revendor-vX.Y.Z`
-  binaries. Bump the workspace version, publish the release, then move
-  `.github/revendor-version` to that published version; the pin must name a
+  binaries. Bump the workspace version and publish the release; Renovate moves
+  `.github/revendor-version` to that published release. The pin must name a
   release that exists. The scheduled updater runs the release pinned there.
 
 ## Checks

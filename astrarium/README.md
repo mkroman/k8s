@@ -177,8 +177,8 @@ changes. The legacy shell harness has been removed.
   one named app.
 - `.github/actions/setup-astrarium/action.yml` downloads and verifies a
   released binary, and caches `~/.local/bin/astrarium` by version, OS and
-  architecture. `.github/astrarium-version` pins the e2e version; bump it after
-  cutting a release.
+  architecture. `.github/astrarium-version` pins the e2e version; Renovate
+  updates it after a release.
 
 To cut a release, update the workspace version, commit, then push a matching
 tag:
