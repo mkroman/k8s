@@ -5,7 +5,7 @@ use std::path::Path;
 use astrarium_toolchain::redact;
 
 use super::DiagnosticsError;
-use super::model::DiagnosticsReport;
+use super::report::DiagnosticsReport;
 use super::write::append_to;
 use crate::telemetry::RunResult;
 use astrarium_suite::AppName;
@@ -99,7 +99,7 @@ mod tests {
     use jiff::Timestamp;
 
     use super::*;
-    use crate::diagnostics::model::{AppDiagnostics, ArgoCdDiagnostics};
+    use crate::diagnostics::report::{AppDiagnostics, ArgoCdDiagnostics};
 
     fn report() -> DiagnosticsReport {
         DiagnosticsReport {

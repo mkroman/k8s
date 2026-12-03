@@ -85,6 +85,9 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
   module and `miette` at the CLI boundary; no `unwrap`/`expect` in production;
   `gix` in `spawn_blocking`; `tokio::JoinSet`/`CancellationToken` for
   concurrency.
+- Prefer one inherent impl per type per module. Split a type's impl only for a
+  real dependency, protocol or feature boundary, and make a method that does
+  not use `self` a free function.
 - CI/release: project CI builds/tests/checks the workspace. Release tags are
   `astrarium-vX.Y.Z`; release binaries are uploaded to GitHub Releases and
   cached via a local composite action. No new third-party Actions beyond the

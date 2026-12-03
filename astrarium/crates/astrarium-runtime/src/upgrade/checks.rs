@@ -7,7 +7,7 @@ use astrarium_kube::kube::{KubeApi, PERSISTENT_VOLUME_CLAIM, POD, condition_is_t
 use astrarium_suite::clock::Clock;
 use astrarium_suite::poll::Poll;
 
-use super::UpgradeError;
+use super::error::UpgradeError;
 
 /// Waits for a Ready pod matching `selector` in `namespace`.
 pub(super) async fn wait_for_ready_pod(

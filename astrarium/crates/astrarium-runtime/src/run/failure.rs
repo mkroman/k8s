@@ -11,7 +11,7 @@ use astrarium_kube::kube::KubeApi;
 use astrarium_suite::manifest::{AppSpec, Manifest};
 use astrarium_suite::plan::Plan;
 
-use super::AppRunResult;
+use super::report::AppRunResult;
 
 /// Collects and writes diagnostics for a failed app, returning the report path.
 pub(super) async fn collect_diagnostics(

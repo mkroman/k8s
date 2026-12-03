@@ -10,7 +10,7 @@ use tracing::warn;
 
 use astrarium_toolchain::redact;
 
-use super::model::{
+use super::report::{
     AppDiagnostics, AppRequest, ArgoCdDiagnostics, ContainerDiagnostic, DiagnosticsReport,
     DiagnosticsRequest, EventDiagnostic, PodDiagnostic, ResourceDiagnostic,
 };

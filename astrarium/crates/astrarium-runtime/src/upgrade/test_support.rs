@@ -8,7 +8,7 @@ use astrarium_suite::manifest::Manifest;
 use astrarium_test_support::{FakeClock, FakeCommandRunner, FakeKubeApi};
 use astrarium_toolchain::command::CommandRunner;
 
-use super::UpgradeError;
+use super::error::UpgradeError;
 use super::rollout::{UpgradeOutcome, perform_upgrade};
 
 const MANIFEST: &str = r#"

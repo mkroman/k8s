@@ -12,7 +12,7 @@ use astrarium_suite::manifest::{AppSpec, Manifest};
 use astrarium_suite::plan::Plan;
 use astrarium_suite::poll::Poll;
 
-use super::RunError;
+use super::error::RunError;
 
 /// Verifies containerd settings, clears stale probes and removes cached images
 /// before any Application is applied.

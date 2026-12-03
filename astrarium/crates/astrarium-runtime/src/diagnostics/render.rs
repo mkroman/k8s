@@ -2,7 +2,7 @@
 
 use astrarium_toolchain::redact;
 
-use super::model::DiagnosticsReport;
+use super::report::DiagnosticsReport;
 use astrarium_suite::AppName;
 
 impl DiagnosticsReport {
@@ -227,7 +227,7 @@ mod tests {
     use crate::telemetry::RunResult;
 
     use super::*;
-    use crate::diagnostics::model::{AppDiagnostics, ArgoCdDiagnostics};
+    use crate::diagnostics::report::{AppDiagnostics, ArgoCdDiagnostics};
     use astrarium_suite::AppName;
 
     fn report() -> DiagnosticsReport {

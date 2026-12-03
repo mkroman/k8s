@@ -8,7 +8,7 @@ use sha2::{Digest as _, Sha256};
 use astrarium_suite::NamespaceName;
 use astrarium_suite::manifest::AppSpec;
 
-use super::UpgradeError;
+use super::error::UpgradeError;
 
 /// Derives the rollout namespace and Helm release from the app and run ID.
 pub(super) fn rollout_names(
