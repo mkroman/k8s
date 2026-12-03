@@ -130,15 +130,6 @@ jobs:
         else
           echo "has_updates=false" >>"${GITHUB_OUTPUT}"
         fi
-        {
-          echo "## Revendor update plan"
-          echo
-          echo "Selected ${count} component(s)."
-          echo
-          echo "| Component | Current | Latest | Status |"
-          echo "| --- | --- | --- | --- |"
-          jq -r '.[] | "| \(.name) | \(.current) | \(.latest) | \(.status)\(if .reason != "" then " (" + .reason + ")" else "" end) |"' "${normalized}"
-        } >>"${GITHUB_STEP_SUMMARY}"
   component:
     name: Update ${{ matrix.component }}
     needs: plan
@@ -215,7 +206,6 @@ jobs:
         status=$?
         set -e
         if [[ "${status}" -eq 2 ]]; then
-          : >"${RUNNER_TEMP}/revendor-nothing-to-do"
           echo "changed=false" >>"${GITHUB_OUTPUT}"
           exit 0
         fi
@@ -248,38 +238,8 @@ jobs:
         if [[ -z "${REVENDOR_TOKEN}" ]]; then
           # Without the fine-grained PAT the workflow is limited to a dry run.
           echo "::warning::REVENDOR_TOKEN is not configured; skipping publish"
-          : >"${RUNNER_TEMP}/revendor-no-token"
           exit 0
         fi
         output="$(revendor publish \
           --changeset "${RUNNER_TEMP}/revendor-changeset.json")"
         printf '%s\n' "${output}"
-        url="$(grep -oE 'https://[^[:space:]]+/pull/[0-9]+' <<<"${output}" | tail -n 1 || true)"
-        if [[ -n "${url}" ]]; then
-          printf '%s\n' "${url}" >"${RUNNER_TEMP}/revendor-pr-url"
-        fi
-    - name: Write summary
-      if: always()
-      env:
-        JOB_STATUS: ${{ job.status }}
-      run: |
-        set -euo pipefail
-        {
-          echo "## Revendor update: ${COMPONENT}"
-          echo
-          if [[ -f "${RUNNER_TEMP}/revendor-nothing-to-do" ]]; then
-            echo "Nothing to do: no update is ready within the allowed range."
-          elif [[ "${DRY_RUN}" == "true" ]]; then
-            echo "Dry run: the change set was applied and validated; nothing was published."
-          elif [[ -f "${RUNNER_TEMP}/revendor-no-token" ]]; then
-            echo "Not published: REVENDOR_TOKEN is not configured."
-          elif [[ "${REVENDOR_PUBLISH}" != "true" ]]; then
-            echo "Publishing is disabled: set the REVENDOR_PUBLISH repository variable to true."
-          elif [[ -f "${RUNNER_TEMP}/revendor-pr-url" ]]; then
-            echo "Published: $(<"${RUNNER_TEMP}/revendor-pr-url")"
-          else
-            echo "No pull request was created."
-          fi
-          echo
-          echo "Result: **${JOB_STATUS}**."
-        } >>"${GITHUB_STEP_SUMMARY}"
