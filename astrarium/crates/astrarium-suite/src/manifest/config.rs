@@ -5,8 +5,12 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::default_true;
 use crate::{ClusterName, HumanDuration, NamespaceName};
+
+/// The serde default for boolean fields that opt in by default.
+pub(crate) fn default_true() -> bool {
+    true
+}
 
 /// Suite-wide configuration.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]

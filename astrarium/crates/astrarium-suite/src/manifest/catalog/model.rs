@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
-use crate::manifest::default_true;
+use super::super::config::default_true;
 
 /// The production catalogue. Chart-wide keys such as `repository` and
 /// `argocdNamespace` are intentionally ignored; only the project, namespace
