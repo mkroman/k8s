@@ -148,8 +148,15 @@ jobs:
     needs: [verify, build]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    # The release environment requires the maintainer's approval. Required
+    # reviewers may approve their own deployment unless prevent_self_review is
+    # enabled, so this does not permanently block a release.
+    environment: release
     permissions:
       contents: write
+      # Needed by actions/attest-build-provenance.
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -177,7 +184,8 @@ jobs:
         Keep vendored upstream manifests in step with their releases.
 
         Each archive contains the \`revendor\` binary and the README. Verify
-        downloads with \`sha256sum -c SHA256SUMS\`, then run
+        downloads with \`sha256sum -c SHA256SUMS\`, verify provenance with
+        \`gh attestation verify <archive> --repo ${GH_REPO}\`, then run
         \`./revendor --version\`.
 
         See \`README.md\` in the archive for usage.
@@ -198,6 +206,11 @@ jobs:
         # Ownership marker for the cleanup step: only a draft this run created
         # may be deleted after a later step fails.
         echo "created=true" >>"${GITHUB_OUTPUT}"
+    - name: Attest release artifacts
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      with:
+        # Attest the archives and the checksum file that are published.
+        subject-path: dist/*
     - name: Upload assets
       run: |
         set -euo pipefail
