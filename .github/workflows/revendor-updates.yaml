@@ -129,14 +129,6 @@ jobs:
           echo "| --- | --- | --- | --- |"
           jq -r '.[] | "| \(.name) | \(.current) | \(.latest) | \(.status)\(if .reason != "" then " (" + .reason + ")" else "" end) |"' "${normalized}"
         } >>"${GITHUB_STEP_SUMMARY}"
-    - name: Upload plan report
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: revendor-outdated
-        path: ${{ runner.temp }}/revendor-report.json
-        if-no-files-found: error
-        retention-days: 7
-
   component:
     name: Update ${{ matrix.component }}
     needs: plan
@@ -208,13 +200,6 @@ jobs:
         if [[ "${status}" -eq 2 ]]; then
           : >"${RUNNER_TEMP}/revendor-nothing-to-do"
           echo "changed=false" >>"${GITHUB_OUTPUT}"
-          {
-            echo "### ${COMPONENT}"
-            echo
-            echo "| Result |"
-            echo "| --- |"
-            echo "| Nothing to do: no update is ready within the allowed range. |"
-          } >>"${GITHUB_STEP_SUMMARY}"
           exit 0
         fi
         if [[ "${status}" -ne 0 ]]; then
@@ -280,37 +265,4 @@ jobs:
           fi
           echo
           echo "Result: **${JOB_STATUS}**."
-        } >>"${GITHUB_STEP_SUMMARY}"
-
-  summary:
-    name: Summarize vendored updates
-    needs: plan
-    if: always()
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-    - name: Download plan report
-      continue-on-error: true
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        name: revendor-outdated
-        path: ${{ runner.temp }}/revendor-outdated
-    - name: Write summary
-      env:
-        PLAN_RESULT: ${{ needs.plan.result }}
-      run: |
-        set -euo pipefail
-        {
-          echo "## Vendored update report"
-          echo
-          report="${RUNNER_TEMP}/revendor-outdated/revendor-report.json"
-          if [[ -f "${report}" ]]; then
-            echo "| Component | Current | Latest | Status |"
-            echo "| --- | --- | --- | --- |"
-            jq -r '.[] | "| \(.name) | \(.current) | \(.latest) | \(.status)\(if .reason != "" then " (" + .reason + ")" else "" end) |"' "${report}"
-          else
-            echo "No update report was produced."
-          fi
-          echo
-          echo "Plan result: **${PLAN_RESULT}**."
         } >>"${GITHUB_STEP_SUMMARY}"

@@ -337,15 +337,3 @@ jobs:
         path: diagnostics/
         if-no-files-found: ignore
         retention-days: 7
-    - name: Write summary
-      if: always()
-      env:
-        APP: ${{ matrix.app }}
-        JOB_STATUS: ${{ job.status }}
-      run: |
-        set -euo pipefail
-        {
-          echo "## Astrarium E2E: ${APP}"
-          echo
-          echo "Result: **${JOB_STATUS}**."
-        } >>"${GITHUB_STEP_SUMMARY}"

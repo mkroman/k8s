@@ -379,7 +379,7 @@ the current repository.
 | `container-images-release.yaml` | Container Images Release | `ser2net` | Publish ser2net |
 | `revendor-ci.yaml` | Revendor CI | `revendor` | Revendor Rust checks |
 | `revendor-release.yaml` | Revendor Release | `verify`, `build`, `release` | Verify Revendor tag; Build Revendor `<target>`; Publish Revendor release |
-| `revendor-updates.yaml` | Revendor Updates | `build`, `plan`, `component`, `summary` | Build Revendor; Plan vendored updates; Update `<component>`; Summarize vendored updates |
+| `revendor-updates.yaml` | Revendor Updates | `plan`, `component` | Plan vendored updates; Update `<component>` |
 | `validate-automation.yaml` | Validate Automation | `actionlint`, `shellcheck`, `renovate`, `zizmor` | Lint workflows; Lint shell scripts; Validate Renovate config; Audit workflow security |
 | `validate-grafana-dashboards.yaml` | Validate Grafana Dashboards | `dashboards` | Dashboard JSON |
 | `validate-manifests.yaml` | Validate Manifests | `yaml`, `kustomize`, `helm`, `vendored` | Lint YAML; Validate Kustomize; Validate Helm charts; Validate vendored manifests |
