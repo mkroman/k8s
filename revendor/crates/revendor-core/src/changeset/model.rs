@@ -3,8 +3,9 @@
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
+use super::ChangeSetError;
 use crate::digest::sha256_hex;
-use crate::error::{CoreError, Result};
+use crate::error::Result;
 use crate::lock::DigestKind;
 use crate::release::ReleaseNote;
 use crate::summary::Summary;
@@ -114,24 +115,28 @@ impl FileChange {
     ///
     /// # Errors
     ///
-    /// Returns [`CoreError::Base64`] when the payload is not valid base64 or
-    /// when this is a delete operation, which carries no contents.
+    /// Returns [`ChangeSetError::Base64`] when the payload is not valid base64
+    /// and [`ChangeSetError::NoContents`] when this is a delete operation,
+    /// which carries no contents.
     pub fn decode(&self) -> Result<Vec<u8>> {
         match self {
             Self::Write {
                 path,
                 content_base64,
                 ..
-            } => base64::engine::general_purpose::STANDARD
-                .decode(content_base64)
-                .map_err(|error| CoreError::Base64 {
-                    context: path.clone(),
-                    message: error.to_string(),
-                }),
-            Self::Delete { path, .. } => Err(CoreError::Base64 {
+            } => {
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(content_base64)
+                    .map_err(|error| ChangeSetError::Base64 {
+                        context: path.clone(),
+                        error,
+                    })?;
+                Ok(bytes)
+            }
+            Self::Delete { path, .. } => Err(ChangeSetError::NoContents {
                 context: path.clone(),
-                message: "delete operation has no contents".to_owned(),
-            }),
+            }
+            .into()),
         }
     }
 }

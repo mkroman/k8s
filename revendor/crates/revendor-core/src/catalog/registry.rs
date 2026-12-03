@@ -4,6 +4,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use super::CatalogError;
 use crate::catalog::{Component, Settings};
 use crate::error::{CoreError, Result};
 use crate::path::safe_join;
@@ -38,16 +39,15 @@ impl Catalog {
     /// Checks catalog-wide invariants.
     fn validate(&self) -> Result<()> {
         if self.components.is_empty() {
-            return Err(CoreError::Catalog {
-                message: "the catalog has no components".to_owned(),
-            });
+            return Err(CatalogError::Empty.into());
         }
         let mut names = std::collections::BTreeSet::new();
         for component in &self.components {
             if !names.insert(component.name.as_str()) {
-                return Err(CoreError::Catalog {
-                    message: format!("duplicate component {}", component.name),
-                });
+                return Err(CatalogError::DuplicateComponent {
+                    name: component.name.clone(),
+                }
+                .into());
             }
             component.validate()?;
         }
@@ -55,9 +55,10 @@ impl Catalog {
         if let Some(repository) = &self.settings.publish_repository
             && repository.split('/').count() != 2
         {
-            return Err(CoreError::Catalog {
-                message: format!("publish_repository {repository:?} must be owner/name"),
-            });
+            return Err(CatalogError::PublishRepository {
+                repository: repository.clone(),
+            }
+            .into());
         }
         Ok(())
     }

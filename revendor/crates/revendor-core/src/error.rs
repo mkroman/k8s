@@ -4,6 +4,11 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+use crate::catalog::{CatalogError, ComponentError};
+use crate::changeset::ChangeSetError;
+use crate::lock::LockError;
+use crate::version::DurationError;
+
 /// Result alias used throughout `revendor-core`.
 pub type Result<T> = std::result::Result<T, CoreError>;
 
@@ -38,19 +43,17 @@ pub enum CoreError {
         source: std::io::Error,
     },
     /// The catalog is syntactically valid but semantically wrong.
-    #[error("invalid catalog: {message}")]
-    Catalog {
-        /// Explanation of the problem.
-        message: String,
-    },
+    #[error(transparent)]
+    Catalog(#[from] CatalogError),
+    /// A component is misconfigured or cannot be updated as described.
+    #[error(transparent)]
+    Component(#[from] ComponentError),
     /// A lock file is invalid or inconsistent.
-    #[error("invalid lock for {component}: {message}")]
-    Lock {
-        /// Component the lock belongs to.
-        component: String,
-        /// Explanation of the problem.
-        message: String,
-    },
+    #[error(transparent)]
+    Lock(#[from] LockError),
+    /// A change set is invalid, refused, or failed an assertion.
+    #[error(transparent)]
+    ChangeSet(#[from] ChangeSetError),
     /// A TOML file could not be parsed.
     #[error("invalid TOML in {path}: {source}")]
     TomlRead {
@@ -72,56 +75,52 @@ pub enum CoreError {
         /// The offending path.
         path: String,
     },
-    /// A component-level operation failed.
-    #[error("component {component}: {message}")]
-    Component {
-        /// Component name.
-        component: String,
-        /// Explanation of the problem.
-        message: String,
-    },
-    /// The updater refused a change that needs human approval.
-    #[error("refused {component}: {message}")]
-    Refused {
-        /// Component name.
-        component: String,
-        /// Explanation of what was refused.
-        message: String,
-    },
-    /// A content assertion did not hold.
-    #[error("assertion failed for {component}: {message}")]
-    Assertion {
-        /// Component name.
-        component: String,
-        /// Explanation of the problem.
-        message: String,
-    },
-    /// A version string is not valid semver.
-    #[error("version {version} is not valid semver: {source}")]
-    Version {
-        /// The offending version.
-        version: String,
-        /// Parser error.
-        #[source]
-        source: semver::Error,
-    },
-    /// A release does not contain the configured asset.
-    #[error("release {tag} has no asset named {asset}")]
-    MissingAsset {
-        /// Release tag.
-        tag: String,
-        /// Expected asset name.
-        asset: String,
-    },
-    /// A base64 payload could not be decoded.
-    #[error("invalid base64 in {context}: {message}")]
-    Base64 {
-        /// What was being decoded.
-        context: String,
-        /// Explanation of the problem.
-        message: String,
-    },
     /// An I/O operation failed without a more specific context.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+impl From<DurationError> for CoreError {
+    fn from(source: DurationError) -> Self {
+        // Durations are only configured by the catalog, so report them with
+        // the catalog context users see for settings and component cooldowns.
+        Self::Catalog(CatalogError::from(source))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn domain_errors_keep_their_user_facing_context() {
+        assert_eq!(
+            CoreError::from(CatalogError::Empty).to_string(),
+            "invalid catalog: the catalog has no components"
+        );
+        assert_eq!(
+            CoreError::from(DurationError::UnknownUnit {
+                unit: 'x',
+                text: "1x".to_owned(),
+            })
+            .to_string(),
+            "invalid catalog: invalid duration unit 'x' in \"1x\""
+        );
+        assert_eq!(
+            CoreError::from(ComponentError::InvalidName {
+                component: "demo".to_owned(),
+            })
+            .to_string(),
+            "component demo: name must contain only ASCII letters, digits and hyphens"
+        );
+        assert_eq!(
+            CoreError::from(LockError::Format {
+                component: "demo".to_owned(),
+                format: 2,
+                expected: 1,
+            })
+            .to_string(),
+            "invalid lock for demo: unsupported format 2, expected 1"
+        );
+    }
 }
