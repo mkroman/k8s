@@ -36,7 +36,7 @@ use astrarium_render::{
 use astrarium_suite::clock::Clock;
 use astrarium_suite::manifest::Manifest;
 use astrarium_suite::plan::Plan;
-use astrarium_suite::types::{AppName, ClusterName, NamespaceName, ProjectName, ValueError};
+use astrarium_suite::{AppName, ClusterName, NamespaceName, ProjectName, ValueError};
 use astrarium_toolchain::command::CommandRunner;
 
 use crate::diagnostics::DiagnosticsError;

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use astrarium_suite::manifest::{AppSpec, HelmRepository, Manifest, RendererKind};
-use astrarium_suite::types::{AppName, ChartVersion, NamespaceName};
+use astrarium_suite::{AppName, ChartVersion, NamespaceName};
 
 use crate::error::RenderError;
 

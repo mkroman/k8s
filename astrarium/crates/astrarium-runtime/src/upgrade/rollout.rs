@@ -15,10 +15,10 @@ use astrarium_kube::kube::{
     DEFAULT_EXEC_TIMEOUT, DeleteOptions, ExecRequest, KubeApi, NAMESPACE, ResourceKey,
 };
 use astrarium_render::{ChartRenderer, HelmHome, HelmRenderer, RenderRequest};
+use astrarium_suite::NamespaceName;
 use astrarium_suite::clock::Clock;
 use astrarium_suite::manifest::{AppSpec, Manifest, UpgradeSecurityProfile, UpgradeSpec};
 use astrarium_suite::poll::Poll;
-use astrarium_suite::types::NamespaceName;
 use astrarium_toolchain::command::CommandRunner;
 
 use super::UpgradeError;

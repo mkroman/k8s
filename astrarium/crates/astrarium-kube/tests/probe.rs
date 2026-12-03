@@ -13,7 +13,7 @@ use astrarium_suite::manifest::{
     AppSpec, HelmOptions, KustomizeOptions, PrometheusTargets, RendererKind, ResourceRef,
     SyncPolicySpec,
 };
-use astrarium_suite::types::{AppName, NamespaceName};
+use astrarium_suite::{AppName, NamespaceName};
 use astrarium_test_support::FakeKubeApi;
 
 fn expectation(namespace: Option<&str>) -> ResourceExpectation {

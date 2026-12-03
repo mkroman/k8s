@@ -16,7 +16,7 @@ use super::model::{
 };
 use astrarium_kube::argocd::ApplicationStatus;
 use astrarium_kube::kube::{APPLICATION, EVENT, KubeApi, LogRequest, POD, ResourceKey};
-use astrarium_suite::types::{AppName, NamespaceName};
+use astrarium_suite::{AppName, NamespaceName};
 
 /// How many apps are collected at once.
 const APP_COLLECTION_CONCURRENCY: usize = 4;

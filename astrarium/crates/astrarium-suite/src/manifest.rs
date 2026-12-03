@@ -18,7 +18,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::types::ValueError;
+use crate::ValueError;
 
 mod app;
 mod catalog;

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use astrarium_suite::manifest::RendererKind;
-use astrarium_suite::types::{AppName, ChartVersion, ContentHash};
+use astrarium_suite::{AppName, ChartVersion, ContentHash};
 
 /// The version used for generated wrapper charts when no version is supplied.
 ///

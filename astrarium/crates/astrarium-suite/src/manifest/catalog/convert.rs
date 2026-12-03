@@ -16,7 +16,7 @@ use crate::manifest::{
     SyncPolicySpec, UpgradeSecurityProfile, UpgradeSpec, default_upgrade_timeout,
     normalize_lexically,
 };
-use crate::types::{AppName, NamespaceName, ProjectName};
+use crate::{AppName, NamespaceName, ProjectName};
 
 pub(super) fn project_spec(project: &CatalogProject) -> Result<ProjectSpec, CatalogError> {
     let cluster_resource_whitelist = convert_kinds(project.cluster_resource_whitelist.as_deref());

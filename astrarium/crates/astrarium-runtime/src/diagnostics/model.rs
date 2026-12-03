@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::telemetry::RunResult;
-use astrarium_suite::types::{AppName, NamespaceName};
+use astrarium_suite::{AppName, NamespaceName};
 
 /// A diagnostics bundle for one run.
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::default_true;
-use crate::types::{ClusterName, HumanDuration, NamespaceName};
+use crate::{ClusterName, HumanDuration, NamespaceName};
 
 /// Suite-wide configuration.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]

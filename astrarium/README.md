@@ -117,7 +117,7 @@ crates/astrarium-kube/       Kubernetes API, probes, Argo CD and kind clusters
 crates/astrarium-render/     Helm/Kustomize rendering and the local chart repository
 crates/astrarium-runtime/    diagnostics, telemetry, run and upgrade orchestration
 crates/astrarium-selection/  Git-backed change selection
-crates/astrarium-suite/      suite manifest, semantic types, plan model
+crates/astrarium-suite/      suite manifest, semantic value types, plan model
 crates/astrarium-test-support/ centralized test fakes
 crates/astrarium-toolchain/  command execution, redaction, host discovery
 examples/minimal/            a minimal manifest
@@ -127,9 +127,10 @@ The workspace is layered. Each crate depends only on the layers below it, and
 a lower layer never imports a higher one:
 
 - `astrarium-suite` is the base. It owns the pure suite model: the manifest,
-  semantic types, plan model, the shared `Clock`, `Poll` and `BoxFuture`
-  primitives, and Kubernetes document splitting. It depends on no other
-  workspace crate and does not depend on `gix`.
+  semantic value types re-exported from the crate root, the plan model, the
+  shared `Clock`, `Poll` and `BoxFuture` primitives, and Kubernetes document
+  splitting. It depends on no other workspace crate and does not depend on
+  `gix`.
 - `astrarium-selection` depends on `astrarium-suite` and owns the `gix`-backed
   change selection. It never shells out to `git`.
 - `astrarium-toolchain` depends on `astrarium-suite` and owns the external

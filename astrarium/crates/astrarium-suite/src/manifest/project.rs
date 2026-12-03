@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::types::{NamespaceName, ProjectName};
+use crate::{NamespaceName, ProjectName};
 
 /// An Argo CD AppProject.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]

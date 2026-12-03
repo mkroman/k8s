@@ -17,8 +17,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use thiserror::Error;
 
+use astrarium_suite::NamespaceName;
 use astrarium_suite::manifest::{AppSpec, PrometheusTargets, ResourceRef};
-use astrarium_suite::types::NamespaceName;
 
 use crate::kube::{KubeApi, ObjectReference, ProxyRequest};
 

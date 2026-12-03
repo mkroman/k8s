@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use super::{Manifest, ManifestError, RendererKind};
-use crate::types::AppName;
+use crate::AppName;
 
 impl Manifest {
     /// Validates names, references, dependency cycles and registry settings.

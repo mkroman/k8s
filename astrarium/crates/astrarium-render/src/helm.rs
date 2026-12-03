@@ -8,8 +8,8 @@ use tempfile::TempDir;
 use tracing::{debug, warn};
 
 use astrarium_suite::BoxFuture;
+use astrarium_suite::ContentHash;
 use astrarium_suite::manifest::RendererKind;
-use astrarium_suite::types::ContentHash;
 use astrarium_toolchain::command::{CommandError, CommandOutput, CommandRunner, CommandSpec, Tool};
 
 use crate::chart::{ChartMetadata, repositories_for_chart, resolve_version};

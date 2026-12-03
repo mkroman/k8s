@@ -1,6 +1,6 @@
 //! Rendered manifest counting and content hashing.
 
-use astrarium_suite::types::ContentHash;
+use astrarium_suite::ContentHash;
 
 use crate::error::RenderError;
 

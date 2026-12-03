@@ -16,7 +16,7 @@ use miette::{IntoDiagnostic, Result};
 use astrarium_selection::select;
 use astrarium_suite::Manifest;
 use astrarium_suite::plan::{SelectionRequest, append_step_summary, write_github_output};
-use astrarium_suite::types::{AppName, Revision};
+use astrarium_suite::{AppName, Revision};
 
 use crate::cli::{Cli, Command, ManifestCommand, PlanArgs};
 

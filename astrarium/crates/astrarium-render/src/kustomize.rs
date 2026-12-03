@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use astrarium_suite::BoxFuture;
 use astrarium_suite::manifest::RendererKind;
-use astrarium_suite::types::{AppName, ChartVersion};
+use astrarium_suite::{AppName, ChartVersion};
 use astrarium_toolchain::command::{CommandRunner, CommandSpec, Tool};
 
 use crate::error::RenderError;

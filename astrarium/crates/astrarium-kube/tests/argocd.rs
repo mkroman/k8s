@@ -14,8 +14,8 @@ use astrarium_kube::argocd::{
     install_argo_cd,
 };
 use astrarium_kube::kube::{APP_PROJECT, APPLICATION, ApplyOptions, NAMESPACE};
+use astrarium_suite::ChartVersion;
 use astrarium_suite::manifest::Manifest;
-use astrarium_suite::types::ChartVersion;
 use astrarium_test_support::{FakeClock, FakeCommandRunner, FakeKubeApi};
 use astrarium_toolchain::command::Tool;
 
