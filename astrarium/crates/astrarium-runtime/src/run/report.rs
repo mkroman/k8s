@@ -6,7 +6,7 @@ use std::time::Duration;
 use astrarium_kube::probe::ProbeOutcome;
 use astrarium_suite::{AppName, ClusterName};
 
-use crate::telemetry::RunResult;
+use astrarium_observability::telemetry::RunResult;
 
 /// The result of one app.
 #[derive(Clone, Debug)]

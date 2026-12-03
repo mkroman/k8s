@@ -1,0 +1,51 @@
+[package]
+name = "astrarium-observability"
+description = "Diagnostics and telemetry for Astrarium"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = ["otel"]
+# The OpenTelemetry exporter, tracing subscriber and OTLP trace file. The
+# binary enables it; `astrarium-runtime` depends on this crate without it so
+# the orchestration build does not compile the exporter and subscriber stack.
+otel = [
+    "dep:opentelemetry",
+    "dep:opentelemetry-otlp",
+    "dep:opentelemetry_sdk",
+    "dep:tracing-opentelemetry",
+    "dep:tracing-subscriber",
+]
+
+[dependencies]
+astrarium-kube.workspace = true
+astrarium-suite.workspace = true
+astrarium-toolchain.workspace = true
+futures.workspace = true
+jiff.workspace = true
+k8s-openapi.workspace = true
+kube.workspace = true
+opentelemetry = { workspace = true, optional = true }
+opentelemetry-otlp = { workspace = true, optional = true }
+opentelemetry_sdk = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-opentelemetry = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

@@ -3,8 +3,10 @@
 //! Span names and attribute keys are part of the trace contract. Callers must
 //! only pass bounded names, run IDs and error classes.
 
+#[cfg(feature = "otel")]
 use opentelemetry::trace::Status;
 use tracing::Span;
+#[cfg(feature = "otel")]
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
 use super::outcome::{ErrorType, RunResult};
@@ -52,6 +54,7 @@ impl RunSpan {
     /// Records a low-cardinality error class and marks the span as failed.
     pub fn record_error(&self, error_type: ErrorType) {
         self.span.record("error.type", error_type.as_str());
+        #[cfg(feature = "otel")]
         self.span.set_status(Status::error(error_type.as_str()));
     }
 }
@@ -100,6 +103,7 @@ pub fn record_task_result(span: &Span, result: RunResult) {
 /// Records a low-cardinality task error and marks the span as failed.
 pub fn record_task_error(span: &Span, error_type: ErrorType) {
     span.record("error.type", error_type.as_str());
+    #[cfg(feature = "otel")]
     span.set_status(Status::error(error_type.as_str()));
 }
 

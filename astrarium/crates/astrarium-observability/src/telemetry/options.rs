@@ -27,6 +27,7 @@ pub struct TelemetryOptions {
 #[derive(Debug, Error)]
 pub enum TelemetryError {
     /// The OTLP exporter could not be built.
+    #[cfg(feature = "otel")]
     #[error("failed to build OTLP span exporter: {0}")]
     Exporter(#[from] opentelemetry_otlp::ExporterBuildError),
     /// The tracing subscriber was already initialised.

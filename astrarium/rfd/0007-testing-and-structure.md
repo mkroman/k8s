@@ -14,8 +14,8 @@ and a test-support crate for fakes and fixtures. The libraries are split by
 domain (`manifest`, `selection`, `render`, `cluster`, `argocd`, `kube`,
 `probe`, `diagnostics`, `telemetry`, `command`) and by whose dependencies that
 domain needs, not by technical layer. Dependencies point one way: the suite
-model, then the process toolchain and rendering, then the Kubernetes layer, and
-finally orchestration.
+model, then the process toolchain and rendering, then the Kubernetes layer, then
+observability and orchestration.
 
 Modules use `foo.rs` plus `foo/` and never `foo/mod.rs`. The rule is enforced
 with `clippy::mod_module_files`, which bans `mod.rs`. It is **not**
@@ -62,7 +62,8 @@ astrarium/
     astrarium-toolchain/     # command, host, redact
     astrarium-render/        # render, chart repository
     astrarium-kube/          # kube, probe, argocd, cluster
-    astrarium-runtime/       # run, upgrade, diagnostics, telemetry
+    astrarium-observability/ # diagnostics, telemetry
+    astrarium-runtime/       # run and upgrade orchestration
     astrarium-test-support/  # fakes, fixtures, snapshot helpers
 ```
 
@@ -89,6 +90,8 @@ crates/astrarium-runtime/src/
   lib.rs
   run.rs  run/cold_start.rs  run/failure.rs  run/wait.rs
   upgrade.rs  upgrade/checks.rs  upgrade/helm.rs  upgrade/names.rs  upgrade/rollout.rs
+crates/astrarium-observability/src/
+  lib.rs
   diagnostics.rs  diagnostics/ci.rs  diagnostics/collector.rs  diagnostics/model.rs
   diagnostics/render.rs  diagnostics/write.rs
   telemetry.rs  telemetry/init.rs  telemetry/options.rs  telemetry/outcome.rs
@@ -125,10 +128,12 @@ workflow, not in `cargo test`.
 | `astrarium-toolchain` | library | External command execution, credential redaction, host discovery. |
 | `astrarium-render` | library | Helm and Kustomize rendering, the local chart repository. |
 | `astrarium-kube` | library | Kubernetes API, probes, Argo CD resources and installation, kind clusters. |
-| `astrarium-runtime` | library | Run and upgrade orchestration, diagnostics, telemetry. |
+| `astrarium-observability` | library | Failure diagnostics and OpenTelemetry/`tracing` telemetry. |
+| `astrarium-runtime` | library | Run and upgrade orchestration. |
 | `astrarium-test-support` | no (v0.1) | Fake `CommandRunner`, `KubeApi`, `DockerApi`, `Clock`; manifest builders; fixtures; snapshot helpers. |
 
 The binary depends on `astrarium-runtime` for orchestration,
+`astrarium-observability` for telemetry initialisation,
 `astrarium-selection` for change selection, and on the lower crates whose types
 it names directly; the libraries never depend on the binary.
 `astrarium-test-support` depends on the libraries for their types and is a

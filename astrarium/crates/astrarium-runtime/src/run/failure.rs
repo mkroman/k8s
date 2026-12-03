@@ -5,9 +5,9 @@ use std::path::PathBuf;
 
 use tracing::warn;
 
-use crate::diagnostics::{AppRequest, DiagnosticsCollector, DiagnosticsRequest};
-use crate::telemetry::RunResult;
 use astrarium_kube::kube::KubeApi;
+use astrarium_observability::diagnostics::{AppRequest, DiagnosticsCollector, DiagnosticsRequest};
+use astrarium_observability::telemetry::RunResult;
 use astrarium_suite::manifest::{AppSpec, Manifest};
 use astrarium_suite::plan::Plan;
 
