@@ -24,6 +24,7 @@ defaults:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
   RUST_VERSION: "1.100.0"
 
 jobs:
@@ -85,16 +86,16 @@ jobs:
         rustup default "${RUST_VERSION}"
         rustc --version
         cargo --version
-    - name: Cache Cargo and target
+    - name: Cache Cargo registry
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          astrarium/target
-        key: ${{ runner.os }}-cargo-${{ env.RUST_VERSION }}-${{ hashFiles('astrarium/Cargo.lock') }}
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+        key: ${{ runner.os }}-cargo-registry-${{ env.RUST_VERSION }}-${{ hashFiles('astrarium/Cargo.lock') }}
         restore-keys: |
-          ${{ runner.os }}-cargo-${{ env.RUST_VERSION }}-
+          ${{ runner.os }}-cargo-registry-${{ env.RUST_VERSION }}-
     - name: Check formatting
       working-directory: astrarium
       timeout-minutes: 5

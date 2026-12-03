@@ -16,18 +16,24 @@
 # dependency list; repositories are deduplicated before `helm repo update`.
 # Dependency builds are retried a bounded number of times so transient chart
 # download failures (for example, GitHub release CDN 503s) recover.
+#
+# Every values file referenced by apps/values.yaml is rendered with the chart
+# defaults, so the production and variant overlays are validated too. A
+# referenced file that is missing from the chart is a hard error.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 REPO_ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel)"
 readonly REPO_ROOT
+readonly APPS_VALUES="${REPO_ROOT}/apps/values.yaml"
 readonly RENDER_NAMESPACE="monitoring"
 readonly DEPENDENCY_BUILD_ATTEMPTS=5
 readonly DEPENDENCY_BUILD_INITIAL_DELAY=2
 
 TEMP_DIR=""
 declare -A SEEN_REPOS=()
+declare -A OVERLAY_VALUES=()
 REPO_COUNT=0
 FAILURES=()
 
@@ -43,6 +49,48 @@ collect_charts() {
     dirname "${file}"
   done < <(git -C "${REPO_ROOT}" ls-files '*Chart.yaml') |
     sort -u
+}
+
+collect_values_overlays() {
+  local chart values_file rows
+
+  if [[ ! -f "${APPS_VALUES}" ]]; then
+    printf '::error title=Helm validation::%s is missing; cannot validate referenced values files.\n' \
+      "${APPS_VALUES}" >&2
+    return 1
+  fi
+
+  # shellcheck disable=SC2016 # $chart is a yq variable, not a shell variable.
+  if ! rows="$(
+    yq -r '
+      .applications[]
+      | select(.source.helm.valueFiles != null)
+      | .source.path as $chart
+      | .source.helm.valueFiles[]
+      | "\($chart)\t\(.)"
+    ' "${APPS_VALUES}" | sort -u
+  )"; then
+    printf '::error title=Helm validation::cannot read values-file references from %s.\n' \
+      "${APPS_VALUES}" >&2
+    return 1
+  fi
+
+  while IFS=$'\t' read -r chart values_file; do
+    [[ -n "${chart}" && -n "${values_file}" ]] || continue
+
+    if [[ ! -f "${REPO_ROOT}/${chart}/Chart.yaml" ]]; then
+      printf '::error title=Helm validation::apps/values.yaml references %s for %s, which is not a local chart directory.\n' \
+        "${values_file}" "${chart}" >&2
+      return 1
+    fi
+    if [[ ! -f "${REPO_ROOT}/${chart}/${values_file}" ]]; then
+      printf '::error title=Helm validation::apps/values.yaml references missing values file %s/%s.\n' \
+        "${chart}" "${values_file}" >&2
+      return 1
+    fi
+
+    OVERLAY_VALUES["${chart}"]+="${values_file}"$'\n'
+  done <<<"${rows}"
 }
 
 normalize_chart() {
@@ -155,6 +203,7 @@ render_chart() {
   local copy="${TEMP_DIR}/charts/${name}"
   local output="${TEMP_DIR}/rendered/${name}.yaml"
   local log="${TEMP_DIR}/${name}-dependency-build.log"
+  local overlay overlay_name overlay_output index=0
 
   if ! build_dependencies "${chart}" "${copy}" "${log}"; then
     cat "${log}" >&2
@@ -173,6 +222,21 @@ render_chart() {
     printf '::error title=Helm template failed::%s\n' "${chart}"
     return 1
   fi
+
+  while IFS= read -r overlay; do
+    [[ -n "${overlay}" ]] || continue
+    index=$((index + 1))
+    overlay_name="${name}-values-${index}"
+    overlay_output="${TEMP_DIR}/rendered/${overlay_name}.yaml"
+
+    if ! helm template "${overlay_name}" "${copy}" \
+      --namespace "${RENDER_NAMESPACE}" \
+      --include-crds \
+      -f "${copy}/${overlay}" >"${overlay_output}"; then
+      printf '::error title=Helm template failed::%s with %s\n' "${chart}" "${overlay}"
+      return 1
+    fi
+  done <<<"${OVERLAY_VALUES["${chart}"]:-}"
 }
 
 run_kubeconform() {
@@ -195,6 +259,12 @@ main() {
   TEMP_DIR="$(mktemp -d)"
   trap cleanup EXIT
   mkdir -p "${TEMP_DIR}/charts" "${TEMP_DIR}/rendered"
+
+  if ! command -v yq >/dev/null 2>&1; then
+    printf '::error title=Helm validation::yq is required to read values-file references from apps/values.yaml.\n' >&2
+    return 1
+  fi
+  collect_values_overlays || return 1
 
   if (($# > 0)); then
     for chart in "$@"; do

@@ -10,7 +10,7 @@ locally so failures can be reproduced without pushing.
 | `lint-yaml.sh` | Plain YAML syntax and duplicate keys. Helm templates are excluded because they contain Go templating. |
 | `validate-kustomize.sh` | Every `kustomization.yaml` builds, then kubeconform validates the rendered manifests. |
 | `validate-app-of-apps.sh` | The root `apps` Application keeps `ServerSideApply=true` and `ServerSideDiff=true`, so Argo CD's controller-owned delete-hook finalizers stay out of the app-of-apps diff. |
-| `validate-helm.sh` | Every chart builds its dependencies, lints, and renders; kubeconform validates the result. |
+| `validate-helm.sh` | Every chart builds its dependencies, lints, and renders with its default values; kubeconform validates the result. Every values file referenced by `apps/values.yaml` is also rendered, and a missing referenced file fails the check. |
 | `validate-chart-cases.sh` | Data-driven render and negative-render cases under `chart-cases/`. |
 | `validate-e2e-contract.sh` | Every Helm app that exposes `e2e` has the standard probe labels, hooks, image, and restricted security context. |
 | `validate-ci-images.sh` | The kind node image, compose images, and rendered upgrade-app images exist in the prefixed registry. Uses `docker buildx imagetools inspect`. |
@@ -140,9 +140,9 @@ install a tool, persist the token with `persist_github_token: true` or set
   aggregates the change detector and those checks.
 - `.github/workflows/astrarium-e2e.yaml` runs the changed-application e2e
   tests on kind through Astrarium; see [`astrarium/README.md`](../../astrarium/README.md)
-  and [`hack/e2e/README.md`](../e2e/README.md). The authenticated `app` job and
-  the Renovate container job are skipped for fork pull requests because
-  repository secrets are not exposed there.
+  and [`hack/e2e/README.md`](../e2e/README.md). The authenticated `app` job is
+  skipped for fork pull requests because repository secrets are not exposed
+  there; the Renovate validator falls back to a direct public pull.
 - `.github/workflows/astrarium-release.yaml` publishes the `astrarium` binaries
   for `astrarium-v*` tags. The publish job waits for the protected `release`
   environment and attests the archives and `SHA256SUMS` with
@@ -165,12 +165,24 @@ install a tool, persist the token with `persist_github_token: true` or set
   updates are validated but not published.
 - `.github/workflows/validate-automation.yaml` runs `jactionlint` (the
   `correctness` profile), shellcheck, the Renovate config validator, and zizmor.
+  Trusted runs pull the public `ghcr.io/renovatebot/renovate` digest through the
+  prefixed `registry.rwx.im` cache; fork pull requests have no registry secrets
+  and pull it directly, so the required check still runs.
 - `.github/workflows/validate-manifests.yaml` runs the YAML, Kustomize,
   app-of-apps, Helm, chart-case, e2e-contract, dashboard JSON, and vendored
   manifest checks above. The vendored job also verifies that the release named
   by `.github/revendor-version` exists on GitHub.
 - `.github/workflows/validate-vector-config.yaml` validates the Vector
   configuration contracts.
+
+Rust jobs cache only the Cargo registry and git checkouts. GitHub limits the
+repository cache to 10 GB by default with seven-day retention, while a raw
+`target/` cache is several gigabytes and a debug/release split multiplies that,
+so it evicts more useful entries and is often slower than a cold build. Rust
+jobs set `CARGO_INCREMENTAL=0`; CI is a from-scratch build, and incremental
+artifacts only add size. If compiled-artifact caching is needed later, use a
+Rust-aware cache that prunes workspace crates and incremental output instead of
+caching `target/` directly.
 
 The workflows use official `actions/*` and `azure/*` actions, `jdx/mise-action`,
 the official zizmor action, and the pinned `docker/login-action` used by the
