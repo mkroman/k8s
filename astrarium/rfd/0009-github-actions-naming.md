@@ -17,8 +17,8 @@ check list say what actually ran, and keeps status-check names unique and
 stable.
 
 The rules are normative for new and edited workflows. The accompanying change
-applies them to the current nine workflows. This RFD extends the CI and release
-design in RFD 0006 with the naming rules that apply to those workflows.
+applies them to the current twelve workflows. This RFD extends the CI and
+release design in RFD 0006 with the naming rules that apply to those workflows.
 
 The rules cover names only. They do not change triggers, permissions, caching,
 action pins, or the checks themselves. Action names in `.github/actions/`
@@ -91,22 +91,23 @@ subject before the stage:
 
 - Product and artifact workflows use `<Subject> <Stage>`: `Astrarium CI`,
   `Astrarium E2E`, `Astrarium Release`, `Container Images`, `Container Images
-  Release`.
+  Release`, `Revendor CI`, `Revendor Release`, `Revendor Updates`.
 - Validation workflows use `<Verb> <Subject>`: `Validate Automation`, `Validate
   Grafana Dashboards`, `Validate Manifests`, `Validate Vector Config`.
 
-A subject-first name keeps the three Astrarium workflows together in the
+A subject-first name keeps the Astrarium and Revendor workflows together in the
 sidebar. The verb-first validation names keep the validation workflows
 together. The resulting families are:
 
 - `Astrarium ...`
 - `Container Images ...`
+- `Revendor ...`
 - `Validate ...`
 
 Use acronyms as acronyms (`CI`, `E2E`, `YAML`) and brands as their owners write
 them (`Grafana`, `GitHub`, `Renovate`, `Vector`, `Kustomize`, `Helm`,
-`Astrarium`, `ser2net`). Do not add decorative emoji, a trailing period, or a
-leading `[tag]`; the sidebar is already narrow.
+`Astrarium`, `Revendor`, `ser2net`). Do not add decorative emoji, a trailing
+period, or a leading `[tag]`; the sidebar is already narrow.
 
 ### Job names
 
@@ -124,11 +125,17 @@ required-status lists, so it must be understandable on its own. Include the
 specific subject when the work alone is generic:
 
 - `Rust checks`, not `Build and test`.
+- `Revendor Rust checks`, not `Rust checks`, because the Astrarium workflow
+  already publishes that check name.
 - `Detect Astrarium changes`, not `Detect source changes`.
 - `Plan app matrix`, not `Plan matrix`.
+- `Plan vendored updates`, not `Plan updates`.
 - `Test <app>`, not `E2E <app>` or `App <app>`.
+- `Update <component>`, not `Update`.
 - `Verify tag`, not `Verify release tag`.
+- `Verify Revendor tag`, not `Verify tag`, for the same uniqueness reason.
 - `Publish GitHub release`, not `Publish release`.
+- `Publish Revendor release`, not `Publish release`.
 - `Lint workflows`, not `actionlint`.
 - `Lint shell scripts`, not `shellcheck`.
 - `Validate Renovate config`, not `renovate config`.
@@ -196,6 +203,9 @@ four words that describe the subject and action:
 - `astrarium-release.yaml`
 - `container-images.yaml`
 - `container-images-release.yaml`
+- `revendor-ci.yaml`
+- `revendor-release.yaml`
+- `revendor-updates.yaml`
 - `validate-automation.yaml`
 - `validate-grafana-dashboards.yaml`
 - `validate-manifests.yaml`
@@ -271,8 +281,9 @@ the step's outcome is more useful: `Lint workflows`, not `actionlint`.
 - Preserve acronyms and product spellings.
 
 Examples: `Astrarium CI`, `Astrarium E2E`, `Astrarium Release`, `Container
-Images`, `Container Images Release`, `Validate Automation`, `Validate Grafana
-Dashboards`, `Validate Manifests`, `Validate Vector Config`.
+Images`, `Container Images Release`, `Revendor CI`, `Revendor Release`,
+`Revendor Updates`, `Validate Automation`, `Validate Grafana Dashboards`,
+`Validate Manifests`, `Validate Vector Config`.
 
 **Sentence case** for job names, step names, and `run-name` values:
 
@@ -280,15 +291,16 @@ Dashboards`, `Validate Manifests`, `Validate Vector Config`.
 - Lowercase every other word.
 
 Examples: `Rust checks`, `Detect Astrarium changes`, `Plan app matrix`,
-`Build <target>`, `Verify tag`, `Publish GitHub release`, `Lint workflows`,
-`Lint shell scripts`, `Validate Renovate config`, `Audit workflow security`,
-`Dashboard JSON`, `Lint YAML`, `Validate Kustomize`, `Validate Helm charts`,
-`Vector contracts`.
+`Plan vendored updates`, `Build <target>`, `Build Revendor <target>`,
+`Verify tag`, `Verify Revendor tag`, `Publish GitHub release`, `Publish Revendor
+release`, `Lint workflows`, `Lint shell scripts`, `Validate Renovate config`,
+`Audit workflow security`, `Dashboard JSON`, `Lint YAML`, `Validate Kustomize`,
+`Validate Helm charts`, `Validate vendored manifests`, `Vector contracts`.
 
 Acronyms and literals stay as written: `CI`, `E2E`, `YAML`, `GitHub`,
-`Grafana`, `Renovate`, `Kustomize`, `Helm`, `Vector`, `ser2net`,
-`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`. `ser2net` is lowercase
-in the project's own documentation; do not title-case it.
+`Grafana`, `Renovate`, `Kustomize`, `Helm`, `Vector`, `Astrarium`, `Revendor`,
+`ser2net`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`. `ser2net` is
+lowercase in the project's own documentation; do not title-case it.
 
 Keep workflow names to four words or fewer and job names to six words or fewer.
 If a name needs more, put the detail in the step names or the job summary. The
@@ -365,9 +377,12 @@ the current repository.
 | `astrarium-release.yaml` | Astrarium Release | `verify`, `build`, `release` | Verify tag; Build `<target>`; Publish GitHub release |
 | `container-images.yaml` | Container Images | `build`, `pin-digest` | Build ser2net; Pin ser2net image digest |
 | `container-images-release.yaml` | Container Images Release | `ser2net` | Publish ser2net |
+| `revendor-ci.yaml` | Revendor CI | `revendor` | Revendor Rust checks |
+| `revendor-release.yaml` | Revendor Release | `verify`, `build`, `release` | Verify Revendor tag; Build Revendor `<target>`; Publish Revendor release |
+| `revendor-updates.yaml` | Revendor Updates | `build`, `plan`, `component`, `summary` | Build Revendor; Plan vendored updates; Update `<component>`; Summarize vendored updates |
 | `validate-automation.yaml` | Validate Automation | `actionlint`, `shellcheck`, `renovate`, `zizmor` | Lint workflows; Lint shell scripts; Validate Renovate config; Audit workflow security |
 | `validate-grafana-dashboards.yaml` | Validate Grafana Dashboards | `dashboards` | Dashboard JSON |
-| `validate-manifests.yaml` | Validate Manifests | `yaml`, `kustomize`, `helm` | Lint YAML; Validate Kustomize; Validate Helm charts |
+| `validate-manifests.yaml` | Validate Manifests | `yaml`, `kustomize`, `helm`, `vendored` | Lint YAML; Validate Kustomize; Validate Helm charts; Validate vendored manifests |
 | `validate-vector-config.yaml` | Validate Vector Config | `vector-config` | Vector contracts |
 
 The two file renames in this mapping are `lint-ci.yaml` to

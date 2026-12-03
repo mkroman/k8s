@@ -46,6 +46,13 @@ shared_paths = [
   "astrarium/Cargo.toml",
   "astrarium/Cargo.lock",
   "astrarium/compose.yaml",
+  # A bump of a vendored upstream manifest can affect every app that bootstraps
+  # from it, even though no app source path matches the manifest directory.
+  "argo-cd/base",
+  "prometheus-operator/base",
+  "gateway-api/manifests",
+  "cloudnative-pg/manifests",
+  "sealed-secrets/base",
 ]
 
 # The adapter appends these paths to project.shared_paths, so a catalogue

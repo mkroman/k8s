@@ -1,0 +1,13 @@
+format = 1
+tool_version = "0.1.0"
+name = "cloudnative-pg"
+version = "1.30.0"
+tag = "v1.30.0"
+commit = "4b5e244a7d031f67e025c83c1555e7726ecbbfa1"
+verified = true
+digest = "sha256:f8bede43fe4ee0d478c2355b204a36876b2ae4faac60f2a9452280b293da3b88"
+digest_kind = "asset"
+source_ref = "release-asset:461304060"
+file = "cloudnative-pg/manifests/cnpg-1.30.0.yaml"
+size = 1262410
+hold = false

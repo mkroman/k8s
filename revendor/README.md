@@ -1,0 +1,122 @@
+# revendor
+
+Keep vendored upstream manifests in step with their releases.
+
+`revendor` is the Renovate-style updater for files this repository vendors
+verbatim: Argo CD's install manifest, the Prometheus Operator bundle, Gateway
+API CRDs, the CloudNativePG operator and Barman plugin, and the Sealed Secrets
+controller. Renovate can bump version strings; it cannot replace a 4 MB
+manifest, rewrite a kustomization reference, and keep the Prometheus Operator
+admission webhook's image and labels in step. `revendor` does exactly that, with
+verification and a pull request per component.
+
+## How it works
+
+- `catalog.toml` declares each component: where the bytes come from, where they
+  live, which files reference them, which hand-written files carry version pins,
+  and which checks must pass.
+- `locks/<component>.toml` records the verified state: version, tag, the commit
+  the tag resolved to, the digest of the bytes and where that digest came from,
+  the immutable upstream reference (asset id or git blob), the file hash, and a
+  human-owned `hold` flag.
+- One lock per component means update branches never conflict with each other.
+
+```console
+revendor check                 # offline: locks, files, references, inline pins
+revendor outdated              # upstream versions and readiness
+revendor plan argo-cd --latest # pure change set, no writes
+revendor update argo-cd --to 3.6.5
+revendor adopt sealed-secrets --to 0.36.6
+revendor verify                # re-download and prove every lock
+revendor publish --changeset /tmp/argo-cd.json
+```
+
+`check` is the CI gate; offline, it proves the locks, files, references, tags,
+source kinds and git blob identities agree. The scheduled workflow also runs
+`verify`, which re-downloads every locked artifact and proves the recorded
+commit, source reference, digest and local file. `plan` writes a change set
+(JSON) that `apply` and `publish` consume, so the bytes validated on the runner
+are the bytes published.
+
+## Verification
+
+- Tags are resolved to an immutable commit; source files are downloaded by
+  commit (via the contents and blobs APIs), never from a mutable tag or a CDN.
+- Release assets are downloaded by immutable asset id with redirects disabled;
+  each redirect hop must stay on GitHub's asset hosts. The download client is
+  unauthenticated and capped at 64 MiB.
+- The SHA-256 of the bytes must equal GitHub's release asset digest (or the
+  digest recorded when GitHub reports none). For git-file sources, the git blob
+  SHA-1 is recomputed.
+- The catalog's assertions (expected image tags, headers, counts) must hold.
+- CRD removals are refused: the operator applications run with `prune` and
+  `selfHeal`, so a dropped CRD would delete every stored custom resource. Pass
+  `--allow-crd-removal` only after confirming the stored resources are
+  expendable.
+- `verification.verified` is recorded; a regression from verified to unverified
+  is refused.
+- A release is only "ready" once its asset exists with a digest and is at least
+  10 minutes old (`ready_after`), because upstreams upload assets minutes after
+  publishing and sometimes publish replacements. Cooldown is off by default and
+  can be enabled per component with `min_age`.
+- A change set records the default-branch commit it was planned against.
+  Publishing refuses when that commit moved, so a concurrent merge cannot be
+  reverted by a stale plan.
+
+What it cannot prove: build provenance. The upstream projects sign binaries, not
+these YAML manifests; the tool anchors integrity to GitHub's asset digest and
+the tag's commit.
+
+## Policy
+
+- `breaking = "major"` is the default, so 0.x minors are proposed automatically;
+  set `breaking = "caret"` per component to treat the first non-zero component
+  as breaking.
+- Major bumps need `--allow-major` (the manual dispatch input).
+- `hold = true` in a lock suppresses a component until a human clears it. The
+  updater preserves it.
+- An open human pull request with a `<component>/vX.Y.Z` branch in this
+  repository makes the component "in flight"; the updater skips it instead of
+  opening a duplicate. An open bot pull request already carrying the same
+  target version is also left untouched.
+
+## Pull requests
+
+The scheduled `Revendor Updates` workflow runs `outdated`, then one job per
+component with an update: plan, apply, run the catalog's validation tasks
+(`validate:kustomize`, `lint:yaml`), and publish. Publishing creates or updates
+one mutable `vendor/<component>` branch and one pull request titled
+`<component>: Update to vX.Y.Z`. The body is generated from the change set:
+versions, commit, digest, CRD and image deltas, line counts.
+
+Planning needs `REVENDOR_TOKEN`, a fine-grained personal access token that can
+read public repositories (for upstream releases) and has Contents and Pull
+requests write access to this repository, with no Workflows permission.
+`GITHUB_TOKEN` cannot read other repositories. Publishing additionally needs
+the `REVENDOR_PUBLISH` variable set to `true`; it starts unset so the scheduled
+run only plans and validates until the maintainer enables writing. Pull
+requests opened with `GITHUB_TOKEN` do not trigger CI, which is why the bot uses
+a real token.
+
+## Development
+
+```console
+mise run revendor:fmt
+mise run revendor:clippy
+mise run revendor:test
+mise run revendor:build
+mise run validate:vendored
+```
+
+Releases are cut with a `revendor-vX.Y.Z` tag. The release workflow publishes
+`revendor-<version>-<target>.tar.gz` plus `SHA256SUMS`; `setup-revendor` installs
+a pinned, checksum-verified binary from `.github/revendor-version`.
+
+## Adding a component
+
+1. Add a `[[components]]` block to `catalog.toml` with the source, path template,
+   references, owned glob and validation tasks.
+2. Run `revendor adopt <name> --to <current version>`; it refuses unless the
+   committed file is byte-identical to upstream.
+3. Run `revendor check` and open the pull request that adds the catalog entry,
+   the lock and the file (if it is new).

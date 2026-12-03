@@ -24,6 +24,7 @@ env:
   MISE_TASK_RUN_AUTO_INSTALL: "false"
   YAMLLINT_VERSION: "1.38.0"
   KUBECTL_VERSION: "v1.37.1"
+  RUST_VERSION: "1.100.1"
 
 jobs:
   yaml:
@@ -85,3 +86,36 @@ jobs:
         run: mise run validate:chart-cases
       - name: Validate e2e probe contract
         run: mise run validate:e2e-contract
+
+  vendored:
+    name: Validate vendored manifests
+    # Unconditional on purpose: the repository ruleset's required checks cannot
+    # depend on a path filter, so this job must report on every pull request.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          set -euo pipefail
+          if ! rustup toolchain list | grep -q "^${RUST_VERSION}"; then
+            rustup toolchain install "${RUST_VERSION}" \
+              --component clippy,rustfmt --profile minimal
+          fi
+          rustup component add --toolchain "${RUST_VERSION}" clippy rustfmt
+          rustup default "${RUST_VERSION}"
+          rustc --version
+      - name: Cache Revendor target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: revendor/target
+          key: revendor-validate-${{ hashFiles('revendor/Cargo.lock') }}
+          restore-keys: |
+            revendor-validate-
+      - name: Build Revendor
+        run: cargo build --locked --manifest-path revendor/Cargo.toml
+      - name: Check vendored manifests
+        run: ./revendor/target/debug/revendor check --repo-root .

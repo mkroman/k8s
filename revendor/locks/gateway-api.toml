@@ -1,0 +1,13 @@
+format = 1
+tool_version = "0.1.0"
+name = "gateway-api"
+version = "1.6.0"
+tag = "v1.6.0"
+commit = "89b3b0c3fa63f9342f43ba0fb2cf93d6aab53af7"
+verified = true
+digest = "sha256:a557172e8348f758479e9ee4000bbbb4b4aa48302a6b73461823ea5349bad56d"
+digest_kind = "asset"
+source_ref = "release-asset:461361800"
+file = "gateway-api/manifests/standard-install-v1.6.0.yaml"
+size = 1170953
+hold = false

@@ -3,7 +3,8 @@
 GitOps app-of-apps for a home-lab Kubernetes cluster managed by Argo CD.
 Deeper docs: `hack/ci/README.md` (CI scripts, mise-managed tools),
 `astrarium/README.md` (Astrarium e2e runner), `hack/e2e/README.md` (shared e2e
-inputs), `spegel/README.md` (containerd).
+inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
+(containerd).
 
 ## How it is wired
 
@@ -93,6 +94,35 @@ inputs), `spegel/README.md` (containerd).
   in separate worktrees. The manager reviews each change for API consistency,
   idiom, security, and tests before merging.
 
+## Vendored manifests
+
+- Vendored upstream manifests (for example the Argo CD install bundle) are
+  tracked by `revendor/catalog.toml` and one lock per component. Never
+  hand-edit a vendored file or its lock: the bytes, digest, size, source
+  reference, and the files that reference them must stay consistent.
+- Use `revendor plan <component> --latest|--to <version> --changeset <path>`,
+  `revendor update <component> --latest`, and `revendor adopt <component>` to
+  change a component. Inspect state with `revendor outdated [--json]` and
+  `revendor check`; `revendor verify` re-downloads the locked artifact and
+  proves its digest. `revendor plan` exits 2 when there is nothing to do, not
+  ready, or refused; exit 1 is an error.
+- `mise run validate:vendored` runs `revendor check` offline over the catalog,
+  locks, files, and references. It is required in CI and must pass on every
+  pull request.
+- `.github/workflows/revendor-updates.yaml` runs daily and opens one pull
+  request per component through `revendor publish` using the fine-grained
+  `REVENDOR_TOKEN` PAT. The PAT must be able to read public repositories for
+  upstream releases (the workflow `GITHUB_TOKEN` cannot) and write Contents and
+  Pull requests here. Publishing also requires the `REVENDOR_PUBLISH`
+  repository variable; without it, updates are planned and validated but never
+  published. Each update is validated with `mise run validate:kustomize` and
+  `mise run lint:yaml` before it is published.
+- `.github/workflows/revendor-ci.yaml` runs the Revendor format, Clippy, test,
+  documentation, and release-build gates.
+  `.github/workflows/revendor-release.yaml` publishes `revendor-vX.Y.Z`
+  binaries; update `.github/revendor-version` and the workspace version
+  together.
+
 ## Checks
 
 Install the pinned CI tools with `mise install --locked`. `kubectl` and
@@ -109,17 +139,19 @@ cargo build --locked --release
 ```
 
 The same gates run through mise from the repository root (`rust:fmt`,
-`rust:clippy`, `rust:test` and `rust:build` use `astrarium/Cargo.toml`). Run
-`mise tasks` to list the available tasks and their descriptions. Repository
-checks:
+`rust:clippy`, `rust:test` and `rust:build` use `astrarium/Cargo.toml`;
+`revendor:fmt`, `revendor:clippy`, `revendor:test` and `revendor:build` use
+`revendor/Cargo.toml`). Run `mise tasks` to list the available tasks and their
+descriptions. Repository checks:
 
 ```bash
 mise run lint                               # jactionlint, ShellCheck, YAML
-mise run validate                           # Kustomize, Helm, chart cases, e2e contract, dashboards
+mise run validate                           # Kustomize, Helm, chart cases, e2e contract, dashboards, vendored
 mise run validate:helm                      # every chart
 mise run validate:helm spegel               # one chart, useful while iterating
+mise run validate:vendored                  # vendored manifests match their locks
 mise run validate:vector                    # needs PyYAML and helm repos from hack/e2e/apps.yaml
-mise run rust                               # Astrarium fmt, Clippy and tests
+mise run rust                               # Astrarium and Revendor fmt, Clippy and tests
 mise run check                              # lint + validate + rust
 mise run 'lint:*'                           # run a task group
 mise run --tag validate                     # select every validation task

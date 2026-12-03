@@ -1,0 +1,184 @@
+//! The per-component lock file.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{CoreError, Result};
+
+/// Schema version of the lock format written by this tool.
+pub const LOCK_FORMAT: u32 = 1;
+
+/// Where the recorded digest came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DigestKind {
+    /// The digest GitHub reports for a release asset.
+    Asset,
+    /// The git blob SHA-1 reported by the contents API.
+    GitBlob,
+    /// A digest computed from the downloaded bytes when GitHub reports none.
+    Computed,
+}
+
+impl DigestKind {
+    /// Human-readable label used in reports.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Asset => "asset digest",
+            Self::GitBlob => "git blob",
+            Self::Computed => "computed",
+        }
+    }
+}
+
+/// Verified state for one component.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lock {
+    /// Lock schema version.
+    pub format: u32,
+    /// Version of `revendor` that wrote the lock.
+    pub tool_version: String,
+    /// Component name.
+    pub name: String,
+    /// Semantic version without the tag prefix.
+    pub version: String,
+    /// Upstream tag.
+    pub tag: String,
+    /// Full commit SHA the tag resolved to.
+    pub commit: String,
+    /// Whether GitHub reports the commit signature as verified.
+    pub verified: bool,
+    /// Digest of the vendored file, `sha256:<hex>`.
+    pub digest: String,
+    /// Where the digest came from.
+    pub digest_kind: DigestKind,
+    /// Immutable upstream reference: `release-asset:<id>` or `git-blob:<sha>`.
+    pub source_ref: String,
+    /// Repository-relative path of the vendored file.
+    pub file: String,
+    /// Size of the vendored file in bytes.
+    pub size: u64,
+    /// Human-owned suppression flag; preserved verbatim by the updater.
+    #[serde(default)]
+    pub hold: bool,
+}
+
+impl Lock {
+    /// Returns the repository-relative lock path for a component.
+    #[must_use]
+    pub fn path_for(lock_dir: &str, component: &str) -> String {
+        format!("{lock_dir}/{component}.toml")
+    }
+
+    /// Loads and validates a lock file.
+    pub fn load(path: &Path, component: &str) -> Result<Self> {
+        let text = std::fs::read_to_string(path).map_err(|source| CoreError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        let lock: Self = toml::from_str(&text).map_err(|source| CoreError::TomlRead {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        lock.validate(component)?;
+        Ok(lock)
+    }
+
+    /// Serialises the lock in canonical TOML.
+    pub fn to_toml(&self) -> Result<String> {
+        let mut text = toml::to_string_pretty(self)?;
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        Ok(text)
+    }
+
+    fn validate(&self, component: &str) -> Result<()> {
+        if self.format != LOCK_FORMAT {
+            return Err(CoreError::Lock {
+                component: component.to_owned(),
+                message: format!("unsupported format {}, expected {LOCK_FORMAT}", self.format),
+            });
+        }
+        if self.name != component {
+            return Err(CoreError::Lock {
+                component: component.to_owned(),
+                message: format!("lock names component {:?}", self.name),
+            });
+        }
+        if self.version.parse::<semver::Version>().is_err() {
+            return Err(CoreError::Lock {
+                component: component.to_owned(),
+                message: format!("version {:?} is not semver", self.version),
+            });
+        }
+        if !self.digest.starts_with("sha256:") || self.digest.len() != 71 {
+            return Err(CoreError::Lock {
+                component: component.to_owned(),
+                message: format!("digest {:?} is not sha256:<hex>", self.digest),
+            });
+        }
+        if self.commit.len() != 40 || !self.commit.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(CoreError::Lock {
+                component: component.to_owned(),
+                message: format!("commit {:?} is not a full SHA", self.commit),
+            });
+        }
+        if !(self.source_ref.starts_with("release-asset:")
+            || self.source_ref.starts_with("git-blob:"))
+        {
+            return Err(CoreError::Lock {
+                component: component.to_owned(),
+                message: format!("source_ref {:?} is not recognised", self.source_ref),
+            });
+        }
+        Ok(())
+    }
+
+    /// Returns the hex digest without the `sha256:` prefix.
+    #[must_use]
+    pub fn digest_hex(&self) -> &str {
+        self.digest.strip_prefix("sha256:").unwrap_or(&self.digest)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lock() -> Lock {
+        Lock {
+            format: LOCK_FORMAT,
+            tool_version: "0.1.0".to_owned(),
+            name: "demo".to_owned(),
+            version: "1.2.3".to_owned(),
+            tag: "v1.2.3".to_owned(),
+            commit: "a".repeat(40),
+            verified: true,
+            digest: format!("sha256:{}", "b".repeat(64)),
+            digest_kind: DigestKind::Asset,
+            source_ref: "release-asset:1".to_owned(),
+            file: "demo/manifests/demo-v1.2.3.yaml".to_owned(),
+            size: 42,
+            hold: false,
+        }
+    }
+
+    #[test]
+    fn round_trips_canonically() {
+        let lock = lock();
+        let text = lock.to_toml().expect("serialises");
+        let parsed: Lock = toml::from_str(&text).expect("parses");
+        assert_eq!(parsed.version, lock.version);
+        assert_eq!(parsed.to_toml().expect("serialises"), text);
+    }
+
+    #[test]
+    fn rejects_wrong_component() {
+        let lock = lock();
+        assert!(lock.validate("other").is_err());
+    }
+}

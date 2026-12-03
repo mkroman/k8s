@@ -16,6 +16,7 @@ locally so failures can be reproduced without pushing.
 | `validate-ci-images.sh` | The kind node image, compose images, and rendered upgrade-app images exist in the prefixed registry. Uses `docker buildx imagetools inspect`. |
 | `prepare-ci-images.sh` | Pulls host-side images through the prefixed registry and retags them with their original names for kind and compose. |
 | `validate-dashboards.py` | Grafana dashboard JSON: datasource references, variable convention, panel IDs, and removed panel types. |
+| `validate:vendored` | Every vendored manifest matches its lock, its references, and its owned globs. Runs `revendor check`, which is offline. |
 
 `kubeconform` runs with `-ignore-missing-schemas` because the repository
 contains operator CRDs whose schemas are not published by Kubernetes. Known
@@ -54,8 +55,9 @@ select a group:
 | `mise run validate:chart-cases` | `validate-chart-cases.sh` |
 | `mise run validate:e2e-contract` | `validate-e2e-contract.sh` |
 | `mise run validate:dashboards` | `validate-dashboards.py` |
+| `mise run validate:vendored` | `revendor check`: vendored files, locks, references, and owned globs |
 | `mise run validate:vector` | `test-vector-config.py`; see its prerequisites below |
-| `mise run rust` | Astrarium `rust:fmt`, `rust:clippy` and `rust:test` |
+| `mise run rust` | Astrarium and Revendor `rust:fmt`, `rust:clippy` and `rust:test` |
 | `mise run check` | `lint` + `validate` + `rust` |
 | `mise run check:all` | `check` + the opt-in Vector contract check |
 
@@ -87,7 +89,8 @@ mise run lint               # all lint tasks
 mise run validate           # all manifest/chart validations except Vector
 mise run validate:helm      # every chart
 mise run validate:helm spegel  # one chart, useful while iterating
-mise run rust               # Astrarium fmt, Clippy and tests
+mise run validate:vendored  # vendored manifests match their locks
+mise run rust               # Astrarium and Revendor fmt, Clippy and tests
 mise run check              # lint + validate + rust
 ```
 
@@ -138,6 +141,13 @@ install a tool, persist the token with `persist_github_token: true` or set
 - `.github/workflows/container-images.yaml` builds, signs, and pins the ser2net
   image; `.github/workflows/container-images-release.yaml` runs it for
   `ser2net-*` tags.
+- `.github/workflows/revendor-ci.yaml` runs the Revendor formatting, Clippy,
+  test, documentation, and release-build checks.
+- `.github/workflows/revendor-release.yaml` publishes the `revendor` binaries
+  for `revendor-v*` tags.
+- `.github/workflows/revendor-updates.yaml` runs the scheduled vendored-manifest
+  updater. It publishes pull requests with `REVENDOR_TOKEN`; without the secret,
+  updates are validated but not published.
 - `.github/workflows/validate-automation.yaml` runs `jactionlint` (the
   `correctness` profile), shellcheck, the Renovate config validator, and zizmor.
 - `.github/workflows/validate-grafana-dashboards.yaml` validates the dashboard

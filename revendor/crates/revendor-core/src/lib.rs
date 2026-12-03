@@ -1,0 +1,24 @@
+//! Domain model and planning logic for `revendor`.
+//!
+//! This crate is deliberately free of network access. It loads the catalog and
+//! locks, renders file paths, selects the next allowed release, builds a
+//! [`ChangeSet`], applies it to a worktree, and verifies committed state.
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+
+pub mod catalog;
+pub mod changeset;
+pub mod check;
+pub mod error;
+pub mod lock;
+pub mod model;
+pub mod summary;
+pub mod util;
+pub mod version;
+
+pub use catalog::{Breaking, Catalog, Component, Edit, Preflight, Settings, Source};
+pub use changeset::{ChangeSet, FileChange};
+pub use check::CheckIssue;
+pub use error::{CoreError, Result};
+pub use lock::{DigestKind, Lock};
+pub use model::{AssetInfo, CommitInfo, PullInfo, ReleaseInfo};
+pub use summary::Summary;

@@ -1,0 +1,62 @@
+//! Data returned by the GitHub client and consumed by the planner.
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+/// A GitHub release, reduced to the fields `revendor` needs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReleaseInfo {
+    /// Release tag, for example `v3.6.4`.
+    pub tag: String,
+    /// Whether the release is a draft.
+    pub draft: bool,
+    /// Whether the release is marked as a pre-release.
+    pub prerelease: bool,
+    /// When the release was published.
+    pub published_at: Option<Timestamp>,
+    /// Release assets.
+    pub assets: Vec<AssetInfo>,
+}
+
+/// A release asset.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssetInfo {
+    /// Asset file name.
+    pub name: String,
+    /// Immutable asset id used for downloads.
+    pub id: u64,
+    /// GitHub-computed digest, for example `sha256:...`.
+    pub digest: Option<String>,
+    /// Asset size in bytes.
+    pub size: u64,
+    /// When the asset was uploaded.
+    pub created_at: Option<Timestamp>,
+}
+
+/// The commit a tag resolves to.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CommitInfo {
+    /// Full commit SHA.
+    pub sha: String,
+    /// Whether GitHub reports the commit signature as verified.
+    pub verified: bool,
+    /// Commit timestamp.
+    pub committed_at: Timestamp,
+}
+
+/// An open pull request, reduced to the fields the planner needs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PullInfo {
+    /// Pull request number.
+    pub number: u64,
+    /// Source branch name.
+    pub head: String,
+    /// Full name of the repository the head branch lives in, when GitHub reports it.
+    pub head_repo: Option<String>,
+    /// Base branch name.
+    pub base_ref: String,
+    /// Pull request title.
+    pub title: String,
+    /// Whether the pull request is a draft.
+    pub draft: bool,
+}

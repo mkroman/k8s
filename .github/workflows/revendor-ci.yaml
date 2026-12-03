@@ -1,0 +1,98 @@
+name: Revendor CI
+
+on:
+  pull_request:
+    paths:
+    - "revendor/**"
+    - ".github/workflows/revendor-*.yaml"
+    - ".github/actions/setup-revendor/**"
+  push:
+    branches: [main]
+    paths:
+    - "revendor/**"
+    - ".github/workflows/revendor-*.yaml"
+    - ".github/actions/setup-revendor/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: revendor-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: "1.100.1"
+
+jobs:
+  revendor:
+    name: Revendor Rust checks
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 1
+    - name: Install Rust
+      run: |
+        set -euo pipefail
+        if ! rustup toolchain list | grep -q "^${RUST_VERSION}"; then
+          rustup toolchain install "${RUST_VERSION}" \
+            --component clippy,rustfmt --profile minimal
+        fi
+        rustup component add --toolchain "${RUST_VERSION}" clippy rustfmt
+        rustup default "${RUST_VERSION}"
+        rustc --version
+        cargo --version
+    - name: Cache Cargo and target
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          revendor/target
+        key: ${{ runner.os }}-cargo-revendor-${{ env.RUST_VERSION }}-${{ hashFiles('revendor/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-revendor-${{ env.RUST_VERSION }}-
+    - name: Check formatting
+      timeout-minutes: 5
+      run: cargo fmt --manifest-path revendor/Cargo.toml --all -- --check
+    - name: Run Clippy
+      timeout-minutes: 10
+      run: cargo clippy --locked --manifest-path revendor/Cargo.toml --all-targets --all-features -- -D warnings
+    - name: Run tests
+      timeout-minutes: 10
+      run: cargo test --locked --manifest-path revendor/Cargo.toml --all-features
+    - name: Build documentation
+      timeout-minutes: 10
+      run: cargo doc --locked --no-deps --manifest-path revendor/Cargo.toml
+    - name: Build release binary
+      timeout-minutes: 15
+      run: cargo build --locked --release --manifest-path revendor/Cargo.toml
+    - name: Write summary
+      if: always()
+      env:
+        JOB_STATUS: ${{ job.status }}
+      run: |
+        set -euo pipefail
+        {
+          echo "## Revendor CI"
+          echo
+          echo "Rust \`${RUST_VERSION}\` in \`revendor/\`."
+          echo
+          echo "| Check | Command |"
+          echo "| --- | --- |"
+          echo "| Format | \`cargo fmt --all --check\` |"
+          echo "| Lints | \`cargo clippy --locked --all-targets --all-features -- -D warnings\` |"
+          echo "| Tests | \`cargo test --locked --all-features\` |"
+          echo "| Docs | \`cargo doc --locked --no-deps\` |"
+          echo "| Release build | \`cargo build --locked --release\` |"
+          echo
+          echo "Result: **${JOB_STATUS}**."
+        } >>"${GITHUB_STEP_SUMMARY}"
