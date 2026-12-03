@@ -5,7 +5,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::error::{CoreError, Result};
-use crate::util::safe_join;
+use crate::path::safe_join;
 
 /// Repository-wide settings for the catalog.
 #[derive(Debug, Clone, Deserialize)]

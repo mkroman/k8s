@@ -141,8 +141,6 @@ pub(crate) fn sanitize_url(url: &str) -> String {
     }
 }
 
-impl miette::Diagnostic for GithubError {}
-
 #[cfg(test)]
 mod tests {
     use super::*;

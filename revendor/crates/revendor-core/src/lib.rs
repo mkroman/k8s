@@ -8,11 +8,14 @@
 pub mod catalog;
 pub mod changeset;
 pub mod check;
+pub mod digest;
 pub mod error;
 pub mod lock;
+pub mod markdown;
 pub mod model;
+pub mod path;
 pub mod summary;
-pub mod util;
+pub mod template;
 pub mod version;
 
 pub use catalog::{Breaking, Catalog, Component, Edit, Preflight, Settings, Source};

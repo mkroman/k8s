@@ -6,9 +6,11 @@ use std::path::Path;
 use regex::Regex;
 
 use crate::catalog::{Catalog, Component, Edit};
+use crate::digest::{git_blob_sha1, sha256_hex};
 use crate::error::{CoreError, Result};
 use crate::lock::{DigestKind, Lock};
-use crate::util::{basename, git_blob_sha1, glob_match, read_text, safe_join, sha256_hex};
+use crate::path::{basename, glob_match, read_bytes, read_text, safe_join};
+use crate::template::render;
 
 /// One problem found by `revendor check`.
 #[derive(Debug, Clone)]
@@ -278,18 +280,13 @@ fn check_edit(root: &Path, name: &str, lock: &Lock, edit: &Edit, issues: &mut Ve
             ),
         ));
     }
-    let expected = crate::util::render(&edit.replace, &lock.version, &lock.version);
+    let expected = render(&edit.replace, &lock.version, &lock.version);
     if content.matches(&expected).count() < edit.count {
         issues.push(CheckIssue::new(
             Some(name),
             format!("{} is missing {:?}", edit.path, expected),
         ));
     }
-}
-
-fn read_bytes(root: &Path, relative: &str) -> Result<Vec<u8>> {
-    let path = safe_join(root, relative)?;
-    std::fs::read(&path).map_err(|source| CoreError::Read { path, source })
 }
 
 fn versioned_regex(template: &str) -> Option<Regex> {
@@ -338,7 +335,6 @@ mod tests {
     use super::*;
     use crate::catalog::{Catalog, Component};
     use crate::lock::{DigestKind, LOCK_FORMAT};
-    use crate::util::sha256_hex;
 
     fn component() -> Component {
         let text = r#"

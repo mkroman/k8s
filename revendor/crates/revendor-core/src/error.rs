@@ -125,5 +125,3 @@ pub enum CoreError {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }
-
-impl miette::Diagnostic for CoreError {}
