@@ -241,7 +241,7 @@ pub async fn run_suite(
     }
 
     if let Err(error) =
-        prepare_cold_start_apps(manifest, plan, &cluster, &handle, &kube, clock.as_ref()).await
+        prepare_cold_start_apps(manifest, plan, &handle, &kube, clock.as_ref()).await
     {
         warn!(%error, "cold-start preparation failed; keeping the cluster");
         return Err(error);

@@ -10,37 +10,33 @@ use futures::StreamExt as _;
 use tracing::info;
 
 use astrarium_suite::ClusterName;
-use astrarium_toolchain::command::CommandRunner;
 
 use super::error::ClusterError;
-use super::kind::KindCluster;
 
-impl<R: CommandRunner> KindCluster<R> {
-    /// Removes an image from every node in the cluster.
-    ///
-    /// This is used by cold-image probes such as Spegel. Docker is accessed
-    /// through its API (the Rust binary never invokes the `docker` CLI); the
-    /// node's `crictl` is tried first, with `ctr` as a fallback.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ClusterError::Docker`] when the daemon or an exec fails, and
-    /// [`ClusterError::State`] when an image cannot be removed.
-    pub async fn remove_image_from_nodes(
-        &self,
-        cluster: &ClusterName,
-        image: &str,
-    ) -> Result<(), ClusterError> {
-        let docker = docker_client()?;
-        let containers = node_containers(&docker, cluster).await?;
-        if containers.is_empty() {
-            return Err(ClusterError::State(format!(
-                "kind cluster {:?} has no node containers",
-                cluster.as_str()
-            )));
-        }
-        for container in containers {
-            let script = r#"
+/// Removes an image from every node in the cluster.
+///
+/// This is used by cold-image probes such as Spegel. Docker is accessed
+/// through its API (the Rust binary never invokes the `docker` CLI); the
+/// node's `crictl` is tried first, with `ctr` as a fallback.
+///
+/// # Errors
+///
+/// Returns [`ClusterError::Docker`] when the daemon or an exec fails, and
+/// [`ClusterError::State`] when an image cannot be removed.
+pub async fn remove_image_from_nodes(
+    cluster: &ClusterName,
+    image: &str,
+) -> Result<(), ClusterError> {
+    let docker = docker_client()?;
+    let containers = node_containers(&docker, cluster).await?;
+    if containers.is_empty() {
+        return Err(ClusterError::State(format!(
+            "kind cluster {:?} has no node containers",
+            cluster.as_str()
+        )));
+    }
+    for container in containers {
+        let script = r#"
 image="$1"
 if out=$(crictl rmi "$image" 2>&1); then exit 0; fi
 case "$out" in
@@ -54,86 +50,82 @@ printf '%s
 ' "$out" >&2
 exit 1
 "#;
-            let (code, stdout, stderr) = docker_exec(
-                &docker,
-                &container,
-                vec![
-                    "sh".to_owned(),
-                    "-c".to_owned(),
-                    script.to_owned(),
-                    "sh".to_owned(),
-                    image.to_owned(),
-                ],
-            )
-            .await?;
-            if code != 0 {
-                return Err(ClusterError::State(format!(
-                    "could not remove image {image} from kind node {container}: {}",
-                    if stderr.trim().is_empty() {
-                        stdout.trim()
-                    } else {
-                        stderr.trim()
-                    }
-                )));
-            }
-            info!(node = %container, image, "cold-start image is absent");
+        let (code, stdout, stderr) = docker_exec(
+            &docker,
+            &container,
+            vec![
+                "sh".to_owned(),
+                "-c".to_owned(),
+                script.to_owned(),
+                "sh".to_owned(),
+                image.to_owned(),
+            ],
+        )
+        .await?;
+        if code != 0 {
+            return Err(ClusterError::State(format!(
+                "could not remove image {image} from kind node {container}: {}",
+                if stderr.trim().is_empty() {
+                    stdout.trim()
+                } else {
+                    stderr.trim()
+                }
+            )));
         }
-        Ok(())
+        info!(node = %container, image, "cold-start image is absent");
     }
+    Ok(())
+}
 
-    /// Verifies the containerd settings the registry mirrors and Spegel rely on.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ClusterError::Containerd`] when a required setting is absent.
-    pub async fn verify_containerd_config(
-        &self,
-        cluster: &ClusterName,
-    ) -> Result<(), ClusterError> {
-        let docker = docker_client()?;
-        let containers = node_containers(&docker, cluster).await?;
-        for container in containers {
-            let (code, stdout, stderr) = docker_exec(
-                &docker,
-                &container,
-                vec![
-                    "sh".to_owned(),
-                    "-c".to_owned(),
-                    "cat /etc/containerd/config.toml".to_owned(),
-                ],
-            )
-            .await?;
-            if code != 0 {
+/// Verifies the containerd settings the registry mirrors and Spegel rely on.
+///
+/// # Errors
+///
+/// Returns [`ClusterError::Containerd`] when a required setting is absent.
+pub async fn verify_containerd_config(cluster: &ClusterName) -> Result<(), ClusterError> {
+    let docker = docker_client()?;
+    let containers = node_containers(&docker, cluster).await?;
+    for container in containers {
+        let (code, stdout, stderr) = docker_exec(
+            &docker,
+            &container,
+            vec![
+                "sh".to_owned(),
+                "-c".to_owned(),
+                "cat /etc/containerd/config.toml".to_owned(),
+            ],
+        )
+        .await?;
+        if code != 0 {
+            return Err(ClusterError::Containerd {
+                node: container,
+                message: format!("could not read config: {}", stderr.trim()),
+            });
+        }
+        for (needle, message) in [
+            (
+                "config_path = \"/etc/containerd/certs.d\"",
+                "config_path is not /etc/containerd/certs.d",
+            ),
+            (
+                "discard_unpacked_layers = false",
+                "discard_unpacked_layers is not false",
+            ),
+            (
+                "content_sharing_policy = \"isolated\"",
+                "content_sharing_policy is not isolated",
+            ),
+        ] {
+            if !stdout.lines().any(|line| line.trim() == needle) {
                 return Err(ClusterError::Containerd {
                     node: container,
-                    message: format!("could not read config: {}", stderr.trim()),
+                    message: message.to_owned(),
                 });
             }
-            for (needle, message) in [
-                (
-                    "config_path = \"/etc/containerd/certs.d\"",
-                    "config_path is not /etc/containerd/certs.d",
-                ),
-                (
-                    "discard_unpacked_layers = false",
-                    "discard_unpacked_layers is not false",
-                ),
-                (
-                    "content_sharing_policy = \"isolated\"",
-                    "content_sharing_policy is not isolated",
-                ),
-            ] {
-                if !stdout.lines().any(|line| line.trim() == needle) {
-                    return Err(ClusterError::Containerd {
-                        node: container,
-                        message: message.to_owned(),
-                    });
-                }
-            }
-            info!(node = %container, "containerd configuration verified");
         }
-        Ok(())
+        info!(node = %container, "containerd configuration verified");
     }
+    Ok(())
 }
 
 fn docker_client() -> Result<Docker, ClusterError> {

@@ -12,6 +12,7 @@ mod kind;
 mod kind_config;
 mod registry;
 
+pub use docker::{remove_image_from_nodes, verify_containerd_config};
 pub use error::ClusterError;
 pub use kind::{ClusterHandle, ClusterOptions, KindCluster, is_owned_cluster_name};
 pub use registry::resolve_registry_host;
