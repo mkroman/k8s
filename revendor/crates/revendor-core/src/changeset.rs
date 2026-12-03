@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::Component;
 use crate::error::{CoreError, Result};
 use crate::lock::{DigestKind, LOCK_FORMAT, Lock};
-use crate::model::CommitInfo;
+use crate::model::{CommitInfo, ReleaseNote};
 use crate::summary::{Summary, summarize};
 use crate::util::{
     basename, delete_file, escape_markdown, read_bytes, read_text, render, sha256_hex, write_file,
@@ -50,6 +50,8 @@ pub struct ChangeSet {
     pub file: String,
     /// Release URL, when the source has one.
     pub release_url: Option<String>,
+    /// Release notes for every version between the locked and target release.
+    pub release_notes: Vec<ReleaseNote>,
     /// File writes and deletes, in crash-safe order.
     pub files: Vec<FileChange>,
     /// Structural summary of the manifest change.
@@ -154,6 +156,8 @@ pub struct Upstream<'a> {
     pub bytes: &'a [u8],
     /// Release URL.
     pub release_url: Option<String>,
+    /// Release notes for the versions being updated through.
+    pub notes: &'a [ReleaseNote],
 }
 
 /// Settings shared by every change set built in one run.
@@ -337,6 +341,7 @@ pub fn build(
         file: new_file.clone(),
         base: options.base.to_owned(),
         release_url: upstream.release_url.clone(),
+        release_notes: upstream.notes.to_vec(),
         files: writes,
         summary,
         commit_title: title.clone(),
@@ -402,68 +407,149 @@ pub fn apply(root: &Path, changeset: &ChangeSet) -> Result<()> {
     Ok(())
 }
 
+/// GitHub's maximum pull request body length, in characters.
+pub const PR_BODY_LIMIT: usize = 65_536;
+
 fn render_pr_body(changeset: &ChangeSet, component: &Component) -> String {
-    let mut body = String::new();
+    let mut prefix = String::new();
     let previous = changeset
         .previous_version
         .as_deref()
         .unwrap_or("none")
         .to_owned();
-    body.push_str(&format!(
+    prefix.push_str(&format!(
         "## {}: {} → {}\n\n",
         escape_markdown(&changeset.component),
         escape_markdown(&previous),
         escape_markdown(&changeset.version)
     ));
-    body.push_str("| | |\n|---|---|\n");
+    prefix.push_str("| | |\n|---|---|\n");
     if let Some(url) = &changeset.release_url {
-        body.push_str(&format!("| Release | {} |\n", escape_markdown(url)));
+        prefix.push_str(&format!("| Release | {} |\n", escape_markdown(url)));
     }
-    body.push_str(&format!(
+    prefix.push_str(&format!(
         "| Tag | `{}` |\n",
         escape_markdown(&changeset.tag)
     ));
-    body.push_str(&format!(
+    prefix.push_str(&format!(
         "| Commit | `{}` (verified: {}) |\n",
         escape_markdown(&changeset.commit),
         if changeset.verified { "yes" } else { "no" }
     ));
-    body.push_str(&format!(
+    prefix.push_str(&format!(
         "| Digest | `{}` ({}) |\n",
         escape_markdown(&changeset.digest),
         changeset.digest_kind.label()
     ));
-    body.push_str(&format!(
+    prefix.push_str(&format!(
         "| File | `{}` |\n",
         escape_markdown(&changeset.file)
     ));
-    body.push_str("\n### Manifest changes\n\n");
-    push_list(&mut body, "CRDs added", &changeset.summary.crds_added);
-    push_list(&mut body, "CRDs removed", &changeset.summary.crds_removed);
-    push_list(&mut body, "Kinds added", &changeset.summary.kinds_added);
-    push_list(&mut body, "Kinds removed", &changeset.summary.kinds_removed);
-    push_list(&mut body, "Images added", &changeset.summary.images_added);
+    prefix.push_str("\n### Manifest changes\n\n");
+    push_list(&mut prefix, "CRDs added", &changeset.summary.crds_added);
+    push_list(&mut prefix, "CRDs removed", &changeset.summary.crds_removed);
+    push_list(&mut prefix, "Kinds added", &changeset.summary.kinds_added);
     push_list(
-        &mut body,
+        &mut prefix,
+        "Kinds removed",
+        &changeset.summary.kinds_removed,
+    );
+    push_list(&mut prefix, "Images added", &changeset.summary.images_added);
+    push_list(
+        &mut prefix,
         "Images removed",
         &changeset.summary.images_removed,
     );
-    body.push_str(&format!(
+    prefix.push_str(&format!(
         "- Lines: +{} −{}\n",
         changeset.summary.lines_added, changeset.summary.lines_removed
     ));
-    body.push_str(&format!(
+    prefix.push_str(&format!(
         "- Documents: {} → {}\n",
         changeset.summary.documents_before, changeset.summary.documents_after
     ));
+
+    let mut suffix = String::new();
     if !component.validate.is_empty() {
-        body.push_str("\n### Validation\n\n");
-        body.push_str("The updater runs the catalog's validation tasks before publishing:\n\n");
+        suffix.push_str("\n### Validation\n\n");
+        suffix.push_str("The updater runs the catalog's validation tasks before publishing:\n\n");
         for task in &component.validate {
-            body.push_str(&format!("- `mise run {}`\n", escape_markdown(task)));
+            suffix.push_str(&format!("- `mise run {}`\n", escape_markdown(task)));
         }
     }
-    body.push_str("\n---\n\nGenerated by `revendor`. Review the manifest diff before merging.\n");
+    suffix.push_str("\n---\n\nGenerated by `revendor`. Review the manifest diff before merging.\n");
+
+    assemble_body(
+        &prefix,
+        &render_release_notes(&changeset.release_notes),
+        &suffix,
+    )
+}
+
+fn render_release_notes(notes: &[ReleaseNote]) -> String {
+    if notes.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("\n### Release notes\n\n");
+    for note in notes {
+        out.push_str(&format!(
+            "- [{}]({})\n",
+            escape_markdown(&note.version),
+            note.url
+        ));
+    }
+    for note in notes {
+        out.push_str(&format!(
+            "\n#### [{}]({})\n\n",
+            escape_markdown(&note.version),
+            note.url
+        ));
+        match &note.body {
+            Some(body) => {
+                out.push_str(&escape_release_notes(body));
+                if !body.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+            None => out.push_str("_No release notes were published for this version._\n"),
+        }
+    }
+    out
+}
+
+fn escape_release_notes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '@' | '#' => {
+                out.push('\\');
+                out.push(character);
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn assemble_body(prefix: &str, notes: &str, suffix: &str) -> String {
+    let prefix_len = prefix.chars().count();
+    let suffix_len = suffix.chars().count();
+    let notes_len = notes.chars().count();
+    if prefix_len + notes_len + suffix_len <= PR_BODY_LIMIT {
+        return format!("{prefix}{notes}{suffix}");
+    }
+    let marker = "\n_Release notes truncated; open the release links for the full text._\n";
+    let budget = PR_BODY_LIMIT.saturating_sub(prefix_len + suffix_len + marker.chars().count());
+    let mut truncated: String = notes.chars().take(budget).collect();
+    if let Some(index) = truncated.rfind('\n') {
+        truncated.truncate(index);
+    }
+    let mut body = format!("{prefix}{truncated}{marker}{suffix}");
+    if body.chars().count() > PR_BODY_LIMIT {
+        body = body.chars().take(PR_BODY_LIMIT).collect();
+    }
     body
 }
 
@@ -482,7 +568,6 @@ mod tests {
     use super::*;
     use crate::catalog::Catalog;
     use crate::lock::DigestKind;
-    use crate::model::CommitInfo;
 
     fn component() -> Component {
         let text = r#"
@@ -564,6 +649,7 @@ count = 1
             source_ref: "release-asset:2".to_owned(),
             bytes,
             release_url: None,
+            notes: &[],
         };
         let changeset = build(
             root,
@@ -628,6 +714,7 @@ count = 1
             source_ref: "release-asset:2".to_owned(),
             bytes,
             release_url: None,
+            notes: &[],
         };
         let refused = build(
             root,
@@ -705,6 +792,7 @@ count = 1
             source_ref: "release-asset:2".to_owned(),
             bytes,
             release_url: None,
+            notes: &[],
         };
         let changeset = build(
             root,
@@ -729,5 +817,21 @@ count = 1
             std::fs::read_to_string(root.join("demo/kustomization.yaml")).expect("read");
         assert!(reference.contains("demo-v1.1.0.yaml"));
         assert!(root.join("revendor/locks/demo.toml").exists());
+    }
+
+    #[test]
+    fn truncates_release_notes_to_the_pr_limit() {
+        let prefix = "p".repeat(1_000);
+        let suffix = "s".repeat(1_000);
+        let notes = "n".repeat(PR_BODY_LIMIT);
+        let body = assemble_body(&prefix, &notes, &suffix);
+        assert!(body.chars().count() <= PR_BODY_LIMIT);
+        assert!(body.contains("truncated"));
+    }
+
+    #[test]
+    fn escapes_release_note_mentions_and_html() {
+        let escaped = escape_release_notes("Fixes #12, pings @team and <b>");
+        assert_eq!(escaped, "Fixes \\#12, pings \\@team and &lt;b&gt;");
     }
 }

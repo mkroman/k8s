@@ -20,5 +20,5 @@ pub use changeset::{ChangeSet, FileChange};
 pub use check::CheckIssue;
 pub use error::{CoreError, Result};
 pub use lock::{DigestKind, Lock};
-pub use model::{AssetInfo, CommitInfo, PullInfo, ReleaseInfo};
+pub use model::{AssetInfo, CommitInfo, PullInfo, ReleaseInfo, ReleaseNote};
 pub use summary::Summary;

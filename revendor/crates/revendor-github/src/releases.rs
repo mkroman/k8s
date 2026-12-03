@@ -26,6 +26,8 @@ struct RawRelease {
     #[serde(default)]
     published_at: Option<String>,
     #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
     assets: Vec<RawAsset>,
 }
 
@@ -36,6 +38,7 @@ impl RawRelease {
             draft,
             prerelease,
             published_at,
+            body,
             assets,
         } = self;
         ReleaseInfo {
@@ -44,6 +47,7 @@ impl RawRelease {
             prerelease,
             published_at: parse_timestamp(published_at.as_deref()),
             assets: assets.into_iter().map(RawAsset::into_asset).collect(),
+            body,
         }
     }
 }
@@ -364,6 +368,21 @@ mod tests {
         assert!(parse_timestamp(None).is_none());
         assert!(parse_timestamp(Some("2026-01-02T03:04:05Z")).is_some());
     }
+    #[test]
+    fn maps_release_bodies() {
+        let value = serde_json::json!({
+            "tag_name": "v1.2.3",
+            "draft": false,
+            "prerelease": false,
+            "published_at": "2026-01-02T03:04:05Z",
+            "body": "## Changes\n- fixed a thing",
+            "assets": []
+        });
+        let raw: RawRelease = serde_json::from_value(value).expect("release");
+        let release = raw.into_release();
+        assert_eq!(release.body.as_deref(), Some("## Changes\n- fixed a thing"));
+    }
+
     #[test]
     fn maps_single_pull_mergeability() {
         let value = serde_json::json!({
