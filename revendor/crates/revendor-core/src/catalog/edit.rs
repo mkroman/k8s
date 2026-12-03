@@ -4,7 +4,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::error::{CoreError, Result};
+use super::CatalogError;
+use crate::error::Result;
 use crate::path::safe_join;
 
 /// An in-place edit to a hand-written file.
@@ -26,25 +27,19 @@ impl Edit {
     pub(super) fn validate(&self) -> Result<()> {
         safe_join(Path::new("/"), &self.path)?;
         if !self.find.contains("{current_version}") {
-            return Err(CoreError::Catalog {
-                message: format!(
-                    "edit find template {:?} must contain {{current_version}}",
-                    self.find
-                ),
-            });
+            return Err(CatalogError::EditFindTemplate {
+                template: self.find.clone(),
+            }
+            .into());
         }
         if !self.replace.contains("{version}") {
-            return Err(CoreError::Catalog {
-                message: format!(
-                    "edit replace template {:?} must contain {{version}}",
-                    self.replace
-                ),
-            });
+            return Err(CatalogError::EditReplaceTemplate {
+                template: self.replace.clone(),
+            }
+            .into());
         }
         if self.count == 0 {
-            return Err(CoreError::Catalog {
-                message: "edit count must be greater than zero".to_owned(),
-            });
+            return Err(CatalogError::EmptyEditCount.into());
         }
         Ok(())
     }

@@ -18,10 +18,13 @@ pub mod summary;
 pub mod template;
 pub mod version;
 
-pub use catalog::{Breaking, Catalog, Component, Edit, Preflight, Settings, Source};
-pub use changeset::{ChangeSet, FileChange};
+pub use catalog::{
+    Breaking, Catalog, CatalogError, Component, ComponentError, Edit, Preflight, Settings, Source,
+};
+pub use changeset::{ChangeSet, ChangeSetError, FileChange};
 pub use check::CheckIssue;
 pub use error::{CoreError, Result};
-pub use lock::{DigestKind, Lock};
+pub use lock::{DigestKind, Lock, LockError};
 pub use release::{AssetInfo, CommitInfo, PullInfo, ReleaseInfo, ReleaseNote};
 pub use summary::Summary;
+pub use version::DurationError;

@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::error::{CoreError, Result};
 
@@ -96,43 +97,44 @@ impl Lock {
         Ok(text)
     }
 
-    fn validate(&self, component: &str) -> Result<()> {
+    fn validate(&self, component: &str) -> std::result::Result<(), LockError> {
         if self.format != LOCK_FORMAT {
-            return Err(CoreError::Lock {
+            return Err(LockError::Format {
                 component: component.to_owned(),
-                message: format!("unsupported format {}, expected {LOCK_FORMAT}", self.format),
+                format: self.format,
+                expected: LOCK_FORMAT,
             });
         }
         if self.name != component {
-            return Err(CoreError::Lock {
+            return Err(LockError::WrongComponent {
                 component: component.to_owned(),
-                message: format!("lock names component {:?}", self.name),
+                name: self.name.clone(),
             });
         }
         if self.version.parse::<semver::Version>().is_err() {
-            return Err(CoreError::Lock {
+            return Err(LockError::InvalidVersion {
                 component: component.to_owned(),
-                message: format!("version {:?} is not semver", self.version),
+                version: self.version.clone(),
             });
         }
         if !self.digest.starts_with("sha256:") || self.digest.len() != 71 {
-            return Err(CoreError::Lock {
+            return Err(LockError::InvalidDigest {
                 component: component.to_owned(),
-                message: format!("digest {:?} is not sha256:<hex>", self.digest),
+                digest: self.digest.clone(),
             });
         }
         if self.commit.len() != 40 || !self.commit.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err(CoreError::Lock {
+            return Err(LockError::InvalidCommit {
                 component: component.to_owned(),
-                message: format!("commit {:?} is not a full SHA", self.commit),
+                commit: self.commit.clone(),
             });
         }
         if !(self.source_ref.starts_with("release-asset:")
             || self.source_ref.starts_with("git-blob:"))
         {
-            return Err(CoreError::Lock {
+            return Err(LockError::InvalidSourceRef {
                 component: component.to_owned(),
-                message: format!("source_ref {:?} is not recognised", self.source_ref),
+                source_ref: self.source_ref.clone(),
             });
         }
         Ok(())
@@ -143,6 +145,61 @@ impl Lock {
     pub fn digest_hex(&self) -> &str {
         self.digest.strip_prefix("sha256:").unwrap_or(&self.digest)
     }
+}
+
+/// Errors raised while validating a lock file.
+#[derive(Debug, Error)]
+pub enum LockError {
+    /// The lock uses an unsupported schema version.
+    #[error("invalid lock for {component}: unsupported format {format}, expected {expected}")]
+    Format {
+        /// The component the lock belongs to.
+        component: String,
+        /// Format found in the lock.
+        format: u32,
+        /// Format this tool writes.
+        expected: u32,
+    },
+    /// The lock belongs to a different component.
+    #[error("invalid lock for {component}: lock names component {name:?}")]
+    WrongComponent {
+        /// The component the lock was loaded for.
+        component: String,
+        /// The component named inside the lock.
+        name: String,
+    },
+    /// The recorded version is not valid semver.
+    #[error("invalid lock for {component}: version {version:?} is not semver")]
+    InvalidVersion {
+        /// The component the lock belongs to.
+        component: String,
+        /// The offending version.
+        version: String,
+    },
+    /// The recorded digest is not `sha256:<hex>`.
+    #[error("invalid lock for {component}: digest {digest:?} is not sha256:<hex>")]
+    InvalidDigest {
+        /// The component the lock belongs to.
+        component: String,
+        /// The offending digest.
+        digest: String,
+    },
+    /// The recorded commit is not a full SHA.
+    #[error("invalid lock for {component}: commit {commit:?} is not a full SHA")]
+    InvalidCommit {
+        /// The component the lock belongs to.
+        component: String,
+        /// The offending commit.
+        commit: String,
+    },
+    /// The immutable source reference is not recognised.
+    #[error("invalid lock for {component}: source_ref {source_ref:?} is not recognised")]
+    InvalidSourceRef {
+        /// The component the lock belongs to.
+        component: String,
+        /// The offending source reference.
+        source_ref: String,
+    },
 }
 
 #[cfg(test)]

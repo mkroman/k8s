@@ -3,11 +3,12 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use super::ChangeSetError;
 use super::model::{CHANGESET_FORMAT, ChangeSet, FileChange};
 use super::pr::render_pr_body;
-use crate::catalog::Component;
+use crate::catalog::{Component, ComponentError};
 use crate::digest::sha256_hex;
-use crate::error::{CoreError, Result};
+use crate::error::Result;
 use crate::lock::{DigestKind, LOCK_FORMAT, Lock};
 use crate::path::{basename, read_bytes, read_text};
 use crate::release::{CommitInfo, ReleaseNote};
@@ -68,13 +69,12 @@ pub fn build(
     let version = upstream.version.to_string();
     let actual = format!("sha256:{}", sha256_hex(upstream.bytes));
     if actual != upstream.digest {
-        return Err(CoreError::Assertion {
+        return Err(ChangeSetError::DigestMismatch {
             component: component.name.clone(),
-            message: format!(
-                "downloaded bytes hash to {actual}, expected {}",
-                upstream.digest
-            ),
-        });
+            actual,
+            expected: upstream.digest.clone(),
+        }
+        .into());
     }
 
     let old_version = previous.map(|lock| lock.version.clone());
@@ -93,13 +93,13 @@ pub fn build(
         );
         let found = count_occurrences(upstream.bytes, text.as_bytes());
         if found != assertion.count {
-            return Err(CoreError::Assertion {
+            return Err(ChangeSetError::AssertionCount {
                 component: component.name.clone(),
-                message: format!(
-                    "{:?} occurs {found} times in the downloaded file, expected {}",
-                    text, assertion.count
-                ),
-            });
+                text,
+                found,
+                expected: assertion.count,
+            }
+            .into());
         }
     }
 
@@ -121,20 +121,23 @@ pub fn build(
         let replace = render(&edit.replace, &current_version, &version);
         let found = content.matches(&find).count();
         if found != edit.count {
-            return Err(CoreError::Component {
+            return Err(ComponentError::EditMatchCount {
                 component: component.name.clone(),
-                message: format!(
-                    "edit {:?} matched {found} times in {}, expected {}",
-                    find, edit.path, edit.count
-                ),
-            });
+                find,
+                path: edit.path.clone(),
+                found,
+                expected: edit.count,
+            }
+            .into());
         }
         let updated = content.replace(&find, &replace);
         if updated.matches(&replace).count() < edit.count {
-            return Err(CoreError::Component {
+            return Err(ComponentError::EditReplacement {
                 component: component.name.clone(),
-                message: format!("edit {find:?} did not produce {replace:?}"),
-            });
+                find,
+                replace,
+            }
+            .into());
         }
         edited.insert(edit.path.clone(), updated);
     }
@@ -155,12 +158,13 @@ pub fn build(
                 let content = read_text(root, reference)?;
                 let found = content.matches(old_name).count();
                 if found != 1 {
-                    return Err(CoreError::Component {
+                    return Err(ComponentError::ReferenceCount {
                         component: component.name.clone(),
-                        message: format!(
-                            "reference {reference} contains {old_name:?} {found} times, expected once"
-                        ),
-                    });
+                        reference: reference.clone(),
+                        name: old_name.to_owned(),
+                        found,
+                    }
+                    .into());
                 }
                 let updated = content.replace(old_name, new_name);
                 writes.push(FileChange::write(reference, updated.as_bytes()));
@@ -201,13 +205,11 @@ pub fn build(
 
     let summary = summarize(old_bytes.as_deref().unwrap_or_default(), upstream.bytes);
     if !summary.crds_removed.is_empty() && !options.allow_crd_removal {
-        return Err(CoreError::Refused {
+        return Err(ChangeSetError::CrdsRemoved {
             component: component.name.clone(),
-            message: format!(
-                "the new release removes CRDs ({}); pass --allow-crd-removal if the stored resources are safe to lose",
-                summary.crds_removed.join(", ")
-            ),
-        });
+            crds: summary.crds_removed.clone(),
+        }
+        .into());
     }
     let title = component.title_for(&version);
     let mut changeset = ChangeSet {
@@ -251,6 +253,7 @@ mod tests {
     use super::*;
     use crate::catalog::Catalog;
     use crate::changeset::apply;
+    use crate::error::CoreError;
 
     fn component() -> Component {
         let text = r#"
@@ -411,7 +414,15 @@ count = 1
                 allow_crd_removal: false,
             },
         );
-        assert!(matches!(refused, Err(CoreError::Refused { .. })));
+        let error = refused.expect_err("CRD removal is refused");
+        assert_eq!(
+            error.to_string(),
+            "refused demo: the new release removes CRDs (demo.example.com); pass --allow-crd-removal if the stored resources are safe to lose"
+        );
+        assert!(matches!(
+            error,
+            CoreError::ChangeSet(ChangeSetError::CrdsRemoved { .. })
+        ));
         let allowed = build(
             root,
             &component(),

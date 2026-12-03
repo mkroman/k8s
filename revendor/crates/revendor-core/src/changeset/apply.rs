@@ -4,9 +4,10 @@ use std::path::Path;
 
 use base64::Engine as _;
 
+use super::ChangeSetError;
 use super::model::{ChangeSet, FileChange};
 use crate::digest::sha256_hex;
-use crate::error::{CoreError, Result};
+use crate::error::Result;
 use crate::path::{delete_file, read_bytes, write_file};
 
 /// Applies a change set to a worktree.
@@ -31,24 +32,27 @@ pub fn apply(root: &Path, changeset: &ChangeSet) -> Result<()> {
             } => {
                 let bytes = base64::engine::general_purpose::STANDARD
                     .decode(content_base64)
-                    .map_err(|error| CoreError::Base64 {
+                    .map_err(|error| ChangeSetError::Base64 {
                         context: path.clone(),
-                        message: error.to_string(),
+                        error,
                     })?;
                 let actual = sha256_hex(&bytes);
                 if &actual != sha256 {
-                    return Err(CoreError::Assertion {
+                    return Err(ChangeSetError::PayloadDigest {
                         component: changeset.component.clone(),
-                        message: format!("change set payload for {path} hashes to {actual}"),
-                    });
+                        path: path.clone(),
+                        actual,
+                    }
+                    .into());
                 }
                 write_file(root, path, &bytes)?;
                 let written = read_bytes(root, path)?;
                 if sha256_hex(&written) != *sha256 {
-                    return Err(CoreError::Assertion {
+                    return Err(ChangeSetError::WriteVerification {
                         component: changeset.component.clone(),
-                        message: format!("{path} did not retain its contents after writing"),
-                    });
+                        path: path.clone(),
+                    }
+                    .into());
                 }
             }
             FileChange::Delete { path, .. } => deletes.push(path.clone()),

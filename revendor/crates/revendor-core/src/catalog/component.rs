@@ -3,9 +3,10 @@
 use std::path::Path;
 
 use serde::Deserialize;
+use thiserror::Error;
 
 use crate::catalog::{Assertion, Edit, Preflight, Settings, Source};
-use crate::error::{CoreError, Result};
+use crate::error::Result;
 use crate::path::safe_join;
 
 /// One vendored component.
@@ -60,22 +61,23 @@ impl Component {
                 .chars()
                 .all(|character| character.is_ascii_alphanumeric() || character == '-')
         {
-            return Err(CoreError::Component {
+            return Err(ComponentError::InvalidName {
                 component: self.name.clone(),
-                message: "name must contain only ASCII letters, digits and hyphens".to_owned(),
-            });
+            }
+            .into());
         }
         if self.repository.split('/').count() != 2 {
-            return Err(CoreError::Component {
+            return Err(ComponentError::InvalidRepository {
                 component: self.name.clone(),
-                message: format!("repository {:?} must be owner/name", self.repository),
-            });
+                repository: self.repository.clone(),
+            }
+            .into());
         }
         if !self.file.contains("{version}") {
-            return Err(CoreError::Component {
+            return Err(ComponentError::MissingVersionPlaceholder {
                 component: self.name.clone(),
-                message: "file template must contain {version}".to_owned(),
-            });
+            }
+            .into());
         }
         safe_join(Path::new("/"), &self.file.replace("{version}", "0.0.0"))?;
         for reference in &self.references {
@@ -90,10 +92,11 @@ impl Component {
                     character.is_ascii_alphanumeric() || matches!(character, ':' | '.' | '_' | '-')
                 })
             {
-                return Err(CoreError::Component {
+                return Err(ComponentError::InvalidValidationTask {
                     component: self.name.clone(),
-                    message: format!("validation task {task:?} is not a mise task name"),
-                });
+                    task: task.clone(),
+                }
+                .into());
             }
         }
         if let Some(min_age) = &self.min_age {
@@ -102,10 +105,10 @@ impl Component {
         match &self.source {
             Source::ReleaseAsset { asset } => {
                 if asset.is_empty() {
-                    return Err(CoreError::Component {
+                    return Err(ComponentError::EmptyReleaseAsset {
                         component: self.name.clone(),
-                        message: "release-asset source needs a non-empty asset".to_owned(),
-                    });
+                    }
+                    .into());
                 }
             }
             Source::GitFile { path } => {
@@ -133,6 +136,89 @@ impl Component {
             .replace("{name}", &self.name)
             .replace("{version}", version)
     }
+}
+
+/// Errors raised while validating a component or applying its configured
+/// edits and references.
+#[derive(Debug, Error)]
+pub enum ComponentError {
+    /// The component name contains characters other than ASCII letters,
+    /// digits, and hyphens.
+    #[error("component {component}: name must contain only ASCII letters, digits and hyphens")]
+    InvalidName {
+        /// The offending component name.
+        component: String,
+    },
+    /// The repository is not in `owner/name` form.
+    #[error("component {component}: repository {repository:?} must be owner/name")]
+    InvalidRepository {
+        /// The component name.
+        component: String,
+        /// The offending repository.
+        repository: String,
+    },
+    /// The file template has no `{version}` placeholder.
+    #[error("component {component}: file template must contain {{version}}")]
+    MissingVersionPlaceholder {
+        /// The component name.
+        component: String,
+    },
+    /// A validation entry is not a valid `mise` task name.
+    #[error("component {component}: validation task {task:?} is not a mise task name")]
+    InvalidValidationTask {
+        /// The component name.
+        component: String,
+        /// The offending task name.
+        task: String,
+    },
+    /// A release-asset source does not name an asset.
+    #[error("component {component}: release-asset source needs a non-empty asset")]
+    EmptyReleaseAsset {
+        /// The component name.
+        component: String,
+    },
+    /// An edit's find template matched a different number of times than
+    /// configured.
+    #[error(
+        "component {component}: edit {find:?} matched {found} times in {path}, expected {expected}"
+    )]
+    EditMatchCount {
+        /// The component name.
+        component: String,
+        /// The rendered find template.
+        find: String,
+        /// The edited path.
+        path: String,
+        /// Number of matches found.
+        found: usize,
+        /// Number of matches configured.
+        expected: usize,
+    },
+    /// Applying an edit did not produce the rendered replacement.
+    #[error("component {component}: edit {find:?} did not produce {replace:?}")]
+    EditReplacement {
+        /// The component name.
+        component: String,
+        /// The rendered find template.
+        find: String,
+        /// The rendered replace template.
+        replace: String,
+    },
+    /// A reference file mentions the old file name a different number of
+    /// times than expected.
+    #[error(
+        "component {component}: reference {reference} contains {name:?} {found} times, expected once"
+    )]
+    ReferenceCount {
+        /// The component name.
+        component: String,
+        /// The reference file.
+        reference: String,
+        /// The old file name.
+        name: String,
+        /// Number of occurrences found.
+        found: usize,
+    },
 }
 
 fn default_tag_prefix() -> String {

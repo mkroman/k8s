@@ -1,10 +1,39 @@
 //! Version selection, breaking-change policy, and duration parsing.
 
 use semver::Version;
+use thiserror::Error;
 
 use crate::catalog::Breaking;
 use crate::error::{CoreError, Result};
 use crate::release::ReleaseInfo;
+
+/// A duration string is not valid.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum DurationError {
+    /// The duration is empty or contains only whitespace.
+    #[error("duration is empty")]
+    Empty,
+    /// The duration is missing a value or unit.
+    #[error("invalid duration {text:?}")]
+    Invalid {
+        /// The offending duration text.
+        text: String,
+    },
+    /// The duration uses a unit other than `s`, `m`, `h`, `d`, or `w`.
+    #[error("invalid duration unit {unit:?} in {text:?}")]
+    UnknownUnit {
+        /// The unsupported unit character.
+        unit: char,
+        /// The offending duration text.
+        text: String,
+    },
+    /// The duration does not fit in an `i64` number of seconds.
+    #[error("duration {text:?} overflows")]
+    Overflow {
+        /// The offending duration text.
+        text: String,
+    },
+}
 
 /// A release tag parsed into a semantic version.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,9 +109,7 @@ pub fn is_breaking(current: &Version, candidate: &Version, mode: Breaking) -> bo
 pub fn parse_duration(text: &str) -> Result<i64> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        return Err(CoreError::Catalog {
-            message: "duration is empty".to_owned(),
-        });
+        return Err(CoreError::from(DurationError::Empty));
     }
     if trimmed == "0" {
         return Ok(0);
@@ -95,8 +122,10 @@ pub fn parse_duration(text: &str) -> Result<i64> {
             digits.push(character);
             continue;
         }
-        let value: i64 = digits.parse().map_err(|_| CoreError::Catalog {
-            message: format!("invalid duration {text:?}"),
+        let value: i64 = digits.parse().map_err(|_| {
+            CoreError::from(DurationError::Invalid {
+                text: text.to_owned(),
+            })
         })?;
         digits.clear();
         let seconds = match character {
@@ -106,22 +135,25 @@ pub fn parse_duration(text: &str) -> Result<i64> {
             'd' => 24 * 60 * 60,
             'w' => 7 * 24 * 60 * 60,
             _ => {
-                return Err(CoreError::Catalog {
-                    message: format!("invalid duration unit {character:?} in {text:?}"),
-                });
+                return Err(CoreError::from(DurationError::UnknownUnit {
+                    unit: character,
+                    text: text.to_owned(),
+                }));
             }
         };
         total = total
             .checked_add(value.saturating_mul(seconds))
-            .ok_or_else(|| CoreError::Catalog {
-                message: format!("duration {text:?} overflows"),
+            .ok_or_else(|| {
+                CoreError::from(DurationError::Overflow {
+                    text: text.to_owned(),
+                })
             })?;
         unit_seen = true;
     }
     if !digits.is_empty() || !unit_seen {
-        return Err(CoreError::Catalog {
-            message: format!("invalid duration {text:?}"),
-        });
+        return Err(CoreError::from(DurationError::Invalid {
+            text: text.to_owned(),
+        }));
     }
     Ok(total)
 }
