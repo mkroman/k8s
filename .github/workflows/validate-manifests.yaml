@@ -26,7 +26,6 @@ env:
   MISE_TASK_RUN_AUTO_INSTALL: "false"
   YAMLLINT_VERSION: "1.38.0"
   KUBECTL_VERSION: "v1.37.1"
-  RUST_VERSION: "1.100.1"
 
 jobs:
   yaml:
@@ -111,44 +110,40 @@ jobs:
     # depend on a path filter, so this job must report on every pull request.
     runs-on: ubuntu-26.04
     timeout-minutes: 15
+    permissions:
+      contents: read
+      # Required by `gh attestation verify` in setup-revendor.
+      attestations: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify the pinned Revendor release
+      - name: Read the pinned Revendor version
+        id: pin
         # This uses the GitHub API, not the private registry: a pin that names
-        # a missing release would make every setup-revendor step fail later.
+        # a missing release would make the setup step fail with a less direct
+        # message.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="revendor-v$(tr -d '[:space:]' < .github/revendor-version)"
+          version="$(tr -d '[:space:]' < .github/revendor-version)"
+          tag="revendor-v${version}"
           if ! gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null; then
             echo "::error::pinned Revendor release ${tag} does not exist"
             exit 1
           fi
+          echo "version=${version}" >>"${GITHUB_OUTPUT}"
           echo "Pinned Revendor release ${tag} exists."
-      - name: Install Rust
-        run: |
-          set -euo pipefail
-          if ! rustup toolchain list | grep -q "^${RUST_VERSION}"; then
-            rustup toolchain install "${RUST_VERSION}" \
-              --component clippy,rustfmt --profile minimal
-          fi
-          rustup component add --toolchain "${RUST_VERSION}" clippy rustfmt
-          rustup default "${RUST_VERSION}"
-          rustc --version
-      - name: Cache Rust
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Set up Revendor
+        id: revendor
+        uses: $/.github/actions/setup-revendor
         with:
-          # Shared with revendor-ci.yaml: both jobs compile the same workspace.
-          workspaces: revendor -> target
-          shared-key: revendor-vendored
-          cache-bin: false
-          cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build Revendor
-        run: cargo build --locked --manifest-path revendor/Cargo.toml
+          version: ${{ steps.pin.outputs.version }}
+          token: ${{ github.token }}
       - name: Check vendored manifests
-        run: ./revendor/target/debug/revendor check --repo-root .
+        env:
+          BIN: ${{ steps.revendor.outputs.bin }}
+        run: |
+          "${BIN}/revendor" check --repo-root .
