@@ -1,9 +1,10 @@
 name: Revendor Updates
 
-# Scheduled vendored-manifest updater. It builds the workspace binary, asks the
-# catalog which components are behind, and opens one pull request per component
-# through `revendor publish`. Manual dispatches default to a dry run; publishing
-# needs the fine-grained `REVENDOR_TOKEN` secret.
+# Scheduled vendored-manifest updater. It downloads the release pinned in
+# `.github/revendor-version`, asks the catalog which components are behind, and
+# opens one pull request per component through `revendor publish`. Manual
+# dispatches default to a dry run; publishing needs the fine-grained
+# `REVENDOR_TOKEN` secret and the `REVENDOR_PUBLISH` variable.
 #
 # Refresh `.github/revendor-version` and the `revendor` package version together;
 # the release workflow refuses a tag that does not match the package version.
@@ -40,60 +41,13 @@ defaults:
     shell: bash
 
 env:
-  CARGO_TERM_COLOR: always
   # jdx/mise-action installs each job's tools with GITHUB_TOKEN. A later
   # `mise run` must not lazily install the rest of mise.toml.
   MISE_TASK_RUN_AUTO_INSTALL: "false"
-  RUST_VERSION: "1.100.1"
 
 jobs:
-  # Bootstrap build. Once `revendor-v0.1.0` is released, switch this workflow
-  # (and the validation job) to the cached `.github/actions/setup-revendor`
-  # action pinned by `.github/revendor-version`.
-  build:
-    name: Build Revendor
-    runs-on: ubuntu-26.04
-    timeout-minutes: 25
-    steps:
-    - name: Checkout
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-        fetch-depth: 1
-    - name: Install Rust
-      run: |
-        set -euo pipefail
-        if ! rustup toolchain list | grep -q "^${RUST_VERSION}"; then
-          rustup toolchain install "${RUST_VERSION}" \
-            --component clippy,rustfmt --profile minimal
-        fi
-        rustup component add --toolchain "${RUST_VERSION}" clippy rustfmt
-        rustup default "${RUST_VERSION}"
-        rustc --version
-    - name: Cache Cargo and target
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          revendor/target
-        key: ${{ runner.os }}-cargo-revendor-${{ env.RUST_VERSION }}-${{ hashFiles('revendor/Cargo.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-cargo-revendor-${{ env.RUST_VERSION }}-
-    - name: Build release binary
-      timeout-minutes: 20
-      run: cargo build --locked --release --manifest-path revendor/Cargo.toml
-    - name: Upload binary
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: revendor
-        path: revendor/target/release/revendor
-        if-no-files-found: error
-        retention-days: 1
-
   plan:
     name: Plan vendored updates
-    needs: build
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     outputs:
@@ -105,17 +59,22 @@ jobs:
       with:
         persist-credentials: false
         fetch-depth: 1
-    - name: Download Revendor
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+    - name: Read Revendor version
+      id: version
+      run: echo "version=$(tr -d '[:space:]' < .github/revendor-version)" >>"${GITHUB_OUTPUT}"
+    - name: Set up Revendor
+      id: setup
+      uses: $/.github/actions/setup-revendor
       with:
-        name: revendor
-        path: revendor/target/release
-    - name: Make Revendor executable
-      run: chmod +x revendor/target/release/revendor
+        version: ${{ steps.version.outputs.version }}
+    - name: Add Revendor to PATH
+      env:
+        BIN: ${{ steps.setup.outputs.bin }}
+      run: echo "${BIN}" >>"${GITHUB_PATH}"
     - name: Verify committed locks against upstream
       env:
         REVENDOR_TOKEN: ${{ secrets.REVENDOR_TOKEN }}
-      run: ./revendor/target/release/revendor verify
+      run: revendor verify
     - name: Build the update matrix
       id: plan
       env:
@@ -134,7 +93,7 @@ jobs:
         if [[ "${ALLOW_MAJOR}" == "true" ]]; then
           args+=(--allow-major)
         fi
-        ./revendor/target/release/revendor "${args[@]}" >"${report}"
+        revendor "${args[@]}" >"${report}"
         # `outdated --json` returns one row per component with the current and
         # latest versions and a status of current, update, unlocked, not-ready
         # or refused. Normalize the names for the summary tables.
@@ -217,13 +176,18 @@ jobs:
         set -euo pipefail
         pipx install "yamllint==${YAMLLINT_VERSION}"
         echo "${HOME}/.local/bin" >>"${GITHUB_PATH}"
-    - name: Download Revendor
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+    - name: Read Revendor version
+      id: version
+      run: echo "version=$(tr -d '[:space:]' < .github/revendor-version)" >>"${GITHUB_OUTPUT}"
+    - name: Set up Revendor
+      id: setup
+      uses: $/.github/actions/setup-revendor
       with:
-        name: revendor
-        path: revendor/target/release
-    - name: Make Revendor executable
-      run: chmod +x revendor/target/release/revendor
+        version: ${{ steps.version.outputs.version }}
+    - name: Add Revendor to PATH
+      env:
+        BIN: ${{ steps.setup.outputs.bin }}
+      run: echo "${BIN}" >>"${GITHUB_PATH}"
     - name: Plan the update
       id: plan
       env:
@@ -238,7 +202,7 @@ jobs:
           args+=(--allow-major)
         fi
         set +e
-        ./revendor/target/release/revendor plan "${args[@]}"
+        revendor plan "${args[@]}"
         status=$?
         set -e
         if [[ "${status}" -eq 2 ]]; then
@@ -262,7 +226,7 @@ jobs:
       if: steps.plan.outputs.changed == 'true'
       run: |
         set -euo pipefail
-        ./revendor/target/release/revendor apply \
+        revendor apply \
           --changeset "${RUNNER_TEMP}/revendor-changeset.json"
     - name: Validate Kustomize
       if: steps.plan.outputs.changed == 'true'
@@ -272,7 +236,7 @@ jobs:
       run: mise run lint:yaml
     - name: Check vendored manifests
       if: steps.plan.outputs.changed == 'true'
-      run: ./revendor/target/release/revendor check --repo-root .
+      run: revendor check --repo-root .
     - name: Publish the update
       if: steps.plan.outputs.changed == 'true' && env.DRY_RUN != 'true' && env.REVENDOR_PUBLISH == 'true'
       env:
@@ -285,7 +249,7 @@ jobs:
           : >"${RUNNER_TEMP}/revendor-no-token"
           exit 0
         fi
-        output="$(./revendor/target/release/revendor publish \
+        output="$(revendor publish \
           --changeset "${RUNNER_TEMP}/revendor-changeset.json")"
         printf '%s\n' "${output}"
         url="$(grep -oE 'https://[^[:space:]]+/pull/[0-9]+' <<<"${output}" | tail -n 1 || true)"

@@ -121,7 +121,7 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
   documentation, and release-build gates.
   `.github/workflows/revendor-release.yaml` publishes `revendor-vX.Y.Z`
   binaries; update `.github/revendor-version` and the workspace version
-  together.
+  together. The scheduled updater runs the release pinned there.
 
 ## Checks
 

@@ -14,6 +14,9 @@ outputs:
   cache-hit:
     description: Whether the Astrarium binary was restored from the actions cache.
     value: ${{ steps.cache.outputs.cache-hit }}
+  bin:
+    description: Directory containing the installed binary.
+    value: ${{ steps.verify.outputs.bin }}
 
 runs:
   using: composite
@@ -76,10 +79,11 @@ runs:
         "${tmp}/astrarium-${VERSION}-${TARGET}/astrarium" \
         "${HOME}/.local/bin/astrarium"
   - name: Verify Astrarium
+    id: verify
     shell: bash
     env:
       VERSION: ${{ inputs.version }}
-    run: | # zizmor: ignore[github-env]
+    run: |
       set -euo pipefail
       binary="${HOME}/.local/bin/astrarium"
       chmod +x "${binary}"
@@ -88,5 +92,5 @@ runs:
         echo "::error::expected Astrarium ${VERSION}, got ${installed}"
         exit 1
       fi
-      echo "${HOME}/.local/bin" >>"${GITHUB_PATH}" # zizmor: ignore[github-env]
+      echo "bin=${HOME}/.local/bin" >>"${GITHUB_OUTPUT}"
       echo "Astrarium ${installed} is ready."
