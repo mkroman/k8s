@@ -16,6 +16,7 @@ readonly COMPOSE_FILE="${REPO_ROOT}/astrarium/compose.yaml"
 readonly KIND_NODE_IMAGE_FILE="${REPO_ROOT}/hack/ci/kind-node-image.txt"
 REGISTRY="${REGISTRY:-registry.rwx.im}"
 readonly REGISTRY
+readonly PULL_ATTEMPTS=3
 
 die() {
   printf '::error title=CI image preparation::%s\n' "$*" >&2
@@ -46,12 +47,26 @@ prefix_image() {
 
 pull_and_tag() {
   local image="$1"
-  local prefixed
+  local prefixed attempt
 
   prefixed="$(prefix_image "${image}")"
   printf 'Pulling %s as %s\n' "${prefixed}" "${image}"
-  docker pull "${prefixed}"
-  docker tag "${prefixed}" "${image}"
+
+  # The e2e matrix starts several app jobs at once, so a registry burst can
+  # fail a pull that would succeed a moment later. Retry with backoff instead
+  # of failing the whole app job.
+  for ((attempt = 1; attempt <= PULL_ATTEMPTS; attempt++)); do
+    if docker pull "${prefixed}"; then
+      docker tag "${prefixed}" "${image}"
+      return 0
+    fi
+    if ((attempt < PULL_ATTEMPTS)); then
+      printf 'Retrying %s in %ss...\n' "${prefixed}" "$((attempt * 2))" >&2
+      sleep "$((attempt * 2))"
+    fi
+  done
+
+  die "cannot pull ${prefixed} after ${PULL_ATTEMPTS} attempts"
 }
 
 main() {

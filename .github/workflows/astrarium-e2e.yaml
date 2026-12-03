@@ -224,7 +224,9 @@ jobs:
       REGISTRY: registry.rwx.im
     strategy:
       fail-fast: false
-      max-parallel: 4
+      # Six is the knee: the repo runs other required jobs concurrently, and
+      # host image pulls are retried before they burst the registry proxy.
+      max-parallel: 6
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
     - name: Checkout
