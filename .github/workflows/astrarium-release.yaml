@@ -38,7 +38,18 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-        fetch-depth: 1
+        fetch-depth: 0
+    - name: Check tag ancestry
+      env:
+        TAG: ${{ github.ref_name }}
+      run: |
+        set -euo pipefail
+        git fetch --no-tags origin main
+        if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+          echo "::error::tag ${TAG} is not an ancestor of origin/main; release only merged commits"
+          exit 1
+        fi
+        echo "Tag ${TAG} is on main."
     - name: Check tag against workspace version
       id: version
       env:
@@ -175,6 +186,7 @@ jobs:
         See \`README.md\` in the archive for usage.
         EOF
     - name: Create draft release
+      id: draft
       run: |
         set -euo pipefail
         if gh release view "${TAG}" >/dev/null 2>&1; then
@@ -186,6 +198,9 @@ jobs:
           --draft \
           --title "Astrarium ${VERSION}" \
           --notes-file release-notes.md
+        # Ownership marker for the cleanup step: only a draft this run created
+        # may be deleted after a later step fails.
+        echo "created=true" >>"${GITHUB_OUTPUT}"
     - name: Upload assets
       run: |
         set -euo pipefail
@@ -194,3 +209,22 @@ jobs:
       run: |
         set -euo pipefail
         gh release edit "${TAG}" --draft=false
+    - name: Clean up a failed draft
+      # Only remove the draft this run created. A rerun after the release
+      # already exists must never delete the published release, and a release
+      # that another run created is left untouched.
+      if: failure() || cancelled()
+      env:
+        CREATED: ${{ steps.draft.outputs.created }}
+      run: |
+        set -euo pipefail
+        if [[ "${CREATED}" != "true" ]]; then
+          echo "This run did not create a draft release; nothing to clean up."
+          exit 0
+        fi
+        draft="$(gh release view "${TAG}" --json isDraft --jq '.isDraft' || true)"
+        if [[ "${draft}" != "true" ]]; then
+          echo "::warning::release ${TAG} is not a draft or could not be inspected; leaving it in place"
+          exit 0
+        fi
+        gh release delete "${TAG}" --yes
