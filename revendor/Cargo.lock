@@ -1427,7 +1427,6 @@ dependencies = [
  "base64",
  "comrak",
  "jiff",
- "miette",
  "regex",
  "semver",
  "serde",
@@ -1445,7 +1444,6 @@ version = "0.2.3"
 dependencies = [
  "base64",
  "jiff",
- "miette",
  "reqwest",
  "revendor-core",
  "serde",

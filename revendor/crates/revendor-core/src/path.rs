@@ -1,46 +1,16 @@
-//! Small helpers shared by the domain modules.
+//! Repository-relative paths: containment, I/O, and matching.
 
 use std::fs;
 use std::path::{Component as PathComponent, Path, PathBuf};
 
-use sha1::Sha1;
-use sha2::Sha256;
-
 use crate::error::{CoreError, Result};
 
-/// Boxed future used where dyn-compatible async behaviour is needed.
-pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
-
-/// Returns the lowercase hex encoding of a byte slice.
-pub fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
-}
-
-/// Returns the SHA-256 digest of `bytes` as lowercase hex.
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::Digest as _;
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    hex(&hasher.finalize())
-}
-
-/// Returns the git blob SHA-1 of `bytes` as lowercase hex.
-///
-/// This is the same object id the GitHub contents and blobs APIs report.
-pub fn git_blob_sha1(bytes: &[u8]) -> String {
-    use sha1::Digest as _;
-    let mut hasher = Sha1::new();
-    hasher.update(format!("blob {}\0", bytes.len()).as_bytes());
-    hasher.update(bytes);
-    hex(&hasher.finalize())
-}
-
 /// Joins a repository-relative path to `root`, rejecting escapes.
+///
+/// # Errors
+///
+/// Returns [`CoreError::UnsafePath`] when `relative` is absolute or contains a
+/// parent-directory component.
 pub fn safe_join(root: &Path, relative: &str) -> Result<PathBuf> {
     let path = Path::new(relative);
     if path.is_absolute() {
@@ -64,12 +34,22 @@ pub fn safe_join(root: &Path, relative: &str) -> Result<PathBuf> {
 }
 
 /// Reads a repository-relative file as bytes.
+///
+/// # Errors
+///
+/// Returns [`CoreError::UnsafePath`] for an escaping path and
+/// [`CoreError::Read`] when the file cannot be read.
 pub fn read_bytes(root: &Path, relative: &str) -> Result<Vec<u8>> {
     let path = safe_join(root, relative)?;
     fs::read(&path).map_err(|source| CoreError::Read { path, source })
 }
 
 /// Reads a repository-relative file as UTF-8.
+///
+/// # Errors
+///
+/// Returns [`CoreError::UnsafePath`] for an escaping path and
+/// [`CoreError::Read`] when the file cannot be read as UTF-8.
 pub fn read_text(root: &Path, relative: &str) -> Result<String> {
     let path = safe_join(root, relative)?;
     fs::read_to_string(&path).map_err(|source| CoreError::Read { path, source })
@@ -79,6 +59,11 @@ pub fn read_text(root: &Path, relative: &str) -> Result<String> {
 ///
 /// The write goes through a temporary file in the same directory so a crash
 /// never leaves a partially written manifest behind.
+///
+/// # Errors
+///
+/// Returns [`CoreError::UnsafePath`] for an escaping path and
+/// [`CoreError::Write`] when the file or its directory cannot be written.
 pub fn write_file(root: &Path, relative: &str, bytes: &[u8]) -> Result<()> {
     let path = safe_join(root, relative)?;
     if let Some(parent) = path.parent() {
@@ -100,6 +85,13 @@ pub fn write_file(root: &Path, relative: &str, bytes: &[u8]) -> Result<()> {
 }
 
 /// Deletes a repository-relative file.
+///
+/// A file that is already absent is not an error.
+///
+/// # Errors
+///
+/// Returns [`CoreError::UnsafePath`] for an escaping path and
+/// [`CoreError::Delete`] when the file exists but cannot be removed.
 pub fn delete_file(root: &Path, relative: &str) -> Result<()> {
     let path = safe_join(root, relative)?;
     match fs::remove_file(&path) {
@@ -130,29 +122,4 @@ pub fn glob_match(pattern: &str, value: &str) -> bool {
     }
     regex.push('$');
     regex::Regex::new(&regex).is_ok_and(|compiled| compiled.is_match(value))
-}
-
-/// Escapes text for safe inclusion in a generated Markdown table.
-#[must_use]
-pub fn escape_markdown(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '<' | '>' | '@' | '#' | '|' | '`' | '\\' => {
-                out.push('\\');
-                out.push(character);
-            }
-            '\n' | '\r' => out.push(' '),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-/// Renders a catalog template with `{current_version}` and `{version}`.
-#[must_use]
-pub fn render(template: &str, current_version: &str, version: &str) -> String {
-    template
-        .replace("{current_version}", current_version)
-        .replace("{version}", version)
 }
