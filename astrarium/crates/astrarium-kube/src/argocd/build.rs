@@ -1,23 +1,18 @@
-//! Builders and server-side apply helpers for Argo CD resources.
+//! Object builders and conversions for Argo CD resources.
 
 use std::collections::BTreeMap;
 
 use k8s_openapi::api::core::v1::Namespace;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-use kube::core::DynamicObject;
-use serde::Serialize;
 
 use astrarium_suite::manifest::{AppSpec, Manifest, NamespaceSpec, ProjectSpec, SyncPolicySpec};
 use astrarium_suite::types::ChartVersion;
 
-use crate::kube::{
-    APP_PROJECT, APPLICATION, ApplyOptions, KubeApi, NAMESPACE, ResourceKey, ResourceType,
-};
-
-use super::{
+use super::error::ArgoError;
+use super::resources::{
     AppProject, AppProjectSpec, Application, ApplicationDestination, ApplicationSource,
-    ApplicationSourceHelm, ApplicationSpec, ApplicationSyncPolicy, ArgoError, AutomatedSync,
-    ResourceKind, SYNC_WAVE_ANNOTATION, SyncRetry, SyncRetryBackoff,
+    ApplicationSourceHelm, ApplicationSpec, ApplicationSyncPolicy, AutomatedSync, ResourceKind,
+    SYNC_WAVE_ANNOTATION, SyncRetry, SyncRetryBackoff,
 };
 
 /// The in-cluster destination used when a manifest does not name one.
@@ -286,76 +281,6 @@ pub fn sync_wave(application: &Application) -> i32 {
         .and_then(|annotations| annotations.get(SYNC_WAVE_ANNOTATION))
         .and_then(|wave| wave.parse().ok())
         .unwrap_or(0)
-}
-
-/// Applies a Namespace with server-side apply.
-///
-/// # Errors
-///
-/// Returns [`ArgoError`] when the object cannot be encoded or applied.
-pub async fn apply_namespace(
-    api: &dyn KubeApi,
-    spec: &NamespaceSpec,
-    options: ApplyOptions,
-) -> Result<DynamicObject, ArgoError> {
-    apply_object(api, &namespace(spec), NAMESPACE, "Namespace", options).await
-}
-
-/// Applies an AppProject with server-side apply.
-///
-/// # Errors
-///
-/// Returns [`ArgoError`] when the object cannot be encoded or applied.
-pub async fn apply_app_project(
-    api: &dyn KubeApi,
-    project: &AppProject,
-    options: ApplyOptions,
-) -> Result<DynamicObject, ArgoError> {
-    apply_object(api, project, APP_PROJECT, "AppProject", options).await
-}
-
-/// Applies an Application with server-side apply.
-///
-/// # Errors
-///
-/// Returns [`ArgoError`] when the object cannot be encoded or applied.
-pub async fn apply_application(
-    api: &dyn KubeApi,
-    application: &Application,
-    options: ApplyOptions,
-) -> Result<DynamicObject, ArgoError> {
-    apply_object(api, application, APPLICATION, "Application", options).await
-}
-
-async fn apply_object<T: Serialize>(
-    api: &dyn KubeApi,
-    resource: &T,
-    resource_type: ResourceType,
-    kind: &'static str,
-    options: ApplyOptions,
-) -> Result<DynamicObject, ArgoError> {
-    let value =
-        serde_json::to_value(resource).map_err(|source| ArgoError::Encode { kind, source })?;
-    let name = value
-        .pointer("/metadata/name")
-        .and_then(serde_json::Value::as_str)
-        .ok_or(ArgoError::MissingName { kind })?
-        .to_owned();
-    let namespace = value
-        .pointer("/metadata/namespace")
-        .and_then(serde_json::Value::as_str)
-        .map(ToOwned::to_owned);
-    if resource_type.namespaced && namespace.is_none() {
-        return Err(ArgoError::MissingNamespace { kind });
-    }
-    let object: DynamicObject =
-        serde_json::from_value(value).map_err(|source| ArgoError::Encode { kind, source })?;
-    let key = ResourceKey {
-        resource: resource_type,
-        namespace,
-        name,
-    };
-    Ok(api.apply(key, object, options).await?)
 }
 
 #[cfg(test)]

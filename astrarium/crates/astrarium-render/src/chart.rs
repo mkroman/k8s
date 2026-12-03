@@ -9,7 +9,7 @@ use url::Url;
 use astrarium_suite::manifest::HelmRepository;
 use astrarium_suite::types::ChartVersion;
 
-use crate::RenderError;
+use crate::error::RenderError;
 
 /// The metadata Astrarium reads from `Chart.yaml`.
 ///
