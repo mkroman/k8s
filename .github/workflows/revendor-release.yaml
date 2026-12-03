@@ -165,8 +165,8 @@ jobs:
 
         Keep vendored upstream manifests in step with their releases.
 
-        Each archive contains the \`revendor\` binary, the README, and the license
-        files. Verify downloads with \`sha256sum -c SHA256SUMS\`, then run
+        Each archive contains the \`revendor\` binary and the README. Verify
+        downloads with \`sha256sum -c SHA256SUMS\`, then run
         \`./revendor --version\`.
 
         See \`README.md\` in the archive for usage.
@@ -191,6 +191,9 @@ jobs:
       run: |
         set -euo pipefail
         gh release edit "${TAG}" --draft=false
+    - name: Clean up a failed draft
+      if: failure()
+      run: gh release delete "${TAG}" --yes || true
     - name: Write summary
       if: always()
       env:

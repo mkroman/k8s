@@ -112,10 +112,18 @@ jobs:
         path: revendor/target/release
     - name: Make Revendor executable
       run: chmod +x revendor/target/release/revendor
+    - name: Verify committed locks against upstream
+      env:
+        REVENDOR_TOKEN: ${{ secrets.REVENDOR_TOKEN }}
+      run: ./revendor/target/release/revendor verify
     - name: Build the update matrix
       id: plan
       env:
+        # Upstream release reads are outside this repository; GITHUB_TOKEN is
+        # scoped to this repository only, so the PAT must be able to read
+        # public repositories too.
         GITHUB_TOKEN: ${{ github.token }}
+        REVENDOR_TOKEN: ${{ secrets.REVENDOR_TOKEN }}
         INPUT_COMPONENT: ${{ inputs.component }}
         ALLOW_MAJOR: ${{ inputs.allow_major || 'false' }}
       run: |
@@ -219,7 +227,9 @@ jobs:
     - name: Plan the update
       id: plan
       env:
+        # See the plan job: upstream reads require the public-repository PAT.
         GITHUB_TOKEN: ${{ github.token }}
+        REVENDOR_TOKEN: ${{ secrets.REVENDOR_TOKEN }}
       run: |
         set -euo pipefail
         changeset="${RUNNER_TEMP}/revendor-changeset.json"

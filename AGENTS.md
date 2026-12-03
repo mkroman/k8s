@@ -111,11 +111,12 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
   pull request.
 - `.github/workflows/revendor-updates.yaml` runs daily and opens one pull
   request per component through `revendor publish` using the fine-grained
-  `REVENDOR_TOKEN` PAT. Publishing also requires the `REVENDOR_PUBLISH`
-  repository variable; without both, updates are planned and validated but
-  never published. Each update is validated with
-  `mise run validate:kustomize` and `mise run lint:yaml` before it is
-  published.
+  `REVENDOR_TOKEN` PAT. The PAT must be able to read public repositories for
+  upstream releases (the workflow `GITHUB_TOKEN` cannot) and write Contents and
+  Pull requests here. Publishing also requires the `REVENDOR_PUBLISH`
+  repository variable; without it, updates are planned and validated but never
+  published. Each update is validated with `mise run validate:kustomize` and
+  `mise run lint:yaml` before it is published.
 - `.github/workflows/revendor-ci.yaml` runs the Revendor format, Clippy, test,
   documentation, and release-build gates.
   `.github/workflows/revendor-release.yaml` publishes `revendor-vX.Y.Z`

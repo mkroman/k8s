@@ -31,8 +31,12 @@ revendor verify                # re-download and prove every lock
 revendor publish --changeset /tmp/argo-cd.json
 ```
 
-`check` is the CI gate. `plan` writes a change set (JSON) that `apply` and
-`publish` consume, so the bytes validated on the runner are the bytes published.
+`check` is the CI gate; offline, it proves the locks, files, references, tags,
+source kinds and git blob identities agree. The scheduled workflow also runs
+`verify`, which re-downloads every locked artifact and proves the recorded
+commit, source reference, digest and local file. `plan` writes a change set
+(JSON) that `apply` and `publish` consume, so the bytes validated on the runner
+are the bytes published.
 
 ## Verification
 
@@ -46,13 +50,18 @@ revendor publish --changeset /tmp/argo-cd.json
   SHA-1 is recomputed.
 - The catalog's assertions (expected image tags, headers, counts) must hold.
 - CRD removals are refused: the operator applications run with `prune` and
-  `selfHeal`, so a dropped CRD would delete every stored custom resource.
+  `selfHeal`, so a dropped CRD would delete every stored custom resource. Pass
+  `--allow-crd-removal` only after confirming the stored resources are
+  expendable.
 - `verification.verified` is recorded; a regression from verified to unverified
-  (or a changed tag author) is refused.
+  is refused.
 - A release is only "ready" once its asset exists with a digest and is at least
   10 minutes old (`ready_after`), because upstreams upload assets minutes after
   publishing and sometimes publish replacements. Cooldown is off by default and
   can be enabled per component with `min_age`.
+- A change set records the default-branch commit it was planned against.
+  Publishing refuses when that commit moved, so a concurrent merge cannot be
+  reverted by a stale plan.
 
 What it cannot prove: build provenance. The upstream projects sign binaries, not
 these YAML manifests; the tool anchors integrity to GitHub's asset digest and
@@ -66,8 +75,10 @@ the tag's commit.
 - Major bumps need `--allow-major` (the manual dispatch input).
 - `hold = true` in a lock suppresses a component until a human clears it. The
   updater preserves it.
-- An open human pull request with a `<component>/vX.Y.Z` branch makes the
-  component "in flight"; the updater skips it instead of opening a duplicate.
+- An open human pull request with a `<component>/vX.Y.Z` branch in this
+  repository makes the component "in flight"; the updater skips it instead of
+  opening a duplicate. An open bot pull request already carrying the same
+  target version is also left untouched.
 
 ## Pull requests
 
@@ -78,13 +89,14 @@ one mutable `vendor/<component>` branch and one pull request titled
 `<component>: Update to vX.Y.Z`. The body is generated from the change set:
 versions, commit, digest, CRD and image deltas, line counts.
 
-Publishing needs two repository settings: `REVENDOR_TOKEN`, a fine-grained
-personal access token with Contents and Pull requests write access and no
-Workflows permission, and the `REVENDOR_PUBLISH` variable set to `true`. The
-variable starts unset so the scheduled run plans and validates only until the
-maintainer enables publishing. Pull requests opened with the default
-`GITHUB_TOKEN` do not trigger CI, which is why the bot uses a real token.
-Planning uses `github.token` and stays read-only.
+Planning needs `REVENDOR_TOKEN`, a fine-grained personal access token that can
+read public repositories (for upstream releases) and has Contents and Pull
+requests write access to this repository, with no Workflows permission.
+`GITHUB_TOKEN` cannot read other repositories. Publishing additionally needs
+the `REVENDOR_PUBLISH` variable set to `true`; it starts unset so the scheduled
+run only plans and validates until the maintainer enables writing. Pull
+requests opened with `GITHUB_TOKEN` do not trigger CI, which is why the bot uses
+a real token.
 
 ## Development
 
