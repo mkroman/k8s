@@ -39,16 +39,17 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
   the binary is `astrarium`, the suite manifest is `astrarium.toml` at the
   repository root, and RFDs live in `astrarium/rfd/`.
 - Rust 2024, Rust 1.100, workspace with `astrarium-suite`,
-  `astrarium-toolchain`, `astrarium-render`, `astrarium-kube`,
-  `astrarium-core` and `astrarium-test-support`. The pure suite model (manifest,
-  semantic types, change selection, Kubernetes document splitting and the shared
-  `Clock`/`Poll`/`BoxFuture` time primitives) lives in `astrarium-suite`;
-  `astrarium-toolchain` owns external command execution, credential redaction
-  and host discovery; `astrarium-render` owns Helm/Kustomize rendering and the
-  local chart repository; `astrarium-kube` owns the Kubernetes API client,
-  probes, Argo CD resources and installation, and the kind cluster lifecycle;
-  `astrarium-core` owns diagnostics, telemetry and the run and upgrade
-  orchestration. Each crate depends only on the layers below it, and
+  `astrarium-selection`, `astrarium-toolchain`, `astrarium-render`,
+  `astrarium-kube`, `astrarium-runtime` and `astrarium-test-support`. The pure
+  suite model (manifest, semantic types, plan model, Kubernetes document
+  splitting and the shared `Clock`/`Poll`/`BoxFuture` time primitives) lives in
+  `astrarium-suite`; `astrarium-selection` owns the `gix`-backed change
+  selection; `astrarium-toolchain` owns external command execution, credential
+  redaction and host discovery; `astrarium-render` owns Helm/Kustomize rendering
+  and the local chart repository; `astrarium-kube` owns the Kubernetes API
+  client, probes, Argo CD resources and installation, and the kind cluster
+  lifecycle; `astrarium-runtime` owns diagnostics, telemetry and the run and
+  upgrade orchestration. Each crate depends only on the layers below it, and
   `astrarium-kube` never depends on rendering. Run `cargo fmt --check`, `cargo
   clippy --locked --all-targets --all-features -- -D warnings`, and `cargo test
   --locked --all-features` before committing.

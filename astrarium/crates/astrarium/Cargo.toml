@@ -16,9 +16,10 @@ name = "astrarium"
 path = "src/main.rs"
 
 [dependencies]
-astrarium-core.workspace = true
 astrarium-kube.workspace = true
 astrarium-render.workspace = true
+astrarium-runtime.workspace = true
+astrarium-selection.workspace = true
 astrarium-suite.workspace = true
 astrarium-toolchain.workspace = true
 clap.workspace = true

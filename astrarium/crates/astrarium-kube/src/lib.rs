@@ -6,7 +6,7 @@
 //! [`argocd`] resources and installation, and the [`cluster`] lifecycle for
 //! disposable kind clusters. The suite model lives in `astrarium-suite` and the
 //! external toolchain in `astrarium-toolchain`; run, upgrade, diagnostics and
-//! telemetry orchestration live in `astrarium-core`, and chart rendering lives
+//! telemetry orchestration live in `astrarium-runtime`, and chart rendering lives
 //! in `astrarium-render`.
 //!
 //! Module files follow the `foo.rs` + `foo/` layout. A `foo/mod.rs` file is

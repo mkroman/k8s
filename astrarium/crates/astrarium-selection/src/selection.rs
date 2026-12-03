@@ -6,22 +6,96 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
+use astrarium_suite::manifest::{AppSpec, Manifest, normalize_lexically};
+use astrarium_suite::plan::{
+    Plan, PlanError, PreviousResults, SelectionReason, SelectionRequest, build_plan, select_all,
+    select_explicit,
+};
+use astrarium_suite::types::{AppName, Revision};
 use gix::ObjectId;
 use gix::bstr::ByteSlice;
+use thiserror::Error;
 
-use crate::manifest::{AppSpec, Manifest, normalize_lexically};
-use crate::plan::{
-    Plan, PreviousResults, SelectionError, SelectionReason, SelectionRequest, build_plan,
-};
-use crate::types::{AppName, Revision};
+/// An error while selecting apps from the repository change set.
+#[derive(Debug, Error)]
+pub enum SelectionError {
+    /// Building the plan from the selected apps failed.
+    #[error(transparent)]
+    Plan(#[from] PlanError),
+    /// The previous-run JSON could not be read.
+    #[error("failed to read previous results {path}: {source}")]
+    PreviousResults {
+        /// The JSON path.
+        path: PathBuf,
+        /// The underlying error.
+        #[source]
+        source: io::Error,
+    },
+    /// The previous-run JSON is invalid.
+    #[error("invalid previous results: {0}")]
+    PreviousResultsJson(#[from] serde_json::Error),
+    /// A Git operation failed.
+    #[error("git operation failed: {0}")]
+    Git(String),
+    /// The blocking selection task panicked or was cancelled.
+    #[error("selection task failed: {0}")]
+    Join(String),
+}
 
-/// Selects apps from the repository change set.
-pub(super) fn select_changes(
+/// Selects apps synchronously. This performs blocking Git I/O and must not be
+/// called from an async task without [`tokio::task::spawn_blocking`].
+///
+/// # Errors
+///
+/// Returns [`SelectionError`] when the request is invalid, the repository
+/// cannot be read, or the manifest dependency graph is invalid.
+pub fn select_blocking(
     manifest: &Manifest,
     request: &SelectionRequest,
 ) -> Result<Plan, SelectionError> {
+    if request.all && !request.apps.is_empty() {
+        return Err(PlanError::ConflictingSelection.into());
+    }
+    if request.all {
+        return Ok(select_all(manifest, request.head_or_default())?);
+    }
+    if !request.apps.is_empty() {
+        return Ok(select_explicit(
+            manifest,
+            &request.apps,
+            request.head_or_default(),
+        )?);
+    }
+    select_changes(manifest, request)
+}
+
+/// Selects apps without blocking the async runtime.
+///
+/// Explicit and whole-suite selections are resolved immediately. Change
+/// selection runs the `gix` work in [`tokio::task::spawn_blocking`].
+///
+/// # Errors
+///
+/// Returns [`SelectionError`] when the request is invalid, the repository
+/// cannot be read, or the manifest dependency graph is invalid.
+pub async fn select(
+    manifest: &Manifest,
+    request: &SelectionRequest,
+) -> Result<Plan, SelectionError> {
+    if request.all || !request.apps.is_empty() {
+        return select_blocking(manifest, request);
+    }
+    let manifest = manifest.clone();
+    let request = request.clone();
+    tokio::task::spawn_blocking(move || select_blocking(&manifest, &request))
+        .await
+        .map_err(|error| SelectionError::Join(error.to_string()))?
+}
+
+fn select_changes(manifest: &Manifest, request: &SelectionRequest) -> Result<Plan, SelectionError> {
     let repository = gix::discover(&manifest.project.root).map_err(|error| {
         SelectionError::Git(format!(
             "failed to discover a Git repository at {}: {error}",
@@ -38,7 +112,7 @@ pub(super) fn select_changes(
     let previous = read_previous_results(request.previous_results.as_deref())?;
     for name in previous.apps.keys() {
         if manifest.app(name).is_none() {
-            return Err(SelectionError::UnknownApp(name.clone()));
+            return Err(PlanError::UnknownApp(name.clone()).into());
         }
     }
     let base = resolve_base(manifest, &repository, request, &previous, head)?;
@@ -75,9 +149,12 @@ pub(super) fn select_changes(
             .collect()
     };
 
-    let base = base.map(|id| Revision::new(id.to_string())).transpose()?;
-    let head = Revision::new(head.to_string())?;
-    build_plan(manifest, selected, base, head)
+    let base = base
+        .map(|id| Revision::new(id.to_string()))
+        .transpose()
+        .map_err(PlanError::from)?;
+    let head = Revision::new(head.to_string()).map_err(PlanError::from)?;
+    Ok(build_plan(manifest, selected, base, head)?)
 }
 
 fn select_from_changes(
@@ -375,11 +452,11 @@ fn git_error(context: &'static str) -> impl FnOnce(gix::Error) -> SelectionError
 
 #[cfg(test)]
 mod tests {
+    use astrarium_suite::plan::PreviousRunStatus;
+    use astrarium_suite::types::AppName;
     use gix::refs::transaction::{PreviousValue, RefEdit};
 
     use super::*;
-    use crate::plan::PreviousRunStatus;
-    use crate::types::AppName;
 
     const MANIFEST: &str = r#"
 [project]
@@ -870,6 +947,9 @@ values = ["values-b.yaml"]
             ..SelectionRequest::default()
         };
         let error = select_changes(&fixture.manifest(), &request).unwrap_err();
-        assert!(matches!(error, SelectionError::UnknownApp(ref name) if name == "removed-app"));
+        assert!(matches!(
+            error,
+            SelectionError::Plan(PlanError::UnknownApp(ref name)) if name == "removed-app"
+        ));
     }
 }

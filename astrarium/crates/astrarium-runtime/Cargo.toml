@@ -1,5 +1,5 @@
 [package]
-name = "astrarium-core"
+name = "astrarium-runtime"
 description.workspace = true
 version.workspace = true
 edition.workspace = true

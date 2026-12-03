@@ -13,9 +13,9 @@ use std::path::PathBuf;
 
 use miette::{IntoDiagnostic, Result};
 
+use astrarium_selection::select;
 use astrarium_suite::Manifest;
-use astrarium_suite::plan;
-use astrarium_suite::plan::SelectionRequest;
+use astrarium_suite::plan::{SelectionRequest, append_step_summary, write_github_output};
 use astrarium_suite::types::{AppName, Revision};
 
 use crate::cli::{Cli, Command, ManifestCommand, PlanArgs};
@@ -66,7 +66,7 @@ async fn plan(manifest: Option<&Manifest>, args: &PlanArgs) -> Result<()> {
         apps,
         all: args.all,
     };
-    let selected = plan::select(manifest, &request).await.into_diagnostic()?;
+    let selected = select(manifest, &request).await.into_diagnostic()?;
 
     if args.json {
         let value = selected.to_json().into_diagnostic()?;
@@ -83,14 +83,14 @@ async fn plan(manifest: Option<&Manifest>, args: &PlanArgs) -> Result<()> {
         .clone()
         .or_else(|| environment_path("GITHUB_OUTPUT"))
     {
-        plan::write_github_output(&selected, path).into_diagnostic()?;
+        write_github_output(&selected, path).into_diagnostic()?;
     }
     if let Some(path) = args
         .step_summary
         .clone()
         .or_else(|| environment_path("GITHUB_STEP_SUMMARY"))
     {
-        plan::append_step_summary(&selected, path).into_diagnostic()?;
+        append_step_summary(&selected, path).into_diagnostic()?;
     }
     Ok(())
 }

@@ -199,7 +199,8 @@ not Applications. The binary crate wires the modules together and owns
 | Crate | Kind | Responsibility |
 | --- | --- | --- |
 | `astrarium` | binary | CLI parsing, telemetry initialization, `miette` error rendering, calls into the library. Thin by design. |
-| `astrarium-core` | library | `manifest`, `selection`, `render`, `cluster`, `argocd`, `kube`, `probe`, `diagnostics`, `telemetry`, `command`, `error`. No CLI. |
+| `astrarium-selection` | library | `gix`-backed change selection over the suite plan model. |
+| `astrarium-runtime` | library | Run and upgrade orchestration, diagnostics, telemetry. No CLI. |
 | `astrarium-test-support` | dev/test library | Fake `CommandRunner`, `KubeApi`, `DockerApi`, `Clock`; fixtures; snapshot helpers; manifest builders. Not published in v0.1. |
 
 Rust 2024, `rust-version = "1.100"`, Cargo `resolver = "3"`. The workspace
