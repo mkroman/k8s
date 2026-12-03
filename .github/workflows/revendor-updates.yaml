@@ -60,12 +60,17 @@ jobs:
         persist-credentials: false
         fetch-depth: 1
     - name: Read Revendor version
-      id: revendor
+      id: version
       run: echo "version=$(tr -d '[:space:]' < .github/revendor-version)" >>"${GITHUB_OUTPUT}"
     - name: Set up Revendor
-      uses: ./.github/actions/setup-revendor
+      id: setup
+      uses: $/.github/actions/setup-revendor
       with:
-        version: ${{ steps.revendor.outputs.version }}
+        version: ${{ steps.version.outputs.version }}
+    - name: Add Revendor to PATH
+      env:
+        BIN: ${{ steps.setup.outputs.bin }}
+      run: echo "${BIN}" >>"${GITHUB_PATH}"
     - name: Verify committed locks against upstream
       env:
         REVENDOR_TOKEN: ${{ secrets.REVENDOR_TOKEN }}
@@ -172,12 +177,17 @@ jobs:
         pipx install "yamllint==${YAMLLINT_VERSION}"
         echo "${HOME}/.local/bin" >>"${GITHUB_PATH}"
     - name: Read Revendor version
-      id: revendor
+      id: version
       run: echo "version=$(tr -d '[:space:]' < .github/revendor-version)" >>"${GITHUB_OUTPUT}"
     - name: Set up Revendor
-      uses: ./.github/actions/setup-revendor
+      id: setup
+      uses: $/.github/actions/setup-revendor
       with:
-        version: ${{ steps.revendor.outputs.version }}
+        version: ${{ steps.version.outputs.version }}
+    - name: Add Revendor to PATH
+      env:
+        BIN: ${{ steps.setup.outputs.bin }}
+      run: echo "${BIN}" >>"${GITHUB_PATH}"
     - name: Plan the update
       id: plan
       env:

@@ -143,11 +143,17 @@ jobs:
         install -m 0755 "${RUNNER_TEMP}/astrarium-bin/astrarium" "${HOME}/.local/bin/astrarium"
         echo "${HOME}/.local/bin" >>"${GITHUB_PATH}"
     - name: Set up released Astrarium
+      id: astrarium
       if: needs.changes.outputs.source != 'true'
-      uses: ./.github/actions/setup-astrarium # zizmor: ignore[self-repository]
+      uses: $/.github/actions/setup-astrarium
       with:
         version: ${{ steps.version.outputs.version }}
         token: ${{ github.token }}
+    - name: Add released Astrarium to PATH
+      if: needs.changes.outputs.source != 'true'
+      env:
+        BIN: ${{ steps.astrarium.outputs.bin }}
+      run: echo "${BIN}" >>"${GITHUB_PATH}"
     - name: Plan selected apps
       id: plan
       env:
@@ -227,11 +233,17 @@ jobs:
         install -m 0755 "${RUNNER_TEMP}/astrarium-bin/astrarium" "${HOME}/.local/bin/astrarium"
         echo "${HOME}/.local/bin" >>"${GITHUB_PATH}"
     - name: Set up released Astrarium
+      id: astrarium
       if: needs.changes.outputs.source != 'true'
-      uses: ./.github/actions/setup-astrarium # zizmor: ignore[self-repository]
+      uses: $/.github/actions/setup-astrarium
       with:
         version: ${{ steps.version.outputs.version }}
         token: ${{ github.token }}
+    - name: Add released Astrarium to PATH
+      if: needs.changes.outputs.source != 'true'
+      env:
+        BIN: ${{ steps.astrarium.outputs.bin }}
+      run: echo "${BIN}" >>"${GITHUB_PATH}"
     - name: Set up mise
       uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       with:

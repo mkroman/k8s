@@ -57,7 +57,7 @@ def validate_dashboard(file: Path) -> list[str]:
 
     try:
         dashboard = json.loads(file.read_text())
-    except Exception as exc:  # noqa: BLE001 - report the exact parse failure
+    except (OSError, json.JSONDecodeError) as exc:
         return [f"invalid JSON: {exc}"]
 
     if not isinstance(dashboard, dict):
