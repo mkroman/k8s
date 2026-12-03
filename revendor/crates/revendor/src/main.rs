@@ -9,7 +9,7 @@ use clap::{Parser, Subcommand};
 use jiff::Timestamp;
 use miette::IntoDiagnostic;
 use revendor_core::catalog::{Catalog, Component, Preflight, Source};
-use revendor_core::changeset::{self, ChangeSet, Upstream};
+use revendor_core::changeset::{self, BuildOptions, ChangeSet, Upstream};
 use revendor_core::lock::{DigestKind, LOCK_FORMAT, Lock};
 use revendor_core::model::{CommitInfo, ReleaseInfo};
 use revendor_core::util::{git_blob_sha1, read_bytes, render, safe_join, sha256_hex};
@@ -61,6 +61,9 @@ enum Command {
         /// Allow breaking version bumps.
         #[arg(long)]
         allow_major: bool,
+        /// Allow a release that removes CRDs, deleting stored resources.
+        #[arg(long)]
+        allow_crd_removal: bool,
         /// Ignore an open human pull request for this component.
         #[arg(long)]
         ignore_in_flight: bool,
@@ -87,6 +90,9 @@ enum Command {
         /// Allow breaking version bumps.
         #[arg(long)]
         allow_major: bool,
+        /// Allow a release that removes CRDs, deleting stored resources.
+        #[arg(long)]
+        allow_crd_removal: bool,
         /// Ignore an open human pull request for this component.
         #[arg(long)]
         ignore_in_flight: bool,
@@ -183,16 +189,22 @@ async fn run(cli: Cli) -> miette::Result<i32> {
             to,
             latest,
             allow_major,
+            allow_crd_removal,
             ignore_in_flight,
             changeset,
         } => {
             let plan = plan(
                 &context,
-                &component,
-                to.as_deref(),
-                latest,
-                allow_major,
-                ignore_in_flight,
+                &PlanRequest {
+                    component: &component,
+                    to: to.as_deref(),
+                    latest,
+                    policy: PlanPolicy {
+                        allow_major,
+                        allow_crd_removal,
+                    },
+                    ignore_in_flight,
+                },
             )
             .await?;
             let Some(plan) = plan else {
@@ -228,17 +240,23 @@ async fn run(cli: Cli) -> miette::Result<i32> {
             to,
             latest,
             allow_major,
+            allow_crd_removal,
             ignore_in_flight,
             no_validate,
         } => {
             let name = component.clone();
             let plan = plan(
                 &context,
-                &component,
-                to.as_deref(),
-                latest,
-                allow_major,
-                ignore_in_flight,
+                &PlanRequest {
+                    component: &component,
+                    to: to.as_deref(),
+                    latest,
+                    policy: PlanPolicy {
+                        allow_major,
+                        allow_crd_removal,
+                    },
+                    ignore_in_flight,
+                },
             )
             .await?;
             let Some(plan) = plan else {
@@ -622,22 +640,49 @@ async fn fetch(
     }
 }
 
-async fn plan(
-    context: &Context,
-    name: &str,
-    to: Option<&str>,
-    latest: bool,
+#[derive(Clone, Copy)]
+struct PlanPolicy {
     allow_major: bool,
+    allow_crd_removal: bool,
+}
+
+struct PlanRequest<'a> {
+    component: &'a str,
+    to: Option<&'a str>,
+    latest: bool,
+    policy: PlanPolicy,
     ignore_in_flight: bool,
-) -> miette::Result<Option<ChangeSet>> {
+}
+
+async fn plan(context: &Context, request: &PlanRequest<'_>) -> miette::Result<Option<ChangeSet>> {
+    let PlanRequest {
+        component: name,
+        to,
+        latest,
+        policy,
+        ignore_in_flight,
+    } = *request;
     if to.is_none() && !latest {
         return Err(miette::miette!("pass --to <version> or --latest"));
     }
     let component = context.component(name)?;
-    if !ignore_in_flight {
-        let pulls = context.client.open_pulls(&component.repository).await?;
+    let target = context.catalog.settings.publish_repository.as_deref();
+    let default_branch = context.catalog.settings.default_branch.as_str();
+    let pulls = match target {
+        Some(repo) => context.client.open_pulls(repo).await?,
+        None => Vec::new(),
+    };
+    let base = match target {
+        Some(repo) => context.client.branch_head(repo, default_branch).await?,
+        None => String::new(),
+    };
+    if !ignore_in_flight && let Some(target) = target {
         let prefix = format!("{name}/");
-        if let Some(pull) = pulls.iter().find(|pull| pull.head.starts_with(&prefix)) {
+        if let Some(pull) = pulls.iter().find(|pull| {
+            pull.head.starts_with(&prefix)
+                && pull.head_repo.as_deref() == Some(target)
+                && pull.base_ref == default_branch
+        }) {
             println!(
                 "skip: {name} already has an open pull request #{} ({})",
                 pull.number, pull.head
@@ -653,7 +698,7 @@ async fn plan(
             .map_err(|error| miette::miette!("{text:?} is not a version: {error}"))?;
         (version, format!("{}{text}", component.tag_prefix))
     } else {
-        let evaluation = evaluate(context, component, allow_major, now).await?;
+        let evaluation = evaluate(context, component, policy.allow_major, now).await?;
         match evaluation.status {
             EvaluationStatus::Update | EvaluationStatus::Unlocked => {
                 let Some(candidate) = evaluation.allowed.or(evaluation.latest) else {
@@ -680,6 +725,19 @@ async fn plan(
             }
         }
     };
+    let title = component.title_for(&version.to_string());
+    if let Some(target) = target {
+        let branch = format!("vendor/{name}");
+        if pulls.iter().any(|pull| {
+            pull.head == branch
+                && pull.head_repo.as_deref() == Some(target)
+                && pull.base_ref == default_branch
+                && pull.title == title
+        }) {
+            println!("skip: {name} already has an open update pull request for {title}");
+            return Ok(None);
+        }
+    }
     let fetched = fetch(context, component, &version, &tag).await?;
     if let Some(Preflight::QuayTag {
         repository,
@@ -711,8 +769,12 @@ async fn plan(
         component,
         lock.as_ref(),
         &upstream,
-        env!("CARGO_PKG_VERSION"),
-        &context.catalog.settings.lock_dir,
+        &BuildOptions {
+            tool_version: env!("CARGO_PKG_VERSION"),
+            lock_dir: &context.catalog.settings.lock_dir,
+            base: &base,
+            allow_crd_removal: policy.allow_crd_removal,
+        },
     )?;
     Ok(Some(changeset))
 }
@@ -759,13 +821,26 @@ async fn adopt(context: &Context, name: &str, text: &str) -> miette::Result<i32>
         bytes: &fetched.bytes,
         release_url: fetched.release_url.clone(),
     };
+    let base = match context.catalog.settings.publish_repository.as_deref() {
+        Some(repo) => {
+            context
+                .client
+                .branch_head(repo, &context.catalog.settings.default_branch)
+                .await?
+        }
+        None => String::new(),
+    };
     let plan = changeset::build(
         &context.root,
         component,
         Some(&previous),
         &upstream,
-        env!("CARGO_PKG_VERSION"),
-        &context.catalog.settings.lock_dir,
+        &BuildOptions {
+            tool_version: env!("CARGO_PKG_VERSION"),
+            lock_dir: &context.catalog.settings.lock_dir,
+            base: &base,
+            allow_crd_removal: false,
+        },
     )?;
     changeset::apply(&context.root, &plan)?;
     print_summary(&plan);
@@ -788,6 +863,36 @@ async fn verify(context: &Context, only: Option<&str>) -> miette::Result<i32> {
             .map_err(|error| miette::miette!("{}: {error}", component.name))?;
         let fetched = fetch(context, component, &version, &lock.tag).await?;
         let mut ok = true;
+        if fetched.commit.sha != lock.commit {
+            eprintln!(
+                "::error component={}::tag {} resolves to {}, lock records {}",
+                component.name, lock.tag, fetched.commit.sha, lock.commit
+            );
+            ok = false;
+        }
+        if fetched.source_ref != lock.source_ref {
+            eprintln!(
+                "::error component={}::upstream source is {}, lock records {}",
+                component.name, fetched.source_ref, lock.source_ref
+            );
+            ok = false;
+        }
+        match read_bytes(&context.root, &lock.file) {
+            Ok(bytes) => {
+                let digest = format!("sha256:{}", sha256_hex(&bytes));
+                if digest != lock.digest || bytes.len() as u64 != lock.size {
+                    eprintln!(
+                        "::error component={}::{} does not match the lock",
+                        component.name, lock.file
+                    );
+                    ok = false;
+                }
+            }
+            Err(error) => {
+                eprintln!("::error component={}::{error}", component.name);
+                ok = false;
+            }
+        }
         if fetched.digest != lock.digest {
             eprintln!(
                 "::error component={}::{} hashes to {}, lock records {}",

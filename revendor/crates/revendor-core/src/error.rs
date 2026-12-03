@@ -80,6 +80,14 @@ pub enum CoreError {
         /// Explanation of the problem.
         message: String,
     },
+    /// The updater refused a change that needs human approval.
+    #[error("refused {component}: {message}")]
+    Refused {
+        /// Component name.
+        component: String,
+        /// Explanation of what was refused.
+        message: String,
+    },
     /// A content assertion did not hold.
     #[error("assertion failed for {component}: {message}")]
     Assertion {

@@ -36,6 +36,8 @@ pub struct ChangeSet {
     pub tag: String,
     /// Full commit SHA the tag resolved to.
     pub commit: String,
+    /// Default-branch commit the change set was planned against.
+    pub base: String,
     /// Whether GitHub reports the commit as verified.
     pub verified: bool,
     /// Digest of the new vendored file.
@@ -154,14 +156,26 @@ pub struct Upstream<'a> {
     pub release_url: Option<String>,
 }
 
+/// Settings shared by every change set built in one run.
+#[derive(Debug, Clone, Copy)]
+pub struct BuildOptions<'a> {
+    /// Version of `revendor` writing the change set.
+    pub tool_version: &'a str,
+    /// Directory holding the per-component lock files.
+    pub lock_dir: &'a str,
+    /// Default-branch commit the plan is based on.
+    pub base: &'a str,
+    /// Whether a release that removes CRDs may proceed.
+    pub allow_crd_removal: bool,
+}
+
 /// Builds a change set from the current repository state and an upstream artifact.
 pub fn build(
     root: &Path,
     component: &Component,
     previous: Option<&Lock>,
     upstream: &Upstream<'_>,
-    tool_version: &str,
-    lock_dir: &str,
+    options: &BuildOptions<'_>,
 ) -> Result<ChangeSet> {
     let version = upstream.version.to_string();
     let actual = format!("sha256:{}", sha256_hex(upstream.bytes));
@@ -268,7 +282,7 @@ pub fn build(
 
     let lock = Lock {
         format: LOCK_FORMAT,
-        tool_version: tool_version.to_owned(),
+        tool_version: options.tool_version.to_owned(),
         name: component.name.clone(),
         version: version.clone(),
         tag: upstream.tag.to_owned(),
@@ -281,7 +295,7 @@ pub fn build(
         size: upstream.bytes.len() as u64,
         hold: previous.is_some_and(|lock| lock.hold),
     };
-    let lock_path = Lock::path_for(lock_dir, &component.name);
+    let lock_path = Lock::path_for(options.lock_dir, &component.name);
     writes.push(FileChange::write(&lock_path, lock.to_toml()?.as_bytes()));
 
     let mut deletes = Vec::new();
@@ -298,10 +312,19 @@ pub fn build(
     writes.extend(deletes);
 
     let summary = summarize(old_bytes.as_deref().unwrap_or_default(), upstream.bytes);
+    if !summary.crds_removed.is_empty() && !options.allow_crd_removal {
+        return Err(CoreError::Refused {
+            component: component.name.clone(),
+            message: format!(
+                "the new release removes CRDs ({}); pass --allow-crd-removal if the stored resources are safe to lose",
+                summary.crds_removed.join(", ")
+            ),
+        });
+    }
     let title = component.title_for(&version);
     let mut changeset = ChangeSet {
         format: CHANGESET_FORMAT,
-        tool_version: tool_version.to_owned(),
+        tool_version: options.tool_version.to_owned(),
         component: component.name.clone(),
         version,
         previous_version: old_version,
@@ -312,6 +335,7 @@ pub fn build(
         digest_kind: upstream.digest_kind,
         source_ref: upstream.source_ref.clone(),
         file: new_file.clone(),
+        base: options.base.to_owned(),
         release_url: upstream.release_url.clone(),
         files: writes,
         summary,
@@ -546,8 +570,12 @@ count = 1
             &component,
             Some(&previous),
             &upstream,
-            "0.1.0",
-            "revendor/locks",
+            &BuildOptions {
+                tool_version: "0.1.0",
+                lock_dir: "revendor/locks",
+                base: "a".repeat(40).as_str(),
+                allow_crd_removal: false,
+            },
         )
         .expect("build");
         apply(root, &changeset).expect("apply");
@@ -555,6 +583,79 @@ count = 1
         assert!(pins.contains("app.kubernetes.io/version: 1.1.0"));
         assert!(pins.contains("admission-webhook:v1.1.0"));
         assert!(!pins.contains("1.0.0"));
+    }
+
+    #[test]
+    fn refuses_crd_removals_without_an_override() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let root = directory.path();
+        std::fs::create_dir_all(root.join("demo/manifests")).expect("dirs");
+        let old = b"kind: CustomResourceDefinition\nmetadata:\n  name: demo.example.com\n---\nkind: Service\n";
+        std::fs::write(root.join("demo/manifests/demo-v1.0.0.yaml"), old).expect("write");
+        std::fs::write(
+            root.join("demo/kustomization.yaml"),
+            b"resources:\n  - ./manifests/demo-v1.0.0.yaml\n",
+        )
+        .expect("reference");
+        let previous = Lock {
+            format: LOCK_FORMAT,
+            tool_version: "0.1.0".to_owned(),
+            name: "demo".to_owned(),
+            version: "1.0.0".to_owned(),
+            tag: "v1.0.0".to_owned(),
+            commit: "a".repeat(40),
+            verified: true,
+            digest: format!("sha256:{}", sha256_hex(old)),
+            digest_kind: DigestKind::Asset,
+            source_ref: "release-asset:1".to_owned(),
+            file: "demo/manifests/demo-v1.0.0.yaml".to_owned(),
+            size: old.len() as u64,
+            hold: false,
+        };
+        let bytes = b"kind: Service\n";
+        let version: semver::Version = "1.1.0".parse().expect("version");
+        let commit = CommitInfo {
+            sha: "c".repeat(40),
+            verified: true,
+            committed_at: jiff::Timestamp::now(),
+        };
+        let upstream = Upstream {
+            version: &version,
+            tag: "v1.1.0",
+            commit: &commit,
+            digest: format!("sha256:{}", sha256_hex(bytes)),
+            digest_kind: DigestKind::Asset,
+            source_ref: "release-asset:2".to_owned(),
+            bytes,
+            release_url: None,
+        };
+        let refused = build(
+            root,
+            &component(),
+            Some(&previous),
+            &upstream,
+            &BuildOptions {
+                tool_version: "0.1.0",
+                lock_dir: "revendor/locks",
+                base: "a".repeat(40).as_str(),
+                allow_crd_removal: false,
+            },
+        );
+        assert!(matches!(refused, Err(CoreError::Refused { .. })));
+        let allowed = build(
+            root,
+            &component(),
+            Some(&previous),
+            &upstream,
+            &BuildOptions {
+                tool_version: "0.1.0",
+                lock_dir: "revendor/locks",
+                base: "a".repeat(40).as_str(),
+                allow_crd_removal: true,
+            },
+        )
+        .expect("override allows the removal");
+        assert_eq!(allowed.summary.crds_removed, vec!["demo.example.com"]);
     }
 
     #[test]
@@ -610,8 +711,12 @@ count = 1
             &component(),
             Some(&previous),
             &upstream,
-            "0.1.0",
-            "revendor/locks",
+            &BuildOptions {
+                tool_version: "0.1.0",
+                lock_dir: "revendor/locks",
+                base: "a".repeat(40).as_str(),
+                allow_crd_removal: false,
+            },
         )
         .expect("build");
         assert_eq!(changeset.commit_title, "demo: Update to v1.1.0");

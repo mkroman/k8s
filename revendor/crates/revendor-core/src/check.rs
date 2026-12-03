@@ -7,8 +7,8 @@ use regex::Regex;
 
 use crate::catalog::{Catalog, Component, Edit};
 use crate::error::{CoreError, Result};
-use crate::lock::Lock;
-use crate::util::{basename, glob_match, read_text, safe_join, sha256_hex};
+use crate::lock::{DigestKind, Lock};
+use crate::util::{basename, git_blob_sha1, glob_match, read_text, safe_join, sha256_hex};
 
 /// One problem found by `revendor check`.
 #[derive(Debug, Clone)]
@@ -126,6 +126,29 @@ fn check_component(root: &Path, component: &Component, lock: &Lock, issues: &mut
             ),
         ));
     }
+    let expected_tag = format!("{}{}", component.tag_prefix, lock.version);
+    if lock.tag != expected_tag {
+        issues.push(CheckIssue::new(
+            Some(name),
+            format!(
+                "lock records tag {} but the catalog expects {expected_tag}",
+                lock.tag
+            ),
+        ));
+    }
+    let source_kind_matches = match lock.digest_kind {
+        DigestKind::Asset | DigestKind::Computed => lock.source_ref.starts_with("release-asset:"),
+        DigestKind::GitBlob => lock.source_ref.starts_with("git-blob:"),
+    };
+    if !source_kind_matches {
+        issues.push(CheckIssue::new(
+            Some(name),
+            format!(
+                "source {:?} does not match digest kind {:?}",
+                lock.source_ref, lock.digest_kind
+            ),
+        ));
+    }
 
     match read_bytes(root, &lock.file) {
         Ok(bytes) => {
@@ -149,6 +172,18 @@ fn check_component(root: &Path, component: &Component, lock: &Lock, issues: &mut
                         lock.size
                     ),
                 ));
+            }
+            if lock.digest_kind == DigestKind::GitBlob {
+                let actual = git_blob_sha1(&bytes);
+                if lock.source_ref.strip_prefix("git-blob:") != Some(actual.as_str()) {
+                    issues.push(CheckIssue::new(
+                        Some(name),
+                        format!(
+                            "{} has git blob {actual}, lock records {}",
+                            lock.file, lock.source_ref
+                        ),
+                    ));
+                }
             }
         }
         Err(error) => issues.push(CheckIssue::new(Some(name), error.to_string())),

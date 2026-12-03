@@ -51,6 +51,10 @@ pub struct PullInfo {
     pub number: u64,
     /// Source branch name.
     pub head: String,
+    /// Full name of the repository the head branch lives in, when GitHub reports it.
+    pub head_repo: Option<String>,
+    /// Base branch name.
+    pub base_ref: String,
     /// Pull request title.
     pub title: String,
     /// Whether the pull request is a draft.
