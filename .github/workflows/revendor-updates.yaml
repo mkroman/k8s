@@ -77,9 +77,6 @@ jobs:
       uses: $/.github/actions/setup-revendor
       with:
         version: ${{ steps.version.outputs.version }}
-        # The current pin predates build provenance. Remove this opt-out
-        # once .github/revendor-version names a release cut with attestations.
-        verify-attestation: "false"
     - name: Add Revendor to PATH
       env:
         BIN: ${{ steps.setup.outputs.bin }}
@@ -192,9 +189,6 @@ jobs:
       uses: $/.github/actions/setup-revendor
       with:
         version: ${{ steps.version.outputs.version }}
-        # The current pin predates build provenance. Remove this opt-out
-        # once .github/revendor-version names a release cut with attestations.
-        verify-attestation: "false"
     - name: Add Revendor to PATH
       env:
         BIN: ${{ steps.setup.outputs.bin }}

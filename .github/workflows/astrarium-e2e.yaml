@@ -161,9 +161,6 @@ jobs:
       with:
         version: ${{ steps.version.outputs.version }}
         token: ${{ github.token }}
-        # The current pin predates build provenance. Remove this opt-out
-        # once .github/astrarium-version names a release cut with attestations.
-        verify-attestation: "false"
     - name: Add released Astrarium to PATH
       if: needs.changes.outputs.source != 'true'
       env:
@@ -260,9 +257,6 @@ jobs:
       with:
         version: ${{ steps.version.outputs.version }}
         token: ${{ github.token }}
-        # The current pin predates build provenance. Remove this opt-out
-        # once .github/astrarium-version names a release cut with attestations.
-        verify-attestation: "false"
     - name: Add released Astrarium to PATH
       if: needs.changes.outputs.source != 'true'
       env:
