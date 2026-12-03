@@ -12,7 +12,7 @@ use astrarium_render::{
     write_wrapper_chart,
 };
 use astrarium_suite::manifest::RendererKind;
-use astrarium_suite::types::{AppName, ChartVersion, NamespaceName};
+use astrarium_suite::{AppName, ChartVersion, NamespaceName};
 use astrarium_test_support::{FakeCommandRunner, transient_error};
 
 const MANIFESTS: &str = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: one\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: two\n";

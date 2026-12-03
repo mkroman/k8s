@@ -4,9 +4,9 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+use astrarium_suite::ValueError;
 use astrarium_suite::documents::DocumentError;
 use astrarium_suite::manifest::ManifestError;
-use astrarium_suite::types::ValueError;
 
 /// An error while rendering or packaging a chart.
 #[derive(Debug, Error)]

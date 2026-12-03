@@ -57,7 +57,7 @@ astrarium/
   compose.yaml
   crates/
     astrarium/               # binary: CLI, miette fancy, telemetry init
-    astrarium-suite/         # manifest, types, plan, clock/poll, documents
+    astrarium-suite/         # manifest, semantic types, plan, clock/poll, documents
     astrarium-selection/     # gix-backed change selection
     astrarium-toolchain/     # command, host, redact
     astrarium-render/        # render, chart repository
@@ -70,7 +70,9 @@ A new module is a file, not a directory with a `mod.rs`. The layout is regular:
 
 ```text
 crates/astrarium-suite/src/
-  lib.rs  types.rs  clock.rs  poll.rs  documents.rs
+  lib.rs  name.rs  value_error.rs  revision.rs  chart_version.rs
+  content_hash.rs  duration.rs
+  clock.rs  poll.rs  documents.rs
   manifest.rs  manifest/schema.rs  manifest/validate.rs
   plan.rs
 crates/astrarium-selection/src/
@@ -170,6 +172,9 @@ rejected on principle.
 - Visibility is private by default. `pub(crate)` is for cross-module internals;
   `pub` is only for the library API. `lib.rs` re-exports a minimal surface; no
   glob re-exports.
+- Semantic value types live in private leaf modules named after their primary
+  type; `lib.rs` re-exports them at the crate root. Callers use
+  `astrarium_suite::AppName`, not a `types` module.
 - Public enums and structs that may grow are `#[non_exhaustive]`.
 - Builders are used for complex configuration and are `#[must_use]`.
 

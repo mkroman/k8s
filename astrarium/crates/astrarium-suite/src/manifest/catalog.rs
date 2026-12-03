@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::HelmRepository;
-use crate::types::ValueError;
+use crate::ValueError;
 
 mod convert;
 mod index;
@@ -275,7 +275,7 @@ mod tests {
     use super::test_support::{APPS, E2E, MANIFEST, repository_root, write_catalogs, write_chart};
     use super::*;
     use crate::manifest::{Manifest, ManifestError, UpgradeSecurityProfile};
-    use crate::types::{AppName, NamespaceName};
+    use crate::{AppName, NamespaceName};
 
     #[test]
     fn converts_the_repository_catalogues() {

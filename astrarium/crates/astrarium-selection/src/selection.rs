@@ -14,7 +14,7 @@ use astrarium_suite::plan::{
     Plan, PlanError, PreviousResults, SelectionReason, SelectionRequest, build_plan, select_all,
     select_explicit,
 };
-use astrarium_suite::types::{AppName, Revision};
+use astrarium_suite::{AppName, Revision};
 use gix::ObjectId;
 use gix::bstr::ByteSlice;
 use thiserror::Error;
@@ -452,8 +452,8 @@ fn git_error(context: &'static str) -> impl FnOnce(gix::Error) -> SelectionError
 
 #[cfg(test)]
 mod tests {
+    use astrarium_suite::AppName;
     use astrarium_suite::plan::PreviousRunStatus;
-    use astrarium_suite::types::AppName;
     use gix::refs::transaction::{PreviousValue, RefEdit};
 
     use super::*;

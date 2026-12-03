@@ -160,7 +160,7 @@ mod tests {
 
     use crate::run::testing::test_manifest;
     use astrarium_suite::plan::{PlannedApp, SelectionReason};
-    use astrarium_suite::types::{AppName, ClusterName, Revision};
+    use astrarium_suite::{AppName, ClusterName, Revision};
 
     use super::*;
 

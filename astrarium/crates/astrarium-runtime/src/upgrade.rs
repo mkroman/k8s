@@ -29,7 +29,7 @@ use astrarium_render::RenderError;
 use astrarium_suite::clock::Clock;
 use astrarium_suite::manifest::{AppSpec, Manifest, ManifestError, RendererKind, UpgradeSpec};
 use astrarium_suite::plan::Plan;
-use astrarium_suite::types::{AppName, ValueError};
+use astrarium_suite::{AppName, ValueError};
 use astrarium_toolchain::command::{CommandError, CommandRunner};
 
 use crate::run::{RunError, RunOptions, RunReport, run_suite};

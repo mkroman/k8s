@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use astrarium_kube::cluster::{ClusterOptions, KindCluster, is_owned_cluster_name};
+use astrarium_suite::ClusterName;
 use astrarium_suite::manifest::{ClusterProvider, Manifest};
-use astrarium_suite::types::ClusterName;
 use astrarium_toolchain::command::RealCommandRunner;
 use miette::{IntoDiagnostic, Result, miette};
 

@@ -8,7 +8,7 @@ use super::DiagnosticsError;
 use super::model::DiagnosticsReport;
 use super::write::append_to;
 use crate::telemetry::RunResult;
-use astrarium_suite::types::AppName;
+use astrarium_suite::AppName;
 
 impl DiagnosticsReport {
     /// Appends the Markdown summary to `$GITHUB_STEP_SUMMARY` when set.

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use super::{Manifest, ManifestError};
-use crate::types::AppName;
+use crate::AppName;
 
 impl Manifest {
     /// Returns the selected apps and their transitive prerequisites in
@@ -88,7 +88,7 @@ impl Manifest {
 mod tests {
     use super::super::test_support::base_manifest;
     use super::super::{Manifest, ManifestError};
-    use crate::types::AppName;
+    use crate::AppName;
 
     #[test]
     fn rejects_cycles() {

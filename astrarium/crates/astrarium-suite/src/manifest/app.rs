@@ -7,7 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::default_true;
-use crate::types::{AppName, HumanDuration, NamespaceName, ProjectName, Revision, ValueError};
+use crate::{AppName, HumanDuration, NamespaceName, ProjectName, Revision, ValueError};
 
 /// An application in the suite.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]

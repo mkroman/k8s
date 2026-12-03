@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use k8s_openapi::api::core::v1::Namespace;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 
+use astrarium_suite::ChartVersion;
 use astrarium_suite::manifest::{AppSpec, Manifest, NamespaceSpec, ProjectSpec, SyncPolicySpec};
-use astrarium_suite::types::ChartVersion;
 
 use super::error::ArgoError;
 use super::resources::{
@@ -289,8 +289,8 @@ mod tests {
 
     use serde_json::json;
 
+    use astrarium_suite::ChartVersion;
     use astrarium_suite::manifest::Manifest;
-    use astrarium_suite::types::ChartVersion;
 
     use super::*;
 

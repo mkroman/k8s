@@ -7,7 +7,7 @@
 //!
 //! [`RenderRequest`]: crate::RenderRequest
 
-use astrarium_suite::types::ChartVersion;
+use astrarium_suite::ChartVersion;
 
 /// Parses a chart version in tests without repeating the error handling.
 #[must_use]

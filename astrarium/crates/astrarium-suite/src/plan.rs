@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::manifest::{Manifest, ManifestError};
-use crate::types::{AppName, Revision, ValueError};
+use crate::{AppName, Revision, ValueError};
 
 /// Why an app is part of a plan.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

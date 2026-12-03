@@ -6,8 +6,8 @@ use std::path::Path;
 use serde::Deserialize;
 use url::Url;
 
+use astrarium_suite::ChartVersion;
 use astrarium_suite::manifest::HelmRepository;
-use astrarium_suite::types::ChartVersion;
 
 use crate::error::RenderError;
 
