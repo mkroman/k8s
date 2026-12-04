@@ -3,14 +3,17 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use tracing::warn;
+use tracing::{Span, warn};
 
+use astrarium_kube::cluster::ClusterHandle;
 use astrarium_kube::kube::KubeApi;
 use astrarium_observability::diagnostics::{AppRequest, DiagnosticsCollector, DiagnosticsRequest};
-use astrarium_observability::telemetry::RunResult;
+use astrarium_observability::telemetry::{ErrorType, RunResult, record_task_error};
+use astrarium_render::ServedChartRepository;
 use astrarium_suite::manifest::{AppSpec, Manifest};
 use astrarium_suite::plan::Plan;
 
+use super::error::RunError;
 use super::report::AppRunResult;
 
 /// Collects and writes diagnostics for a failed app, returning the report path.
@@ -60,5 +63,112 @@ pub(super) async fn collect_diagnostics(
             warn!(%error, "failed to write diagnostics");
             None
         }
+    }
+}
+
+/// The phase in which an app failed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum AppFailureKind {
+    /// The Application did not become Synced and Healthy.
+    Wait,
+    /// The generic post-sync checks did not pass.
+    Probe,
+}
+
+impl AppFailureKind {
+    /// Returns the `error.type` recorded on the failed task span.
+    const fn error_type(self) -> ErrorType {
+        match self {
+            Self::Wait => ErrorType::Argocd,
+            Self::Probe => ErrorType::Probe,
+        }
+    }
+
+    /// Returns the warning logged after diagnostics are written.
+    const fn warning(self) -> &'static str {
+        match self {
+            Self::Wait => "app failed; keeping the cluster for inspection",
+            Self::Probe => "probe failed; keeping the cluster for inspection",
+        }
+    }
+}
+
+/// The run-scoped handles needed to report an app failure.
+///
+/// Per-app state, such as the completed results and the failed app, is passed
+/// to [`FailureContext::report`] instead of being stored here.
+pub(super) struct FailureContext<'a> {
+    /// The Kubernetes client.
+    pub(super) kube: &'a dyn KubeApi,
+    /// The suite manifest.
+    pub(super) manifest: &'a Manifest,
+    /// The selected plan.
+    pub(super) plan: &'a Plan,
+    /// The run identifier used for diagnostics.
+    pub(super) run_id: &'a str,
+    /// The cluster kept for inspection.
+    pub(super) cluster: &'a ClusterHandle,
+    /// The chart repository served to Argo CD.
+    pub(super) repository: &'a ServedChartRepository,
+}
+
+impl FailureContext<'_> {
+    /// Records the failure, collects diagnostics, stops the chart repository
+    /// and returns the app error.
+    ///
+    /// The span records the error before diagnostics are collected, and the
+    /// repository stops before the error is returned, matching both failure
+    /// branches of the suite run.
+    pub(super) async fn report(
+        &self,
+        kind: AppFailureKind,
+        span: &Span,
+        results: &[AppRunResult],
+        app: &AppSpec,
+        message: String,
+    ) -> RunError {
+        record_task_error(span, kind.error_type());
+        let diagnostics = collect_diagnostics(
+            self.kube,
+            self.manifest,
+            self.plan,
+            self.run_id,
+            results,
+            app,
+            &message,
+        )
+        .await;
+        self.repository.shutdown();
+        warn!(
+            target: "astrarium_runtime::run",
+            cluster = %self.cluster.name,
+            kubeconfig = %self.cluster.kubeconfig.display(),
+            diagnostics = ?diagnostics,
+            "{}",
+            kind.warning()
+        );
+        RunError::AppFailed {
+            app: app.name.clone(),
+            message,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failure_kinds_keep_their_message_and_error_mapping() {
+        assert_eq!(AppFailureKind::Wait.error_type(), ErrorType::Argocd);
+        assert_eq!(AppFailureKind::Probe.error_type(), ErrorType::Probe);
+        assert_eq!(
+            AppFailureKind::Wait.warning(),
+            "app failed; keeping the cluster for inspection"
+        );
+        assert_eq!(
+            AppFailureKind::Probe.warning(),
+            "probe failed; keeping the cluster for inspection"
+        );
     }
 }
