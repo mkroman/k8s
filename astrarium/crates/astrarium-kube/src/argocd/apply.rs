@@ -9,8 +9,8 @@ use crate::kube::{
     APP_PROJECT, APPLICATION, ApplyOptions, KubeApi, NAMESPACE, ResourceKey, ResourceType,
 };
 
-use super::build::namespace;
 use super::error::ArgoError;
+use super::namespace::namespace;
 use super::resources::{AppProject, Application};
 
 /// Applies a Namespace with server-side apply.
