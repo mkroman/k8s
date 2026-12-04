@@ -1,18 +1,18 @@
-//! Object builders and conversions for Argo CD resources.
+//! Argo CD Application builders.
+//!
+//! An Application points at a chart published to the local repository, passes
+//! the merged values as `valuesObject`, and carries a sync wave derived from
+//! the manifest dependency depth.
 
 use std::collections::BTreeMap;
 
-use k8s_openapi::api::core::v1::Namespace;
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-
 use astrarium_suite::ChartVersion;
-use astrarium_suite::manifest::{AppSpec, Manifest, NamespaceSpec, ProjectSpec, SyncPolicySpec};
+use astrarium_suite::manifest::{AppSpec, Manifest, SyncPolicySpec};
 
 use super::error::ArgoError;
 use super::resources::{
-    AppProject, AppProjectSpec, Application, ApplicationDestination, ApplicationSource,
-    ApplicationSourceHelm, ApplicationSpec, ApplicationSyncPolicy, AutomatedSync, ResourceKind,
-    SYNC_WAVE_ANNOTATION, SyncRetry, SyncRetryBackoff,
+    Application, ApplicationDestination, ApplicationSource, ApplicationSourceHelm, ApplicationSpec,
+    ApplicationSyncPolicy, AutomatedSync, SYNC_WAVE_ANNOTATION, SyncRetry, SyncRetryBackoff,
 };
 
 /// The in-cluster destination used when a manifest does not name one.
@@ -104,113 +104,6 @@ impl From<&SyncPolicySpec> for ApplicationSyncPolicy {
             }),
         }
     }
-}
-
-impl AppProjectSpec {
-    /// Converts a native project definition, defaulting destinations without a
-    /// server or cluster name to the in-cluster API server.
-    #[must_use]
-    pub fn from_project(project: &ProjectSpec) -> Self {
-        Self {
-            description: project.description.clone(),
-            source_repos: project.source_repositories.clone(),
-            destinations: project
-                .destinations
-                .iter()
-                .map(|destination| ApplicationDestination {
-                    server: destination.server.clone(),
-                    name: destination.name.clone(),
-                    namespace: destination.namespace.clone(),
-                })
-                .collect(),
-            cluster_resource_whitelist: resource_kinds(&project.cluster_resource_whitelist),
-            cluster_resource_blacklist: resource_kinds(&project.cluster_resource_blacklist),
-            namespace_resource_whitelist: project
-                .namespace_resource_whitelist
-                .as_ref()
-                .map(|kinds| resource_kinds(kinds)),
-            namespace_resource_blacklist: project
-                .namespace_resource_blacklist
-                .as_ref()
-                .map(|kinds| resource_kinds(kinds)),
-        }
-    }
-
-    /// Adds the in-cluster server and cluster name to destinations that have
-    /// neither.
-    #[must_use]
-    pub fn with_destination_server(mut self, server: &str) -> Self {
-        for destination in &mut self.destinations {
-            if destination.server.is_none() && destination.name.is_none() {
-                destination.server = Some(server.to_owned());
-                destination.name = Some("in-cluster".to_owned());
-            }
-        }
-        self
-    }
-
-    /// Adds the local chart repository to `sourceRepos` if it is not already
-    /// allowed.
-    #[must_use]
-    pub fn with_chart_repository(mut self, repository_url: &str) -> Self {
-        if !self
-            .source_repos
-            .iter()
-            .any(|source| source == repository_url)
-        {
-            self.source_repos.push(repository_url.to_owned());
-        }
-        self
-    }
-}
-
-impl From<&ProjectSpec> for AppProjectSpec {
-    fn from(project: &ProjectSpec) -> Self {
-        Self::from_project(project)
-    }
-}
-
-fn resource_kinds(kinds: &[astrarium_suite::manifest::ResourceKind]) -> Vec<ResourceKind> {
-    kinds
-        .iter()
-        .map(|resource| ResourceKind {
-            group: resource.group.clone(),
-            kind: resource.kind.clone(),
-        })
-        .collect()
-}
-
-/// Builds a Kubernetes Namespace from a manifest entry.
-#[must_use]
-pub fn namespace(spec: &NamespaceSpec) -> Namespace {
-    Namespace {
-        metadata: ObjectMeta {
-            name: Some(spec.name.to_string()),
-            labels: (!spec.labels.is_empty()).then(|| spec.labels.clone()),
-            annotations: (!spec.annotations.is_empty()).then(|| spec.annotations.clone()),
-            ..ObjectMeta::default()
-        },
-        ..Namespace::default()
-    }
-}
-
-/// Builds an AppProject in the Argo CD namespace.
-///
-/// The local chart repository is always added to `sourceRepos`; the manifest's
-/// declarations are preserved in order.
-#[must_use]
-pub fn app_project(
-    project: &ProjectSpec,
-    argocd_namespace: &str,
-    chart_repository_url: &str,
-    destination_server: &str,
-) -> AppProject {
-    let spec = AppProjectSpec::from_project(project)
-        .with_destination_server(destination_server)
-        .with_chart_repository(chart_repository_url);
-    let mut resource = AppProject::new(project.name.as_str(), spec);
-    resource.metadata.namespace = Some(argocd_namespace.to_owned());
-    resource
 }
 
 /// Builds the Application annotations from the manifest and the dependency
@@ -365,20 +258,6 @@ annotations = { "example.test/owner" = "suite" }
     }
 
     #[test]
-    fn project_serialization_snapshot() {
-        let manifest = fixture();
-        let project = manifest.project("demo").expect("project");
-        let resource = app_project(
-            project,
-            "argocd",
-            "http://127.0.0.1:1234",
-            DEFAULT_DESTINATION_SERVER,
-        );
-        let value = serde_json::to_value(&resource).expect("JSON");
-        insta::assert_json_snapshot!("project_serialization", value);
-    }
-
-    #[test]
     fn sync_wave_comes_from_the_dependency_depth() {
         let source = r#"
 [project]
@@ -437,77 +316,5 @@ requires = ["demo"]
             1,
         );
         assert_eq!(sync_wave(&annotated_resource), -5);
-    }
-
-    #[test]
-    fn explicit_empty_namespace_whitelist_is_preserved() {
-        let manifest = fixture();
-        let project = manifest.project("demo").expect("project");
-        let converted = AppProjectSpec::from_project(project);
-        assert_eq!(converted.namespace_resource_whitelist, Some(Vec::new()));
-        assert!(converted.namespace_resource_blacklist.is_none());
-
-        let value = serde_json::to_value(&converted).expect("JSON");
-        assert_eq!(value["namespaceResourceWhitelist"], json!([]));
-        assert!(value.get("namespaceResourceBlacklist").is_none());
-        assert_eq!(value["clusterResourceWhitelist"], json!([]));
-    }
-
-    #[test]
-    fn project_destinations_default_to_the_in_cluster_server() {
-        let manifest = fixture();
-        let project = manifest.project("demo").expect("project");
-        let converted = AppProjectSpec::from_project(project)
-            .with_destination_server(DEFAULT_DESTINATION_SERVER)
-            .with_chart_repository("http://127.0.0.1:1234");
-        assert_eq!(
-            converted.destinations[0].server.as_deref(),
-            Some(DEFAULT_DESTINATION_SERVER)
-        );
-        assert_eq!(
-            converted.destinations[0].name.as_deref(),
-            Some("in-cluster")
-        );
-        assert_eq!(
-            converted.source_repos,
-            vec!["*".to_owned(), "http://127.0.0.1:1234".to_owned()]
-        );
-
-        // The chart repository is not added twice.
-        let again = converted.with_chart_repository("http://127.0.0.1:1234");
-        assert_eq!(
-            again
-                .source_repos
-                .iter()
-                .filter(|source| source.as_str() == "http://127.0.0.1:1234")
-                .count(),
-            1
-        );
-    }
-
-    #[test]
-    fn namespace_carries_labels_and_annotations() {
-        let manifest = fixture();
-        let spec = manifest.namespace("demo").expect("namespace");
-        let resource = namespace(spec);
-        assert_eq!(resource.metadata.name.as_deref(), Some("demo"));
-        assert_eq!(
-            resource
-                .metadata
-                .labels
-                .as_ref()
-                .and_then(|labels| labels.get("pod-security.kubernetes.io/enforce"))
-                .map(String::as_str),
-            Some("restricted")
-        );
-        assert_eq!(
-            resource
-                .metadata
-                .annotations
-                .as_ref()
-                .and_then(|annotations| annotations.get("example.test/owner"))
-                .map(String::as_str),
-            Some("suite")
-        );
     }
 }
