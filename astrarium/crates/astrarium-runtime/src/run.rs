@@ -47,12 +47,10 @@ use astrarium_suite::manifest::Manifest;
 use astrarium_suite::plan::Plan;
 use astrarium_toolchain::command::CommandRunner;
 
-use astrarium_observability::telemetry::{
-    ErrorType, RunResult, record_task_error, record_task_result, task_span,
-};
+use astrarium_observability::telemetry::{RunResult, record_task_result, task_span};
 
 use cold_start::prepare_cold_start_apps;
-use failure::collect_diagnostics;
+use failure::{AppFailureKind, FailureContext};
 use wait::{wait_for_application, wait_for_cluster_crds, wait_for_probe};
 
 /// Runs the selected suite.
@@ -142,6 +140,15 @@ pub async fn run_suite(
         return Err(error);
     }
 
+    let failure = FailureContext {
+        kube: &kube,
+        manifest,
+        plan,
+        run_id: &options.run_id,
+        cluster: &handle,
+        repository: &served,
+    };
+
     let rendered_by_name: BTreeMap<&str, &RenderedApp> = rendered
         .iter()
         .map(|rendered| (rendered.app.as_str(), rendered))
@@ -182,7 +189,7 @@ pub async fn run_suite(
             "app.wait",
         );
         let started = Instant::now();
-        let wait = wait_for_application(
+        let wait = match wait_for_application(
             &kube,
             manifest.argocd.namespace.as_str(),
             app,
@@ -192,8 +199,8 @@ pub async fn run_suite(
             clock.as_ref(),
         )
         .instrument(span.clone())
-        .await;
-        let wait = match wait {
+        .await
+        {
             Ok(()) => {
                 // A dependency's CRDs may become Established just after its
                 // Application reports Healthy. Wait before applying a dependent
@@ -204,28 +211,9 @@ pub async fn run_suite(
         };
 
         if let Err(message) = wait {
-            record_task_error(&span, ErrorType::Argocd);
-            let diagnostics = collect_diagnostics(
-                &kube,
-                manifest,
-                plan,
-                &options.run_id,
-                &results,
-                app,
-                &message,
-            )
-            .await;
-            served.shutdown();
-            warn!(
-                cluster = %handle.name,
-                kubeconfig = %handle.kubeconfig.display(),
-                diagnostics = ?diagnostics,
-                "app failed; keeping the cluster for inspection"
-            );
-            return Err(RunError::AppFailed {
-                app: app.name.clone(),
-                message,
-            });
+            return Err(failure
+                .report(AppFailureKind::Wait, &span, &results, app, message)
+                .await);
         }
         record_task_result(&span, RunResult::Success);
 
@@ -241,28 +229,9 @@ pub async fn run_suite(
         let probe = match probe {
             Ok(probe) => probe,
             Err(message) => {
-                record_task_error(&probe_span, ErrorType::Probe);
-                let diagnostics = collect_diagnostics(
-                    &kube,
-                    manifest,
-                    plan,
-                    &options.run_id,
-                    &results,
-                    app,
-                    &message,
-                )
-                .await;
-                served.shutdown();
-                warn!(
-                    cluster = %handle.name,
-                    kubeconfig = %handle.kubeconfig.display(),
-                    diagnostics = ?diagnostics,
-                    "probe failed; keeping the cluster for inspection"
-                );
-                return Err(RunError::AppFailed {
-                    app: app.name.clone(),
-                    message,
-                });
+                return Err(failure
+                    .report(AppFailureKind::Probe, &probe_span, &results, app, message)
+                    .await);
             }
         };
         record_task_result(&probe_span, RunResult::Success);
