@@ -54,6 +54,6 @@ fn default_lock_dir() -> String {
     "revendor/locks".to_owned()
 }
 
-fn default_release_pages() -> usize {
+const fn default_release_pages() -> usize {
     10
 }

@@ -8,7 +8,7 @@ use crate::manifest::{AppSpec, HelmRepository, NamespaceSpec, ProjectSpec};
 
 /// The native manifest values produced from the catalogues.
 pub(in crate::manifest) struct CatalogSuite {
-    /// AppProjects referenced by the selected applications.
+    /// `AppProjects` referenced by the selected applications.
     pub projects: Vec<ProjectSpec>,
     /// Namespaces required by the selected applications and project
     /// destinations.
@@ -31,7 +31,7 @@ impl<T> Indexed<T> {
 }
 
 /// Projects keyed by name, preserving the declaration order that decides the
-/// order of the created AppProjects.
+/// order of the created `AppProjects`.
 pub(super) struct ProjectIndex {
     pub(super) order: Vec<String>,
     pub(super) items: BTreeMap<String, CatalogProject>,

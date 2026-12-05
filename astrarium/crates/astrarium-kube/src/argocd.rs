@@ -2,7 +2,7 @@
 //!
 //! Astrarium creates `Namespace`, `AppProject` and `Application` objects
 //! directly instead of bootstrapping the production `apps` chart. The
-//! Application and AppProject types model the Argo CD `v1alpha1` API surface
+//! Application and `AppProject` types model the Argo CD `v1alpha1` API surface
 //! Astrarium uses; status fields are typed so tests and diagnostics do not
 //! have to index into untyped JSON.
 //!
@@ -11,7 +11,7 @@
 //! tests.
 //!
 //! Object builders live by resource kind: Applications in `application`,
-//! AppProjects in `project` and Namespaces in `namespace`.
+//! `AppProjects` in `project` and Namespaces in `namespace`.
 
 mod application;
 mod apply;

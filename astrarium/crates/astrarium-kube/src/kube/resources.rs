@@ -36,7 +36,7 @@ pub const SERVICE: ResourceType = ResourceType {
     plural: "services",
     namespaced: true,
 };
-/// Kubernetes ConfigMap.
+/// Kubernetes `ConfigMap`.
 pub const CONFIG_MAP: ResourceType = ResourceType {
     group: "",
     version: "v1",
@@ -52,7 +52,7 @@ pub const SECRET: ResourceType = ResourceType {
     plural: "secrets",
     namespaced: true,
 };
-/// Kubernetes PersistentVolumeClaim.
+/// Kubernetes `PersistentVolumeClaim`.
 pub const PERSISTENT_VOLUME_CLAIM: ResourceType = ResourceType {
     group: "",
     version: "v1",
@@ -60,7 +60,7 @@ pub const PERSISTENT_VOLUME_CLAIM: ResourceType = ResourceType {
     plural: "persistentvolumeclaims",
     namespaced: true,
 };
-/// Kubernetes ServiceAccount.
+/// Kubernetes `ServiceAccount`.
 pub const SERVICE_ACCOUNT: ResourceType = ResourceType {
     group: "",
     version: "v1",
@@ -76,7 +76,7 @@ pub const DEPLOYMENT: ResourceType = ResourceType {
     plural: "deployments",
     namespaced: true,
 };
-/// Kubernetes StatefulSet.
+/// Kubernetes `StatefulSet`.
 pub const STATEFUL_SET: ResourceType = ResourceType {
     group: "apps",
     version: "v1",
@@ -84,7 +84,7 @@ pub const STATEFUL_SET: ResourceType = ResourceType {
     plural: "statefulsets",
     namespaced: true,
 };
-/// Kubernetes DaemonSet.
+/// Kubernetes `DaemonSet`.
 pub const DAEMON_SET: ResourceType = ResourceType {
     group: "apps",
     version: "v1",
@@ -100,7 +100,7 @@ pub const JOB: ResourceType = ResourceType {
     plural: "jobs",
     namespaced: true,
 };
-/// Kubernetes CronJob.
+/// Kubernetes `CronJob`.
 pub const CRON_JOB: ResourceType = ResourceType {
     group: "batch",
     version: "v1",
@@ -108,7 +108,7 @@ pub const CRON_JOB: ResourceType = ResourceType {
     plural: "cronjobs",
     namespaced: true,
 };
-/// Kubernetes NetworkPolicy.
+/// Kubernetes `NetworkPolicy`.
 pub const NETWORK_POLICY: ResourceType = ResourceType {
     group: "networking.k8s.io",
     version: "v1",
@@ -124,7 +124,7 @@ pub const INGRESS: ResourceType = ResourceType {
     plural: "ingresses",
     namespaced: true,
 };
-/// Kubernetes CustomResourceDefinition.
+/// Kubernetes `CustomResourceDefinition`.
 pub const CUSTOM_RESOURCE_DEFINITION: ResourceType = ResourceType {
     group: "apiextensions.k8s.io",
     version: "v1",
@@ -132,7 +132,7 @@ pub const CUSTOM_RESOURCE_DEFINITION: ResourceType = ResourceType {
     plural: "customresourcedefinitions",
     namespaced: false,
 };
-/// Kubernetes ClusterRole.
+/// Kubernetes `ClusterRole`.
 pub const CLUSTER_ROLE: ResourceType = ResourceType {
     group: "rbac.authorization.k8s.io",
     version: "v1",
@@ -140,7 +140,7 @@ pub const CLUSTER_ROLE: ResourceType = ResourceType {
     plural: "clusterroles",
     namespaced: false,
 };
-/// Kubernetes ClusterRoleBinding.
+/// Kubernetes `ClusterRoleBinding`.
 pub const CLUSTER_ROLE_BINDING: ResourceType = ResourceType {
     group: "rbac.authorization.k8s.io",
     version: "v1",
@@ -156,7 +156,7 @@ pub const APPLICATION: ResourceType = ResourceType {
     plural: "applications",
     namespaced: true,
 };
-/// Argo CD AppProject.
+/// Argo CD `AppProject`.
 pub const APP_PROJECT: ResourceType = ResourceType {
     group: "argoproj.io",
     version: "v1alpha1",

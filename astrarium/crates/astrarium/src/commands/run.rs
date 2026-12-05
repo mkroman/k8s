@@ -18,7 +18,7 @@ use crate::cli::RunArgs;
 use super::telemetry::run_error_type;
 
 /// Runs the selected apps.
-pub async fn run(manifest: Option<&Manifest>, args: &RunArgs) -> Result<()> {
+pub(crate) async fn run(manifest: Option<&Manifest>, args: &RunArgs) -> Result<()> {
     let manifest = manifest.ok_or_else(|| miette::miette!("a manifest is required for `run`"))?;
     if !args.all && args.apps.is_empty() {
         return Err(miette::miette!("select apps with --all or --app"));

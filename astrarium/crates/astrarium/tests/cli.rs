@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 //! CLI integration tests.
 
 use std::path::PathBuf;
@@ -80,7 +78,7 @@ impl Repo {
     }
 }
 
-fn demo_manifest() -> &'static str {
+const fn demo_manifest() -> &'static str {
     r#"
 [project]
 name = "test"
@@ -458,6 +456,8 @@ fn render_app_packages_a_helm_chart() {
     .expect("template");
 
     let fake_helm = directory.path().join("fake-helm");
+    // The fixture is a shell script; `${1:-}` is shell expansion, not a format argument.
+    #[allow(clippy::literal_string_with_formatting_args)]
     std::fs::write(
         &fake_helm,
         r#"#!/bin/sh

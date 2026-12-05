@@ -84,11 +84,10 @@ fn collect_documents(
                 for item in items {
                     collect_documents(item.clone(), documents)?;
                 }
-                Ok(())
             } else {
                 documents.push(serde_json::Value::Object(object));
-                Ok(())
             }
+            Ok(())
         }
         other => Err(DocumentError::object(format!(
             "expected a Kubernetes object mapping, found {}",
@@ -99,7 +98,7 @@ fn collect_documents(
 
 /// Returns a human-readable JSON type name.
 #[must_use]
-pub fn json_type(value: &serde_json::Value) -> &'static str {
+pub const fn json_type(value: &serde_json::Value) -> &'static str {
     match value {
         serde_json::Value::Null => "null",
         serde_json::Value::Bool(_) => "a boolean",

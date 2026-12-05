@@ -22,6 +22,11 @@ pub struct Catalog {
 
 impl Catalog {
     /// Loads and validates a catalog from `root`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] when `relative` escapes `root`, the file cannot be
+    /// read, the contents are not valid TOML, or the catalog fails validation.
     pub fn load(root: &Path, relative: &str) -> Result<Self> {
         let path = safe_join(root, relative)?;
         let text = std::fs::read_to_string(&path).map_err(|source| CoreError::Read {
@@ -88,7 +93,7 @@ source = { kind = "release-asset", asset = "demo.yaml" }
         catalog.validate().expect("catalog validates");
         assert_eq!(catalog.components[0].name, "demo");
         assert_eq!(
-            catalog.components[0].file_for("1.2.3").expect("path"),
+            catalog.components[0].file_for("1.2.3"),
             "demo/manifests/demo-v1.2.3.yaml"
         );
         assert_eq!(

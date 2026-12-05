@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use url::Url;
 
-use astrarium_suite::manifest::RegistryMirror;
+use astrarium_suite::manifest::{HOST_PLACEHOLDER, RegistryMirror};
 
 use super::auth::{AUTH_FILE_ENV, AUTH_PASSWORD_ENV, AUTH_USER_ENV, auth_mount, write_auth_file};
 use crate::cluster::ClusterError;
@@ -22,7 +22,7 @@ const CERTIFICATE_DIRECTORY: &str = "/etc/containerd/certs.d";
 
 /// A generated `hosts.toml` file and its bind-mount destination.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MirrorMount {
+pub(crate) struct MirrorMount {
     /// The file on the host.
     pub host_path: PathBuf,
     /// The file in the kind node.
@@ -30,7 +30,7 @@ pub struct MirrorMount {
 }
 
 /// Writes the registry layout and returns the files to mount into the nodes.
-pub fn prepare(
+pub(crate) fn prepare(
     work_dir: &Path,
     host: &str,
     mirrors: &[RegistryMirror],
@@ -42,7 +42,7 @@ pub fn prepare(
     for mirror in mirrors {
         let upstream = mirror.upstream.trim();
         validate_upstream(upstream)?;
-        let endpoint = mirror.endpoint.replace("{host}", host);
+        let endpoint = mirror.endpoint.replace(HOST_PLACEHOLDER, host);
         let endpoint_url = Url::parse(&endpoint).map_err(|error| {
             ClusterError::Registry(format!(
                 "mirror endpoint {endpoint:?} for {upstream} is not a URL: {error}"

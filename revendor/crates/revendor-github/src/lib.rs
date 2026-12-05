@@ -8,7 +8,6 @@
 //!
 //! Neither client logs query strings, because release asset URLs carry
 //! short-lived signatures.
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod client;
 mod download;

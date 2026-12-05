@@ -62,37 +62,40 @@ impl RunSpan {
 /// Creates a low-cardinality task span.
 ///
 /// `task` is a stable verb-and-object name such as `apply application` or
-/// `wait application`; the OTel span name is set to it through `otel.name`.
+/// `wait application`; the `OTel` span name is set to it through `otel.name`.
 /// `task_run_id` may be high-cardinality because it is an attribute.
 ///
 /// `phase` and `app` are recorded under `astrarium.*`. Do not pass error
 /// messages, command output or Secret values.
 #[must_use]
 pub fn task_span(task: &str, task_run_id: &str, app: Option<&str>, phase: &str) -> Span {
-    if let Some(app) = app {
-        tracing::info_span!(
-            "astrarium.task",
-            otel.kind = "internal",
-            otel.name = task,
-            cicd.pipeline.task.name = task,
-            cicd.pipeline.task.run.id = task_run_id,
-            cicd.pipeline.task.run.result = tracing::field::Empty,
-            error.type = tracing::field::Empty,
-            astrarium.app.name = app,
-            astrarium.phase = phase,
-        )
-    } else {
-        tracing::info_span!(
-            "astrarium.task",
-            otel.kind = "internal",
-            otel.name = task,
-            cicd.pipeline.task.name = task,
-            cicd.pipeline.task.run.id = task_run_id,
-            cicd.pipeline.task.run.result = tracing::field::Empty,
-            error.type = tracing::field::Empty,
-            astrarium.phase = phase,
-        )
-    }
+    app.map_or_else(
+        || {
+            tracing::info_span!(
+                "astrarium.task",
+                otel.kind = "internal",
+                otel.name = task,
+                cicd.pipeline.task.name = task,
+                cicd.pipeline.task.run.id = task_run_id,
+                cicd.pipeline.task.run.result = tracing::field::Empty,
+                error.type = tracing::field::Empty,
+                astrarium.phase = phase,
+            )
+        },
+        |app| {
+            tracing::info_span!(
+                "astrarium.task",
+                otel.kind = "internal",
+                otel.name = task,
+                cicd.pipeline.task.name = task,
+                cicd.pipeline.task.run.id = task_run_id,
+                cicd.pipeline.task.run.result = tracing::field::Empty,
+                error.type = tracing::field::Empty,
+                astrarium.app.name = app,
+                astrarium.phase = phase,
+            )
+        },
+    )
 }
 
 /// Records a task's final result.
@@ -161,6 +164,7 @@ mod tests {
                 return;
             };
             span.fields.extend(fields);
+            drop(spans);
         }
     }
 
@@ -196,6 +200,7 @@ mod tests {
                     output.push('\n');
                 }
             }
+            drop(spans);
             output
         }
     }

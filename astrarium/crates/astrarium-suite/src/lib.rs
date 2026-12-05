@@ -15,10 +15,6 @@
 //! Module files follow the `foo.rs` + `foo/` layout. A `foo/mod.rs` file is
 //! never used in this workspace.
 
-#![forbid(unsafe_code)]
-#![warn(missing_docs)]
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
-
 mod chart_version;
 mod content_hash;
 mod duration;
@@ -48,4 +44,4 @@ pub use revision::Revision;
 pub use value_error::ValueError;
 
 /// A boxed, sendable future used by object-safe async traits.
-pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;

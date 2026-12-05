@@ -25,10 +25,6 @@
 //! assert!(kube.applied().is_empty());
 //! ```
 
-#![forbid(unsafe_code)]
-#![warn(missing_docs)]
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
-
 mod fake_clock;
 mod fake_command;
 mod fake_kube;

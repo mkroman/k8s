@@ -28,6 +28,13 @@ impl Client {
     /// Redirects are handled manually so credentials are only sent to the
     /// initial API request and every hop is checked against an explicit host
     /// allowlist. URLs and `Location` values are deliberately never logged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GithubError`] when the repository or asset URL is invalid, the
+    /// API request fails, a redirect is missing, untrusted, non-HTTPS or
+    /// excessive, the response is unsuccessful, or the body exceeds
+    /// `max_bytes`.
     pub async fn download_asset(
         &self,
         repo: &str,

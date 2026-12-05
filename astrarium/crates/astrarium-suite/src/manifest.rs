@@ -42,8 +42,8 @@ pub use app::{
 };
 pub use catalog::{CatalogConfig, CatalogError};
 pub use config::{
-    ArgoCdConfig, ClusterConfig, ClusterProvider, HelmRepository, ProjectConfig, RegistryConfig,
-    RegistryMirror, RenderConfig, TelemetryConfig,
+    ArgoCdConfig, ClusterConfig, ClusterProvider, HOST_PLACEHOLDER, HelmRepository, ProjectConfig,
+    RegistryConfig, RegistryMirror, RenderConfig, TelemetryConfig,
 };
 pub use document::Manifest;
 pub use error::ManifestError;

@@ -5,6 +5,7 @@
 //! [`Poll::until`] covers the simpler loops that retry one fallible operation
 //! until it succeeds or the deadline passes.
 
+use std::fmt;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -21,6 +22,15 @@ pub struct Poll<'a> {
     deadline: Timestamp,
 }
 
+impl fmt::Debug for Poll<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Poll")
+            .field("deadline", &self.deadline)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'a> Poll<'a> {
     /// Starts a poll whose deadline is `clock.now() + timeout`.
     pub fn new(clock: &'a dyn Clock, timeout: Duration) -> Self {
@@ -34,6 +44,7 @@ impl<'a> Poll<'a> {
     }
 
     /// Returns whether the deadline has passed.
+    #[must_use]
     pub fn expired(&self) -> bool {
         self.clock.now() >= self.deadline
     }

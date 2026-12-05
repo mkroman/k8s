@@ -117,10 +117,10 @@ impl KubeApi for FakeKube {
                 request.container.as_deref().unwrap_or("-"),
                 request.previous,
             );
-            match self.logs.lock().expect("logs lock").get(&key) {
-                Some(log) => Ok(log.clone()),
-                None => Err(KubeError::MissingNamespace { kind: "Pod" }),
-            }
+            self.logs.lock().expect("logs lock").get(&key).map_or_else(
+                || Err(KubeError::MissingNamespace { kind: "Pod" }),
+                |log| Ok(log.clone()),
+            )
         })
     }
 }

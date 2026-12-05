@@ -13,6 +13,12 @@ pub struct Client {
 impl Client {
     /// Builds a client. Without a token, API requests are anonymous and rate
     /// limited to 60 per hour per IP.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GithubError`](crate::GithubError) when a `reqwest` client
+    /// cannot be constructed, for example when the TLS backend cannot be
+    /// initialised.
     pub fn new(token: Option<String>) -> Result<Self> {
         let api = reqwest::Client::builder()
             .user_agent(concat!("revendor/", env!("CARGO_PKG_VERSION")))

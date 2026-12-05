@@ -1,7 +1,5 @@
 //! Command-line interface for `revendor`.
 
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
-
 mod cli;
 mod commands;
 mod context;

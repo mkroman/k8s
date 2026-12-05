@@ -42,6 +42,6 @@ pub enum Preflight {
     },
 }
 
-fn default_count() -> usize {
+const fn default_count() -> usize {
     1
 }

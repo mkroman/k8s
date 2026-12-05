@@ -85,7 +85,7 @@ pub(super) fn pod(uid: &str, ready: bool) -> kube::core::DynamicObject {
     pod
 }
 
-/// Builds a PersistentVolumeClaim with the given identity and phase.
+/// Builds a `PersistentVolumeClaim` with the given identity and phase.
 pub(super) fn pvc(name: &str, uid: &str, phase: &str) -> kube::core::DynamicObject {
     let mut pvc = astrarium_kube::kube::object(PERSISTENT_VOLUME_CLAIM, Some("demo-rollout"), name);
     pvc.metadata.uid = Some(uid.to_owned());

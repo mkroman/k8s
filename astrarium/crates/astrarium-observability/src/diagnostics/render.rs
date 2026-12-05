@@ -1,8 +1,10 @@
 //! Markdown rendering for diagnostics summaries.
 
+use std::fmt::Write as _;
+
 use astrarium_toolchain::redact;
 
-use super::report::DiagnosticsReport;
+use super::report::{AppDiagnostics, ArgoCdDiagnostics, DiagnosticsReport};
 use astrarium_suite::AppName;
 
 impl DiagnosticsReport {
@@ -10,131 +12,11 @@ impl DiagnosticsReport {
     #[must_use]
     pub fn summary_markdown(&self) -> String {
         let mut output = String::new();
-        output.push_str("# Astrarium diagnostics\n\n");
-        output.push_str(&format!("- Run: `{}`\n", self.run_id));
-        output.push_str(&format!("- Generated: {}\n", self.generated_at));
-        output.push_str(&format!("- Result: {}\n\n", redact::text(&self.summary)));
-
+        write_header(&mut output, self);
         for app in &self.apps {
-            output.push_str(&format!(
-                "## {} — {}\n\n",
-                app.app.as_ref().map_or("<unknown>", AppName::as_str),
-                redact::text(app.result.as_str())
-            ));
-            if let Some(message) = &app.message {
-                output.push_str(&format!("{}\n\n", redact::text(message)));
-            }
-            output.push_str("| field | value |\n|---|---|\n");
-            table_row(
-                &mut output,
-                "namespace",
-                app.namespace.as_deref().unwrap_or("-"),
-            );
-            table_row(&mut output, "phase", &app.phase);
-            table_row(&mut output, "health", app.health.as_deref().unwrap_or("-"));
-            table_row(&mut output, "sync", app.sync.as_deref().unwrap_or("-"));
-            table_row(
-                &mut output,
-                "operation",
-                app.operation.as_deref().unwrap_or("-"),
-            );
-            table_row(
-                &mut output,
-                "revision",
-                app.revision.as_deref().unwrap_or("-"),
-            );
-            output.push('\n');
-
-            if let Some(message) = &app.health_message {
-                output.push_str(&format!("Health message: {}\n\n", redact::text(message)));
-            }
-            if let Some(message) = &app.operation_message {
-                output.push_str(&format!("Operation message: {}\n\n", redact::text(message)));
-            }
-
-            if !app.resources.is_empty() {
-                output.push_str("### Resources\n\n");
-                for resource in &app.resources {
-                    output.push_str(&format!(
-                        "- `{} {} {}/{}`: {}\n",
-                        resource.api_version,
-                        resource.kind,
-                        resource.namespace.as_deref().unwrap_or("-"),
-                        resource.name,
-                        redact::text(&resource.message)
-                    ));
-                }
-                output.push('\n');
-            }
-
-            if !app.pods.is_empty() {
-                output.push_str("### Pods\n\n");
-                for pod in &app.pods {
-                    output.push_str(&format!(
-                        "- `{}/{}` phase={} node={} restarts={}\n",
-                        pod.namespace,
-                        pod.name,
-                        pod.phase.as_deref().unwrap_or("-"),
-                        pod.node.as_deref().unwrap_or("-"),
-                        pod.restarts
-                    ));
-                    for container in &pod.containers {
-                        output.push_str(&format!(
-                            "  - `{}` ready={} restarts={} state={} reason={} exit={} previous_exit={}\n",
-                            container.name,
-                            container.ready,
-                            container.restart_count,
-                            container.state.as_deref().unwrap_or("-"),
-                            container.reason.as_deref().unwrap_or("-"),
-                            container.exit_code.map_or_else(|| "-".to_owned(), |code| code.to_string()),
-                            container.last_exit_code.map_or_else(|| "-".to_owned(), |code| code.to_string()),
-                        ));
-                    }
-                }
-                output.push('\n');
-            }
-
-            if !app.events.is_empty() {
-                output.push_str("### Events\n\n");
-                for event in &app.events {
-                    output.push_str(&format!(
-                        "- `{}` {} {} count={}: {}\n",
-                        event.name,
-                        event.kind.as_deref().unwrap_or("-"),
-                        event.object.as_deref().unwrap_or("-"),
-                        event
-                            .count
-                            .map_or_else(|| "-".to_owned(), |count| count.to_string()),
-                        redact::text(event.message.as_deref().unwrap_or("-"))
-                    ));
-                }
-                output.push('\n');
-            }
-
-            if !app.logs.is_empty() {
-                output.push_str("### Logs\n\n");
-                for (key, log) in &app.logs {
-                    log_detail(&mut output, key, log);
-                }
-            }
-
-            if !app.previous_logs.is_empty() {
-                output.push_str("### Previous logs\n\n");
-                for (key, log) in &app.previous_logs {
-                    log_detail(&mut output, &format!("{key} (previous)"), log);
-                }
-            }
+            write_app(&mut output, app);
         }
-
-        if !self.argocd.application_controller.is_empty() {
-            output.push_str("### Argo CD application controller\n\n");
-            log_block(&mut output, &self.argocd.application_controller.join("\n"));
-        }
-        if !self.argocd.repo_server.is_empty() {
-            output.push_str("### Argo CD repo server\n\n");
-            log_block(&mut output, &self.argocd.repo_server.join("\n"));
-        }
-
+        write_argocd_logs(&mut output, &self.argocd);
         output
     }
 
@@ -178,8 +60,155 @@ impl DiagnosticsReport {
     }
 }
 
+fn write_header(output: &mut String, report: &DiagnosticsReport) {
+    let _ = writeln!(output, "# Astrarium diagnostics\n");
+    let _ = writeln!(output, "- Run: `{}`", report.run_id);
+    let _ = writeln!(output, "- Generated: {}", report.generated_at);
+    let _ = writeln!(output, "- Result: {}\n", redact::text(&report.summary));
+}
+
+fn write_app(output: &mut String, app: &AppDiagnostics) {
+    let _ = writeln!(
+        output,
+        "## {} — {}\n",
+        app.app.as_ref().map_or("<unknown>", AppName::as_str),
+        redact::text(app.result.as_str())
+    );
+    if let Some(message) = &app.message {
+        let _ = writeln!(output, "{}\n", redact::text(message));
+    }
+    write_app_fields(output, app);
+    write_health_messages(output, app);
+    write_resources(output, app);
+    write_pods(output, app);
+    write_events(output, app);
+    write_logs(output, app);
+}
+
+fn write_app_fields(output: &mut String, app: &AppDiagnostics) {
+    let _ = write!(output, "| field | value |\n|---|---|\n");
+    table_row(output, "namespace", app.namespace.as_deref().unwrap_or("-"));
+    table_row(output, "phase", &app.phase);
+    table_row(output, "health", app.health.as_deref().unwrap_or("-"));
+    table_row(output, "sync", app.sync.as_deref().unwrap_or("-"));
+    table_row(output, "operation", app.operation.as_deref().unwrap_or("-"));
+    table_row(output, "revision", app.revision.as_deref().unwrap_or("-"));
+    output.push('\n');
+}
+
+fn write_health_messages(output: &mut String, app: &AppDiagnostics) {
+    if let Some(message) = &app.health_message {
+        let _ = writeln!(output, "Health message: {}\n", redact::text(message));
+    }
+    if let Some(message) = &app.operation_message {
+        let _ = writeln!(output, "Operation message: {}\n", redact::text(message));
+    }
+}
+
+fn write_resources(output: &mut String, app: &AppDiagnostics) {
+    if app.resources.is_empty() {
+        return;
+    }
+    let _ = writeln!(output, "### Resources\n");
+    for resource in &app.resources {
+        let _ = writeln!(
+            output,
+            "- `{} {} {}/{}`: {}",
+            resource.api_version,
+            resource.kind,
+            resource.namespace.as_deref().unwrap_or("-"),
+            resource.name,
+            redact::text(&resource.message)
+        );
+    }
+    output.push('\n');
+}
+
+fn write_pods(output: &mut String, app: &AppDiagnostics) {
+    if app.pods.is_empty() {
+        return;
+    }
+    let _ = writeln!(output, "### Pods\n");
+    for pod in &app.pods {
+        let _ = writeln!(
+            output,
+            "- `{}/{}` phase={} node={} restarts={}",
+            pod.namespace,
+            pod.name,
+            pod.phase.as_deref().unwrap_or("-"),
+            pod.node.as_deref().unwrap_or("-"),
+            pod.restarts
+        );
+        for container in &pod.containers {
+            let _ = writeln!(
+                output,
+                "  - `{}` ready={} restarts={} state={} reason={} exit={} previous_exit={}",
+                container.name,
+                container.ready,
+                container.restart_count,
+                container.state.as_deref().unwrap_or("-"),
+                container.reason.as_deref().unwrap_or("-"),
+                container
+                    .exit_code
+                    .map_or_else(|| "-".to_owned(), |code| code.to_string()),
+                container
+                    .last_exit_code
+                    .map_or_else(|| "-".to_owned(), |code| code.to_string()),
+            );
+        }
+    }
+    output.push('\n');
+}
+
+fn write_events(output: &mut String, app: &AppDiagnostics) {
+    if app.events.is_empty() {
+        return;
+    }
+    let _ = writeln!(output, "### Events\n");
+    for event in &app.events {
+        let _ = writeln!(
+            output,
+            "- `{}` {} {} count={}: {}",
+            event.name,
+            event.kind.as_deref().unwrap_or("-"),
+            event.object.as_deref().unwrap_or("-"),
+            event
+                .count
+                .map_or_else(|| "-".to_owned(), |count| count.to_string()),
+            redact::text(event.message.as_deref().unwrap_or("-"))
+        );
+    }
+    output.push('\n');
+}
+
+fn write_logs(output: &mut String, app: &AppDiagnostics) {
+    if !app.logs.is_empty() {
+        let _ = writeln!(output, "### Logs\n");
+        for (key, log) in &app.logs {
+            log_detail(output, key, log);
+        }
+    }
+    if !app.previous_logs.is_empty() {
+        let _ = writeln!(output, "### Previous logs\n");
+        for (key, log) in &app.previous_logs {
+            log_detail(output, &format!("{key} (previous)"), log);
+        }
+    }
+}
+
+fn write_argocd_logs(output: &mut String, argocd: &ArgoCdDiagnostics) {
+    if !argocd.application_controller.is_empty() {
+        let _ = writeln!(output, "### Argo CD application controller\n");
+        log_block(output, &argocd.application_controller.join("\n"));
+    }
+    if !argocd.repo_server.is_empty() {
+        let _ = writeln!(output, "### Argo CD repo server\n");
+        log_block(output, &argocd.repo_server.join("\n"));
+    }
+}
+
 fn table_row(output: &mut String, field: &str, value: &str) {
-    output.push_str(&format!("| {field} | {} |\n", table_cell(value)));
+    let _ = writeln!(output, "| {field} | {} |", table_cell(value));
 }
 
 /// Escapes a value for a single Markdown table cell.
@@ -192,17 +221,15 @@ fn table_cell(value: &str) -> String {
 fn log_detail(output: &mut String, summary: &str, log: &str) {
     let log = redact::text(log);
     let fence = fence_for(&log);
-    output.push_str(&format!(
-        "<details><summary>{summary}</summary>\n\n{fence}\n"
-    ));
+    let _ = write!(output, "<details><summary>{summary}</summary>\n\n{fence}\n");
     output.push_str(&log);
-    output.push_str(&format!("\n{fence}\n\n</details>\n\n"));
+    let _ = write!(output, "\n{fence}\n\n</details>\n\n");
 }
 
 fn log_block(output: &mut String, log: &str) {
     let log = redact::text(log);
     let fence = fence_for(&log);
-    output.push_str(&format!("{fence}\n{log}\n{fence}\n\n"));
+    let _ = writeln!(output, "{fence}\n{log}\n{fence}\n");
 }
 
 /// Returns a backtick fence longer than any backtick run in `contents`.

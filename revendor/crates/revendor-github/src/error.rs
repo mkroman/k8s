@@ -131,14 +131,14 @@ impl From<reqwest::Error> for GithubError {
 /// logs or error messages, so every URL that reaches an error passes through
 /// this function first.
 pub(crate) fn sanitize_url(url: &str) -> String {
-    match url::Url::parse(url) {
-        Ok(mut parsed) => {
+    url::Url::parse(url).map_or_else(
+        |_| url.split(['?', '#']).next().unwrap_or(url).to_owned(),
+        |mut parsed| {
             parsed.set_query(None);
             parsed.set_fragment(None);
             parsed.to_string()
-        }
-        Err(_) => url.split(['?', '#']).next().unwrap_or(url).to_owned(),
-    }
+        },
+    )
 }
 
 #[cfg(test)]

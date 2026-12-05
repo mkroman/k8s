@@ -110,6 +110,12 @@ impl Client {
     /// immediately before the commit is created. If it moved in between, the
     /// operation aborts before creating any ref so a concurrent merge cannot be
     /// reverted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GithubError`] when the change set has no base commit, the
+    /// default branch moved while publishing, an API request fails, or a blob,
+    /// tree, commit, ref or pull request cannot be created or updated.
     pub async fn publish(
         &self,
         repo: &str,

@@ -38,7 +38,7 @@ pub(crate) struct TraceFileExporter {
 
 impl TraceFileExporter {
     /// Creates an exporter for `path`, using `resource` for every span.
-    pub(crate) fn new(path: PathBuf, resource: Resource) -> Self {
+    pub(crate) const fn new(path: PathBuf, resource: Resource) -> Self {
         Self {
             path,
             resource: Mutex::new(resource),
@@ -92,19 +92,18 @@ impl TraceFileExporter {
 }
 
 impl SpanExporter for TraceFileExporter {
-    fn export(
-        &self,
-        batch: Vec<SpanData>,
-    ) -> impl std::future::Future<Output = OTelSdkResult> + Send {
-        let result = match self.spans.lock() {
-            Ok(mut spans) => {
+    fn export(&self, batch: Vec<SpanData>) -> impl Future<Output = OTelSdkResult> + Send {
+        let result = self.spans.lock().map_or_else(
+            |_| {
+                Err(OTelSdkError::InternalFailure(
+                    "trace file span lock poisoned".to_owned(),
+                ))
+            },
+            |mut spans| {
                 spans.extend(batch);
                 Ok(())
-            }
-            Err(_) => Err(OTelSdkError::InternalFailure(
-                "trace file span lock poisoned".to_owned(),
-            )),
-        };
+            },
+        );
         std::future::ready(result)
     }
 
@@ -230,7 +229,7 @@ fn attribute(key: &str, value: &Value) -> JsonValue {
     json!({"key": key, "value": value})
 }
 
-fn span_kind(kind: &SpanKind) -> u8 {
+const fn span_kind(kind: &SpanKind) -> u8 {
     match kind {
         SpanKind::Internal => 1,
         SpanKind::Server => 2,

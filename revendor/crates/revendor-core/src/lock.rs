@@ -25,7 +25,7 @@ pub enum DigestKind {
 impl DigestKind {
     /// Human-readable label used in reports.
     #[must_use]
-    pub fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Asset => "asset digest",
             Self::GitBlob => "git blob",
@@ -75,6 +75,11 @@ impl Lock {
     }
 
     /// Loads and validates a lock file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] when the file cannot be read or parsed, or when
+    /// the lock does not describe `component`.
     pub fn load(path: &Path, component: &str) -> Result<Self> {
         let text = std::fs::read_to_string(path).map_err(|source| CoreError::Read {
             path: path.to_path_buf(),
@@ -89,6 +94,10 @@ impl Lock {
     }
 
     /// Serialises the lock in canonical TOML.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] when the lock cannot be serialised to TOML.
     pub fn to_toml(&self) -> Result<String> {
         let mut text = toml::to_string_pretty(self)?;
         if !text.ends_with('\n') {

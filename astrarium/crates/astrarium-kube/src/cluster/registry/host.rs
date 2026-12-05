@@ -29,7 +29,7 @@ use crate::cluster::ClusterError;
 ///
 /// Returns [`ClusterError::Registry`] when no host address can be resolved.
 pub fn resolve_registry_host(manifest_host: &str) -> Result<String, ClusterError> {
-    let environment = std::env::var(host::HOST_IP_ENV).ok();
+    let environment = std::env::var(HOST_IP_ENV).ok();
     let local = host::local_ip();
     let gateway = host::read_default_gateway();
     choose_host(

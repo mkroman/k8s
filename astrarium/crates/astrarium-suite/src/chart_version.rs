@@ -15,13 +15,13 @@ pub struct ChartVersion(Version);
 impl ChartVersion {
     /// Creates a chart version from a semantic version.
     #[must_use]
-    pub fn new(version: Version) -> Self {
+    pub const fn new(version: Version) -> Self {
         Self(version)
     }
 
     /// Returns the semantic version.
     #[must_use]
-    pub fn version(&self) -> &Version {
+    pub const fn version(&self) -> &Version {
         &self.0
     }
 }

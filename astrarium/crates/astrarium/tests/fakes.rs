@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 //! The centralized fakes in `astrarium-test-support` implement the public
 //! Astrarium traits, so they can replace the production implementation.
 

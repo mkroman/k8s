@@ -344,7 +344,7 @@ source = "chart"
         )
     }
 
-    fn write_minimal_chart(directory: &std::path::Path) {
+    fn write_minimal_chart(directory: &Path) {
         let chart = directory.join("chart");
         std::fs::create_dir_all(chart.join("templates")).expect("templates");
         std::fs::write(

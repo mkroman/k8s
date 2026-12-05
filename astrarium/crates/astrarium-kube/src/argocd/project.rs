@@ -1,4 +1,4 @@
-//! Argo CD AppProject builders.
+//! Argo CD `AppProject` builders.
 
 use astrarium_suite::manifest::ProjectSpec;
 
@@ -78,7 +78,7 @@ fn resource_kinds(kinds: &[astrarium_suite::manifest::ResourceKind]) -> Vec<Reso
         .collect()
 }
 
-/// Builds an AppProject in the Argo CD namespace.
+/// Builds an `AppProject` in the Argo CD namespace.
 ///
 /// The local chart repository is always added to `sourceRepos`; the manifest's
 /// declarations are preserved in order.

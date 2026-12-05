@@ -4,7 +4,7 @@
 //! Argo CD run path. It then installs the same Helm chart into a disposable
 //! `<namespace>-rollout` namespace, upgrades it in place, restarts its pods and
 //! verifies that the pod identity changed, a marker written below
-//! `upgrade.data_path` survived, and its PersistentVolumeClaims kept their
+//! `upgrade.data_path` survived, and its `PersistentVolumeClaims` kept their
 //! identity and bind state. Finally it uninstalls the release and, unless
 //! configured otherwise, checks that the PVCs survived the uninstall.
 //!

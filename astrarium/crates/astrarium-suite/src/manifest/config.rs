@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ClusterName, HumanDuration, NamespaceName};
 
 /// The serde default for boolean fields that opt in by default.
-pub(crate) fn default_true() -> bool {
+pub(crate) const fn default_true() -> bool {
     true
 }
 
@@ -82,7 +82,7 @@ pub struct ArgoCdConfig {
     /// The namespace Argo CD runs in.
     #[serde(default = "default_argocd_namespace")]
     pub namespace: NamespaceName,
-    /// The AppProject that owns the child Applications.
+    /// The `AppProject` that owns the child Applications.
     #[serde(default = "default_argocd_project")]
     pub project: String,
     /// A stable name used for the local chart repository and Argo CD labels.
@@ -161,6 +161,10 @@ pub struct RegistryConfig {
     pub mirrors: Vec<RegistryMirror>,
 }
 
+/// The placeholder in [`RegistryMirror::endpoint`] that is replaced with the
+/// resolved host address.
+pub const HOST_PLACEHOLDER: &str = "{host}";
+
 /// A pull-through cache for one upstream registry.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -229,7 +233,7 @@ fn default_argocd_server() -> String {
     "https://kubernetes.default.svc".to_owned()
 }
 
-fn default_argocd_wait() -> HumanDuration {
+const fn default_argocd_wait() -> HumanDuration {
     HumanDuration::new(std::time::Duration::from_secs(600))
 }
 
@@ -245,7 +249,7 @@ fn default_kind() -> String {
     "kind".to_owned()
 }
 
-fn default_render_timeout() -> HumanDuration {
+const fn default_render_timeout() -> HumanDuration {
     HumanDuration::new(std::time::Duration::from_secs(600))
 }
 

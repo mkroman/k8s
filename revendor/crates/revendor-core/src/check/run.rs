@@ -11,6 +11,11 @@ use crate::lock::Lock;
 use crate::path::safe_join;
 
 /// Checks the catalog, all locks, their files, references and owned globs.
+///
+/// # Errors
+///
+/// Returns [`CoreError`] when the lock directory cannot be read or resolved, or
+/// when an owned glob cannot be evaluated.
 pub fn check(root: &Path, catalog: &Catalog) -> Result<Vec<CheckIssue>> {
     let mut issues = Vec::new();
     let lock_dir = safe_join(root, &catalog.settings.lock_dir)?;

@@ -17,7 +17,7 @@ pub struct AppSpec {
     pub name: AppName,
     /// The destination namespace.
     pub namespace: NamespaceName,
-    /// The owning AppProject. Defaults to the app name.
+    /// The owning `AppProject`. Defaults to the app name.
     pub project: Option<ProjectName>,
     /// The chart or Kustomize directory, relative to the repository root.
     pub source: PathBuf,
@@ -90,7 +90,7 @@ pub enum RendererKind {
 /// The generic in-cluster test installs the chart into a separate
 /// `<namespace>-rollout` namespace with Helm, upgrades it, restarts its pods
 /// and checks that a marker written below [`UpgradeSpec::data_path`] and its
-/// PersistentVolumeClaims survive.
+/// `PersistentVolumeClaims` survive.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpgradeSpec {
@@ -117,7 +117,7 @@ pub struct UpgradeSpec {
     /// The pod security profile to assert.
     #[serde(default)]
     pub security_profile: UpgradeSecurityProfile,
-    /// Require the PersistentVolumeClaims to survive `helm uninstall`.
+    /// Require the `PersistentVolumeClaims` to survive `helm uninstall`.
     #[serde(default = "default_true")]
     pub verify_pvc_retention: bool,
 }
@@ -250,10 +250,10 @@ impl AppSpec {
     /// names and project names share the same DNS-label rules, so this only
     /// fails for manifests that bypassed name validation.
     pub fn project_name(&self) -> Result<ProjectName, ValueError> {
-        match &self.project {
-            Some(project) => Ok(project.clone()),
-            None => ProjectName::new(self.name.as_str()),
-        }
+        self.project.as_ref().map_or_else(
+            || ProjectName::new(self.name.as_str()),
+            |project| Ok(project.clone()),
+        )
     }
 
     /// Returns the Helm release name, defaulting to the app name.
@@ -266,15 +266,15 @@ impl AppSpec {
     }
 }
 
-fn default_retry_limit() -> u32 {
+const fn default_retry_limit() -> u32 {
     20
 }
 
-fn default_retry_backoff() -> HumanDuration {
+const fn default_retry_backoff() -> HumanDuration {
     HumanDuration::new(std::time::Duration::from_secs(5))
 }
 
-fn default_retry_max_duration() -> HumanDuration {
+const fn default_retry_max_duration() -> HumanDuration {
     HumanDuration::new(std::time::Duration::from_secs(300))
 }
 

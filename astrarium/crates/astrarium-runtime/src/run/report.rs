@@ -1,5 +1,6 @@
 //! Per-app results, the run report and its summary.
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -40,18 +41,19 @@ impl RunReport {
     pub fn summary(&self) -> String {
         let mut output = format!("Astrarium run: {}\n", self.cluster);
         for app in &self.apps {
-            output.push_str(&format!(
-                "  {:<28} {:<10} {:>6.1}s\n",
+            let _ = writeln!(
+                output,
+                "  {:<28} {:<10} {:>6.1}s",
                 app.app.as_str(),
                 app.result.as_str(),
                 app.duration.as_secs_f64()
-            ));
+            );
         }
         if self.kept_cluster {
             output.push_str("  cluster kept for inspection\n");
         }
         if let Some(diagnostics) = &self.diagnostics {
-            output.push_str(&format!("  diagnostics: {}\n", diagnostics.display()));
+            let _ = writeln!(output, "  diagnostics: {}", diagnostics.display());
         }
         output
     }

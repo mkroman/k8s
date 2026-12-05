@@ -1,5 +1,7 @@
 //! The production Kubernetes API client.
 
+use std::fmt;
+
 use k8s_openapi::api::core::v1::Pod;
 use kube::Client;
 use kube::api::{Api, DeleteParams, ListParams, LogParams, Patch, PatchParams};
@@ -20,6 +22,15 @@ use super::spec::{
 #[derive(Clone)]
 pub struct KubeClient {
     client: Client,
+}
+
+impl fmt::Debug for KubeClient {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("KubeClient")
+            .field("default_namespace", &self.client.default_namespace())
+            .finish_non_exhaustive()
+    }
 }
 
 impl KubeClient {
@@ -48,7 +59,7 @@ impl KubeClient {
 
     /// Creates a client from an existing kube client.
     #[must_use]
-    pub fn new(client: Client) -> Self {
+    pub const fn new(client: Client) -> Self {
         Self { client }
     }
 

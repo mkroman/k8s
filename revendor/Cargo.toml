@@ -35,30 +35,50 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 url = "2.5.9"
 
-[workspace.lints.rust]
-unsafe_code = "forbid"
-missing_docs = "warn"
-
 [workspace.lints.clippy]
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-unwrap_used = "deny"
-expect_used = "deny"
-mod_module_files = "deny"
-multiple_inherent_impl = "warn"
-module_name_repetitions = "allow"
-must_use_candidate = "allow"
-missing_errors_doc = "allow"
-missing_panics_doc = "allow"
-doc_markdown = "allow"
-too_many_lines = "allow"
-cast_possible_truncation = "allow"
-cast_precision_loss = "allow"
-cast_sign_loss = "allow"
-format_push_string = "allow"
+# Enable all basic clippy lints. The groups run at a higher priority than the individually
+# named lints below, per clippy's lint_groups_priority.
+all = { level = "warn", priority = 1 }
+# Enable pedantic lints for stricter code quality
+pedantic = { level = "warn", priority = 1 }
+# Enable experimental/unstable lints that may have false positives
+nursery = { level = "warn", priority = 1 }
+# Disable cargo-related lints (often too noisy for dependencies)
+cargo = "allow"
+# Allow for higher complexity since it's not a reliable estimate
+cognitive_complexity = "allow"
+# Require the `foo.rs` + `foo/bar.rs` module layout instead of `foo/mod.rs`. Named lints sit
+# below the groups by default, so the explicit priority is needed for this one to apply.
+mod_module_files = { level = "warn", priority = 2 }
+# `pub(crate)` is the right visibility for an item that is used across modules but is not part of
+# the crate's API; this lint asks for `pub` instead, which rustc's `unreachable_pub` rejects.
+redundant_pub_crate = { level = "allow", priority = 2 }
 
+[workspace.lints.rust]
+# Completely disallow unsafe code - no unsafe blocks, functions, or traits
+unsafe_code = "forbid"
+# Require documentation for public items
+missing_docs = "warn"
+# `pub` that no external crate can reach should be `pub(crate)` or private.
+unreachable_pub = "warn"
+# Public types should be printable; secret-bearing types get a redacted manual `Debug`.
+missing_debug_implementations = "warn"
+# Enforce modern Rust 2018+ idioms and patterns
+rust_2018_idioms = { level = "warn", priority = 1 }
+# Catch unnecessary casts between identical types
+trivial_casts = "warn"
+# Catch unnecessary numeric type casts (e.g. u32 as u32)
+trivial_numeric_casts = "warn"
+# Warn when import braces are used unnecessarily (use foo::{bar} vs use foo::bar)
+unused_import_braces = "warn"
+# Catch redundant path qualifications (self::foo when foo would suffice)
+unused_qualifications = "warn"
+
+# Keep file:line backtraces for workspace crates while compiling dependencies
+# with no debug info; this shortens builds and shrinks the target directory.
 [profile.dev]
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
+# `"*"` matches dependencies only, never workspace members.
 debug = false

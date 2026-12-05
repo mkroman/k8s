@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use astrarium_kube::cluster::resolve_registry_host;
 use astrarium_suite::Manifest;
+use astrarium_suite::manifest::HOST_PLACEHOLDER;
 use astrarium_toolchain::command::{CommandRunner, CommandSpec, RealCommandRunner, Tool};
 use miette::{IntoDiagnostic, Result};
 use serde::Serialize;
@@ -54,7 +55,7 @@ struct ServiceStatus {
 }
 
 /// Runs the doctor command.
-pub async fn run(manifest: Option<&Manifest>, args: &DoctorArgs) -> Result<()> {
+pub(crate) async fn run(manifest: Option<&Manifest>, args: &DoctorArgs) -> Result<()> {
     let runner = RealCommandRunner;
     let mut tools = Vec::new();
     let mut errors = Vec::new();
@@ -212,7 +213,7 @@ async fn check_services(manifest: &Manifest, warnings: &mut Vec<String>) -> Vec<
         match resolve_registry_host(&manifest.registry.host) {
             Ok(host) => {
                 for mirror in &manifest.registry.mirrors {
-                    let endpoint = mirror.endpoint.replace("{host}", &host);
+                    let endpoint = mirror.endpoint.replace(HOST_PLACEHOLDER, &host);
                     services.push(
                         check_service(&format!("registry-{}", mirror.upstream), &endpoint).await,
                     );

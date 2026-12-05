@@ -34,7 +34,7 @@ pub fn condition_is_true(object: &DynamicObject, condition: &str) -> bool {
         })
 }
 
-/// Returns whether a CustomResourceDefinition reports the `Established`
+/// Returns whether a `CustomResourceDefinition` reports the `Established`
 /// condition.
 #[must_use]
 pub fn crd_established(object: &DynamicObject) -> bool {

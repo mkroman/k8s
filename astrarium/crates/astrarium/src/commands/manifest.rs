@@ -6,7 +6,7 @@ use astrarium_suite::Manifest;
 use miette::{IntoDiagnostic, Result};
 
 /// Validates a manifest and all paths it references.
-pub fn validate(path: &Path) -> Result<()> {
+pub(crate) fn validate(path: &Path) -> Result<()> {
     let manifest = Manifest::load(path).into_diagnostic()?;
     manifest.validate_files().into_diagnostic()?;
     println!(
@@ -20,7 +20,7 @@ pub fn validate(path: &Path) -> Result<()> {
 }
 
 /// Prints the JSON schema for `astrarium.toml`.
-pub fn schema() -> Result<()> {
+pub(crate) fn schema() -> Result<()> {
     let schema = schemars::schema_for!(Manifest);
     println!(
         "{}",

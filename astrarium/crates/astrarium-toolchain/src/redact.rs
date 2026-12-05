@@ -12,6 +12,7 @@
 /// The input is processed line by line so a log keeps its shape. A line is
 /// truncated after the credential separator and the rest replaced with
 /// `<redacted>`.
+#[must_use]
 pub fn text(value: &str) -> String {
     let mut output = String::with_capacity(value.len());
     for (index, line) in value.lines().enumerate() {
@@ -27,6 +28,7 @@ pub fn text(value: &str) -> String {
 }
 
 /// Redacts an argument that looks like a credential or a kubeconfig path.
+#[must_use]
 pub fn argument(argument: &str) -> String {
     if is_kubeconfig(argument) {
         "<kubeconfig>".to_owned()
@@ -38,11 +40,13 @@ pub fn argument(argument: &str) -> String {
 }
 
 /// Returns true when an argument names a kubeconfig path.
+#[must_use]
 pub fn is_kubeconfig(argument: &str) -> bool {
     find_ignore_case(argument, "kubeconfig").is_some()
 }
 
 /// Returns true when a key names a credential.
+#[must_use]
 pub fn key_is_sensitive(key: &str) -> bool {
     const WORDS: &[&str] = &[
         "PASSWORD",

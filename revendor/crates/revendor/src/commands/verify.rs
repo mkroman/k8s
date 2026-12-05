@@ -22,13 +22,12 @@ pub(super) async fn run(context: &Context, only: Option<&str>) -> miette::Result
             .parse()
             .map_err(|error| miette::miette!("{}: {error}", component.name))?;
         let fetched = fetch(context, component, &version, &lock.tag).await?;
-        let mut ok = true;
-        if fetched.commit.sha != lock.commit {
+        let mut ok = fetched.commit.sha == lock.commit;
+        if !ok {
             eprintln!(
                 "::error component={}::tag {} resolves to {}, lock records {}",
                 component.name, lock.tag, fetched.commit.sha, lock.commit
             );
-            ok = false;
         }
         if fetched.source_ref != lock.source_ref {
             eprintln!(

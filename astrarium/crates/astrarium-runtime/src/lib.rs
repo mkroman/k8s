@@ -1,5 +1,5 @@
 //! Core runtime library for Astrarium, a test orchestrator for Kubernetes
-//! GitOps.
+//! `GitOps`.
 //!
 //! The workspace separates the pure suite model, the external toolchain, chart
 //! rendering, the cluster layer, observability and runtime orchestration. The
@@ -17,10 +17,6 @@
 //!
 //! Module files follow the `foo.rs` + `foo/` layout. A `foo/mod.rs` file is
 //! never used in this workspace.
-
-#![forbid(unsafe_code)]
-#![warn(missing_docs)]
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod run;
 pub mod upgrade;

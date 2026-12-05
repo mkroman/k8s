@@ -1,5 +1,6 @@
 //! Kustomize rendering through a generated wrapper chart.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -94,6 +95,14 @@ fn write_file(path: &Path, contents: &[u8]) -> Result<(), RenderError> {
 /// Renders Kustomize directories and wraps the result in a Helm chart.
 pub struct KustomizeRenderer {
     runner: Arc<dyn CommandRunner>,
+}
+
+impl fmt::Debug for KustomizeRenderer {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("KustomizeRenderer")
+            .finish_non_exhaustive()
+    }
 }
 
 impl KustomizeRenderer {

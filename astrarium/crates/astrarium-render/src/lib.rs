@@ -22,10 +22,6 @@
 //! Module files follow the `foo.rs` + `foo/` layout. A `foo/mod.rs` file is
 //! never used in this workspace.
 
-#![forbid(unsafe_code)]
-#![warn(missing_docs)]
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
-
 mod chart;
 mod error;
 mod helm;

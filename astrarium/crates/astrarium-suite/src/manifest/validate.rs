@@ -13,6 +13,18 @@ impl Manifest {
     ///
     /// Returns [`ManifestError`] for the first validation failure.
     pub fn validate(&self) -> Result<(), ManifestError> {
+        self.validate_project()?;
+        let project_names = self.validate_projects()?;
+        let namespace_names = self.validate_namespaces()?;
+        self.validate_apps(&project_names, &namespace_names)?;
+        self.validate_dependencies()?;
+        self.validate_registry()?;
+        self.validate_telemetry()?;
+        self.validate_helm_repositories()?;
+        Ok(())
+    }
+
+    fn validate_project(&self) -> Result<(), ManifestError> {
         if self.project.name.trim().is_empty() {
             return Err(ManifestError::invalid("project.name must not be empty"));
         }
@@ -29,7 +41,10 @@ impl Manifest {
             }
             self.resolve_path(shared)?;
         }
+        Ok(())
+    }
 
+    fn validate_projects(&self) -> Result<HashSet<&str>, ManifestError> {
         let mut project_names = HashSet::new();
         for project in &self.projects {
             if !project_names.insert(project.name.as_str()) {
@@ -47,7 +62,10 @@ impl Manifest {
                 }
             }
         }
+        Ok(project_names)
+    }
 
+    fn validate_namespaces(&self) -> Result<HashSet<&str>, ManifestError> {
         let mut namespace_names = HashSet::new();
         for namespace in &self.namespaces {
             if !namespace_names.insert(namespace.name.as_str()) {
@@ -57,7 +75,14 @@ impl Manifest {
                 });
             }
         }
+        Ok(namespace_names)
+    }
 
+    fn validate_apps(
+        &self,
+        project_names: &HashSet<&str>,
+        namespace_names: &HashSet<&str>,
+    ) -> Result<(), ManifestError> {
         let mut app_names = HashSet::new();
         for app in &self.apps {
             if !app_names.insert(app.name.as_str()) {
@@ -128,12 +153,18 @@ impl Manifest {
                 )));
             }
         }
+        Ok(())
+    }
 
+    fn validate_dependencies(&self) -> Result<(), ManifestError> {
         // Every requires edge must point at an app declared before validation
         // completes; the duplicate check above also catches duplicate targets.
         let all: Vec<AppName> = self.apps.iter().map(|app| app.name.clone()).collect();
         self.dependency_order(&all)?;
+        Ok(())
+    }
 
+    fn validate_registry(&self) -> Result<(), ManifestError> {
         if self.registry.enabled {
             for mirror in &self.registry.mirrors {
                 if mirror.upstream.trim().is_empty() {
@@ -143,7 +174,10 @@ impl Manifest {
                 }
             }
         }
+        Ok(())
+    }
 
+    fn validate_telemetry(&self) -> Result<(), ManifestError> {
         if self.telemetry.enabled {
             url::Url::parse(&self.telemetry.otlp_endpoint).map_err(|error| {
                 ManifestError::invalid(format!(
@@ -152,7 +186,10 @@ impl Manifest {
                 ))
             })?;
         }
+        Ok(())
+    }
 
+    fn validate_helm_repositories(&self) -> Result<(), ManifestError> {
         for repository in &self.helm_repositories {
             if repository.name.trim().is_empty() || repository.url.trim().is_empty() {
                 return Err(ManifestError::invalid(

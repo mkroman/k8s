@@ -14,4 +14,4 @@ mod host;
 mod mirror;
 
 pub use host::resolve_registry_host;
-pub use mirror::{MirrorMount, prepare};
+pub(super) use mirror::{MirrorMount, prepare};
