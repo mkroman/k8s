@@ -1,0 +1,232 @@
+//! Change set build tests.
+
+use super::*;
+use crate::catalog::Catalog;
+use crate::changeset::ChangeSetError;
+use crate::changeset::apply;
+use crate::digest::sha256_hex;
+use crate::error::CoreError;
+use crate::lock::{DigestKind, LOCK_FORMAT};
+use crate::release::CommitInfo;
+
+const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+const COMPONENT: &str = r#"
+[[components]]
+name = "demo"
+repository = "example/demo"
+file = "demo/manifests/demo-v{version}.yaml"
+references = ["demo/kustomization.yaml"]
+source = { kind = "release-asset", asset = "demo.yaml" }
+"#;
+
+fn component(text: &str) -> Component {
+    let catalog: Catalog = toml::from_str(text).expect("catalog parses");
+    catalog.components[0].clone()
+}
+
+fn lock(file: &str, version: &str, digest: &str, size: u64) -> Lock {
+    Lock {
+        format: LOCK_FORMAT,
+        tool_version: "0.1.0".to_owned(),
+        name: "demo".to_owned(),
+        version: version.to_owned(),
+        tag: format!("v{version}"),
+        commit: "a".repeat(40),
+        verified: true,
+        digest: digest.to_owned(),
+        digest_kind: DigestKind::Asset,
+        source_ref: "release-asset:1".to_owned(),
+        file: file.to_owned(),
+        size,
+        hold: false,
+    }
+}
+
+fn commit() -> CommitInfo {
+    CommitInfo {
+        sha: "c".repeat(40),
+        verified: true,
+        committed_at: jiff::Timestamp::now(),
+    }
+}
+
+fn upstream<'a>(
+    version: &'a semver::Version,
+    commit: &'a CommitInfo,
+    bytes: &'a [u8],
+) -> Upstream<'a> {
+    Upstream {
+        version,
+        tag: "v1.1.0",
+        commit,
+        digest: format!("sha256:{}", sha256_hex(bytes)),
+        digest_kind: DigestKind::Asset,
+        source_ref: "release-asset:2".to_owned(),
+        bytes,
+        release_url: None,
+        notes: &[],
+    }
+}
+
+fn options(allow_crd_removal: bool) -> BuildOptions<'static> {
+    BuildOptions {
+        tool_version: "0.1.0",
+        lock_dir: "revendor/locks",
+        base: BASE,
+        allow_crd_removal,
+    }
+}
+
+fn demo_root() -> tempfile::TempDir {
+    let directory = tempfile::tempdir().expect("temp dir");
+    std::fs::create_dir_all(directory.path().join("demo/manifests")).expect("dirs");
+    directory
+}
+
+fn build_for(
+    root: &Path,
+    component: &Component,
+    previous: &Lock,
+    bytes: &[u8],
+    options: &BuildOptions<'_>,
+) -> Result<ChangeSet> {
+    let version: semver::Version = "1.1.0".parse().expect("version");
+    let commit = commit();
+    let upstream = upstream(&version, &commit, bytes);
+    build(root, component, Some(previous), &upstream, options)
+}
+
+#[test]
+fn rewrites_inline_version_pins() {
+    let text = r#"
+[[components]]
+name = "demo"
+repository = "example/demo"
+file = "demo/manifests/demo-v{version}.yaml"
+source = { kind = "release-asset", asset = "demo.yaml" }
+
+[[components.edits]]
+path = "demo/pins.yaml"
+find = "app.kubernetes.io/version: {current_version}"
+replace = "app.kubernetes.io/version: {version}"
+count = 2
+
+[[components.edits]]
+path = "demo/pins.yaml"
+find = "admission-webhook:v{current_version}"
+replace = "admission-webhook:v{version}"
+count = 1
+"#;
+    let component = component(text);
+    let directory = demo_root();
+    let root = directory.path();
+    std::fs::write(
+        root.join("demo/manifests/demo-v1.0.0.yaml"),
+        b"kind: Service\n",
+    )
+    .expect("write");
+    std::fs::write(
+        root.join("demo/pins.yaml"),
+        b"app.kubernetes.io/version: 1.0.0\napp.kubernetes.io/version: 1.0.0\nimage: example/admission-webhook:v1.0.0\n",
+    )
+    .expect("pins");
+    let previous = lock(
+        "demo/manifests/demo-v1.0.0.yaml",
+        "1.0.0",
+        &format!("sha256:{}", "b".repeat(64)),
+        16,
+    );
+    let bytes = b"kind: Service\n";
+    let changeset = build_for(root, &component, &previous, bytes, &options(false)).expect("build");
+    apply(root, &changeset).expect("apply");
+    let pins = std::fs::read_to_string(root.join("demo/pins.yaml")).expect("pins");
+    assert!(pins.contains("app.kubernetes.io/version: 1.1.0"));
+    assert!(pins.contains("admission-webhook:v1.1.0"));
+    assert!(!pins.contains("1.0.0"));
+}
+
+#[test]
+fn refuses_crd_removals_without_an_override() {
+    let directory = demo_root();
+    let root = directory.path();
+    let old = b"kind: CustomResourceDefinition\nmetadata:\n  name: demo.example.com\n---\nkind: Service\n";
+    std::fs::write(root.join("demo/manifests/demo-v1.0.0.yaml"), old).expect("write");
+    std::fs::write(
+        root.join("demo/kustomization.yaml"),
+        b"resources:\n  - ./manifests/demo-v1.0.0.yaml\n",
+    )
+    .expect("reference");
+    let previous = lock(
+        "demo/manifests/demo-v1.0.0.yaml",
+        "1.0.0",
+        &format!("sha256:{}", sha256_hex(old)),
+        old.len() as u64,
+    );
+    let bytes = b"kind: Service\n";
+    let refused = build_for(
+        root,
+        &component(COMPONENT),
+        &previous,
+        bytes,
+        &options(false),
+    );
+    let error = refused.expect_err("CRD removal is refused");
+    assert_eq!(
+        error.to_string(),
+        "refused demo: the new release removes CRDs (demo.example.com); pass --allow-crd-removal if the stored resources are safe to lose"
+    );
+    assert!(matches!(
+        error,
+        CoreError::ChangeSet(ChangeSetError::CrdsRemoved { .. })
+    ));
+    let allowed = build_for(
+        root,
+        &component(COMPONENT),
+        &previous,
+        bytes,
+        &options(true),
+    )
+    .expect("override allows the removal");
+    assert_eq!(allowed.summary.crds_removed, vec!["demo.example.com"]);
+}
+
+#[test]
+fn builds_and_applies_a_change_set() {
+    let directory = demo_root();
+    let root = directory.path();
+    std::fs::write(
+        root.join("demo/manifests/demo-v1.0.0.yaml"),
+        b"kind: Deployment\nmetadata:\n  name: demo\n",
+    )
+    .expect("write");
+    std::fs::write(
+        root.join("demo/kustomization.yaml"),
+        b"resources:\n  - ./manifests/demo-v1.0.0.yaml\n",
+    )
+    .expect("write");
+    let previous = lock(
+        "demo/manifests/demo-v1.0.0.yaml",
+        "1.0.0",
+        &format!("sha256:{}", "b".repeat(64)),
+        10,
+    );
+    let bytes = b"kind: Deployment\nmetadata:\n  name: demo\n  labels:\n    version: 1.1.0\n";
+    let changeset = build_for(
+        root,
+        &component(COMPONENT),
+        &previous,
+        bytes,
+        &options(false),
+    )
+    .expect("build");
+    assert_eq!(changeset.commit_title, "demo: Update to v1.1.0");
+    let json = serde_json::to_string(&changeset).expect("json");
+    let decoded: ChangeSet = serde_json::from_str(&json).expect("json");
+    apply(root, &decoded).expect("apply");
+    assert!(root.join("demo/manifests/demo-v1.1.0.yaml").exists());
+    assert!(!root.join("demo/manifests/demo-v1.0.0.yaml").exists());
+    let reference = std::fs::read_to_string(root.join("demo/kustomization.yaml")).expect("read");
+    assert!(reference.contains("demo-v1.1.0.yaml"));
+    assert!(root.join("revendor/locks/demo.toml").exists());
+}
