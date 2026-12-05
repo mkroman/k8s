@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use astrarium_observability::telemetry::{RunResult, RunSpan, new_run_id};
+use astrarium_runtime::run::ClusterMode;
 use astrarium_runtime::upgrade::{UpgradeOptions, upgrade_suite};
 use astrarium_selection::select;
 use astrarium_suite::AppName;
@@ -54,8 +55,10 @@ pub async fn run(manifest: Option<&Manifest>, args: &UpgradeArgs) -> Result<()> 
     let runner: Arc<dyn CommandRunner> = Arc::new(RealCommandRunner);
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let options = UpgradeOptions {
-        keep_cluster: args.keep_cluster || manifest.cluster.keep,
-        reuse_cluster: args.reuse_cluster || manifest.cluster.reuse,
+        cluster: ClusterMode::new(
+            args.keep_cluster || manifest.cluster.keep,
+            args.reuse_cluster || manifest.cluster.reuse,
+        ),
         skip_run: args.no_deploy,
         run_id: run_id.clone(),
     };

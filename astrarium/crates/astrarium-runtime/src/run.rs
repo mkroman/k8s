@@ -20,7 +20,7 @@ mod wait;
 pub(crate) mod testing;
 
 pub use error::RunError;
-pub use options::RunOptions;
+pub use options::{ClusterMode, RunOptions};
 pub use report::{AppRunResult, RunReport};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -86,7 +86,7 @@ pub async fn run_suite(
             kind_config,
             kubeconfig: kubeconfig.clone(),
             node_image: manifest.cluster.node_image.clone(),
-            reuse: options.reuse_cluster || manifest.cluster.reuse,
+            reuse: options.cluster.reuse(),
             registry_enabled: manifest.registry.enabled,
             registry_host: Some(manifest.registry.host.clone()),
             mirrors: manifest.registry.mirrors.clone(),
@@ -245,12 +245,14 @@ pub async fn run_suite(
     }
 
     served.shutdown();
-    cluster.cleanup(&handle, options.keep_cluster).await?;
+    cluster
+        .cleanup(&handle, options.cluster.keeps_cluster())
+        .await?;
 
     Ok(RunReport {
         cluster: handle.name,
         apps: results,
-        kept_cluster: options.keep_cluster || !handle.created,
+        kept_cluster: options.cluster.keeps_cluster() || !handle.created,
         diagnostics: None,
     })
 }
