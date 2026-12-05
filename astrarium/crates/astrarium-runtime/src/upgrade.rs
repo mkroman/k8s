@@ -40,7 +40,7 @@ use astrarium_suite::manifest::{AppSpec, Manifest, RendererKind, UpgradeSpec};
 use astrarium_suite::plan::Plan;
 use astrarium_toolchain::command::CommandRunner;
 
-use crate::run::{RunOptions, RunReport, run_suite};
+use crate::run::{ClusterMode, RunOptions, RunReport, run_suite};
 
 use names::rollout_names;
 use rollout::perform_upgrade;
@@ -48,9 +48,8 @@ use rollout::perform_upgrade;
 /// Deploys the planned apps, then runs the upgrade test for `target`.
 ///
 /// The cluster is kept on failure so the rollout namespace and its pods remain
-/// available for diagnostics. On success it is deleted unless
-/// `options.keep_cluster` is set, the cluster was reused, or the manifest keeps
-/// it.
+/// available for diagnostics. On success it is deleted unless the cluster mode
+/// keeps or reuses it, or `--no-deploy` skipped the normal run.
 ///
 /// # Errors
 ///
@@ -69,7 +68,11 @@ pub async fn upgrade_suite(
         .ok_or_else(|| UpgradeError::MissingApp(target.to_string()))?;
     let upgrade = configured_upgrade(app)?;
 
-    let reused = options.reuse_cluster || manifest.cluster.reuse;
+    let run_mode = if options.cluster.reuse() {
+        ClusterMode::Reuse
+    } else {
+        ClusterMode::Keep
+    };
     let run_id = options.run_id.clone();
     let run = if options.skip_run {
         RunReport {
@@ -83,8 +86,7 @@ pub async fn upgrade_suite(
             manifest,
             plan,
             RunOptions {
-                keep_cluster: true,
-                reuse_cluster: reused,
+                cluster: run_mode,
                 fast_fail: false,
                 run_id: options.run_id,
             },
@@ -129,8 +131,8 @@ pub async fn upgrade_suite(
     .await?;
     let duration = started.elapsed();
 
-    let keep_cluster = options.keep_cluster || manifest.cluster.keep || reused || options.skip_run;
-    if !keep_cluster {
+    let keep = options.cluster.keeps_cluster() || options.skip_run;
+    if !keep {
         KindCluster::new(Arc::clone(&runner))
             .delete_cluster(&manifest.cluster.name)
             .await?;
