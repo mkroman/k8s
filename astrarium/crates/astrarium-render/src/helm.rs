@@ -1,5 +1,6 @@
 //! Helm chart rendering.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,7 +22,7 @@ use crate::request::RenderRequest;
 use crate::values::merged_values;
 
 /// The default number of `helm dependency build` attempts.
-pub const DEFAULT_DEPENDENCY_ATTEMPTS: u32 = 5;
+pub(crate) const DEFAULT_DEPENDENCY_ATTEMPTS: u32 = 5;
 
 /// Bounded exponential retry settings for `helm dependency build`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +142,16 @@ pub struct HelmRenderer {
     home: Option<HelmHome>,
 }
 
+impl fmt::Debug for HelmRenderer {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HelmRenderer")
+            .field("retry", &self.retry)
+            .field("home", &self.home)
+            .finish_non_exhaustive()
+    }
+}
+
 impl HelmRenderer {
     /// Creates a renderer that uses the ambient Helm repository configuration.
     #[must_use]
@@ -161,7 +172,7 @@ impl HelmRenderer {
 
     /// Replaces the `helm dependency build` retry policy.
     #[must_use]
-    pub fn with_retry_policy(mut self, retry: RetryPolicy) -> Self {
+    pub const fn with_retry_policy(mut self, retry: RetryPolicy) -> Self {
         self.retry = retry;
         self
     }
@@ -376,7 +387,7 @@ impl ChartRenderer for HelmRenderer {
     }
 }
 
-fn is_retryable(error: &CommandError) -> bool {
+const fn is_retryable(error: &CommandError) -> bool {
     matches!(
         error,
         CommandError::Failed { .. } | CommandError::Timeout { .. }

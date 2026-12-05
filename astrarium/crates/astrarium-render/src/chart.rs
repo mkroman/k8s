@@ -121,7 +121,7 @@ impl ChartMetadata {
 /// no HTTP repository. URLs already covered by a manifest repository are not
 /// duplicated.
 #[must_use]
-pub fn repositories_for_chart(
+pub(crate) fn repositories_for_chart(
     metadata: &ChartMetadata,
     declared: &[HelmRepository],
 ) -> Vec<HelmRepository> {
@@ -161,10 +161,10 @@ pub(super) fn resolve_version(
     chart_directory: &Path,
     requested: Option<&ChartVersion>,
 ) -> Result<ChartVersion, RenderError> {
-    match requested {
-        Some(version) => Ok(version.clone()),
-        None => metadata.version(chart_directory),
-    }
+    requested.map_or_else(
+        || metadata.version(chart_directory),
+        |version| Ok(version.clone()),
+    )
 }
 
 #[cfg(test)]

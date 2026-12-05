@@ -18,13 +18,18 @@ pub(super) fn check_component(
     issues: &mut Vec<CheckIssue>,
 ) {
     let name = component.name.as_str();
-    let Ok(expected_file) = component.file_for(&lock.version) else {
-        issues.push(CheckIssue::new(
-            Some(name),
-            "file template cannot be rendered",
-        ));
-        return;
-    };
+    check_identity(name, component, lock, issues);
+    check_file(root, name, lock, issues);
+    check_references(root, name, component, lock, issues);
+    for edit in &component.edits {
+        check_edit(root, name, lock, edit, issues);
+    }
+    check_owned(root, name, component, lock, issues);
+}
+
+/// Checks the file name, tag and source kind recorded in the lock.
+fn check_identity(name: &str, component: &Component, lock: &Lock, issues: &mut Vec<CheckIssue>) {
+    let expected_file = component.file_for(&lock.version);
     if lock.file != expected_file {
         issues.push(CheckIssue::new(
             Some(name),
@@ -57,7 +62,10 @@ pub(super) fn check_component(
             ),
         ));
     }
+}
 
+/// Checks the locked file's digest, size and Git blob id.
+fn check_file(root: &Path, name: &str, lock: &Lock, issues: &mut Vec<CheckIssue>) {
     match read_bytes(root, &lock.file) {
         Ok(bytes) => {
             let digest = format!("sha256:{}", sha256_hex(&bytes));
@@ -96,7 +104,16 @@ pub(super) fn check_component(
         }
         Err(error) => issues.push(CheckIssue::new(Some(name), error.to_string())),
     }
+}
 
+/// Checks that every reference names the locked file exactly once.
+fn check_references(
+    root: &Path,
+    name: &str,
+    component: &Component,
+    lock: &Lock,
+    issues: &mut Vec<CheckIssue>,
+) {
     let old_name = basename(&lock.file);
     for reference in &component.references {
         match read_text(root, reference) {
@@ -112,11 +129,16 @@ pub(super) fn check_component(
             Err(error) => issues.push(CheckIssue::new(Some(name), error.to_string())),
         }
     }
+}
 
-    for edit in &component.edits {
-        check_edit(root, name, lock, edit, issues);
-    }
-
+/// Checks owned globs for stray files.
+fn check_owned(
+    root: &Path,
+    name: &str,
+    component: &Component,
+    lock: &Lock,
+    issues: &mut Vec<CheckIssue>,
+) {
     for pattern in &component.owned {
         match list_pattern(root, pattern) {
             Ok(files) => {

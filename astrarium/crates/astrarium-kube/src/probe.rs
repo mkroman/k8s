@@ -2,7 +2,7 @@
 //! healthy.
 //!
 //! Application-specific probes stay in the charts (as Helm hooks mapped to
-//! Argo CD PostSync). This module contains only the generic checks declared in
+//! Argo CD `PostSync`). This module contains only the generic checks declared in
 //! `astrarium.toml`:
 //!
 //! - every declared resource exists;
@@ -52,19 +52,23 @@ impl ResourceExpectation {
     /// Converts the expectation into a discovery-based object reference.
     #[must_use]
     pub fn as_reference(&self) -> ObjectReference {
-        match &self.namespace {
-            Some(namespace) => ObjectReference::namespaced(
-                self.api_version.clone(),
-                self.kind.clone(),
-                namespace.as_str(),
-                self.name.clone(),
-            ),
-            None => ObjectReference::cluster(
-                self.api_version.clone(),
-                self.kind.clone(),
-                self.name.clone(),
-            ),
-        }
+        self.namespace.as_ref().map_or_else(
+            || {
+                ObjectReference::cluster(
+                    self.api_version.clone(),
+                    self.kind.clone(),
+                    self.name.clone(),
+                )
+            },
+            |namespace| {
+                ObjectReference::namespaced(
+                    self.api_version.clone(),
+                    self.kind.clone(),
+                    namespace.as_str(),
+                    self.name.clone(),
+                )
+            },
+        )
     }
 }
 
@@ -153,12 +157,13 @@ pub async fn check_app(api: &dyn KubeApi, app: &AppSpec) -> Result<ProbeOutcome,
         .collect::<Vec<_>>();
     check_resources(api, &resources).await?;
 
-    let mut jobs_checked = 0;
-    if let Some(targets) = &app.prometheus_targets {
+    let jobs_checked = if let Some(targets) = &app.prometheus_targets {
         let expectation = PrometheusExpectation::from(targets);
         check_prometheus(api, &expectation).await?;
-        jobs_checked = expectation.jobs.len();
-    }
+        expectation.jobs.len()
+    } else {
+        0
+    };
 
     Ok(ProbeOutcome {
         resources_checked: resources.len(),

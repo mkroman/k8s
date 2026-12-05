@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 /// `.` components are dropped, `..` components pop the preceding component and
 /// a root or prefix is kept. Leading `..` components of a relative path are
 /// dropped because they cannot be resolved lexically.
+#[must_use]
 pub fn normalize_lexically(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {

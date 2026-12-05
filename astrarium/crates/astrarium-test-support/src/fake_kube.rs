@@ -175,14 +175,14 @@ impl FakeKubeApi {
     /// Queues one pod listing.
     ///
     /// Batches are returned in order before the steady pods, which lets the
-    /// upgrade test model a StatefulSet replacing its pod.
+    /// upgrade test model a `StatefulSet` replacing its pod.
     #[must_use]
     pub fn push_pod_batch(self, pods: Vec<DynamicObject>) -> Self {
         self.lock().pod_batches.push_back(pods);
         self
     }
 
-    /// Queues one PersistentVolumeClaim listing.
+    /// Queues one `PersistentVolumeClaim` listing.
     #[must_use]
     pub fn push_pvc_batch(self, claims: Vec<DynamicObject>) -> Self {
         self.lock().pvc_batches.push_back(claims);
@@ -312,6 +312,7 @@ impl KubeApi for FakeKubeApi {
             {
                 return Ok(Some(object.clone()));
             }
+            drop(state);
             Ok(None)
         })
     }
@@ -342,6 +343,7 @@ impl KubeApi for FakeKubeApi {
             {
                 return Ok(Some(object.clone()));
             }
+            drop(state);
             let api_resource = kube::api::ApiResource::from_gvk_with_plural(
                 &kube::core::GroupVersionKind::gvk("", "v1", "Object"),
                 "objects",
@@ -392,6 +394,7 @@ impl KubeApi for FakeKubeApi {
             if resource == PERSISTENT_VOLUME_CLAIM {
                 return Ok(state.pvc_batches.pop_front().unwrap_or_default());
             }
+            drop(state);
             Ok(Vec::new())
         })
     }
@@ -410,6 +413,7 @@ impl KubeApi for FakeKubeApi {
                 state.namespaces.remove(&key.name);
             }
             state.deletes.push(DeleteCall { key, options });
+            drop(state);
             Ok(())
         })
     }

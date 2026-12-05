@@ -197,15 +197,17 @@ fn select_from_changes(
 
     let mut selected = Vec::new();
     for (index, app) in manifest.apps.iter().enumerate() {
-        let reason = match matched.get(&index) {
-            Some(paths) => Some(SelectionReason::Changed(paths.iter().cloned().collect())),
-            None => previous
-                .apps
-                .get(app.name.as_str())
-                .copied()
-                .filter(|status| status.needs_rerun())
-                .map(SelectionReason::PreviousRun),
-        };
+        let reason = matched.get(&index).map_or_else(
+            || {
+                previous
+                    .apps
+                    .get(app.name.as_str())
+                    .copied()
+                    .filter(|status| status.needs_rerun())
+                    .map(SelectionReason::PreviousRun)
+            },
+            |paths| Some(SelectionReason::Changed(paths.iter().cloned().collect())),
+        );
         if let Some(reason) = reason {
             selected.push((app.name.clone(), reason));
         }
@@ -277,10 +279,10 @@ fn shared_paths(manifest: &Manifest, work_dir: &Path) -> Vec<PathBuf> {
 fn normalize_shared_path(path: PathBuf) -> PathBuf {
     // Accept the `dir/**` notation used in documentation as a directory
     // prefix; shared entries themselves are plain repository paths.
-    match path.to_str().and_then(|text| text.strip_suffix("/**")) {
-        Some(directory) => PathBuf::from(directory),
-        None => path,
-    }
+    let Some(directory) = path.to_str().and_then(|text| text.strip_suffix("/**")) else {
+        return path;
+    };
+    PathBuf::from(directory)
 }
 
 fn manifest_repo_path(path: &Path, work_dir: &Path) -> Option<PathBuf> {

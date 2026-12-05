@@ -4,6 +4,7 @@
 //! diagnostics with a warning instead of failing the run.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use futures::StreamExt as _;
 use jiff::Timestamp;
@@ -35,6 +36,18 @@ pub struct DiagnosticsCollector<'a> {
     log_tail_lines: u32,
     argo_log_tail_lines: u32,
     argo_error_limit: usize,
+}
+
+impl fmt::Debug for DiagnosticsCollector<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DiagnosticsCollector")
+            .field("argocd_namespace", &self.argocd_namespace)
+            .field("log_tail_lines", &self.log_tail_lines)
+            .field("argo_log_tail_lines", &self.argo_log_tail_lines)
+            .field("argo_error_limit", &self.argo_error_limit)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> DiagnosticsCollector<'a> {

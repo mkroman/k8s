@@ -121,6 +121,7 @@ impl CommandRunner for FakeCommandRunner {
                 });
                 let response = position.and_then(|position| state.responses.remove(position));
                 state.calls.push(spec);
+                drop(state);
                 response.map(|queued| queued.response)
             };
             match response {

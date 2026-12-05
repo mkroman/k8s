@@ -27,7 +27,7 @@ pub const SYNC_WAVE_ANNOTATION: &str = "argocd.argoproj.io/sync-wave";
 )]
 #[serde(rename_all = "camelCase")]
 pub struct ApplicationSpec {
-    /// The AppProject that owns this application.
+    /// The `AppProject` that owns this application.
     pub project: String,
     /// The chart source.
     pub source: ApplicationSource,
@@ -181,7 +181,7 @@ pub struct OperationState {
     pub retry_count: i64,
 }
 
-/// An Argo CD AppProject.
+/// An Argo CD `AppProject`.
 #[derive(CustomResource, Clone, Debug, Deserialize, Serialize)]
 #[kube(
     group = "argoproj.io",
@@ -220,7 +220,7 @@ pub struct AppProjectSpec {
     pub namespace_resource_blacklist: Option<Vec<ResourceKind>>,
 }
 
-/// A Kubernetes group/kind pair in an AppProject policy.
+/// A Kubernetes group/kind pair in an `AppProject` policy.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceKind {

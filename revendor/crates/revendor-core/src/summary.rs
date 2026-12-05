@@ -124,8 +124,8 @@ fn line_delta(before: &str, after: &str) -> (usize, usize) {
         .map(|value| -value)
         .sum::<i64>();
     (
-        added.unsigned_abs() as usize,
-        removed.unsigned_abs() as usize,
+        usize::try_from(added.unsigned_abs()).unwrap_or(usize::MAX),
+        usize::try_from(removed.unsigned_abs()).unwrap_or(usize::MAX),
     )
 }
 

@@ -19,6 +19,7 @@ pub trait ChartRenderer: Send + Sync {
 }
 
 /// The production renderer set: Helm charts and Kustomize wrapper charts.
+#[derive(Debug)]
 pub struct Renderers {
     helm: HelmRenderer,
     kustomize: KustomizeRenderer,

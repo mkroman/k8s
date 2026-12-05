@@ -10,7 +10,7 @@ use astrarium_suite::{AppName, ChartVersion, ContentHash};
 /// It is deliberately a valid, ordinary semantic version so that it can be
 /// used as the exact `targetRevision` of an Argo CD Application.
 #[must_use]
-pub fn default_chart_version() -> ChartVersion {
+pub const fn default_chart_version() -> ChartVersion {
     ChartVersion::new(semver::Version::new(0, 0, 0))
 }
 

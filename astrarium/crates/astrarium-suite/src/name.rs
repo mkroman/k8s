@@ -106,7 +106,7 @@ dns_label!(
     "namespace name",
     "A Kubernetes namespace name."
 );
-dns_label!(ProjectName, "project name", "An Argo CD AppProject name.");
+dns_label!(ProjectName, "project name", "An Argo CD `AppProject` name.");
 dns_label!(
     ClusterName,
     "cluster name",

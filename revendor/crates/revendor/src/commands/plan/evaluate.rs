@@ -41,7 +41,7 @@ pub(in crate::commands) enum EvaluationStatus {
 
 impl EvaluationStatus {
     /// Stable label used in tables and JSON.
-    pub(in crate::commands) fn label(&self) -> &'static str {
+    pub(in crate::commands) const fn label(&self) -> &'static str {
         match self {
             Self::Current => "current",
             Self::Update => "update",
@@ -140,7 +140,7 @@ async fn readiness(
     releases: &[ReleaseInfo],
     candidate: &Candidate,
     now: Timestamp,
-) -> miette::Result<std::result::Result<(), String>> {
+) -> miette::Result<Result<(), String>> {
     let min_age = component
         .min_age_secs(&context.catalog.settings)
         .into_diagnostic()?;

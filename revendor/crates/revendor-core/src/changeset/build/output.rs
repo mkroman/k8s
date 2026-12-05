@@ -63,7 +63,7 @@ pub(super) fn assemble(
     if !summary.crds_removed.is_empty() && !options.allow_crd_removal {
         return Err(ChangeSetError::CrdsRemoved {
             component: component.name.clone(),
-            crds: summary.crds_removed.clone(),
+            crds: summary.crds_removed,
         }
         .into());
     }

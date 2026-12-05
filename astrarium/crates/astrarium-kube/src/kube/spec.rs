@@ -12,7 +12,7 @@ pub struct ResourceType {
     pub group: &'static str,
     /// The API version.
     pub version: &'static str,
-    /// The kind, in PascalCase.
+    /// The kind, in `PascalCase`.
     pub kind: &'static str,
     /// The plural resource name.
     pub plural: &'static str,

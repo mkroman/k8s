@@ -90,7 +90,7 @@ pub fn latest_allowed<'a>(
 
 /// Returns whether moving from `current` to `candidate` is breaking.
 #[must_use]
-pub fn is_breaking(current: &Version, candidate: &Version, mode: Breaking) -> bool {
+pub const fn is_breaking(current: &Version, candidate: &Version, mode: Breaking) -> bool {
     match mode {
         Breaking::Major => candidate.major != current.major,
         Breaking::Caret => {
@@ -106,6 +106,11 @@ pub fn is_breaking(current: &Version, candidate: &Version, mode: Breaking) -> bo
 }
 
 /// Parses a duration such as `0s`, `10m`, `3d`, or `1h30m` into seconds.
+///
+/// # Errors
+///
+/// Returns [`CoreError`] when `text` is empty, has no digits, uses an unknown
+/// unit, or repeats a unit.
 pub fn parse_duration(text: &str) -> Result<i64> {
     let trimmed = text.trim();
     if trimmed.is_empty() {

@@ -99,6 +99,8 @@ fn build_for(
 
 #[test]
 fn rewrites_inline_version_pins() {
+    // The fixture is a catalog template; `{version}` is not a format argument.
+    #[allow(clippy::literal_string_with_formatting_args)]
     let text = r#"
 [[components]]
 name = "demo"

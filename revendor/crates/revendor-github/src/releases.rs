@@ -186,6 +186,11 @@ impl Client {
     ///
     /// Each page holds at most 100 releases. Paging stops early when GitHub
     /// returns a short page and never exceeds `pages` requests.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GithubError`] when a page URL cannot be built or an API
+    /// response cannot be read.
     pub async fn releases(&self, repo: &str, pages: usize) -> Result<Vec<ReleaseInfo>> {
         let mut releases = Vec::new();
         for page in 1..=pages {
@@ -209,6 +214,11 @@ impl Client {
     }
 
     /// Fetches a single release by tag.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GithubError`] when the tag URL cannot be built or the API
+    /// response cannot be read.
     pub async fn release(&self, repo: &str, tag: &str) -> Result<ReleaseInfo> {
         let url = repo_endpoint(repo, &["releases", "tags", tag])?;
         let raw: RawRelease = self.get_json(&url).await?;
@@ -218,6 +228,12 @@ impl Client {
     /// Resolves a revision to the commit it points at.
     ///
     /// GitHub peels annotated tags, so the returned SHA is always the commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GithubError`] when the commit URL cannot be built, the API
+    /// response cannot be read, or GitHub reports a committer date that is not
+    /// a valid timestamp.
     pub async fn resolve_commit(&self, repo: &str, rev: &str) -> Result<CommitInfo> {
         let url = repo_endpoint(repo, &["commits", rev])?;
         let raw: RawCommit = self.get_json(&url).await?;
@@ -248,6 +264,11 @@ impl Client {
     /// The contents API reports the same object id as the blob API. Its
     /// response is not used for the file body, which may be omitted for files
     /// larger than one megabyte.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GithubError`] when the contents URL cannot be built or the API
+    /// response cannot be read.
     pub async fn file_blob_sha(&self, repo: &str, path: &str, rev: &str) -> Result<String> {
         let mut suffix = vec!["contents"];
         suffix.extend(path.split('/').filter(|part| !part.is_empty()));
@@ -257,6 +278,11 @@ impl Client {
     }
 
     /// Fetches and decodes a Git blob by SHA.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GithubError`] when the blob URL cannot be built, the API
+    /// response cannot be read, or the body is not valid base64.
     pub async fn blob(&self, repo: &str, sha: &str) -> Result<Vec<u8>> {
         let url = repo_endpoint(repo, &["git", "blobs", sha])?;
         let raw: RawBlob = self.get_json(&url).await?;
@@ -270,6 +296,11 @@ impl Client {
     ///
     /// A missing tag is not an error; callers use `false` to wait for an image
     /// to appear.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GithubError`] when the Quay URL cannot be built, the request
+    /// fails, or a response other than `200` or `404` is returned.
     pub async fn quay_tag_exists(&self, repository: &str, tag: &str) -> Result<bool> {
         let mut segments = vec!["api", "v1", "repository"];
         segments.extend(repository.split('/').filter(|part| !part.is_empty()));
@@ -303,6 +334,11 @@ impl Client {
     }
 
     /// Lists open pull requests, up to the API's first page.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GithubError`] when the pull URL cannot be built or the API
+    /// response cannot be read.
     pub async fn open_pulls(&self, repo: &str) -> Result<Vec<PullInfo>> {
         let per_page = PER_PAGE.to_string();
         let url = with_query(
@@ -318,6 +354,11 @@ impl Client {
     /// The list endpoint leaves `mergeable` and `mergeable_state` null, so the
     /// updater reads the individual pull request before deciding whether a
     /// branch needs to be regenerated.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GithubError`] when the pull URL cannot be built or the API
+    /// response cannot be read.
     pub async fn pull(&self, repo: &str, number: u64) -> Result<PullInfo> {
         let number = number.to_string();
         let url = repo_endpoint(repo, &["pulls", number.as_str()])?;
@@ -326,6 +367,11 @@ impl Client {
     }
 
     /// Returns the login of the user the configured token belongs to.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GithubError`] when the user URL cannot be built, the API
+    /// response cannot be read, or the response has no login.
     pub async fn current_user(&self) -> Result<String> {
         let url = endpoint(API, &["user"])?;
         let raw: RawUser = self.get_json(&url).await?;

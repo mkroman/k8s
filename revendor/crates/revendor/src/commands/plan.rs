@@ -4,8 +4,10 @@ use std::path::Path;
 
 use jiff::Timestamp;
 use miette::IntoDiagnostic as _;
-use revendor_core::catalog::Preflight;
+use revendor_core::PullInfo;
+use revendor_core::catalog::{Component, Preflight};
 use revendor_core::changeset::{self, BuildOptions, ChangeSet, Upstream};
+use revendor_core::lock::Lock;
 use revendor_core::template::render;
 
 use super::changeset::write_json;
@@ -17,6 +19,7 @@ mod fetch;
 mod notes;
 
 pub(super) use evaluate::{EvaluationStatus, evaluate};
+use fetch::Fetched;
 pub(super) use fetch::fetch;
 pub(super) use notes::release_notes;
 
@@ -78,15 +81,8 @@ pub(super) async fn plan(
     context: &Context,
     request: &PlanRequest<'_>,
 ) -> miette::Result<Option<ChangeSet>> {
-    let PlanRequest {
-        component: name,
-        to,
-        latest,
-        policy,
-        ignore_in_flight,
-        refresh,
-    } = *request;
-    if to.is_none() && !latest {
+    let name = request.component;
+    if request.to.is_none() && !request.latest {
         return Err(miette::miette!("pass --to <version> or --latest"));
     }
     let component = context.component(name)?;
@@ -97,7 +93,9 @@ pub(super) async fn plan(
         None => Vec::new(),
     };
     let base = context.base()?;
-    if !ignore_in_flight && let Some(target) = target {
+    if !request.ignore_in_flight
+        && let Some(target) = target
+    {
         let prefix = format!("{name}/");
         if let Some(pull) = pulls.iter().find(|pull| {
             pull.head.starts_with(&prefix)
@@ -112,81 +110,25 @@ pub(super) async fn plan(
         }
     }
     let lock = context.lock(name)?;
-    let now = Timestamp::now();
-    let (version, tag) = if let Some(text) = to {
-        let version: semver::Version = text
-            .parse()
-            .map_err(|error| miette::miette!("{text:?} is not a version: {error}"))?;
-        (version, format!("{}{text}", component.tag_prefix))
-    } else {
-        let evaluation = evaluate(context, component, policy.allow_major, now).await?;
-        match evaluation.status {
-            EvaluationStatus::Update | EvaluationStatus::Unlocked => {
-                let Some(candidate) = evaluation.allowed.or(evaluation.latest) else {
-                    println!("skip: {name} has no releases");
-                    return Ok(None);
-                };
-                (candidate.version, candidate.tag)
-            }
-            EvaluationStatus::Current => {
-                println!("skip: {name} is up to date");
-                return Ok(None);
-            }
-            EvaluationStatus::NotReady(reason) => {
-                println!("skip: {name} is not ready ({reason})");
-                return Ok(None);
-            }
-            EvaluationStatus::Refused => {
-                println!("skip: {name} has no non-breaking update");
-                return Ok(None);
-            }
-            EvaluationStatus::Held => {
-                println!("skip: {name} is held in its lock");
-                return Ok(None);
-            }
-        }
+    let Some((version, tag)) =
+        resolve_target(context, component, request, Timestamp::now()).await?
+    else {
+        return Ok(None);
     };
     let title = component.title_for(&version.to_string());
-    if let Some(target) = target {
-        let branch = format!("vendor/{name}");
-        if let Some(candidate) = pulls.iter().find(|pull| {
-            pull.head == branch
-                && pull.head_repo.as_deref() == Some(target)
-                && pull.base_ref == default_branch
-                && pull.title == title
-        }) {
-            let pull = if candidate.mergeable.is_none() {
-                context
-                    .client
-                    .pull(target, candidate.number)
-                    .await
-                    .into_diagnostic()?
-            } else {
-                candidate.clone()
-            };
-            let still_matches = pull.head == branch
-                && pull.head_repo.as_deref() == Some(target)
-                && pull.base_ref == default_branch
-                && pull.title == title;
-            if !still_matches {
-                println!("skip: {name} pull request changed while planning");
-                return Ok(None);
-            }
-            if pull.mergeable.is_none() && pull.merge_state_status.is_none() {
-                println!(
-                    "skip: {name} mergeability is not computed yet; leaving it for the next run"
-                );
-                return Ok(None);
-            }
-            if !needs_refresh(&pull, refresh) {
-                println!("skip: {name} already has an open update pull request for {title}");
-                return Ok(None);
-            }
-            println!(
-                "refreshing {name}: regenerating pull request #{} from {default_branch}",
-                pull.number
-            );
-        }
+    if let Some(target) = target
+        && skip_existing_pull(
+            context,
+            name,
+            target,
+            &pulls,
+            default_branch,
+            &title,
+            request.refresh,
+        )
+        .await?
+    {
+        return Ok(None);
     }
     let current = lock
         .as_ref()
@@ -197,27 +139,7 @@ pub(super) async fn plan(
         })
         .transpose()?;
     let notes = release_notes(context, component, current.as_ref(), &version).await;
-    let fetched = fetch(context, component, &version, &tag).await?;
-    if let Some(Preflight::QuayTag {
-        repository,
-        tag: template,
-    }) = &component.preflight
-    {
-        let current = lock
-            .as_ref()
-            .map_or_else(|| version.to_string(), |lock| lock.version.clone());
-        let tag = render(template, &current, &version.to_string());
-        if !context
-            .client
-            .quay_tag_exists(repository, &tag)
-            .await
-            .into_diagnostic()?
-        {
-            return Err(miette::miette!(
-                "quay tag {repository}:{tag} does not exist; refusing to update {name}"
-            ));
-        }
-    }
+    let fetched = fetch_upstream(context, component, &version, &tag, lock.as_ref()).await?;
     let upstream = Upstream {
         version: &fetched.version,
         tag: &fetched.tag,
@@ -238,14 +160,138 @@ pub(super) async fn plan(
             tool_version: env!("CARGO_PKG_VERSION"),
             lock_dir: &context.catalog.settings.lock_dir,
             base: &base,
-            allow_crd_removal: policy.allow_crd_removal,
+            allow_crd_removal: request.policy.allow_crd_removal,
         },
     )
     .into_diagnostic()?;
     Ok(Some(changeset))
 }
 
-fn needs_refresh(pull: &revendor_core::PullInfo, force: bool) -> bool {
+/// Selects the version and tag to plan, or prints why there is nothing to do.
+async fn resolve_target(
+    context: &Context,
+    component: &Component,
+    request: &PlanRequest<'_>,
+    now: Timestamp,
+) -> miette::Result<Option<(semver::Version, String)>> {
+    let name = component.name.as_str();
+    if let Some(text) = request.to {
+        let version: semver::Version = text
+            .parse()
+            .map_err(|error| miette::miette!("{text:?} is not a version: {error}"))?;
+        return Ok(Some((version, format!("{}{text}", component.tag_prefix))));
+    }
+    let evaluation = evaluate(context, component, request.policy.allow_major, now).await?;
+    match evaluation.status {
+        EvaluationStatus::Update | EvaluationStatus::Unlocked => {
+            let Some(candidate) = evaluation.allowed.or(evaluation.latest) else {
+                println!("skip: {name} has no releases");
+                return Ok(None);
+            };
+            Ok(Some((candidate.version, candidate.tag)))
+        }
+        EvaluationStatus::Current => {
+            println!("skip: {name} is up to date");
+            Ok(None)
+        }
+        EvaluationStatus::NotReady(reason) => {
+            println!("skip: {name} is not ready ({reason})");
+            Ok(None)
+        }
+        EvaluationStatus::Refused => {
+            println!("skip: {name} has no non-breaking update");
+            Ok(None)
+        }
+        EvaluationStatus::Held => {
+            println!("skip: {name} is held in its lock");
+            Ok(None)
+        }
+    }
+}
+
+/// Inspects an existing bot pull request and decides whether to skip planning.
+async fn skip_existing_pull(
+    context: &Context,
+    name: &str,
+    target: &str,
+    pulls: &[PullInfo],
+    default_branch: &str,
+    title: &str,
+    refresh: bool,
+) -> miette::Result<bool> {
+    let branch = format!("vendor/{name}");
+    let Some(candidate) = pulls.iter().find(|pull| {
+        pull.head == branch
+            && pull.head_repo.as_deref() == Some(target)
+            && pull.base_ref == default_branch
+            && pull.title == title
+    }) else {
+        return Ok(false);
+    };
+    let pull = if candidate.mergeable.is_none() {
+        context
+            .client
+            .pull(target, candidate.number)
+            .await
+            .into_diagnostic()?
+    } else {
+        candidate.clone()
+    };
+    let still_matches = pull.head == branch
+        && pull.head_repo.as_deref() == Some(target)
+        && pull.base_ref == default_branch
+        && pull.title == title;
+    if !still_matches {
+        println!("skip: {name} pull request changed while planning");
+        return Ok(true);
+    }
+    if pull.mergeable.is_none() && pull.merge_state_status.is_none() {
+        println!("skip: {name} mergeability is not computed yet; leaving it for the next run");
+        return Ok(true);
+    }
+    if !needs_refresh(&pull, refresh) {
+        println!("skip: {name} already has an open update pull request for {title}");
+        return Ok(true);
+    }
+    println!(
+        "refreshing {name}: regenerating pull request #{} from {default_branch}",
+        pull.number
+    );
+    Ok(false)
+}
+
+/// Fetches the upstream artifact and validates its preflight requirement.
+async fn fetch_upstream(
+    context: &Context,
+    component: &Component,
+    version: &semver::Version,
+    tag: &str,
+    lock: Option<&Lock>,
+) -> miette::Result<Fetched> {
+    let name = component.name.as_str();
+    let fetched = fetch(context, component, version, tag).await?;
+    if let Some(Preflight::QuayTag {
+        repository,
+        tag: template,
+    }) = &component.preflight
+    {
+        let current = lock.map_or_else(|| version.to_string(), |lock| lock.version.clone());
+        let tag = render(template, &current, &version.to_string());
+        if !context
+            .client
+            .quay_tag_exists(repository, &tag)
+            .await
+            .into_diagnostic()?
+        {
+            return Err(miette::miette!(
+                "quay tag {repository}:{tag} does not exist; refusing to update {name}"
+            ));
+        }
+    }
+    Ok(fetched)
+}
+
+fn needs_refresh(pull: &PullInfo, force: bool) -> bool {
     force || pull.merge_state_status.as_deref() == Some("dirty")
 }
 

@@ -26,7 +26,7 @@ pub async fn apply_namespace(
     apply_object(api, &namespace(spec), NAMESPACE, "Namespace", options).await
 }
 
-/// Applies an AppProject with server-side apply.
+/// Applies an `AppProject` with server-side apply.
 ///
 /// # Errors
 ///
@@ -52,7 +52,7 @@ pub async fn apply_application(
     apply_object(api, application, APPLICATION, "Application", options).await
 }
 
-async fn apply_object<T: Serialize>(
+async fn apply_object<T: Serialize + Sync>(
     api: &dyn KubeApi,
     resource: &T,
     resource_type: ResourceType,

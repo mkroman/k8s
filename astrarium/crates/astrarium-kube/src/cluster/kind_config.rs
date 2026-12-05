@@ -38,7 +38,7 @@ const CONTAINERD_PATCH: &str = "\
 ///
 /// Returns [`ClusterError::KindConfig`] when the base is not a YAML mapping, a
 /// node is malformed, or the configuration cannot be serialized.
-pub fn generate(base: Option<&str>, mounts: &[MirrorMount]) -> Result<String, ClusterError> {
+pub(super) fn generate(base: Option<&str>, mounts: &[MirrorMount]) -> Result<String, ClusterError> {
     let mut root = match base {
         Some(base) => yaml_serde::from_str::<Value>(base)
             .map_err(|error| ClusterError::KindConfig(format!("failed to parse YAML: {error}")))?,

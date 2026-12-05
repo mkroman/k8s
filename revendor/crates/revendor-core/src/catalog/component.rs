@@ -9,6 +9,11 @@ use crate::catalog::{Assertion, Edit, Preflight, Settings, Source};
 use crate::error::Result;
 use crate::path::safe_join;
 
+/// The version placeholder in [`Component::file`].
+const VERSION_PLACEHOLDER: &str = "{version}";
+/// The name placeholder in [`Component::commit_template`].
+const NAME_PLACEHOLDER: &str = "{name}";
+
 /// One vendored component.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -119,11 +124,18 @@ impl Component {
     }
 
     /// Renders the repository-relative file path for `version`.
-    pub fn file_for(&self, version: &str) -> Result<String> {
-        Ok(self.file.replace("{version}", version))
+    #[must_use]
+    pub fn file_for(&self, version: &str) -> String {
+        self.file.replace(VERSION_PLACEHOLDER, version)
     }
 
     /// Returns the effective cooldown in seconds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError`](crate::CoreError) when the component or catalog
+    /// default `min_age` is not a duration such as `0s`, `10m`, `3d`, or
+    /// `1h30m`.
     pub fn min_age_secs(&self, defaults: &Settings) -> Result<i64> {
         let value = self.min_age.as_deref().unwrap_or(&defaults.min_age);
         crate::version::parse_duration(value)
@@ -133,8 +145,8 @@ impl Component {
     #[must_use]
     pub fn title_for(&self, version: &str) -> String {
         self.commit_template
-            .replace("{name}", &self.name)
-            .replace("{version}", version)
+            .replace(NAME_PLACEHOLDER, &self.name)
+            .replace(VERSION_PLACEHOLDER, version)
     }
 }
 
@@ -299,7 +311,7 @@ source = { kind = "release-asset", asset = "demo.yaml" }
         let component = parse(MINIMAL);
         assert_eq!(component.title_for("1.2.3"), "demo: Update to v1.2.3");
         assert_eq!(
-            component.file_for("1.2.3").expect("path"),
+            component.file_for("1.2.3"),
             "demo/manifests/demo-v1.2.3.yaml"
         );
     }

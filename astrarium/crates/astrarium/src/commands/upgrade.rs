@@ -20,7 +20,7 @@ use super::telemetry::upgrade_error_type;
 
 /// Deploys the app and its prerequisites, then runs the in-cluster upgrade
 /// test.
-pub async fn run(manifest: Option<&Manifest>, args: &UpgradeArgs) -> Result<()> {
+pub(crate) async fn run(manifest: Option<&Manifest>, args: &UpgradeArgs) -> Result<()> {
     let manifest =
         manifest.ok_or_else(|| miette::miette!("a manifest is required for `upgrade`"))?;
     let app = AppName::new(args.app.clone()).into_diagnostic()?;

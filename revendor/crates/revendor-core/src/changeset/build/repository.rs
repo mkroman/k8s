@@ -66,11 +66,8 @@ pub(super) fn stage(
 
     let previous_version = previous.map(|lock| lock.version.clone());
     let previous_file = previous.map(|lock| lock.file.clone());
-    let previous_bytes = match previous {
-        Some(lock) => read_bytes(root, &lock.file).ok(),
-        None => None,
-    };
-    let file = component.file_for(&version)?;
+    let previous_bytes = previous.and_then(|lock| read_bytes(root, &lock.file).ok());
+    let file = component.file_for(&version);
     let current_version = previous_version.as_deref().unwrap_or(&version);
 
     check_assertions(component, upstream, current_version, &version)?;

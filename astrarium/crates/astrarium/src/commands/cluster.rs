@@ -11,7 +11,7 @@ use miette::{IntoDiagnostic, Result, miette};
 use crate::cli::{ClusterArgs, ClusterCommand};
 
 /// Runs a cluster subcommand.
-pub async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Result<()> {
+pub(crate) async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Result<()> {
     let cluster = KindCluster::new(RealCommandRunner);
 
     match &args.command {
@@ -80,7 +80,6 @@ pub async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Result<()> 
                 "The cluster is left running; delete it with `astrarium cluster delete {}`",
                 handle.name
             );
-            Ok(())
         }
         ClusterCommand::Delete { name } => {
             let name = ClusterName::new(name.clone()).into_diagnostic()?;
@@ -92,7 +91,6 @@ pub async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Result<()> 
             }
             cluster.delete_cluster(&name).await.into_diagnostic()?;
             println!("Deleted kind cluster {name}");
-            Ok(())
         }
         ClusterCommand::List => {
             let clusters = cluster.list_clusters().await.into_diagnostic()?;
@@ -107,9 +105,9 @@ pub async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Result<()> 
                     }
                 }
             }
-            Ok(())
         }
     }
+    Ok(())
 }
 
 fn kubeconfig_path(manifest: &Manifest, explicit: Option<&Path>) -> Result<PathBuf> {

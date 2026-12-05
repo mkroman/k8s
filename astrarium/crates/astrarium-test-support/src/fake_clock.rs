@@ -34,7 +34,7 @@ impl Default for FakeClock {
 impl FakeClock {
     /// Creates a clock fixed at `now`.
     #[must_use]
-    pub fn new(now: Timestamp) -> Self {
+    pub const fn new(now: Timestamp) -> Self {
         Self {
             state: Mutex::new(FakeClockState {
                 now,

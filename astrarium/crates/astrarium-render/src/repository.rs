@@ -4,6 +4,7 @@
 //! `index.yaml`. Astrarium binds an ephemeral TCP port, writes the index with
 //! the reachable host address, and serves exactly that directory read-only.
 
+use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -76,6 +77,18 @@ pub struct HttpChartRepository {
     timeout: Duration,
 }
 
+impl fmt::Debug for HttpChartRepository {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HttpChartRepository")
+            .field("host", &self.host)
+            .field("bind", &self.bind)
+            .field("helm_program", &self.helm_program)
+            .field("timeout", &self.timeout)
+            .finish_non_exhaustive()
+    }
+}
+
 impl HttpChartRepository {
     /// Creates a repository server that uses the ambient Helm executable.
     #[must_use]
@@ -120,7 +133,7 @@ impl HttpChartRepository {
 
     /// Overrides the bind address. The default is `0.0.0.0:0`.
     #[must_use]
-    pub fn with_bind(mut self, bind: SocketAddr) -> Self {
+    pub const fn with_bind(mut self, bind: SocketAddr) -> Self {
         self.bind = bind;
         self
     }
@@ -134,7 +147,7 @@ impl HttpChartRepository {
 
     /// Overrides the `helm repo index` timeout.
     #[must_use]
-    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+    pub const fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
     }
@@ -271,12 +284,13 @@ pub fn resolve_host(explicit: Option<&str>) -> Result<IpAddr, RenderError> {
     {
         return parse_host(value);
     }
-    if let Some(address) = host::local_ip() {
-        Ok(address)
-    } else {
-        debug!("could not determine the host address; using loopback");
-        Ok(IpAddr::V4(Ipv4Addr::LOCALHOST))
-    }
+    host::local_ip().map_or_else(
+        || {
+            debug!("could not determine the host address; using loopback");
+            Ok(IpAddr::V4(Ipv4Addr::LOCALHOST))
+        },
+        Ok,
+    )
 }
 
 fn parse_host(value: &str) -> Result<IpAddr, RenderError> {
@@ -296,7 +310,7 @@ fn render_host_error(value: &str, error: &host::HostError) -> RenderError {
 ///
 /// Returns [`RenderError::Host`] when the host or port cannot be represented
 /// in an HTTP URL.
-pub fn format_url(address: IpAddr, port: u16) -> Result<String, RenderError> {
+pub(crate) fn format_url(address: IpAddr, port: u16) -> Result<String, RenderError> {
     host::format_http_url(address, port)
         .map_err(|error| render_host_error(&host::format_host(address), &error))
 }
@@ -425,7 +439,7 @@ mod tests {
             .send()
             .await
             .expect("index request");
-        assert_eq!(index.status(), reqwest::StatusCode::OK);
+        assert_eq!(index.status(), StatusCode::OK);
         assert!(
             index
                 .text()
@@ -439,7 +453,7 @@ mod tests {
             .send()
             .await
             .expect("chart request");
-        assert_eq!(chart.status(), reqwest::StatusCode::OK);
+        assert_eq!(chart.status(), StatusCode::OK);
         assert_eq!(chart.headers()[header::CONTENT_TYPE], "application/gzip");
         assert_eq!(
             chart.bytes().await.expect("chart body").as_ref(),
@@ -451,21 +465,21 @@ mod tests {
             .send()
             .await
             .expect("root request");
-        assert_eq!(root.status(), reqwest::StatusCode::OK);
+        assert_eq!(root.status(), StatusCode::OK);
 
         let traversal = client
             .get(format!("{}/%2e%2e%2foutside.yaml", server.url))
             .send()
             .await
             .expect("traversal request");
-        assert_eq!(traversal.status(), reqwest::StatusCode::NOT_FOUND);
+        assert_eq!(traversal.status(), StatusCode::NOT_FOUND);
 
         let missing = client
             .get(format!("{}/missing.yaml", server.url))
             .send()
             .await
             .expect("missing request");
-        assert_eq!(missing.status(), reqwest::StatusCode::NOT_FOUND);
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
         server.shutdown();
     }

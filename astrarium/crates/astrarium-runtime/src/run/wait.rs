@@ -158,7 +158,7 @@ async fn fatal_pod(kube: &dyn KubeApi, app: &AppSpec) -> Result<Option<String>, 
     Ok(None)
 }
 
-/// Waits until every cluster-scoped CustomResourceDefinition is Established.
+/// Waits until every cluster-scoped `CustomResourceDefinition` is Established.
 pub(super) async fn wait_for_cluster_crds(
     kube: &dyn KubeApi,
     clock: &dyn Clock,

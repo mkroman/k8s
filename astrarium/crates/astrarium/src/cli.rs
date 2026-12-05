@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
 
-/// Clockwork test orchestration for Kubernetes GitOps.
+/// Clockwork test orchestration for Kubernetes `GitOps`.
 #[derive(Debug, Parser)]
 #[command(
     name = "astrarium",
@@ -15,7 +15,7 @@ use clap_complete::Shell;
     propagate_version = true,
     arg_required_else_help = true
 )]
-pub struct Cli {
+pub(crate) struct Cli {
     /// The suite manifest.
     #[arg(
         long,
@@ -51,7 +51,7 @@ pub struct Cli {
 
 /// Log output format.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
-pub enum LogFormat {
+pub(crate) enum LogFormat {
     /// Human-readable logs on stderr.
     #[default]
     Text,
@@ -61,7 +61,7 @@ pub enum LogFormat {
 
 /// Top-level commands.
 #[derive(Debug, Subcommand)]
-pub enum Command {
+pub(crate) enum Command {
     /// Select the apps affected by a change.
     Plan(PlanArgs),
     /// Deploy one or more apps into a test cluster.
@@ -87,7 +87,7 @@ pub enum Command {
 
 /// Arguments for `astrarium plan`.
 #[derive(Debug, Args)]
-pub struct PlanArgs {
+pub(crate) struct PlanArgs {
     /// The diff base revision. Defaults to the previous-run head when it is an
     /// ancestor, then `project.base_branch`, then `HEAD^`.
     #[arg(long, value_name = "REV")]
@@ -118,7 +118,7 @@ pub struct PlanArgs {
 /// Arguments for `astrarium run`.
 #[derive(Debug, Args)]
 #[allow(clippy::struct_excessive_bools)]
-pub struct RunArgs {
+pub(crate) struct RunArgs {
     /// The app to deploy. Repeat for several apps.
     #[arg(long = "app", value_name = "NAME")]
     pub apps: Vec<String>,
@@ -138,7 +138,7 @@ pub struct RunArgs {
 
 /// Arguments for `astrarium upgrade`.
 #[derive(Debug, Args)]
-pub struct UpgradeArgs {
+pub(crate) struct UpgradeArgs {
     /// The app to deploy and upgrade.
     #[arg(long = "app", value_name = "NAME")]
     pub app: String,
@@ -155,7 +155,7 @@ pub struct UpgradeArgs {
 
 /// Arguments for `astrarium render`.
 #[derive(Debug, Args)]
-pub struct RenderArgs {
+pub(crate) struct RenderArgs {
     /// The app to render.
     #[arg(long = "app", value_name = "NAME")]
     pub app: String,
@@ -171,7 +171,7 @@ pub struct RenderArgs {
 
 /// Arguments for `astrarium cluster`.
 #[derive(Debug, Args)]
-pub struct ClusterArgs {
+pub(crate) struct ClusterArgs {
     /// The cluster command.
     #[command(subcommand)]
     pub command: ClusterCommand,
@@ -179,7 +179,7 @@ pub struct ClusterArgs {
 
 /// Cluster subcommands.
 #[derive(Debug, Subcommand)]
-pub enum ClusterCommand {
+pub(crate) enum ClusterCommand {
     /// Create a test cluster.
     Create {
         /// Override the cluster name.
@@ -210,7 +210,7 @@ pub enum ClusterCommand {
 
 /// Arguments for `astrarium doctor`.
 #[derive(Debug, Args)]
-pub struct DoctorArgs {
+pub(crate) struct DoctorArgs {
     /// Emit machine-readable JSON.
     #[arg(long)]
     pub json: bool,
@@ -224,7 +224,7 @@ pub struct DoctorArgs {
 
 /// Arguments for `astrarium manifest`.
 #[derive(Debug, Args)]
-pub struct ManifestArgs {
+pub(crate) struct ManifestArgs {
     /// The manifest subcommand.
     #[command(subcommand)]
     pub command: ManifestCommand,
@@ -232,7 +232,7 @@ pub struct ManifestArgs {
 
 /// Manifest subcommands.
 #[derive(Debug, Subcommand)]
-pub enum ManifestCommand {
+pub(crate) enum ManifestCommand {
     /// Parse and validate the manifest and its referenced paths.
     Validate,
     /// Print the JSON schema for `astrarium.toml`.

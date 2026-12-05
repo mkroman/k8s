@@ -58,10 +58,10 @@ pub(in crate::commands) async fn fetch(
                 .download_asset(&component.repository, info.id, 64 * 1024 * 1024)
                 .await
                 .into_diagnostic()?;
-            let digest = match &info.digest {
-                Some(digest) => digest.clone(),
-                None => format!("sha256:{}", sha256_hex(&bytes)),
-            };
+            let digest = info
+                .digest
+                .as_ref()
+                .map_or_else(|| format!("sha256:{}", sha256_hex(&bytes)), Clone::clone);
             let digest_kind = if info.digest.is_some() {
                 DigestKind::Asset
             } else {

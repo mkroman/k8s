@@ -1,11 +1,11 @@
 //! Command implementations.
 
-pub mod cluster;
-pub mod doctor;
-pub mod manifest;
-pub mod render;
-pub mod run;
-pub mod upgrade;
+pub(crate) mod cluster;
+pub(crate) mod doctor;
+pub(crate) mod manifest;
+pub(crate) mod render;
+pub(crate) mod run;
+pub(crate) mod upgrade;
 
 mod telemetry;
 
@@ -21,7 +21,7 @@ use astrarium_suite::{AppName, Revision};
 use crate::cli::{Cli, Command, ManifestCommand, PlanArgs};
 
 /// Dispatches a parsed CLI command.
-pub async fn dispatch(cli: Cli, manifest: Option<&Manifest>) -> Result<()> {
+pub(crate) async fn dispatch(cli: Cli, manifest: Option<&Manifest>) -> Result<()> {
     match cli.command {
         Command::Version => {
             println!("astrarium {}", env!("CARGO_PKG_VERSION"));

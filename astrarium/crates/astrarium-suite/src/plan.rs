@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
+use std::fmt::Write as _;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -82,13 +83,13 @@ pub enum PreviousRunStatus {
 impl PreviousRunStatus {
     /// Returns true when a previous result should force a rerun.
     #[must_use]
-    pub fn needs_rerun(self) -> bool {
+    pub const fn needs_rerun(self) -> bool {
         !matches!(self, Self::Success)
     }
 
     /// Returns the status as a lowercase word.
     #[must_use]
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Success => "success",
             Self::Failure => "failure",
@@ -169,7 +170,7 @@ impl Plan {
 
     /// Returns true when at least one app is selected.
     #[must_use]
-    pub fn has_apps(&self) -> bool {
+    pub const fn has_apps(&self) -> bool {
         !self.apps.is_empty()
     }
 
@@ -202,23 +203,23 @@ impl Plan {
         let mut output = String::new();
         output.push_str("Astrarium plan\n");
         match &self.base {
-            Some(base) => output.push_str(&format!("  base: {base}\n")),
+            Some(base) => {
+                let _ = writeln!(output, "  base: {base}");
+            }
             None => output.push_str("  base: (empty tree)\n"),
         }
-        output.push_str(&format!("  head: {}\n", self.head));
+        let _ = writeln!(output, "  head: {}", self.head);
         if self.apps.is_empty() {
             output.push_str("  apps: none\n");
             return output;
         }
-        output.push_str(&format!(
-            "  apps: {} (in dependency order)\n",
-            self.apps.len()
-        ));
+        let _ = writeln!(output, "  apps: {} (in dependency order)", self.apps.len());
         for app in &self.apps {
-            output.push_str(&format!(
-                "    {} (wave {}, {})\n",
+            let _ = writeln!(
+                output,
+                "    {} (wave {}, {})",
                 app.name, app.wave, app.reason
-            ));
+            );
         }
         output
     }
@@ -237,17 +238,19 @@ impl Plan {
         let mut output = String::new();
         output.push_str("## Astrarium plan\n\n");
         match &self.base {
-            Some(base) => output.push_str(&format!("- Base: `{base}`\n")),
+            Some(base) => {
+                let _ = writeln!(output, "- Base: `{base}`");
+            }
             None => output.push_str("- Base: empty tree\n"),
         }
-        output.push_str(&format!("- Head: `{}`\n", self.head));
+        let _ = writeln!(output, "- Head: `{}`", self.head);
 
         if self.apps.is_empty() {
             output.push_str("\nNo apps selected.\n");
             return output;
         }
 
-        output.push_str(&format!("\n{} app(s) selected:\n\n", self.apps.len()));
+        let _ = writeln!(output, "\n{} app(s) selected:\n", self.apps.len());
         output.push_str("| App | Wave | Reason |\n");
         output.push_str("| --- | ---: | --- |\n");
         for app in &self.apps {
@@ -256,7 +259,7 @@ impl Plan {
                 .to_string()
                 .replace('|', "\\|")
                 .replace('\n', " ");
-            output.push_str(&format!("| {} | {} | {} |\n", app.name, app.wave, reason));
+            let _ = writeln!(output, "| {} | {} | {} |", app.name, app.wave, reason);
         }
         output
     }

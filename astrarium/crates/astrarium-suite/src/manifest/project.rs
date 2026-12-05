@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{NamespaceName, ProjectName};
 
-/// An Argo CD AppProject.
+/// An Argo CD `AppProject`.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectSpec {

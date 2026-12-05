@@ -1,5 +1,6 @@
 //! The upgrade report and its summary.
 
+use std::fmt::Write as _;
 use std::time::Duration;
 
 use astrarium_suite::AppName;
@@ -26,13 +27,14 @@ impl UpgradeReport {
     #[must_use]
     pub fn summary(&self) -> String {
         let mut output = self.run.summary();
-        output.push_str(&format!(
-            "  upgrade {:<20} passed in {:.1}s (namespace {}, pod {})\n",
+        let _ = writeln!(
+            output,
+            "  upgrade {:<20} passed in {:.1}s (namespace {}, pod {})",
             self.app.as_str(),
             self.duration.as_secs_f64(),
             self.namespace,
             self.pod
-        ));
+        );
         output
     }
 }
