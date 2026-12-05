@@ -1,8 +1,5 @@
 //! Astrarium command-line entry point.
 
-#![forbid(unsafe_code)]
-#![warn(missing_docs)]
-
 mod cli;
 mod commands;
 

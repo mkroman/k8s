@@ -3,7 +3,6 @@
 //! This crate is deliberately free of network access. It loads the catalog and
 //! locks, renders file paths, selects the next allowed release, builds a
 //! [`ChangeSet`], applies it to a worktree, and verifies committed state.
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod catalog;
 pub mod changeset;

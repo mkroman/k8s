@@ -1,7 +1,5 @@
 //! Probe checks against the in-memory Kubernetes API.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::collections::BTreeMap;
 
 use astrarium_kube::kube::ProxyRequest;

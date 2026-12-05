@@ -1,7 +1,5 @@
 //! Argo CD resource building and installation against the in-memory API.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::path::Path;
 use std::time::Duration;
 

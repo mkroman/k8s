@@ -1,7 +1,5 @@
 //! Helm, Kustomize and chart repository rendering with a scripted runner.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
