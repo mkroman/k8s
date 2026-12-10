@@ -14,7 +14,7 @@ grafana:
 
     image:
       repository: grafana/grafana-image-renderer
-      tag: v5.12.13@sha256:8863e2a1c8171d84be118239e3b5fbcb61ae10fbf9a3b01478d9615c9f30ec83
+      tag: v5.12.14@sha256:fa29ddbfb898d8ad4383257a8652123e9b7de706793d6a3cee204b532d20040a
       sha: ""
 
     # Chromium-based rendering is bursty; keep a small baseline request and a
