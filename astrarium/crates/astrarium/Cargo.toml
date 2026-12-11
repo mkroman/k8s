@@ -25,7 +25,6 @@ astrarium-toolchain.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 miette.workspace = true
-rustls.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
