@@ -5,7 +5,7 @@ use std::path::Path;
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::catalog::{Assertion, Edit, Preflight, Settings, Source};
+use crate::catalog::{Assertion, Edit, Preflight, Settings, Source, SourcePlatform};
 use crate::error::Result;
 use crate::path::safe_join;
 
@@ -22,8 +22,11 @@ pub struct Component {
     pub name: String,
     /// Human-readable description shown in reports.
     pub description: Option<String>,
-    /// GitHub repository, `owner/name`.
+    /// Platform-specific repository locator, for example `owner/name`.
     pub repository: String,
+    /// Upstream protocol family. Existing catalogues default to GitHub.
+    #[serde(default = "default_platform")]
+    pub platform: SourcePlatform,
     /// Prefix stripped from release tags before semver parsing.
     #[serde(default = "default_tag_prefix")]
     pub tag_prefix: String,
@@ -71,7 +74,10 @@ impl Component {
             }
             .into());
         }
-        if self.repository.split('/').count() != 2 {
+        if self.repository.trim().is_empty()
+            || (self.platform == SourcePlatform::GitHub
+                && self.repository.split('/').count() != 2)
+        {
             return Err(ComponentError::InvalidRepository {
                 component: self.name.clone(),
                 repository: self.repository.clone(),
@@ -237,6 +243,10 @@ fn default_tag_prefix() -> String {
     "v".to_owned()
 }
 
+const fn default_platform() -> SourcePlatform {
+    SourcePlatform::GitHub
+}
+
 fn default_commit_template() -> String {
     "{name}: Update to v{version}".to_owned()
 }
@@ -269,7 +279,23 @@ source = { kind = "release-asset", asset = "demo.yaml" }
 
     #[test]
     fn validates_a_minimal_component() {
-        parse(MINIMAL).validate().expect("component validates");
+        let component = parse(MINIMAL);
+        assert_eq!(component.platform, SourcePlatform::GitHub);
+        component.validate().expect("component validates");
+    }
+
+    #[test]
+    fn accepts_an_explicit_platform() {
+        let text = format!("{MINIMAL}\nplatform = \"gitlab\"\n");
+        let component = parse(&text);
+        assert_eq!(component.platform, SourcePlatform::GitLab);
+        assert!(component.validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_an_unknown_platform() {
+        let text = format!("{MINIMAL}\nplatform = \"git-hub\"\n");
+        assert!(toml::from_str::<Component>(&text).is_err());
     }
 
     #[test]
