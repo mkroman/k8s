@@ -32,6 +32,12 @@ struct RawRelease {
     assets: Vec<RawAsset>,
 }
 
+/// Decodes a raw GitHub release page before it is cached as `ReleaseInfo`.
+fn decode_release_page(bytes: &[u8]) -> Result<Vec<ReleaseInfo>> {
+    let batch: Vec<RawRelease> = serde_json::from_slice(bytes)?;
+    Ok(batch.into_iter().map(RawRelease::into_release).collect())
+}
+
 impl RawRelease {
     fn into_release(self) -> ReleaseInfo {
         let Self {
@@ -213,8 +219,8 @@ impl Client {
                 ("page", page_number.as_str()),
             ],
         )?;
-        let batch: Vec<RawRelease> = self.get_json(&url).await?;
-        Ok(batch.into_iter().map(RawRelease::into_release).collect())
+        let bytes = self.get_bytes(&url).await?;
+        decode_release_page(&bytes)
     }
 
     /// Fetches a single release by tag.
@@ -472,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    fn converts_a_raw_release_page() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn decodes_a_raw_release_page() -> std::result::Result<(), Box<dyn std::error::Error>> {
         let value = serde_json::json!([
             {
                 "tag_name": "v1.2.3",
@@ -483,8 +489,8 @@ mod tests {
                 "assets": []
             }
         ]);
-        let raw: Vec<RawRelease> = serde_json::from_value(value)?;
-        let releases: Vec<ReleaseInfo> = raw.into_iter().map(RawRelease::into_release).collect();
+        let bytes = serde_json::to_vec(&value)?;
+        let releases = decode_release_page(&bytes)?;
         assert_eq!(releases[0].tag, "v1.2.3");
         assert_eq!(releases[0].body.as_deref(), Some("notes"));
         Ok(())

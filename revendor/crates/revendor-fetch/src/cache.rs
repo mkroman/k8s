@@ -117,9 +117,9 @@ impl ImmutableCache {
     /// concurrent callers for the same key.
     ///
     /// A cache backend failure is logged and treated as a miss; it never
-    /// replaces a successful upstream response. An upstream fetch error is
-    /// returned to the callers waiting on that in-flight fetch; the empty
-    /// single-flight cell is retained and a later caller retries it.
+    /// replaces a successful upstream response. The caller that performs the
+    /// fetch sees its error; the empty single-flight cell is retained and a
+    /// later caller (including one that was waiting) retries it.
     ///
     /// # Errors
     ///
@@ -147,9 +147,17 @@ impl ImmutableCache {
                 Ok(object)
             })
             .await;
-        // Keep the cell for the process lifetime. Removing a completed cell
-        // lets a caller that missed the cache create a second cell and fetch
-        // the same key again; a failed cell stays empty and is retried.
+        // Keep a completed cell so a caller that missed the cache does not
+        // create a second cell and fetch the same key again. An oversized
+        // result is not stored in memory, so drop its cell as well instead of
+        // pinning the bytes in the single-flight map. A failed cell stays
+        // empty and is retried.
+        if result
+            .as_ref()
+            .is_ok_and(|object| object.len() > self.limits.max_memory_entry_bytes)
+        {
+            self.inflight.lock().await.remove(&key);
+        }
         result.map(Arc::clone)
     }
 }
@@ -219,8 +227,7 @@ fn verified(key: &CacheKey, object: CachedObject) -> Option<Arc<CachedObject>> {
     let digest = ContentDigest::sha256(&object.bytes);
     if digest != object.digest {
         warn!(
-            source = %key.source(),
-            object = ?key.object(),
+            key = %key.fingerprint(),
             expected = %object.digest,
             actual = %digest,
             "discarding a cached object with a mismatched digest"
@@ -441,6 +448,25 @@ mod tests {
             .await
             .expect("upstream fetch");
         assert_eq!(&*object.bytes, b"upstream");
+    }
+
+    #[tokio::test]
+    async fn oversized_results_do_not_stay_in_the_single_flight_map()
+    -> Result<(), CacheError<std::io::Error>> {
+        let cache = ImmutableCache::with_limits(CacheLimits {
+            max_memory_entry_bytes: 1,
+        });
+        let calls = AtomicUsize::new(0);
+        for _ in 0..2 {
+            cache
+                .get_or_fetch(key(), CachePolicy::Immutable, || async {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Ok::<Vec<u8>, std::io::Error>(b"hello".to_vec())
+                })
+                .await?;
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        Ok(())
     }
 
     #[test]

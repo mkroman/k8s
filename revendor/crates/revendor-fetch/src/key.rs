@@ -48,6 +48,16 @@ impl CacheKey {
     pub const fn object(&self) -> &ObjectId {
         &self.object
     }
+
+    /// Returns a stable fingerprint suitable for diagnostics.
+    ///
+    /// The fingerprint hashes the canonical key, so a warning can identify a
+    /// cache entry without logging a locator that may contain credentials.
+    #[must_use]
+    pub fn fingerprint(&self) -> ContentDigest {
+        let bytes = serde_json::to_vec(self).unwrap_or_default();
+        ContentDigest::sha256(&bytes)
+    }
 }
 
 /// The upstream object a cache entry describes.
