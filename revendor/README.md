@@ -48,8 +48,7 @@ and release assets are immutable and can be persisted.
 The cache is in memory by default. Pass `--cache-dir PATH` to add a persistent
 disk backend; `--no-cache` bypasses both reads and writes. `verify` always
 bypasses the cache so it proves the upstream bytes rather than a cached copy.
-Agents can use a persistent cache locally, while ephemeral CI jobs can leave it
-disabled.
+Local runs can use a persistent cache; ephemeral CI jobs can leave it disabled.
 
 ## Verification
 

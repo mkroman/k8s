@@ -302,6 +302,18 @@ source = { kind = "release-asset", asset = "demo.yaml" }
     }
 
     #[test]
+    fn rejects_an_empty_repository() {
+        let text = MINIMAL.replace("repository = \"example/demo\"", "repository = \"\"");
+        assert!(parse(&text).validate().is_err());
+    }
+
+    #[test]
+    fn rejects_a_malformed_github_repository() {
+        let text = MINIMAL.replace("repository = \"example/demo\"", "repository = \"example\"");
+        assert!(parse(&text).validate().is_err());
+    }
+
+    #[test]
     fn rejects_an_unknown_platform() {
         let text = format!("{MINIMAL}\nplatform = \"git-hub\"\n");
         assert!(toml::from_str::<Component>(&text).is_err());
