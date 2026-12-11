@@ -1,14 +1,14 @@
 name: Revendor Updates
 
-# Scheduled vendored-manifest updater. It downloads the release pinned in
-# `.github/revendor-version`, asks the catalog which components are behind, and
-# opens one pull request per component through `revendor publish`. Manual
-# dispatches default to a dry run; publishing needs the fine-grained
-# `REVENDOR_TOKEN` secret and the `REVENDOR_PUBLISH` variable.
+# Scheduled vendored-manifest updater. It resolves the newest published
+# Revendor release, verifies its checksum and provenance attestation, asks the
+# catalog which components are behind, and opens one pull request per component
+# through `revendor publish`. Manual dispatches default to a dry run;
+# publishing needs the fine-grained `REVENDOR_TOKEN` secret and the
+# `REVENDOR_PUBLISH` variable.
 #
-# The pin must name a published release: bump the workspace version, tag and
-# publish, then move `.github/revendor-version`. The release workflow refuses a
-# tag that does not match the package version.
+# Every job uses the version resolved once by the plan job, so a release
+# published mid-run cannot make the component jobs disagree with the plan.
 
 on:
   schedule:
@@ -63,20 +63,18 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       has_updates: ${{ steps.plan.outputs.has_updates }}
+      revendor_version: ${{ steps.setup.outputs.version }}
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
         fetch-depth: 1
-    - name: Read Revendor version
-      id: version
-      run: echo "version=$(tr -d '[:space:]' < .github/revendor-version)" >>"${GITHUB_OUTPUT}"
     - name: Set up Revendor
       id: setup
       uses: $/.github/actions/setup-revendor
       with:
-        version: ${{ steps.version.outputs.version }}
+        version: latest
     - name: Add Revendor to PATH
       env:
         BIN: ${{ steps.setup.outputs.bin }}
@@ -173,14 +171,11 @@ jobs:
         set -euo pipefail
         pipx install "yamllint==${YAMLLINT_VERSION}"
         echo "${HOME}/.local/bin" >>"${GITHUB_PATH}"
-    - name: Read Revendor version
-      id: version
-      run: echo "version=$(tr -d '[:space:]' < .github/revendor-version)" >>"${GITHUB_OUTPUT}"
     - name: Set up Revendor
       id: setup
       uses: $/.github/actions/setup-revendor
       with:
-        version: ${{ steps.version.outputs.version }}
+        version: ${{ needs.plan.outputs.revendor_version }}
     - name: Add Revendor to PATH
       env:
         BIN: ${{ steps.setup.outputs.bin }}

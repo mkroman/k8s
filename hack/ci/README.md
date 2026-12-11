@@ -157,9 +157,8 @@ install a tool, persist the token with `persist_github_token: true` or set
   for `revendor-v*` tags. It uses the same protected environment and
   provenance attestation as the Astrarium release.
 - The `setup-astrarium` and `setup-revendor` composite actions verify the
-  downloaded archive with `gh attestation verify` before extracting it. The
-  pinned releases are attested; do not add a `verify-attestation: "false"`
-  opt-out to a caller.
+  downloaded archive with `gh attestation verify` before extracting it. Release
+  setup always verifies the checksum and attestation; do not add an opt-out.
 - `.github/workflows/revendor-updates.yaml` runs the scheduled vendored-manifest
   updater. It publishes pull requests with `REVENDOR_TOKEN`; without the secret,
   updates are validated but not published.
@@ -170,11 +169,12 @@ install a tool, persist the token with `persist_github_token: true` or set
   and pull it directly, so the required check still runs.
 - `.github/workflows/validate-manifests.yaml` runs the YAML, Kustomize,
   app-of-apps, Helm, chart-case, e2e-contract, dashboard JSON, and vendored
-  manifest checks above. The vendored job also verifies that the release named
-  by `.github/revendor-version` exists on GitHub.
-- `.github/astrarium-version` and `.github/revendor-version` are updated by
-  Renovate from published GitHub releases; the grouped pin PR auto-merges after
-  the required checks pass. Do not bump them by hand.
+  manifest checks above. The vendored job resolves the newest published
+  Revendor release and verifies its checksum and build provenance.
+- `.github/astrarium-version` is updated by Renovate from published GitHub
+  releases; the grouped pin PR auto-merges after the required checks pass. Do
+  not bump it by hand. Revendor has no version pin: its workflows resolve the
+  newest attested release at run time.
 - `.github/workflows/validate-vector-config.yaml` validates the Vector
   configuration contracts.
 
