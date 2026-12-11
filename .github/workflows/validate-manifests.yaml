@@ -121,28 +121,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Read the pinned Revendor version
-        id: pin
-        # This uses the GitHub API, not the private registry: a pin that names
-        # a missing release would make the setup step fail with a less direct
-        # message.
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          version="$(tr -d '[:space:]' < .github/revendor-version)"
-          tag="revendor-v${version}"
-          if ! gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null; then
-            echo "::error::pinned Revendor release ${tag} does not exist"
-            exit 1
-          fi
-          echo "version=${version}" >>"${GITHUB_OUTPUT}"
-          echo "Pinned Revendor release ${tag} exists."
       - name: Set up Revendor
         id: revendor
         uses: $/.github/actions/setup-revendor
         with:
-          version: ${{ steps.pin.outputs.version }}
+          version: latest
           token: ${{ github.token }}
       - name: Check vendored manifests
         env:

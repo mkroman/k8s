@@ -1,20 +1,20 @@
 name: Setup Revendor
-description: Download, verify and cache a pinned Revendor release binary.
+description: Resolve, download, verify and cache the latest attested Revendor release.
 
 inputs:
   version:
-    description: Revendor version without the revendor-v tag prefix.
-    required: true
+    description: Revendor version without the revendor-v prefix, or "latest".
+    required: false
+    default: latest
   token:
-    description: GitHub token used to download the release assets.
+    description: GitHub token used to resolve and download the release assets.
     required: false
     default: ""
-  verify-attestation:
-    description: Require and verify a build provenance attestation for the release archive.
-    required: false
-    default: "true"
 
 outputs:
+  version:
+    description: The resolved Revendor version.
+    value: ${{ steps.release.outputs.version }}
   cache-hit:
     description: Whether the Revendor binary was restored from the actions cache.
     value: ${{ steps.cache.outputs.cache-hit }}
@@ -43,21 +43,44 @@ runs:
           ;;
       esac
       echo "target=${target}" >>"${GITHUB_OUTPUT}"
+  - name: Resolve release
+    id: release
+    shell: bash
+    env:
+      GH_TOKEN: ${{ inputs.token || github.token }}
+      REPO: ${{ github.repository }}
+      REQUESTED_VERSION: ${{ inputs.version }}
+    run: |
+      set -euo pipefail
+      if [[ "${REQUESTED_VERSION}" == "latest" ]]; then
+        # The repository publishes Astrarium and Revendor releases, so the
+        # newest repository release is not necessarily a Revendor release.
+        tag="$(gh api "repos/${REPO}/releases?per_page=100" --jq \
+          '[.[] | select(.draft == false and .prerelease == false) | .tag_name | select(startswith("revendor-v"))][0]')"
+      else
+        tag="revendor-v${REQUESTED_VERSION}"
+      fi
+      if [[ ! "${tag}" =~ ^revendor-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "::error::could not resolve a Revendor release (got ${tag:-nothing})"
+        exit 1
+      fi
+      version="${tag#revendor-v}"
+      echo "version=${version}" >>"${GITHUB_OUTPUT}"
+      echo "Resolved Revendor ${version} from ${tag}."
   - name: Cache Revendor
     id: cache
     uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
     with:
       path: ~/.local/bin/revendor
-      key: revendor-${{ inputs.version }}-${{ runner.os }}-${{ steps.target.outputs.target }}
+      key: revendor-${{ steps.release.outputs.version }}-${{ runner.os }}-${{ steps.target.outputs.target }}
   - name: Install Revendor
     if: steps.cache.outputs.cache-hit != 'true'
     shell: bash
     env:
       GH_TOKEN: ${{ inputs.token || github.token }}
       REPO: ${{ github.repository }}
-      VERSION: ${{ inputs.version }}
+      VERSION: ${{ steps.release.outputs.version }}
       TARGET: ${{ steps.target.outputs.target }}
-      VERIFY_ATTESTATION: ${{ inputs.verify-attestation }}
     run: |
       set -euo pipefail
       tag="revendor-v${VERSION}"
@@ -78,13 +101,12 @@ runs:
         echo "::error::checksum verification failed for ${asset}"
         exit 1
       fi
-      if [[ "${VERIFY_ATTESTATION}" == "true" ]]; then
-        if ! gh attestation verify "${tmp}/${asset}" --repo "${REPO}"; then
-          echo "::error::attestation verification failed for ${asset}"
-          exit 1
-        fi
-      else
-        echo "::warning::attestation verification is disabled for ${tag}; remove the caller opt-out once the pin names an attested release"
+      if ! gh attestation verify "${tmp}/${asset}" \
+        --repo "${REPO}" \
+        --signer-workflow "${REPO}/.github/workflows/revendor-release.yaml" \
+        --source-ref "refs/tags/revendor-v${VERSION}"; then
+        echo "::error::attestation verification failed for ${asset}"
+        exit 1
       fi
       tar -xzf "${tmp}/${asset}" -C "${tmp}"
       mkdir -p "${HOME}/.local/bin"
@@ -95,7 +117,7 @@ runs:
     id: verify
     shell: bash
     env:
-      VERSION: ${{ inputs.version }}
+      VERSION: ${{ steps.release.outputs.version }}
     run: |
       set -euo pipefail
       binary="${HOME}/.local/bin/revendor"

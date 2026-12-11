@@ -87,20 +87,6 @@
       "datasourceTemplate": "github-releases",
       "versioningTemplate": "semver",
       "extractVersionTemplate": "^astrarium-v(?<version>.+)$"
-    },
-    {
-      "customType": "regex",
-      "description": "Pin Revendor to a published GitHub release",
-      "managerFilePatterns": [
-        "/^\\.github\\/revendor-version$/"
-      ],
-      "matchStrings": [
-        "^(?<currentValue>\\d+\\.\\d+\\.\\d+)\\s*$"
-      ],
-      "depNameTemplate": "mkroman/k8s",
-      "datasourceTemplate": "github-releases",
-      "versioningTemplate": "semver",
-      "extractVersionTemplate": "^revendor-v(?<version>.+)$"
     }
   ],
   "lockFileMaintenance": {
@@ -113,8 +99,7 @@
         "custom.regex"
       ],
       "matchFileNames": [
-        ".github/astrarium-version",
-        ".github/revendor-version"
+        ".github/astrarium-version"
       ],
       "groupName": "CI tool pins",
       "groupSlug": "ci-tool-pins",
