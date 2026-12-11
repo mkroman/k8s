@@ -213,7 +213,8 @@ impl Client {
                 ("page", page_number.as_str()),
             ],
         )?;
-        self.get_json(&url).await
+        let batch: Vec<RawRelease> = self.get_json(&url).await?;
+        Ok(batch.into_iter().map(RawRelease::into_release).collect())
     }
 
     /// Fetches a single release by tag.
@@ -468,6 +469,25 @@ mod tests {
         let raw: RawRelease = serde_json::from_value(value).expect("release");
         let release = raw.into_release();
         assert_eq!(release.body.as_deref(), Some("## Changes\n- fixed a thing"));
+    }
+
+    #[test]
+    fn converts_a_raw_release_page() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let value = serde_json::json!([
+            {
+                "tag_name": "v1.2.3",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-01-02T03:04:05Z",
+                "body": "notes",
+                "assets": []
+            }
+        ]);
+        let raw: Vec<RawRelease> = serde_json::from_value(value)?;
+        let releases: Vec<ReleaseInfo> = raw.into_iter().map(RawRelease::into_release).collect();
+        assert_eq!(releases[0].tag, "v1.2.3");
+        assert_eq!(releases[0].body.as_deref(), Some("notes"));
+        Ok(())
     }
 
     #[test]
