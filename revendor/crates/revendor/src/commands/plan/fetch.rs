@@ -6,8 +6,12 @@ use revendor_core::digest::{git_blob_sha1, sha256_hex};
 use revendor_core::lock::DigestKind;
 use revendor_core::release::CommitInfo;
 use revendor_core::template::render;
+use revendor_fetch::SourceClient;
 
 use crate::context::Context;
+
+/// Maximum number of bytes a release asset download may return.
+const MAX_ASSET_BYTES: u64 = 64 * 1024 * 1024;
 
 /// The artifact fetched for one upstream release.
 pub(in crate::commands) struct Fetched {
@@ -30,22 +34,19 @@ pub(in crate::commands) struct Fetched {
 }
 
 pub(in crate::commands) async fn fetch(
-    context: &Context,
+    source: &dyn SourceClient,
     component: &Component,
     version: &semver::Version,
     tag: &str,
 ) -> miette::Result<Fetched> {
+    let repository = Context::repository(component).into_diagnostic()?;
     let release_url = Some(format!(
         "https://github.com/{}/releases/tag/{tag}",
         component.repository
     ));
     match &component.source {
         Source::ReleaseAsset { asset } => {
-            let release = context
-                .client
-                .release(&component.repository, tag)
-                .await
-                .into_diagnostic()?;
+            let release = source.release(&repository, tag).await.into_diagnostic()?;
             let asset = render(asset, &version.to_string(), &version.to_string());
             let Some(info) = release.assets.iter().find(|item| item.name == asset) else {
                 return Err(miette::miette!(
@@ -53,9 +54,9 @@ pub(in crate::commands) async fn fetch(
                     component.repository
                 ));
             };
-            let bytes = context
-                .client
-                .download_asset(&component.repository, info.id, 64 * 1024 * 1024)
+            let asset_id = info.id.to_string();
+            let bytes = source
+                .download_asset(&repository, &asset_id, MAX_ASSET_BYTES)
                 .await
                 .into_diagnostic()?;
             let digest = info
@@ -67,9 +68,8 @@ pub(in crate::commands) async fn fetch(
             } else {
                 DigestKind::Computed
             };
-            let commit = context
-                .client
-                .resolve_commit(&component.repository, tag)
+            let commit = source
+                .resolve_commit(&repository, tag)
                 .await
                 .into_diagnostic()?;
             Ok(Fetched {
@@ -79,24 +79,21 @@ pub(in crate::commands) async fn fetch(
                 bytes,
                 digest,
                 digest_kind,
-                source_ref: format!("release-asset:{}", info.id),
+                source_ref: format!("release-asset:{asset_id}"),
                 release_url,
             })
         }
         Source::GitFile { path } => {
-            let commit = context
-                .client
-                .resolve_commit(&component.repository, tag)
+            let commit = source
+                .resolve_commit(&repository, tag)
                 .await
                 .into_diagnostic()?;
-            let blob_sha = context
-                .client
-                .file_blob_sha(&component.repository, path, &commit.sha)
+            let blob_sha = source
+                .file_blob_sha(&repository, path, &commit.sha)
                 .await
                 .into_diagnostic()?;
-            let bytes = context
-                .client
-                .blob(&component.repository, &blob_sha)
+            let bytes = source
+                .blob(&repository, &blob_sha)
                 .await
                 .into_diagnostic()?;
             let actual = git_blob_sha1(&bytes);

@@ -17,7 +17,8 @@ pub(super) async fn run(context: &Context, name: &str, text: &str) -> miette::Re
         .parse()
         .map_err(|error| miette::miette!("{text:?} is not a version: {error}"))?;
     let tag = format!("{}{text}", component.tag_prefix);
-    let fetched = fetch(context, component, &version, &tag).await?;
+    let source = context.source(component).into_diagnostic()?;
+    let fetched = fetch(source.as_ref(), component, &version, &tag).await?;
     let file = component.file_for(text);
     let bytes = read_bytes(&context.root, &file).into_diagnostic()?;
     let digest = format!("sha256:{}", sha256_hex(&bytes));

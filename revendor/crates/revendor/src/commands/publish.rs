@@ -1,7 +1,6 @@
 //! The `publish` command.
 
 use miette::IntoDiagnostic as _;
-use revendor_github::Client;
 
 use super::changeset::read_changeset;
 use crate::context::Context;
@@ -23,12 +22,11 @@ pub(super) async fn run(context: &Context, changeset: &str, dry_run: bool) -> mi
         );
         return Ok(0);
     }
-    let token = context
-        .token
-        .clone()
-        .ok_or_else(|| miette::miette!("no GitHub token found; set REVENDOR_TOKEN"))?;
-    let client = Client::new(Some(token)).into_diagnostic()?;
-    let outcome = client
+    if context.token.is_none() {
+        return Err(miette::miette!("no GitHub token found; set REVENDOR_TOKEN"));
+    }
+    let outcome = context
+        .client
         .publish(target, &context.catalog.settings.default_branch, &plan)
         .await
         .into_diagnostic()?;

@@ -12,12 +12,15 @@ pub(in crate::commands) async fn release_notes(
     current: Option<&semver::Version>,
     target: &semver::Version,
 ) -> Vec<ReleaseNote> {
-    let releases = match context
-        .client
-        .releases(
-            &component.repository,
-            context.catalog.settings.release_pages,
-        )
+    let (source, repository) = match (context.source(component), Context::repository(component)) {
+        (Ok(source), Ok(repository)) => (source, repository),
+        (Err(error), _) | (_, Err(error)) => {
+            eprintln!("warning: could not fetch release notes: {error}");
+            return Vec::new();
+        }
+    };
+    let releases = match source
+        .releases(&repository, context.catalog.settings.release_pages)
         .await
     {
         Ok(releases) => releases,
@@ -42,7 +45,7 @@ pub(in crate::commands) async fn release_notes(
         .collect();
     if !selected.iter().any(|(version, _)| version == target) {
         let tag = format!("{}{target}", component.tag_prefix);
-        if let Ok(release) = context.client.release(&component.repository, &tag).await
+        if let Ok(release) = source.release(&repository, &tag).await
             && let Some(version) = version::parse_tag(&release.tag, &component.tag_prefix)
         {
             selected.push((version, release));
