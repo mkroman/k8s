@@ -1,0 +1,13 @@
+format = 1
+tool_version = "0.2.3"
+name = "argo-cd-notifications"
+version = "3.6.6"
+tag = "v3.6.6"
+commit = "3d73af9026d331c8f939192cf76d7114dd39d8b7"
+verified = true
+digest = "sha256:b6fb009c9f0995fe33ffa27133c56f2807c413ea1cab59f664776cdc6bda7ddf"
+digest_kind = "git-blob"
+source_ref = "git-blob:af132c7ed60fea7430ce45cad89513b73a47c51f"
+file = "argo-cd/overlays/production/manifests/notifications-v3.6.6.yaml"
+size = 21225
+hold = false

@@ -48,6 +48,24 @@ assertions = [
 # `git-file` fetches the file at the tag's commit; `release-asset` uses an asset.
 source = { kind = "git-file", path = "manifests/install.yaml" }
 
+# The notifications controller and its empty ConfigMap and Secret ship in the
+# install manifest above; this component only vendors the official triggers and
+# templates catalog, which the production overlay applies as a patch.
+[[components]]
+name = "argo-cd-notifications"
+description = "Argo CD notifications catalog (triggers and templates)"
+repository = "argoproj/argo-cd"
+file = "argo-cd/overlays/production/manifests/notifications-v{version}.yaml"
+references = ["argo-cd/overlays/production/kustomization.yaml"]
+owned = ["argo-cd/overlays/production/manifests/notifications-v*.yaml"]
+validate = ["validate:kustomize", "lint:yaml"]
+assertions = [
+  { text = "name: argocd-notifications-cm", count = 1 },
+  { text = "trigger.on-sync-failed: |", count = 1 },
+  { text = "template.app-sync-failed: |", count = 1 },
+]
+source = { kind = "git-file", path = "notifications_catalog/install.yaml" }
+
 [[components]]
 name = "prometheus-operator"
 description = "Prometheus Operator bundle and admission webhook"

@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-notifications-cm
+data:
+  # The notifications controller, its RBAC, metrics Service and the empty
+  # argocd-notifications-cm ConfigMap and argocd-notifications-secret Secret
+  # are already part of the base Argo CD install manifest. This patch, together
+  # with the vendored triggers and templates catalog, only fills in the
+  # catalog and the context the templates render links with; no delivery
+  # backend is configured.
+  #
+  # To start delivering notifications, add a `service.<name>` block here and a
+  # `subscriptions` block (or per-Application `notifications.argoproj.io/
+  # subscriptions` annotations) selecting the triggers, then put the service
+  # credentials in the argocd-notifications-secret Secret.
+  context: |
+    argocdUrl: https://argo-cd.infra.rwx.im

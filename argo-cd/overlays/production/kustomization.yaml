@@ -4,6 +4,10 @@ patches:
   - path: ./patches/configmap.argocd-cm.yaml
   - path: ./patches/configmap.argocd-rbac-cm.yaml
   - path: ./patches/configmap.argocd-cmd-params-cm.yaml
+  # The catalog patches the argocd-notifications-cm ConfigMap that the base
+  # install already renders; it must not be listed under resources.
+  - path: ./manifests/notifications-v3.6.6.yaml
+  - path: ./patches/configmap.argocd-notifications-cm.yaml
 
 resources:
   - ./manifests/namespace.yaml
