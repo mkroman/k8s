@@ -15,6 +15,7 @@ mod error;
 mod http;
 mod publish;
 mod releases;
+mod source;
 
 pub use client::{Client, discover_token};
 pub use error::{GithubError, Result};

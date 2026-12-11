@@ -2,11 +2,13 @@
 
 use reqwest::Method;
 use reqwest::header::LOCATION;
+use revendor_core::RepositoryId;
 use url::Url;
 
 use crate::client::Client;
 use crate::error::{GithubError, Result, sanitize_url};
 use crate::http::{Auth, repo_endpoint};
+use crate::source::repository_id;
 
 /// Number of redirects a single asset download may follow.
 const MAX_REDIRECTS: usize = 3;
@@ -25,24 +27,38 @@ const ASSET_ACCEPT: &str = "application/octet-stream";
 impl Client {
     /// Downloads a release asset by id, refusing bodies larger than `max_bytes`.
     ///
-    /// Redirects are handled manually so credentials are only sent to the
+    /// Downloads are content-addressed by asset id, so a repeated download is
+    /// served from the shared cache. The size limit is re-checked on cache
+    /// hits. Redirects are handled manually so credentials are only sent to the
     /// initial API request and every hop is checked against an explicit host
     /// allowlist. URLs and `Location` values are deliberately never logged.
     ///
     /// # Errors
     ///
-    /// Returns [`GithubError`] when the repository or asset URL is invalid, the
-    /// API request fails, a redirect is missing, untrusted, non-HTTPS or
-    /// excessive, the response is unsuccessful, or the body exceeds
-    /// `max_bytes`.
+    /// Returns [`GithubError`] when `repo` is not in `owner/name` form, the
+    /// repository or asset URL is invalid, the API request fails, a redirect is
+    /// missing, untrusted, non-HTTPS or excessive, the response is
+    /// unsuccessful, or the body exceeds `max_bytes`.
     pub async fn download_asset(
         &self,
         repo: &str,
         asset_id: u64,
         max_bytes: u64,
     ) -> Result<Vec<u8>> {
+        let source = repository_id(repo)?;
+        self.cached_download_asset(&source, asset_id, max_bytes)
+            .await
+    }
+
+    /// Downloads a release asset without consulting the cache.
+    pub(crate) async fn fetch_asset(
+        &self,
+        source: &RepositoryId,
+        asset_id: u64,
+        max_bytes: u64,
+    ) -> Result<Vec<u8>> {
         let id = asset_id.to_string();
-        let initial = repo_endpoint(repo, &["releases", "assets", &id])?;
+        let initial = repo_endpoint(source.locator(), &["releases", "assets", &id])?;
         let mut url = Url::parse(&initial)?;
         let mut hops = 0;
         loop {
