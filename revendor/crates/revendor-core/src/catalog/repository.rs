@@ -22,7 +22,10 @@ impl RepositoryId {
     ///
     /// Returns [`RepositoryIdError`] when the locator is empty or contains
     /// surrounding whitespace or control characters.
-    pub fn new(platform: SourcePlatform, locator: impl Into<String>) -> Result<Self, RepositoryIdError> {
+    pub fn new(
+        platform: SourcePlatform,
+        locator: impl Into<String>,
+    ) -> Result<Self, RepositoryIdError> {
         let locator = locator.into();
         if locator.trim().is_empty() {
             return Err(RepositoryIdError::EmptyLocator { platform });

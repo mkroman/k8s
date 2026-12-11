@@ -11,6 +11,9 @@ homepage.workspace = true
 
 [dependencies]
 revendor-core.workspace = true
+revendor-fetch.workspace = true
+
+async-trait.workspace = true
 
 base64.workspace = true
 jiff.workspace = true

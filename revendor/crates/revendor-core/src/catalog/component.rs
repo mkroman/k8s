@@ -75,8 +75,7 @@ impl Component {
             .into());
         }
         if self.repository.trim().is_empty()
-            || (self.platform == SourcePlatform::GitHub
-                && self.repository.split('/').count() != 2)
+            || (self.platform == SourcePlatform::GitHub && self.repository.split('/').count() != 2)
         {
             return Err(ComponentError::InvalidRepository {
                 component: self.name.clone(),

@@ -1,0 +1,354 @@
+//! The shared immutable cache and its enabled/disabled handle.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::Arc;
+
+use tokio::sync::{Mutex, OnceCell};
+use tracing::warn;
+
+use crate::error::{CacheError, CacheStoreError};
+use crate::key::CacheKey;
+use crate::object::CachedObject;
+use crate::policy::CachePolicy;
+use crate::store::{CacheStore, MemoryStore};
+
+/// Memory sizing limits for the cache.
+#[derive(Debug, Clone, Copy)]
+pub struct CacheLimits {
+    /// Maximum size of an entry kept in the in-memory store.
+    pub max_memory_entry_bytes: usize,
+}
+
+impl Default for CacheLimits {
+    fn default() -> Self {
+        Self {
+            max_memory_entry_bytes: 8 * 1024 * 1024,
+        }
+    }
+}
+
+/// A cache with a memory store and an optional persistent backend.
+#[derive(Debug)]
+pub struct ImmutableCache {
+    memory: MemoryStore,
+    persistent: Option<Arc<dyn CacheStore>>,
+    inflight: Mutex<HashMap<CacheKey, Arc<OnceCell<Arc<CachedObject>>>>>,
+    limits: CacheLimits,
+}
+
+impl ImmutableCache {
+    /// Creates a memory-only cache with the default limits.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_limits(CacheLimits::default())
+    }
+
+    /// Creates a memory-only cache with explicit limits.
+    #[must_use]
+    pub fn with_limits(limits: CacheLimits) -> Self {
+        Self {
+            memory: MemoryStore::new(),
+            persistent: None,
+            inflight: Mutex::new(HashMap::new()),
+            limits,
+        }
+    }
+
+    /// Attaches a persistent backend for [`CachePolicy::Immutable`] entries.
+    #[must_use]
+    pub fn with_persistent(mut self, store: Arc<dyn CacheStore>) -> Self {
+        self.persistent = Some(store);
+        self
+    }
+
+    /// Returns a cached object, falling back to the persistent backend for
+    /// immutable entries.
+    async fn get_cached(&self, key: &CacheKey, policy: CachePolicy) -> Option<Arc<CachedObject>> {
+        match self.memory.get(key).await {
+            Ok(Some(object)) => return Some(Arc::new(object)),
+            Ok(None) => {}
+            Err(error) => warn!(%error, "memory cache read failed"),
+        }
+        if policy == CachePolicy::Immutable
+            && let Some(persistent) = &self.persistent
+        {
+            match persistent.get(key).await {
+                Ok(Some(object)) => {
+                    if let Err(error) = self.memory.put(key, &object).await {
+                        warn!(%error, "memory cache fill failed");
+                    }
+                    return Some(Arc::new(object));
+                }
+                Ok(None) => {}
+                Err(error) => warn!(%error, "persistent cache read failed"),
+            }
+        }
+        None
+    }
+
+    async fn store(&self, key: &CacheKey, policy: CachePolicy, object: &CachedObject) {
+        if object.len() <= self.limits.max_memory_entry_bytes
+            && let Err(error) = self.memory.put(key, object).await
+        {
+            warn!(%error, "memory cache write failed");
+        }
+        if policy == CachePolicy::Immutable
+            && let Some(persistent) = &self.persistent
+            && let Err(error) = persistent.put(key, object).await
+        {
+            warn!(%error, "persistent cache write failed");
+        }
+    }
+
+    async fn cell(&self, key: &CacheKey) -> Arc<OnceCell<Arc<CachedObject>>> {
+        let mut inflight = self.inflight.lock().await;
+        Arc::clone(
+            inflight
+                .entry(key.clone())
+                .or_insert_with(|| Arc::new(OnceCell::new())),
+        )
+    }
+
+    /// Returns a cached object or fetches it once, sharing the result with
+    /// concurrent callers for the same key.
+    ///
+    /// A cache backend failure is logged and treated as a miss; it never
+    /// replaces a successful upstream response. An upstream fetch error is
+    /// returned to every caller waiting on the same key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError::Fetch`] when `fetch` fails.
+    pub async fn get_or_fetch<F, Fut, E>(
+        &self,
+        key: CacheKey,
+        policy: CachePolicy,
+        fetch: F,
+    ) -> Result<Arc<CachedObject>, CacheError<E>>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<Vec<u8>, E>> + Send,
+        E: std::error::Error + Send + Sync + 'static,
+    {
+        if let Some(object) = self.get_cached(&key, policy).await {
+            return Ok(object);
+        }
+        let cell = self.cell(&key).await;
+        let result = cell
+            .get_or_try_init(|| async {
+                let bytes = fetch().await.map_err(CacheError::Fetch)?;
+                let object = Arc::new(CachedObject::new(bytes, None));
+                self.store(&key, policy, &object).await;
+                Ok(object)
+            })
+            .await;
+        self.inflight.lock().await.remove(&key);
+        result.map(Arc::clone)
+    }
+}
+
+impl Default for ImmutableCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A cache that can be enabled or explicitly bypassed.
+#[derive(Debug, Clone)]
+pub enum CacheHandle {
+    /// Use the wrapped cache.
+    Enabled(Arc<ImmutableCache>),
+    /// Fetch directly without reading or writing a cache.
+    Disabled,
+}
+
+impl CacheHandle {
+    /// Builds an enabled handle.
+    #[must_use]
+    pub const fn enabled(cache: Arc<ImmutableCache>) -> Self {
+        Self::Enabled(cache)
+    }
+
+    /// Builds a disabled handle.
+    #[must_use]
+    pub const fn disabled() -> Self {
+        Self::Disabled
+    }
+
+    /// Returns whether the handle reads or writes a cache.
+    #[must_use]
+    pub const fn is_enabled(&self) -> bool {
+        matches!(self, Self::Enabled(_))
+    }
+
+    /// Returns a cached object or invokes `fetch`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError::Fetch`] when `fetch` fails.
+    pub async fn get_or_fetch<F, Fut, E>(
+        &self,
+        key: CacheKey,
+        policy: CachePolicy,
+        fetch: F,
+    ) -> Result<Arc<CachedObject>, CacheError<E>>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<Vec<u8>, E>> + Send,
+        E: std::error::Error + Send + Sync + 'static,
+    {
+        match self {
+            Self::Enabled(cache) => cache.get_or_fetch(key, policy, fetch).await,
+            Self::Disabled => {
+                let bytes = fetch().await.map_err(CacheError::Fetch)?;
+                Ok(Arc::new(CachedObject::new(bytes, None)))
+            }
+        }
+    }
+}
+
+impl CacheStoreError {
+    /// Returns whether the error means the entry is absent rather than broken.
+    #[must_use]
+    pub fn is_missing(&self) -> bool {
+        matches!(self, Self::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use async_trait::async_trait;
+
+    use super::*;
+    use crate::{ContentDigest, ObjectId};
+    use revendor_core::RepositoryId;
+
+    fn key() -> CacheKey {
+        key_for("abc")
+    }
+
+    fn key_for(commit: &str) -> CacheKey {
+        CacheKey::new(
+            RepositoryId::github("owner/name").expect("repository"),
+            ObjectId::Commit {
+                commit: commit.to_owned(),
+            },
+        )
+    }
+
+    fn cache() -> ImmutableCache {
+        ImmutableCache::new()
+    }
+
+    #[tokio::test]
+    async fn serves_a_second_request_from_memory() -> Result<(), CacheError<std::io::Error>> {
+        let cache = cache();
+        let calls = AtomicUsize::new(0);
+        let fetch = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            async { Ok(b"hello".to_vec()) }
+        };
+        cache
+            .get_or_fetch(key(), CachePolicy::Immutable, fetch)
+            .await?;
+        cache
+            .get_or_fetch(key(), CachePolicy::Immutable, || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(b"hello".to_vec())
+            })
+            .await?;
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn single_flights_concurrent_misses() -> Result<(), CacheError<std::io::Error>> {
+        let cache = cache();
+        let calls = AtomicUsize::new(0);
+        let first = cache.get_or_fetch(key(), CachePolicy::Immutable, || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            Ok(b"hello".to_vec())
+        });
+        let second = cache.get_or_fetch(key(), CachePolicy::Immutable, || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(b"hello".to_vec())
+        });
+        let (first, second) = tokio::join!(first, second);
+        first?;
+        second?;
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn disabled_handle_fetches_every_time() -> Result<(), CacheError<std::io::Error>> {
+        let handle = CacheHandle::disabled();
+        let calls = AtomicUsize::new(0);
+        for _ in 0..2 {
+            handle
+                .get_or_fetch(key(), CachePolicy::Immutable, || async {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(b"hello".to_vec())
+                })
+                .await?;
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        Ok(())
+    }
+
+    #[derive(Debug, Default)]
+    struct CountingStore {
+        objects: Mutex<HashMap<CacheKey, CachedObject>>,
+        calls: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl CacheStore for CountingStore {
+        async fn get(&self, key: &CacheKey) -> Result<Option<CachedObject>, CacheStoreError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self.objects.lock().await.get(key).cloned())
+        }
+
+        async fn put(&self, key: &CacheKey, object: &CachedObject) -> Result<(), CacheStoreError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.objects
+                .lock()
+                .await
+                .insert(key.clone(), object.clone());
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn only_immutable_entries_reach_the_persistent_store()
+    -> Result<(), CacheError<std::io::Error>> {
+        let store = Arc::new(CountingStore::default());
+        let persistent: Arc<dyn CacheStore> = store.clone();
+        let cache = cache().with_persistent(persistent);
+        cache
+            .get_or_fetch(key_for("snapshot"), CachePolicy::RunSnapshot, || async {
+                Ok(b"snapshot".to_vec())
+            })
+            .await?;
+        assert_eq!(store.calls.load(Ordering::SeqCst), 0);
+        cache
+            .get_or_fetch(key_for("immutable"), CachePolicy::Immutable, || async {
+                Ok(b"immutable".to_vec())
+            })
+            .await?;
+        // One persistent miss followed by one persistent write.
+        assert_eq!(store.calls.load(Ordering::SeqCst), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn content_digest_matches_the_bytes() {
+        let object = CachedObject::new(b"hello".to_vec(), None);
+        assert_eq!(object.digest, ContentDigest::sha256(b"hello"));
+    }
+}

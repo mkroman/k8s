@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 revendor-core.workspace = true
+revendor-fetch.workspace = true
 revendor-github.workspace = true
 
 clap.workspace = true
