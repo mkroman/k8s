@@ -38,6 +38,19 @@ commit, source reference, digest and local file. `plan` writes a change set
 (JSON) that `apply` and `publish` consume, so the bytes validated on the runner
 are the bytes published.
 
+## Caching
+
+Upstream reads go through a shared cache keyed by the source platform and
+repository identity, not by URL. Release listings, tag-to-commit resolutions
+and pull request state are per-run snapshots. Commits, repository files, blobs
+and release assets are immutable and can be persisted.
+
+The cache is in memory by default. Pass `--cache-dir PATH` to add a persistent
+disk backend; `--no-cache` bypasses both reads and writes. `verify` always
+bypasses the cache so it proves the upstream bytes rather than a cached copy.
+Agents can use a persistent cache locally, while ephemeral CI jobs can leave it
+disabled.
+
 ## Verification
 
 - Tags are resolved to an immutable commit; source files are downloaded by

@@ -74,9 +74,13 @@ impl Component {
             }
             .into());
         }
-        if self.repository.trim().is_empty()
-            || (self.platform == SourcePlatform::GitHub && self.repository.split('/').count() != 2)
-        {
+        if self.repository.trim().is_empty() {
+            return Err(ComponentError::EmptyRepository {
+                component: self.name.clone(),
+            }
+            .into());
+        }
+        if self.platform == SourcePlatform::GitHub && self.repository.split('/').count() != 2 {
             return Err(ComponentError::InvalidRepository {
                 component: self.name.clone(),
                 repository: self.repository.clone(),
@@ -166,8 +170,14 @@ pub enum ComponentError {
         /// The offending component name.
         component: String,
     },
-    /// The repository is not in `owner/name` form.
-    #[error("component {component}: repository {repository:?} must be owner/name")]
+    /// The repository locator is empty.
+    #[error("component {component}: repository locator must not be empty")]
+    EmptyRepository {
+        /// The component name.
+        component: String,
+    },
+    /// A GitHub repository is not in `owner/name` form.
+    #[error("component {component}: GitHub repository {repository:?} must be owner/name")]
     InvalidRepository {
         /// The component name.
         component: String,

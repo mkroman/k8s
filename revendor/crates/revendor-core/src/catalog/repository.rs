@@ -9,9 +9,25 @@ use super::SourcePlatform;
 
 /// A repository identity that is stable across platforms and cache entries.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "RepositoryIdWire")]
 pub struct RepositoryId {
     platform: SourcePlatform,
     locator: String,
+}
+
+/// Deserialization form that runs the same validation as [`RepositoryId::new`].
+#[derive(Deserialize)]
+struct RepositoryIdWire {
+    platform: SourcePlatform,
+    locator: String,
+}
+
+impl TryFrom<RepositoryIdWire> for RepositoryId {
+    type Error = RepositoryIdError;
+
+    fn try_from(wire: RepositoryIdWire) -> Result<Self, Self::Error> {
+        Self::new(wire.platform, wire.locator)
+    }
 }
 
 impl RepositoryId {
@@ -116,6 +132,15 @@ mod tests {
         let gitlab = RepositoryId::new(SourcePlatform::GitLab, "owner/name")?;
         assert_ne!(github, gitlab);
         Ok(())
+    }
+
+    #[test]
+    fn deserialization_runs_the_same_validation() {
+        let valid = r#"{"platform":"github","locator":"owner/name"}"#;
+        let repository: RepositoryId = serde_json::from_str(valid).expect("valid repository");
+        assert_eq!(repository.canonical(), "github:owner/name");
+        let invalid = r#"{"platform":"github","locator":" owner/name"}"#;
+        assert!(serde_json::from_str::<RepositoryId>(invalid).is_err());
     }
 
     #[test]

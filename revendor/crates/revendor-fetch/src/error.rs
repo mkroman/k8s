@@ -50,6 +50,9 @@ pub enum CacheStoreError {
 #[derive(Debug, Error)]
 pub enum CacheError<E> {
     /// The cache backend failed.
+    ///
+    /// `get_or_fetch` logs backend failures and treats them as misses, so this
+    /// variant is only returned by direct cache-store operations.
     #[error(transparent)]
     Store(#[from] CacheStoreError),
     /// The upstream fetch failed.
