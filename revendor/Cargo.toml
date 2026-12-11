@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.3"
+version = "0.2.4"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -12,9 +12,9 @@ repository = "https://github.com/mkroman/k8s"
 homepage = "https://github.com/mkroman/k8s/tree/main/revendor"
 
 [workspace.dependencies]
-revendor-core = { version = "0.2.3", path = "crates/revendor-core" }
-revendor-fetch = { version = "0.2.3", path = "crates/revendor-fetch" }
-revendor-github = { version = "0.2.3", path = "crates/revendor-github" }
+revendor-core = { version = "0.2.4", path = "crates/revendor-core" }
+revendor-fetch = { version = "0.2.4", path = "crates/revendor-fetch" }
+revendor-github = { version = "0.2.4", path = "crates/revendor-github" }
 
 async-trait = "0.1.92"
 base64 = "0.23.0"
