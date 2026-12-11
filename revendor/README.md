@@ -3,12 +3,12 @@
 Keep vendored upstream manifests in step with their releases.
 
 `revendor` is the Renovate-style updater for files this repository vendors
-verbatim: Argo CD's install manifest, the Prometheus Operator bundle, Gateway
-API CRDs, the CloudNativePG operator and Barman plugin, and the Sealed Secrets
-controller. Renovate can bump version strings; it cannot replace a 4 MB
-manifest, rewrite a kustomization reference, and keep the Prometheus Operator
-admission webhook's image and labels in step. `revendor` does exactly that, with
-verification and a pull request per component.
+verbatim: Argo CD's install manifest and notifications catalog, the Prometheus
+Operator bundle, Gateway API CRDs, the CloudNativePG operator and Barman
+plugin, and the Sealed Secrets controller. Renovate can bump version strings;
+it cannot replace a 4 MB manifest, rewrite a kustomization reference, and keep
+the Prometheus Operator admission webhook's image and labels in step. `revendor`
+does exactly that, with verification and a pull request per component.
 
 ## How it works
 

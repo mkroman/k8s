@@ -28,6 +28,9 @@ pub enum GithubError {
     /// A local I/O operation failed.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    /// The shared upstream cache failed.
+    #[error("cache error: {0}")]
+    Cache(String),
     /// A release does not contain the requested asset.
     #[error("release {tag} has no asset named {asset}")]
     MissingAsset {
@@ -125,6 +128,29 @@ impl From<reqwest::Error> for GithubError {
     }
 }
 
+/// Maps the GitHub-specific error surface onto the vendor-neutral one.
+///
+/// HTTP statuses, request URLs and download limits are kept intact so callers
+/// that branch on them keep working through [`SourceClient`](revendor_fetch::SourceClient).
+impl From<GithubError> for revendor_fetch::SourceError {
+    fn from(error: GithubError) -> Self {
+        match error {
+            GithubError::Http { status, url } => Self::Http { status, url },
+            GithubError::Reqwest(source) => Self::Network(source.to_string()),
+            GithubError::Json(source) => Self::Decode(source.to_string()),
+            GithubError::MissingAsset { tag, asset } => {
+                Self::NotFound(format!("release {tag} has no asset named {asset}"))
+            }
+            GithubError::AssetTooLarge { limit } => Self::TooLarge { limit },
+            GithubError::Cache(message) => Self::Cache(message),
+            GithubError::Base64 { .. }
+            | GithubError::Timestamp { .. }
+            | GithubError::MissingField { .. } => Self::Decode(error.to_string()),
+            other => Self::Other(other.to_string()),
+        }
+    }
+}
+
 /// Returns `url` without its query string or fragment.
 ///
 /// Signed download URLs and API pagination parameters are not safe to put in
@@ -170,5 +196,44 @@ mod tests {
         let message = error.to_string();
         assert!(!message.contains("secret"));
         assert!(!message.contains('?'));
+    }
+
+    #[test]
+    fn source_errors_keep_http_status_and_url() {
+        let error = revendor_fetch::SourceError::from(GithubError::Http {
+            status: 403,
+            url: "https://api.github.com/repos/a/b/releases".to_owned(),
+        });
+        assert!(matches!(
+            error,
+            revendor_fetch::SourceError::Http { status: 403, url }
+                if url == "https://api.github.com/repos/a/b/releases"
+        ));
+    }
+
+    #[test]
+    fn source_errors_keep_the_asset_size_limit() {
+        let error = revendor_fetch::SourceError::from(GithubError::AssetTooLarge { limit: 1024 });
+        assert!(matches!(
+            error,
+            revendor_fetch::SourceError::TooLarge { limit: 1024 }
+        ));
+    }
+
+    #[test]
+    fn source_errors_classify_decode_and_cache_failures() {
+        let json = serde_json::from_str::<u8>("not json").expect_err("invalid JSON");
+        let error = revendor_fetch::SourceError::from(GithubError::Json(json));
+        assert!(matches!(error, revendor_fetch::SourceError::Decode(_)));
+
+        let error =
+            revendor_fetch::SourceError::from(GithubError::Cache("disk is full".to_owned()));
+        assert!(matches!(
+            error,
+            revendor_fetch::SourceError::Cache(message) if message == "disk is full"
+        ));
+
+        let error = revendor_fetch::SourceError::from(GithubError::MissingUser);
+        assert!(matches!(error, revendor_fetch::SourceError::Other(_)));
     }
 }
