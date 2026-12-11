@@ -3,12 +3,12 @@
 Keep vendored upstream manifests in step with their releases.
 
 `revendor` is the Renovate-style updater for files this repository vendors
-verbatim: Argo CD's install manifest, the Prometheus Operator bundle, Gateway
-API CRDs, the CloudNativePG operator and Barman plugin, and the Sealed Secrets
-controller. Renovate can bump version strings; it cannot replace a 4 MB
-manifest, rewrite a kustomization reference, and keep the Prometheus Operator
-admission webhook's image and labels in step. `revendor` does exactly that, with
-verification and a pull request per component.
+verbatim: Argo CD's install manifest and notifications catalog, the Prometheus
+Operator bundle, Gateway API CRDs, the CloudNativePG operator and Barman
+plugin, and the Sealed Secrets controller. Renovate can bump version strings;
+it cannot replace a 4 MB manifest, rewrite a kustomization reference, and keep
+the Prometheus Operator admission webhook's image and labels in step. `revendor`
+does exactly that, with verification and a pull request per component.
 
 ## How it works
 
@@ -37,6 +37,18 @@ source kinds and git blob identities agree. The scheduled workflow also runs
 commit, source reference, digest and local file. `plan` writes a change set
 (JSON) that `apply` and `publish` consume, so the bytes validated on the runner
 are the bytes published.
+
+## Caching
+
+Upstream reads go through a shared cache keyed by the source platform and
+repository identity, not by URL. Release listings, tag-to-commit resolutions
+and pull request state are per-run snapshots. Commits, repository files, blobs
+and release assets are immutable and can be persisted.
+
+The cache is in memory by default. Pass `--cache-dir PATH` to add a persistent
+disk backend; `--no-cache` bypasses both reads and writes. `verify` always
+bypasses the cache so it proves the upstream bytes rather than a cached copy.
+Local runs can use a persistent cache; ephemeral CI jobs can leave it disabled.
 
 ## Verification
 

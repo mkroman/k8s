@@ -24,6 +24,12 @@ pub(crate) struct Cli {
     /// Commit the change set is planned against; defaults to the local HEAD.
     #[arg(long, global = true)]
     pub(crate) base: Option<String>,
+    /// Bypass the upstream cache for both reads and writes.
+    #[arg(long, global = true)]
+    pub(crate) no_cache: bool,
+    /// Use a persistent upstream cache stored under this directory.
+    #[arg(long, value_name = "PATH", global = true)]
+    pub(crate) cache_dir: Option<PathBuf>,
     #[command(subcommand)]
     pub(crate) command: Command,
 }
@@ -121,4 +127,33 @@ pub(crate) enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use clap::Parser as _;
+
+    use super::Cli;
+
+    #[test]
+    fn cache_flags_default_to_enabled_and_memory_only() {
+        let cli = Cli::try_parse_from(["revendor", "check"]).expect("parse CLI");
+        assert!(!cli.no_cache);
+        assert!(cli.cache_dir.is_none());
+    }
+
+    #[test]
+    fn accepts_no_cache_after_the_subcommand() {
+        let cli = Cli::try_parse_from(["revendor", "verify", "--no-cache"]).expect("parse CLI");
+        assert!(cli.no_cache);
+    }
+
+    #[test]
+    fn accepts_cache_dir_after_the_subcommand() {
+        let cli = Cli::try_parse_from(["revendor", "outdated", "--cache-dir", "/tmp/cache"])
+            .expect("parse CLI");
+        assert_eq!(cli.cache_dir.as_deref(), Some(Path::new("/tmp/cache")));
+    }
 }

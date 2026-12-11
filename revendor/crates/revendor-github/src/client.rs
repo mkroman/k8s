@@ -1,12 +1,15 @@
 //! The GitHub client and token discovery.
 
+use revendor_fetch::CacheHandle;
+
 use crate::error::Result;
 
-/// A GitHub client with an optional token.
+/// A GitHub client with an optional token and a shared upstream cache.
 #[derive(Clone)]
 pub struct Client {
     pub(crate) api: reqwest::Client,
     pub(crate) download: reqwest::Client,
+    pub(crate) cache: CacheHandle,
     token: Option<String>,
 }
 
@@ -14,12 +17,14 @@ impl Client {
     /// Builds a client. Without a token, API requests are anonymous and rate
     /// limited to 60 per hour per IP.
     ///
+    /// Read requests go through `cache`; publishing and other writes never do.
+    ///
     /// # Errors
     ///
     /// Returns [`GithubError`](crate::GithubError) when a `reqwest` client
     /// cannot be constructed, for example when the TLS backend cannot be
     /// initialised.
-    pub fn new(token: Option<String>) -> Result<Self> {
+    pub fn new(token: Option<String>, cache: CacheHandle) -> Result<Self> {
         let api = reqwest::Client::builder()
             .user_agent(concat!("revendor/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
@@ -31,6 +36,7 @@ impl Client {
         Ok(Self {
             api,
             download,
+            cache,
             token,
         })
     }

@@ -2,10 +2,12 @@
 
 use jiff::Timestamp;
 use miette::IntoDiagnostic as _;
+use revendor_core::RepositoryId;
 use revendor_core::catalog::{Component, Preflight, Source};
 use revendor_core::release::ReleaseInfo;
 use revendor_core::template::render;
 use revendor_core::version::{self, Candidate};
+use revendor_fetch::SourceClient;
 
 use crate::context::Context;
 
@@ -68,12 +70,10 @@ pub(in crate::commands) async fn evaluate(
                 .map_err(|error| miette::miette!("{}: {error}", component.name))
         })
         .transpose()?;
-    let releases = context
-        .client
-        .releases(
-            &component.repository,
-            context.catalog.settings.release_pages,
-        )
+    let source = context.source(component).into_diagnostic()?;
+    let repository = Context::repository(component).into_diagnostic()?;
+    let releases = source
+        .releases(&repository, context.catalog.settings.release_pages)
         .await
         .into_diagnostic()?;
     let candidates = version::candidates(&releases, &component.tag_prefix, &component.repository);
@@ -120,7 +120,16 @@ pub(in crate::commands) async fn evaluate(
             status: EvaluationStatus::Refused,
         });
     };
-    let ready = readiness(context, component, &releases, &allowed, now).await?;
+    let ready = readiness(
+        context,
+        source.as_ref(),
+        &repository,
+        component,
+        &releases,
+        &allowed,
+        now,
+    )
+    .await?;
     let status = match ready {
         Ok(()) => EvaluationStatus::Update,
         Err(reason) => EvaluationStatus::NotReady(reason),
@@ -136,6 +145,8 @@ pub(in crate::commands) async fn evaluate(
 
 async fn readiness(
     context: &Context,
+    source: &dyn SourceClient,
+    repository: &RepositoryId,
     component: &Component,
     releases: &[ReleaseInfo],
     candidate: &Candidate,
@@ -185,9 +196,8 @@ async fn readiness(
             }
         }
         Source::GitFile { .. } => {
-            let commit = context
-                .client
-                .resolve_commit(&component.repository, &candidate.tag)
+            let commit = source
+                .resolve_commit(repository, &candidate.tag)
                 .await
                 .into_diagnostic()?;
             if now.as_second() - commit.committed_at.as_second() < ready_after {

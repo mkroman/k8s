@@ -166,6 +166,12 @@ impl Client {
     pub(crate) async fn get_json<T: DeserializeOwned>(&self, url: &str) -> Result<T> {
         self.request_json(Method::GET, url, None).await
     }
+
+    /// Performs an authenticated `GET` and returns the raw body.
+    pub(crate) async fn get_bytes(&self, url: &str) -> Result<Vec<u8>> {
+        let response = self.send_api(Method::GET, url, None).await?;
+        Ok(response.bytes().await?.to_vec())
+    }
 }
 
 /// Returns the bounded retry delay requested by a response, if any.

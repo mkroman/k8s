@@ -1,5 +1,6 @@
 //! The `verify` command.
 
+use miette::IntoDiagnostic as _;
 use revendor_core::digest::sha256_hex;
 use revendor_core::path::read_bytes;
 
@@ -21,7 +22,8 @@ pub(super) async fn run(context: &Context, only: Option<&str>) -> miette::Result
             .version
             .parse()
             .map_err(|error| miette::miette!("{}: {error}", component.name))?;
-        let fetched = fetch(context, component, &version, &lock.tag).await?;
+        let source = context.uncached_source(component).into_diagnostic()?;
+        let fetched = fetch(source.as_ref(), component, &version, &lock.tag).await?;
         let mut ok = fetched.commit.sha == lock.commit;
         if !ok {
             eprintln!(

@@ -269,7 +269,8 @@ async fn fetch_upstream(
     lock: Option<&Lock>,
 ) -> miette::Result<Fetched> {
     let name = component.name.as_str();
-    let fetched = fetch(context, component, version, tag).await?;
+    let source = context.source(component).into_diagnostic()?;
+    let fetched = fetch(source.as_ref(), component, version, tag).await?;
     if let Some(Preflight::QuayTag {
         repository,
         tag: template,

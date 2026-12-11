@@ -2,15 +2,16 @@
 
 use base64::Engine as _;
 use jiff::Timestamp;
-use revendor_core::{AssetInfo, CommitInfo, PullInfo, ReleaseInfo};
+use revendor_core::{AssetInfo, CommitInfo, PullInfo, ReleaseInfo, RepositoryId};
 use serde::Deserialize;
 
 use crate::client::Client;
 use crate::error::{GithubError, Result};
 use crate::http::{API, endpoint, repo_endpoint, with_query};
+use crate::source::repository_id;
 
 /// Page size requested from the releases and pulls APIs.
-const PER_PAGE: usize = 100;
+pub(crate) const PER_PAGE: usize = 100;
 
 /// Base URL of the Quay registry API.
 const QUAY: &str = "https://quay.io";
@@ -29,6 +30,12 @@ struct RawRelease {
     body: Option<String>,
     #[serde(default)]
     assets: Vec<RawAsset>,
+}
+
+/// Decodes a raw GitHub release page before it is cached as `ReleaseInfo`.
+fn decode_release_page(bytes: &[u8]) -> Result<Vec<ReleaseInfo>> {
+    let batch: Vec<RawRelease> = serde_json::from_slice(bytes)?;
+    Ok(batch.into_iter().map(RawRelease::into_release).collect())
 }
 
 impl RawRelease {
@@ -184,43 +191,56 @@ struct RawUser {
 impl Client {
     /// Lists up to `pages` pages of releases, newest first.
     ///
-    /// Each page holds at most 100 releases. Paging stops early when GitHub
-    /// returns a short page and never exceeds `pages` requests.
+    /// Each page holds at most 100 releases and is served from the shared
+    /// cache. Paging stops early when GitHub returns a short page and never
+    /// exceeds `pages` requests.
     ///
     /// # Errors
     ///
-    /// Returns [`GithubError`] when a page URL cannot be built or an API
-    /// response cannot be read.
+    /// Returns [`GithubError`] when `repo` is not in `owner/name` form, a page
+    /// URL cannot be built, or an API response cannot be read.
     pub async fn releases(&self, repo: &str, pages: usize) -> Result<Vec<ReleaseInfo>> {
-        let mut releases = Vec::new();
-        for page in 1..=pages {
-            let page_number = page.to_string();
-            let per_page = PER_PAGE.to_string();
-            let url = with_query(
-                &repo_endpoint(repo, &["releases"])?,
-                &[
-                    ("per_page", per_page.as_str()),
-                    ("page", page_number.as_str()),
-                ],
-            )?;
-            let batch: Vec<RawRelease> = self.get_json(&url).await?;
-            let short = batch.len() < PER_PAGE;
-            releases.extend(batch.into_iter().map(RawRelease::into_release));
-            if short {
-                break;
-            }
-        }
-        Ok(releases)
+        let source = repository_id(repo)?;
+        self.cached_releases(&source, pages).await
+    }
+
+    /// Fetches one page of releases without consulting the cache.
+    pub(crate) async fn fetch_release_page(
+        &self,
+        source: &RepositoryId,
+        page: u32,
+    ) -> Result<Vec<ReleaseInfo>> {
+        let page_number = page.to_string();
+        let per_page = PER_PAGE.to_string();
+        let url = with_query(
+            &repo_endpoint(source.locator(), &["releases"])?,
+            &[
+                ("per_page", per_page.as_str()),
+                ("page", page_number.as_str()),
+            ],
+        )?;
+        let bytes = self.get_bytes(&url).await?;
+        decode_release_page(&bytes)
     }
 
     /// Fetches a single release by tag.
     ///
     /// # Errors
     ///
-    /// Returns [`GithubError`] when the tag URL cannot be built or the API
-    /// response cannot be read.
+    /// Returns [`GithubError`] when `repo` is not in `owner/name` form, the tag
+    /// URL cannot be built, or the API response cannot be read.
     pub async fn release(&self, repo: &str, tag: &str) -> Result<ReleaseInfo> {
-        let url = repo_endpoint(repo, &["releases", "tags", tag])?;
+        let source = repository_id(repo)?;
+        self.cached_release(&source, tag).await
+    }
+
+    /// Fetches a single release without consulting the cache.
+    pub(crate) async fn fetch_release(
+        &self,
+        source: &RepositoryId,
+        tag: &str,
+    ) -> Result<ReleaseInfo> {
+        let url = repo_endpoint(source.locator(), &["releases", "tags", tag])?;
         let raw: RawRelease = self.get_json(&url).await?;
         Ok(raw.into_release())
     }
@@ -231,11 +251,21 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns [`GithubError`] when the commit URL cannot be built, the API
-    /// response cannot be read, or GitHub reports a committer date that is not
-    /// a valid timestamp.
+    /// Returns [`GithubError`] when `repo` is not in `owner/name` form, the
+    /// commit URL cannot be built, the API response cannot be read, or GitHub
+    /// reports a committer date that is not a valid timestamp.
     pub async fn resolve_commit(&self, repo: &str, rev: &str) -> Result<CommitInfo> {
-        let url = repo_endpoint(repo, &["commits", rev])?;
+        let source = repository_id(repo)?;
+        self.cached_resolve_commit(&source, rev).await
+    }
+
+    /// Resolves a revision without consulting the cache.
+    pub(crate) async fn fetch_commit(
+        &self,
+        source: &RepositoryId,
+        rev: &str,
+    ) -> Result<CommitInfo> {
+        let url = repo_endpoint(source.locator(), &["commits", rev])?;
         let raw: RawCommit = self.get_json(&url).await?;
         let RawCommit {
             sha,
@@ -267,12 +297,23 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns [`GithubError`] when the contents URL cannot be built or the API
-    /// response cannot be read.
+    /// Returns [`GithubError`] when `repo` is not in `owner/name` form, the
+    /// contents URL cannot be built, or the API response cannot be read.
     pub async fn file_blob_sha(&self, repo: &str, path: &str, rev: &str) -> Result<String> {
+        let source = repository_id(repo)?;
+        self.cached_file_blob_sha(&source, path, rev).await
+    }
+
+    /// Returns a file's Git blob SHA without consulting the cache.
+    pub(crate) async fn fetch_file_blob_sha(
+        &self,
+        source: &RepositoryId,
+        path: &str,
+        rev: &str,
+    ) -> Result<String> {
         let mut suffix = vec!["contents"];
         suffix.extend(path.split('/').filter(|part| !part.is_empty()));
-        let url = with_query(&repo_endpoint(repo, &suffix)?, &[("ref", rev)])?;
+        let url = with_query(&repo_endpoint(source.locator(), &suffix)?, &[("ref", rev)])?;
         let raw: RawContent = self.get_json(&url).await?;
         Ok(raw.sha)
     }
@@ -281,10 +322,17 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns [`GithubError`] when the blob URL cannot be built, the API
-    /// response cannot be read, or the body is not valid base64.
+    /// Returns [`GithubError`] when `repo` is not in `owner/name` form, the blob
+    /// URL cannot be built, the API response cannot be read, or the body is not
+    /// valid base64.
     pub async fn blob(&self, repo: &str, sha: &str) -> Result<Vec<u8>> {
-        let url = repo_endpoint(repo, &["git", "blobs", sha])?;
+        let source = repository_id(repo)?;
+        self.cached_blob(&source, sha).await
+    }
+
+    /// Fetches a Git blob without consulting the cache.
+    pub(crate) async fn fetch_blob(&self, source: &RepositoryId, sha: &str) -> Result<Vec<u8>> {
+        let url = repo_endpoint(source.locator(), &["git", "blobs", sha])?;
         let raw: RawBlob = self.get_json(&url).await?;
         decode_blob(&raw.content).map_err(|error| GithubError::Base64 {
             context: format!("blob {sha}"),
@@ -427,6 +475,25 @@ mod tests {
         let raw: RawRelease = serde_json::from_value(value).expect("release");
         let release = raw.into_release();
         assert_eq!(release.body.as_deref(), Some("## Changes\n- fixed a thing"));
+    }
+
+    #[test]
+    fn decodes_a_raw_release_page() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let value = serde_json::json!([
+            {
+                "tag_name": "v1.2.3",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-01-02T03:04:05Z",
+                "body": "notes",
+                "assets": []
+            }
+        ]);
+        let bytes = serde_json::to_vec(&value)?;
+        let releases = decode_release_page(&bytes)?;
+        assert_eq!(releases[0].tag, "v1.2.3");
+        assert_eq!(releases[0].body.as_deref(), Some("notes"));
+        Ok(())
     }
 
     #[test]
