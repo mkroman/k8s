@@ -41,6 +41,9 @@ pub enum CacheStoreError {
     /// A cache lock is poisoned.
     #[error("cache lock is poisoned")]
     Poisoned,
+    /// A blocking cache task panicked or was cancelled.
+    #[error("cache task failed: {0}")]
+    Task(#[from] tokio::task::JoinError),
 }
 
 /// Errors raised by the cache or by an upstream fetch behind it.

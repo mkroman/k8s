@@ -14,6 +14,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod cache;
+mod disk;
 mod error;
 mod key;
 mod object;
@@ -22,6 +23,7 @@ mod source;
 mod store;
 
 pub use cache::{CacheHandle, CacheLimits, ImmutableCache};
+pub use disk::DiskStore;
 pub use error::{CacheError, CacheStoreError, SourceError};
 pub use key::{CACHE_KEY_VERSION, CacheKey, ContentDigest, ObjectId};
 pub use object::CachedObject;
