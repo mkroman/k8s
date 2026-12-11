@@ -101,7 +101,10 @@ runs:
         echo "::error::checksum verification failed for ${asset}"
         exit 1
       fi
-      if ! gh attestation verify "${tmp}/${asset}" --repo "${REPO}"; then
+      if ! gh attestation verify "${tmp}/${asset}" \
+        --repo "${REPO}" \
+        --signer-workflow "${REPO}/.github/workflows/revendor-release.yaml" \
+        --source-ref "refs/tags/revendor-v${VERSION}"; then
         echo "::error::attestation verification failed for ${asset}"
         exit 1
       fi
