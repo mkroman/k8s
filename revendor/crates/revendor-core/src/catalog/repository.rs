@@ -34,6 +34,10 @@ impl RepositoryId {
     /// Builds a repository identity from a platform and a platform-specific
     /// locator such as `owner/name` or `group/subgroup/project`.
     ///
+    /// The locator is persisted in cache keys, so callers must pass a
+    /// sanitized identity: no credentials, query strings or fragments for
+    /// platforms whose locator is a URL.
+    ///
     /// # Errors
     ///
     /// Returns [`RepositoryIdError`] when the locator is empty or contains

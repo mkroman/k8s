@@ -104,6 +104,9 @@ pub enum ObjectId {
         digest: String,
     },
     /// A generic HTTP resource addressed by URL.
+    ///
+    /// The caller must pass a sanitized URL; the cache stores and displays the
+    /// string as-is and does not strip userinfo or query strings.
     HttpResource {
         /// The sanitized resource URL.
         url: String,
