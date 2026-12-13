@@ -1,49 +1,46 @@
 # Overrides for the gork variant of this deployment.
 
 irc:
-  # The hostname or IP address of the IRC server.
+  # Hostname or IP address of the IRC server.
   host: irc.rwx.im
-  # The port number of the IRC server.
+  # Port number of the IRC server.
   port: 6697
-  # Use a secure connection.
+  # Connect to the IRC server using TLS.
   tls: true
-  # List of channels to join when initially connected.
+  # Channels to join after registering.
   channels:
     - "#chad"
-    # List of nicknames to ignore messages from.
+  # Nickname patterns to ignore.
   ignored_nicks: ["meta", "chad*", "zeta*", "zet4", "anhero*", "moss*"]
+  # Maximum message length before the IRC client splits a line.
   message_max_length: 4094
+  # Nickname used by the bot.
   nick: "gork"
 
 llm:
-  # The LLM API provider to use (openai or anthropic).
+  # API provider: `anthropic` or `openai`.
   provider: openai
 
-  # The identifier of the model to use for completions.
+  # Identifier of the model to use for completions.
   model: qwen4-a35b
 
-  # Override the base URL of the API endpoint.
+  # Override the provider's API base URL.
   base_url: http://10.0.0.154:1234/v1
 
-  # The reasoning method of the model. This controls how thoughts and answers
-  # are extracted from the API response.
-  #
-  # Options:
-  # * `think-answer-tags` - response is formatted with <think></think> and
-  #    <answer></answer> tags and are extracted.
-  # * `thinking-message` - thinking messages are extracted from messages with
-  #   `type == "thinking"`
-  # * `adaptive` - anthropics new adaptive thinking
-  # * `none` or false - response is preserved as is.
+  # How thoughts and answers are extracted from the provider response:
+  # * `think-answer-tags` - extract `<think>` and `<answer>` tags.
+  # * `thinking-message` - extract messages with `type == "thinking"`.
+  # * `adaptive` - Anthropic adaptive thinking.
+  # * `none` or `false` - keep the response as-is.
   reasoning_method: adaptive
 
-  # How many tokens the model can use for its internal reasoning process. Only
-  # supported on some Anthropic models.
+  # Token budget for non-adaptive Anthropic thinking. Only supported on some
+  # Anthropic models.
   # reasoning_tokens: 30000
 
-  # Level of effort on reasoning for reasoning models. Only supported by some OpenAI models.
+  # Reasoning effort for models that support it.
   # Reference: https://platform.openai.com/docs/api-reference/chat/create#chat_create-reasoning_effort
-  # Options: minimal, low, medium, high
   reasoning_effort: xhigh
 
-  max_tokens: 4094
+  # Maximum number of tokens to generate.
+  max_completion_tokens: 4094

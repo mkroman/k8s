@@ -34,12 +34,14 @@ spec:
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         resources:
           {{- toYaml .Values.resources | nindent 10 }}
+        {{- with .Values.env }}
         env:
-        - name: CONFIG_PATH
-          value: /config/config.yaml
+          {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- with .Values.envFrom }}
         envFrom:
-        - secretRef:
-            name: chadgpt-env
+          {{- toYaml . | nindent 8 }}
+        {{- end }}
         volumeMounts:
         - name: config
           mountPath: /config

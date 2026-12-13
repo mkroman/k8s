@@ -1,5 +1,14 @@
 apiVersion: v2
-description: A Helm chart for Kubernetes
 name: chadgpt
+description: An IRC bot that answers messages using large language models
 type: application
-version: 0.1.0
+version: 0.2.0
+kubeVersion: ">=1.19.0-0"
+home: https://github.com/rwx-labs/chadgpt
+sources:
+  - https://github.com/rwx-labs/chadgpt
+keywords:
+  - irc
+  - bot
+  - chat
+  - llm

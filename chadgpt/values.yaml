@@ -1,15 +1,42 @@
-image:
-  repository: ghcr.io/rwx-labs/chadgpt
-  pullPolicy: IfNotPresent
-  # Overrides the image tag whose default is the chart appVersion.
-  tag: "skid"
-imagePullSecrets: []
-nameOverride: ""
-fullnameOverride: ""
-podAnnotations: {}
-podSecurityContext: {}
-# fsGroup: 2000
+# Default values for chadgpt.
+#
+# The `irc` and `llm` sections mirror the bot's `config.yaml`:
+# https://github.com/rwx-labs/chadgpt/blob/main/config.yaml
+#
+# Every key is optional unless marked required. Keys that are not set are
+# generally left out of the rendered configuration so the bot's built-in
+# default applies. `username` falls back to `nick`, and empty channel or
+# nickname lists render as empty lists.
+#
+# Provider credentials are read from the environment, not from this file. The
+# default `envFrom` imports every key of the `chadgpt-env` Secret, which must
+# contain `ANTHROPIC_API_KEY` when `provider` is `anthropic` or
+# `OPENAI_API_KEY` when it is `openai`. The chart does not create this Secret.
 
+image:
+  # Container image repository.
+  repository: ghcr.io/rwx-labs/chadgpt
+  # Kubernetes image pull policy.
+  pullPolicy: IfNotPresent
+  # Image tag. Set it explicitly; this chart has no meaningful appVersion
+  # default.
+  tag: "skid"
+
+# Secrets used to pull the image from a private registry.
+imagePullSecrets: []
+# Override the chart name used in resource names.
+nameOverride: ""
+# Override the fully qualified release name.
+fullnameOverride: ""
+
+# Additional annotations for the bot pod.
+podAnnotations: {}
+
+# Pod-level security context.
+podSecurityContext: {}
+  # fsGroup: 2000
+
+# Container-level security context.
 securityContext:
   capabilities:
     drop:
@@ -17,8 +44,8 @@ securityContext:
   readOnlyRootFilesystem: true
   runAsNonRoot: true
   runAsUser: 1000
-sealedSecret:
-  enabled: true
+
+# Container resource requests and limits.
 resources:
   limits:
     cpu: 500m
@@ -26,79 +53,94 @@ resources:
   # requests:
   #   cpu: 100m
   #   memory: 128Mi
+
+# Select the node used to schedule the pod.
 nodeSelector: {}
+# Pod tolerations.
 tolerations: []
+# Pod affinity and anti-affinity configuration.
 affinity: {}
+
+# Extra environment variables for the bot container. Use `envFrom` for API
+# keys.
+env: []
+
+# Environment variables imported into the container. Override this to use a
+# different Secret or to add a ConfigMap.
+envFrom:
+  - secretRef:
+      name: chadgpt-env
+
+# IRC connection settings.
 irc:
-  # The hostname or IP address of the IRC server.
+  # Hostname or IP address of the IRC server. (Required)
   host: irc.rwx.im
-  # The port number of the IRC server.
+  # Port number of the IRC server.
   port: 6697
-  # Use a secure connection.
+  # Connect to the IRC server using TLS.
   tls: true
-  # The nickname used by the bot.
+  # Nickname used by the bot. (Required)
   nick: claude
-  # The username used by the bot.
-  username: claude
-  # The version response to CTCP VERSION requests.
+  # Username (ident) used by the bot. Defaults to `nick` when empty.
+  username: ""
+  # Response to CTCP VERSION requests. Defaults to the bot's version string
+  # when empty.
   version: "github.com/rwx-labs/chadgpt"
-  # List of channels to join when initially connected.
+  # Change the nickname back to `nick` when it becomes available if the server
+  # assigned a different nickname during registration.
+  keepnick: true
+  # Channels to join after registering.
   channels:
     - "#uplink"
     - "#chad"
-  # List of nicknames to ignore messages from.
+  # Nickname patterns to ignore. `*` is a wildcard, so `foo*` matches `foo`,
+  # `foobar` and `foobaz`.
   ignored_nicks: ["meta", "chad*", "zeta*", "zet4", "anhero*", "moss*"]
+  # Maximum message length before the IRC client splits a line into multiple
+  # messages. Leave unset to use the IRC library's default.
   message_max_length: 4094
-# Configuration for the GPT completion requests.
-# Reference: https://beta.openai.com/docs/api-reference/completions
+
+# LLM provider and prompt settings.
 llm:
+  # API provider: `anthropic` or `openai`.
   provider: anthropic
-  # The identifier of the model to use for completions.
+  # Identifier of the model to use for completions.
   model: claude-sonnet-5-5
-  # What sampling temperature to use, between 0 and 2. Higher values like 0.8
-  # will make the output more random, while lower values like 0.2 will make it
-  # more focused and deterministic.
-  # temperature: 1
-
-  # The maximum number of tokens to generate in the chat completion.
+  # Override the provider's API base URL. Leave empty to use the provider
+  # default. For an OpenAI-compatible server this usually ends in `/v1`.
+  base_url: ""
+  # Maximum number of tokens to generate in the chat completion.
   max_completion_tokens: 12000
-  # The reasoning method of the model. This controls how thoughts and answers
-  # are extracted from the API response.
-  #
-  # Options:
-  # * `think-answer-tags` - response is formatted with <think></think> and
-  #    <answer></answer> tags and are extracted.
-  # * `none` or false - response is preserved as is.
+  # How thoughts and answers are extracted from the provider response:
+  # * `think-answer-tags` - extract `<think>` and `<answer>` tags.
+  # * `thinking-message` - extract messages with `type == "thinking"`.
+  # * `adaptive` - Anthropic adaptive thinking.
+  # * `none` or `false` - keep the response as-is.
   reasoning_method: adaptive
-  reasoning_effort: high
-  # An alternative to sampling with temperature, called nucleus sampling, where
-  # the model considers the results of the tokens with top_p probability mass.
-  # So 0.1 means only the tokens comprising the top 10% probability mass are
-  # considered.
-  #
-  # It's recommended to use this or `temperature`, but not both.
-  # top_p: 1
+  # Token budget for non-adaptive Anthropic thinking.
   reasoning_tokens: 10000
-
-  # Number between -2.0 and 2.0. Positive values penalize new tokens based on
-  # whether they appear in the text so far, increasing the model's likelihood to
-  # talk about new topics.
-  # presence_penalty: 0.0
-
-  # Number between -2.0 and 2.0. Positive values penalize new tokens based on
-  # their existing frequency in the text so far, decreasing the model's
-  # likelihood to repeat the same line verbatim.
-  # frequency_penalty: 0.5
-
-  # List of messages used for instructing GPT.
+  # Reasoning effort for models that support it. Provider-dependent; common
+  # values are `minimal`, `low`, `medium`, `high` and `xhigh`.
+  reasoning_effort: high
+  # IRC channel for thought messages. Leave empty to disable sending them.
+  thoughts_channel: ""
+  # Seed for deterministic sampling. Only supported by some OpenAI models.
+  # seed: 123456
+  # Messages used to instruct the model. `role` and `content` are required; an
+  # optional `name` is passed through to the provider.
   #
-  # Each message has `content` which will be templated with Mustache.
-  #
-  # Available variables:
-  # `message` - The message a user sent to the bot (not including the bot nick)
-  # `rawMessage` - The message a user sent to the bot, including the bot nick
-  # `channel` - The name of the channel the message was sent in.
+  # `content` is rendered with Nunjucks (Jinja 2). Available variables:
+  # `botGecos` - The bot's "real name".
+  # `botNick` - The bot's current nickname.
+  # `botUsername` - The bot's ident/username.
+  # `channel` - The channel the message was sent in.
+  # `currentTime` - The current time as a Date.
+  # `currentTimeUtc` - The current time as a UTC string.
+  # `message` - The message without the bot nick.
+  # `model` - The value of `model`.
   # `nick` - The nickname of the sender.
+  # `provider` - The value of `provider`.
+  # `rawMessage` - The message including the bot nick.
   messages:
     - role: system
       content: |-

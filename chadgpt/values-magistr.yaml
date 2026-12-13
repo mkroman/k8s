@@ -1,21 +1,23 @@
 # Overrides for the magistr variant of this deployment.
 
 irc:
-  # The hostname or IP address of the IRC server.
+  # Hostname or IP address of the IRC server.
   host: irc.quakenet.org
-  # The port number of the IRC server.
+  # Port number of the IRC server.
   port: 6667
-  # Use a secure connection.
+  # Connect to the IRC server using TLS.
   tls: false
 
-  # List of channels to join when initially connected.
+  # Channels to join after registering.
   channels:
     - "#magistr"
-    # List of nicknames to ignore messages from.
+  # Nickname patterns to ignore.
   ignored_nicks: ["arenamusen*", "robutler*", "hactar*", "schrute*", "chad*", "secret*"]
+  # Maximum message length before the IRC client splits a line.
   message_max_length: 420
 
 llm:
+  # API provider: `anthropic` or `openai`.
   provider: anthropic
-  # The maximum number of tokens to generate in the chat completion.
+  # Maximum number of tokens to generate.
   max_completion_tokens: 8192
