@@ -1,0 +1,279 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "chadgpt Helm chart values",
+  "description": "Values for the chadgpt IRC bot chart. The irc and llm sections mirror the bot's config.yaml; see README.md and https://github.com/rwx-labs/chadgpt/blob/main/config.yaml.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "image",
+    "irc",
+    "llm"
+  ],
+  "properties": {
+    "global": {
+      "type": "object",
+      "description": "Global values shared with subcharts."
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Container image settings.",
+      "required": [
+        "repository"
+      ],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Container image repository."
+        },
+        "pullPolicy": {
+          "type": "string",
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ],
+          "description": "Kubernetes image pull policy."
+        },
+        "tag": {
+          "type": "string",
+          "description": "Image tag. Defaults to the chart appVersion when empty."
+        }
+      }
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "description": "Secrets used to pull the image from a private registry.",
+      "items": {
+        "type": "object"
+      }
+    },
+    "nameOverride": {
+      "type": "string",
+      "description": "Override the chart name used in resource names."
+    },
+    "fullnameOverride": {
+      "type": "string",
+      "description": "Override the fully qualified release name."
+    },
+    "podAnnotations": {
+      "type": "object",
+      "description": "Additional annotations for the bot pod.",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "podSecurityContext": {
+      "type": "object",
+      "description": "Pod-level security context.",
+      "additionalProperties": true
+    },
+    "securityContext": {
+      "type": "object",
+      "description": "Container-level security context.",
+      "additionalProperties": true
+    },
+    "resources": {
+      "type": "object",
+      "description": "Container resource requests and limits.",
+      "additionalProperties": true
+    },
+    "nodeSelector": {
+      "type": "object",
+      "description": "Node labels used to select the scheduling node.",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "tolerations": {
+      "type": "array",
+      "description": "Pod tolerations."
+    },
+    "affinity": {
+      "type": "object",
+      "description": "Pod affinity and anti-affinity rules.",
+      "additionalProperties": true
+    },
+    "env": {
+      "type": "array",
+      "description": "Additional environment variables for the bot container.",
+      "items": {
+        "type": "object"
+      }
+    },
+    "envFrom": {
+      "type": "array",
+      "description": "Environment variables imported from Secrets or ConfigMaps. The default imports the chadgpt-env Secret.",
+      "items": {
+        "type": "object"
+      }
+    },
+    "irc": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "IRC connection settings.",
+      "required": [
+        "host",
+        "nick"
+      ],
+      "properties": {
+        "host": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Hostname or IP address of the IRC server."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "Port of the IRC server."
+        },
+        "tls": {
+          "type": "boolean",
+          "description": "Connect to the IRC server using TLS."
+        },
+        "nick": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Nickname used by the bot."
+        },
+        "username": {
+          "type": "string",
+          "description": "Username (ident) used by the bot. Defaults to the nickname when empty."
+        },
+        "version": {
+          "type": "string",
+          "description": "Response to CTCP VERSION requests. Defaults to the bot's version string when empty."
+        },
+        "keepnick": {
+          "type": "boolean",
+          "description": "Change back to the configured nickname when it becomes available."
+        },
+        "channels": {
+          "type": "array",
+          "description": "Channels to join after registering.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "ignored_nicks": {
+          "type": "array",
+          "description": "Nickname patterns to ignore. The * character is a wildcard.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "message_max_length": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Maximum message length before the IRC client splits a line."
+        }
+      }
+    },
+    "llm": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "LLM provider, sampling and prompt settings.",
+      "required": [
+        "model",
+        "messages"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "anthropic",
+            "openai"
+          ],
+          "description": "LLM API provider."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identifier of the model used for completions."
+        },
+        "base_url": {
+          "type": "string",
+          "description": "Override the provider API base URL. Empty uses the provider default."
+        },
+        "max_completion_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Maximum number of tokens to generate."
+        },
+        "reasoning_method": {
+          "description": "How thoughts and answers are extracted from the provider response. false is equivalent to none.",
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "think-answer-tags",
+                "thinking-message",
+                "adaptive",
+                "none"
+              ]
+            },
+            {
+              "type": "boolean",
+              "enum": [
+                false
+              ]
+            }
+          ]
+        },
+        "reasoning_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Token budget for non-adaptive Anthropic thinking."
+        },
+        "reasoning_effort": {
+          "type": "string",
+          "description": "Reasoning effort for models that support it, for example minimal, low, medium, high or xhigh."
+        },
+        "thoughts_channel": {
+          "type": "string",
+          "description": "IRC channel for thought messages. Empty disables sending them."
+        },
+        "seed": {
+          "type": "integer",
+          "description": "Seed for deterministic sampling. Only supported by some OpenAI models."
+        },
+        "messages": {
+          "type": "array",
+          "description": "Messages used to instruct the model. content is rendered with Nunjucks.",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "role",
+              "content"
+            ],
+            "properties": {
+              "role": {
+                "type": "string",
+                "enum": [
+                  "system",
+                  "user",
+                  "assistant"
+                ],
+                "description": "Role of the message author."
+              },
+              "content": {
+                "type": "string",
+                "description": "Message content, rendered as a Nunjucks template."
+              },
+              "name": {
+                "type": "string",
+                "description": "Optional name of the message author, passed through to the provider."
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

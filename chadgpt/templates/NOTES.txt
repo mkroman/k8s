@@ -1,0 +1,12 @@
+chadgpt has been deployed to the {{ .Release.Namespace }} namespace.
+
+The bot reads its IRC and LLM configuration from ConfigMap
+{{ include "chadgpt.fullname" . | quote }}. Provider credentials are imported
+through envFrom; the default Secret is "chadgpt-env". Make sure it exists and
+contains ANTHROPIC_API_KEY or OPENAI_API_KEY for the configured provider.
+
+The bot has no HTTP endpoint. Follow its JSON logs with:
+
+  kubectl --namespace {{ .Release.Namespace }} logs deployment/{{ include "chadgpt.fullname" . }} -f
+
+See the chart README for configuration details.
