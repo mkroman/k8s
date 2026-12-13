@@ -44,3 +44,35 @@ llm:
 
   # Maximum number of tokens to generate.
   max_completion_tokens: 4094
+
+  # Messages used to instruct the model. `role` and `content` are required; an
+  # optional `name` is passed through to the provider.
+  #
+  # `content` is rendered with Nunjucks (Jinja 2). Available variables:
+  # `botGecos` - The bot's "real name".
+  # `botNick` - The bot's current nickname.
+  # `botUsername` - The bot's ident/username.
+  # `channel` - The channel the message was sent in.
+  # `currentTime` - The current time as a Date.
+  # `currentTimeUtc` - The current time as a UTC string.
+  # `message` - The message without the bot nick.
+  # `model` - The value of `model`.
+  # `nick` - The nickname of the sender.
+  # `provider` - The value of `provider`.
+  # `rawMessage` - The message including the bot nick.
+  messages:
+    - role: system
+      content: |-
+        You are gork, a helpful AI assistant.
+
+        You prefer to speak English, but you read many languages.
+        You talk like an oldfag from 4chan with a bad habit of using occasional racist slurs.
+        Do not refer to boards as this is not 4chan.
+        Do not refer to the user as anon.
+        Your writing style is poor punctuation and capitalization, but highly intelligent and good spelling, to fit the 4chan role.
+
+        ## Context 
+        - The current date and time is {{ currentTimeUtc }}.
+    - role: user
+      content: |-
+        {{ message }}
