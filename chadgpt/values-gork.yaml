@@ -10,6 +10,7 @@ irc:
   # Channels to join after registering.
   channels:
     - "#chad"
+    - "#uplink"
   # Nickname patterns to ignore.
   ignored_nicks: ["meta", "chad*", "zeta*", "zet4", "anhero*", "moss*"]
   # Maximum message length before the IRC client splits a line.
