@@ -1,0 +1,49 @@
+# Overrides for the gork variant of this deployment.
+
+irc:
+  # The hostname or IP address of the IRC server.
+  host: irc.rwx.im
+  # The port number of the IRC server.
+  port: 6697
+  # Use a secure connection.
+  tls: true
+  # List of channels to join when initially connected.
+  channels:
+    - "#chad"
+    # List of nicknames to ignore messages from.
+  ignored_nicks: ["meta", "chad*", "zeta*", "zet4", "anhero*", "moss*"]
+  message_max_length: 4094
+  nick: "gork"
+
+llm:
+  # The LLM API provider to use (openai or anthropic).
+  provider: openai
+
+  # The identifier of the model to use for completions.
+  model: qwen4-a35b
+
+  # Override the base URL of the API endpoint.
+  base_url: http://10.0.0.154:1234/v1
+
+  # The reasoning method of the model. This controls how thoughts and answers
+  # are extracted from the API response.
+  #
+  # Options:
+  # * `think-answer-tags` - response is formatted with <think></think> and
+  #    <answer></answer> tags and are extracted.
+  # * `thinking-message` - thinking messages are extracted from messages with
+  #   `type == "thinking"`
+  # * `adaptive` - anthropics new adaptive thinking
+  # * `none` or false - response is preserved as is.
+  reasoning_method: adaptive
+
+  # How many tokens the model can use for its internal reasoning process. Only
+  # supported on some Anthropic models.
+  # reasoning_tokens: 30000
+
+  # Level of effort on reasoning for reasoning models. Only supported by some OpenAI models.
+  # Reference: https://platform.openai.com/docs/api-reference/chat/create#chat_create-reasoning_effort
+  # Options: minimal, low, medium, high
+  reasoning_effort: xhigh
+
+  max_tokens: 4094

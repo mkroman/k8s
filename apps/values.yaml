@@ -66,6 +66,13 @@ projects:
     sourceRepos:
       - https://github.com/mkroman/k8s
 
+  - name: chadgpt-gork
+    description: "LLM-powered IRC bot"
+    destinations:
+      - namespace: chadgpt-gork
+    sourceRepos:
+      - https://github.com/mkroman/k8s
+
   - name: chadgpt-magistr
     description: "Instance of chadgpt for the #magistr IRC channel"
     destinations:
@@ -552,6 +559,7 @@ namespaces:
       pod-security.kubernetes.io/warn-version: latest
   - name: cert-manager
   - name: chadgpt
+  - name: chadgpt-gork
   - name: chadgpt-magistr
   - name: grafana
   - name: longhorn-system
@@ -661,6 +669,15 @@ applications:
     source:
       repoURL: https://github.com/mkroman/k8s
       path: chadgpt
+
+  - name: chadgpt-gork
+    project: chadgpt-gork
+    source:
+      repoURL: https://github.com/mkroman/k8s
+      path: chadgpt
+      helm:
+        valueFiles:
+          - values-gork.yaml
 
   - name: chadgpt-magistr
     project: chadgpt-magistr
