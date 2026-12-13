@@ -19,7 +19,7 @@ kind = "github:kubernetes-sigs/kind"
 helm = "github:helm/helm"
 
 [tools]
-jactionlint = "2.7.0"
+jactionlint = "v2.7.1"
 kind = "0.33.0"
 kustomize = "5.8.3"
 kubeconform = "0.8.0"
