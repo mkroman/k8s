@@ -75,8 +75,8 @@ jobs:
       REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
       # Pinned to a full version and digest; the regex manager in renovate.json
       # updates both when a new Renovate release is available.
-      RENOVATE_IMAGE: ghcr.io/renovatebot/renovate:45.17.1
-      RENOVATE_DIGEST: sha256:036709d766e66f91e64e20dceea946bcdfc80db3236c19efadaa3ff4cfb40194
+      RENOVATE_IMAGE: ghcr.io/renovatebot/renovate:45.34.1
+      RENOVATE_DIGEST: sha256:3dc89fbb70a0e67e9ed566b13812314657dc5721d03d61ea023bb3110f6858cb
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
