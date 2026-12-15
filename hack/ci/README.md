@@ -156,9 +156,10 @@ install a tool, persist the token with `persist_github_token: true` or set
 - `.github/workflows/revendor-release.yaml` publishes the `revendor` binaries
   for `revendor-v*` tags. It uses the same protected environment and
   provenance attestation as the Astrarium release.
-- The `setup-astrarium` and `setup-revendor` composite actions verify the
-  downloaded archive with `gh attestation verify` before extracting it. Release
-  setup always verifies the checksum and attestation; do not add an opt-out.
+- The `setup-astrarium` and `setup-revendor` composite actions resolve the
+  latest release (or an explicit version), verify the downloaded archive with
+  `gh attestation verify`, and cache the binary. Both always verify the
+  checksum and attestation; do not add an opt-out.
 - `.github/workflows/revendor-updates.yaml` runs the scheduled vendored-manifest
   updater. It publishes pull requests with `REVENDOR_TOKEN`; without the secret,
   updates are validated but not published.
@@ -171,10 +172,8 @@ install a tool, persist the token with `persist_github_token: true` or set
   app-of-apps, Helm, chart-case, e2e-contract, dashboard JSON, and vendored
   manifest checks above. The vendored job resolves the newest published
   Revendor release and verifies its checksum and build provenance.
-- `.github/astrarium-version` is updated by Renovate from published GitHub
-  releases; the grouped pin PR auto-merges after the required checks pass. Do
-  not bump it by hand. Revendor has no version pin: its workflows resolve the
-  newest attested release at run time.
+- Neither Astrarium nor Revendor has a version pin: their workflows resolve
+  the newest attested release at run time.
 - `.github/workflows/validate-vector-config.yaml` validates the Vector
   configuration contracts.
 

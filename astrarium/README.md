@@ -168,8 +168,8 @@ cargo build --locked --release
 ```
 
 The Astrarium CI, release, and E2E workflows are in place. The e2e workflow
-builds the tool for source changes and downloads the pinned release for app-only
-changes. The legacy shell harness has been removed.
+builds the tool for source changes and downloads the latest attested release for
+app-only changes. The legacy shell harness has been removed.
 
 ## CI and releases
 
@@ -183,16 +183,16 @@ changes. The legacy shell harness has been removed.
   `SHA256SUMS`.
 - `.github/workflows/astrarium-e2e.yaml` runs on app and harness changes. It
   builds the tool once when `astrarium/**` or `astrarium.toml` changes,
-  otherwise uses the pinned release. The plan job selects apps from the diff and
-  fans out one job per selected app. Each job logs in with
+  otherwise uses the latest attested release. The plan job selects apps from
+  the diff and fans out one job per selected app. Each job logs in with
   `docker/login-action`, runs `hack/ci/validate-ci-images.sh` before creating a
   cluster, pre-pulls the host-side images through the registry proxy, and
   uploads the trace and diagnostics. A manual dispatch runs the whole suite or
   one named app.
-- `.github/actions/setup-astrarium/action.yml` downloads and verifies a
-  released binary, and caches `~/.local/bin/astrarium` by version, OS and
-  architecture. `.github/astrarium-version` pins the e2e version; Renovate
-  updates it after a release.
+- `.github/actions/setup-astrarium/action.yml` resolves the latest attested
+  release, downloads and verifies its binary, and caches
+  `~/.local/bin/astrarium` by version, OS and architecture. There is no version
+  pin to update.
 
 To cut a release, update the workspace version, commit, then push a matching
 tag:

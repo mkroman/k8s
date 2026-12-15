@@ -1,11 +1,11 @@
 name: Astrarium E2E
 
 # Astrarium E2E. Pull requests and pushes select apps from the diff; a manual
-# dispatch runs the whole suite or one app. The workflow downloads the pinned
-# release from `.github/astrarium-version`.
+# dispatch runs the whole suite or one app. The workflow downloads the latest
+# attested release.
 #
 # Source changes build Astrarium once and share the binary through an artifact;
-# app changes use the pinned release. Follow-ups:
+# app changes use the latest attested release. Follow-ups:
 # - pass previous-run results with `--previous-results` and grant `actions:
 #   read` for that lookup;
 # - gate the full suite on an `e2e/full` label, with the smoke set as default.
@@ -147,11 +147,6 @@ jobs:
       with:
         fetch-depth: 0
         persist-credentials: false
-    - name: Read Astrarium version
-      id: version
-      run: |
-        set -euo pipefail
-        echo "version=$(tr -d '[:space:]' < .github/astrarium-version)" >>"${GITHUB_OUTPUT}"
     - name: Download built Astrarium
       if: needs.changes.outputs.source == 'true'
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -170,7 +165,6 @@ jobs:
       if: needs.changes.outputs.source != 'true'
       uses: $/.github/actions/setup-astrarium
       with:
-        version: ${{ steps.version.outputs.version }}
         token: ${{ github.token }}
     - name: Add released Astrarium to PATH
       if: needs.changes.outputs.source != 'true'
@@ -244,11 +238,6 @@ jobs:
       with:
         fetch-depth: 1
         persist-credentials: false
-    - name: Read Astrarium version
-      id: version
-      run: |
-        set -euo pipefail
-        echo "version=$(tr -d '[:space:]' < .github/astrarium-version)" >>"${GITHUB_OUTPUT}"
     - name: Download built Astrarium
       if: needs.changes.outputs.source == 'true'
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -267,7 +256,6 @@ jobs:
       if: needs.changes.outputs.source != 'true'
       uses: $/.github/actions/setup-astrarium
       with:
-        version: ${{ steps.version.outputs.version }}
         token: ${{ github.token }}
     - name: Add released Astrarium to PATH
       if: needs.changes.outputs.source != 'true'
