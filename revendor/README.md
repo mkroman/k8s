@@ -107,7 +107,8 @@ one mutable `vendor/<component>` branch and one pull request titled
 versions, commit, digest, CRD and image deltas, line counts, and the release
 notes for every version between the locked version and the target. Upstream notes are parsed with comrak, raw HTML
 (including comments such as `<!-- 1.28 -->`) is dropped, and the snippets are
-rendered back as Markdown with mentions and issue references escaped. Long
+rendered back as Markdown with mentions escaped and `#123` issue references
+linked to the upstream repository. Long
 notes are truncated at a line boundary if the body would exceed GitHub's pull
 request limit.
 

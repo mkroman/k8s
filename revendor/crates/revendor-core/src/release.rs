@@ -55,7 +55,7 @@ pub struct ReleaseNote {
     pub tag: String,
     /// Link to the release notes.
     pub url: String,
-    /// Release notes body, escaped and truncated when rendered.
+    /// Release notes body, sanitized and truncated when rendered.
     pub body: Option<String>,
 }
 
