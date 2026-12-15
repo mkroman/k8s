@@ -1,5 +1,6 @@
 //! Pull request body and release-note rendering.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use super::model::ChangeSet;
@@ -11,7 +12,11 @@ use crate::release::ReleaseNote;
 /// GitHub's maximum pull request body length, in characters.
 pub const PR_BODY_LIMIT: usize = 65_536;
 
-pub(super) fn render_pr_body(changeset: &ChangeSet, component: &Component) -> String {
+pub(super) fn render_pr_body(
+    changeset: &ChangeSet,
+    component: &Component,
+    verified_issues: &BTreeSet<u64>,
+) -> String {
     let mut prefix = String::new();
     let previous = changeset
         .previous_version
@@ -81,12 +86,20 @@ pub(super) fn render_pr_body(changeset: &ChangeSet, component: &Component) -> St
 
     assemble_body(
         &prefix,
-        &render_release_notes(&changeset.release_notes, &component.repository),
+        &render_release_notes(
+            &changeset.release_notes,
+            &component.repository,
+            verified_issues,
+        ),
         &suffix,
     )
 }
 
-fn render_release_notes(notes: &[ReleaseNote], repository: &str) -> String {
+fn render_release_notes(
+    notes: &[ReleaseNote],
+    repository: &str,
+    verified_issues: &BTreeSet<u64>,
+) -> String {
     if notes.is_empty() {
         return String::new();
     }
@@ -103,7 +116,7 @@ fn render_release_notes(notes: &[ReleaseNote], repository: &str) -> String {
         );
         match &note.body {
             Some(body) => {
-                let sanitized = release_notes::render_body(body, repository);
+                let sanitized = release_notes::render_body(body, repository, verified_issues);
                 out.push_str(&sanitized);
                 if !sanitized.ends_with('\n') {
                     out.push('\n');
@@ -167,7 +180,7 @@ mod tests {
             url: "https://github.com/example/demo/releases/tag/v1.0.0".to_owned(),
             body: Some("Includes #6060 and (#6061).".to_owned()),
         }];
-        let rendered = render_release_notes(&notes, "example/demo");
+        let rendered = render_release_notes(&notes, "example/demo", &BTreeSet::from([6060, 6061]));
         assert!(rendered.contains("[#6060](https://github.com/example/demo/issues/6060)"));
         assert!(rendered.contains("([#6061](https://github.com/example/demo/issues/6061))"));
     }

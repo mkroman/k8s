@@ -1,6 +1,6 @@
 //! Vendor-neutral upstream source clients and their registry.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -31,6 +31,18 @@ pub trait SourceClient: std::fmt::Debug + Send + Sync {
     ///
     /// Returns [`SourceError`] when the upstream API cannot be read.
     async fn release(&self, source: &RepositoryId, tag: &str) -> Result<ReleaseInfo, SourceError>;
+
+    /// Returns the issue or pull request numbers from `numbers` that exist in
+    /// `source`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SourceError`] when the upstream API cannot be read.
+    async fn existing_issue_numbers(
+        &self,
+        source: &RepositoryId,
+        numbers: &[u64],
+    ) -> Result<BTreeSet<u64>, SourceError>;
 
     /// Resolves a revision to the commit it points at.
     ///
@@ -150,6 +162,14 @@ mod tests {
             _tag: &str,
         ) -> Result<ReleaseInfo, SourceError> {
             Err(SourceError::NotFound("release".to_owned()))
+        }
+
+        async fn existing_issue_numbers(
+            &self,
+            _source: &RepositoryId,
+            _numbers: &[u64],
+        ) -> Result<BTreeSet<u64>, SourceError> {
+            Ok(BTreeSet::new())
         }
 
         async fn resolve_commit(

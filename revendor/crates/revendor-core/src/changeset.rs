@@ -12,6 +12,7 @@ pub use apply::apply;
 pub use build::{BuildOptions, Upstream, build};
 pub use model::{CHANGESET_FORMAT, ChangeSet, FileChange};
 pub use pr::PR_BODY_LIMIT;
+pub use release_notes::issue_reference_numbers;
 
 /// Errors raised while building, decoding, or applying a change set.
 #[derive(Debug, Error)]

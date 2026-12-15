@@ -41,9 +41,9 @@ are the bytes published.
 ## Caching
 
 Upstream reads go through a shared cache keyed by the source platform and
-repository identity, not by URL. Release listings, tag-to-commit resolutions
-and pull request state are per-run snapshots. Commits, repository files, blobs
-and release assets are immutable and can be persisted.
+repository identity, not by URL. Release listings, tag-to-commit resolutions,
+issue-existence lookups and pull request state are per-run snapshots. Commits,
+repository files, blobs and release assets are immutable and can be persisted.
 
 The cache is in memory by default. Pass `--cache-dir PATH` to add a persistent
 disk backend; `--no-cache` bypasses both reads and writes. `verify` always
@@ -108,7 +108,8 @@ versions, commit, digest, CRD and image deltas, line counts, and the release
 notes for every version between the locked version and the target. Upstream notes are parsed with comrak, raw HTML
 (including comments such as `<!-- 1.28 -->`) is dropped, and the snippets are
 rendered back as Markdown with mentions escaped and `#123` issue references
-linked to the upstream repository. Long
+linked to the upstream repository only after their existence is verified in
+batched GraphQL lookups. Long
 notes are truncated at a line boundary if the body would exceed GitHub's pull
 request limit.
 

@@ -1,22 +1,34 @@
 //! Release-note collection for an update pull request.
 
+use std::collections::BTreeSet;
+
 use revendor_core::catalog::Component;
+use revendor_core::changeset::issue_reference_numbers;
 use revendor_core::release::{ReleaseInfo, ReleaseNote};
 use revendor_core::version;
 
 use crate::context::Context;
+
+/// Release notes selected for an update and the issue numbers verified upstream.
+#[derive(Debug, Default)]
+pub(in crate::commands) struct CollectedReleaseNotes {
+    /// Release notes between the locked and target version.
+    pub(in crate::commands) notes: Vec<ReleaseNote>,
+    /// Issue or pull request numbers verified to exist in the upstream repository.
+    pub(in crate::commands) verified_issues: BTreeSet<u64>,
+}
 
 pub(in crate::commands) async fn release_notes(
     context: &Context,
     component: &Component,
     current: Option<&semver::Version>,
     target: &semver::Version,
-) -> Vec<ReleaseNote> {
+) -> CollectedReleaseNotes {
     let (source, repository) = match (context.source(component), Context::repository(component)) {
         (Ok(source), Ok(repository)) => (source, repository),
         (Err(error), _) | (_, Err(error)) => {
             eprintln!("warning: could not fetch release notes: {error}");
-            return Vec::new();
+            return CollectedReleaseNotes::default();
         }
     };
     let releases = match source
@@ -26,7 +38,7 @@ pub(in crate::commands) async fn release_notes(
         Ok(releases) => releases,
         Err(error) => {
             eprintln!("warning: could not fetch release notes: {error}");
-            return Vec::new();
+            return CollectedReleaseNotes::default();
         }
     };
     let mut selected: Vec<(semver::Version, ReleaseInfo)> = releases
@@ -52,7 +64,7 @@ pub(in crate::commands) async fn release_notes(
         }
     }
     selected.sort_by(|left, right| right.0.cmp(&left.0));
-    selected
+    let notes: Vec<ReleaseNote> = selected
         .into_iter()
         .map(|(version, release)| ReleaseNote {
             version: version.to_string(),
@@ -63,5 +75,29 @@ pub(in crate::commands) async fn release_notes(
             ),
             body: release.body.filter(|body| !body.trim().is_empty()),
         })
-        .collect()
+        .collect();
+    let issue_numbers: BTreeSet<u64> = notes
+        .iter()
+        .filter_map(|note| note.body.as_deref())
+        .flat_map(issue_reference_numbers)
+        .collect();
+    let verified_issues = if issue_numbers.is_empty() {
+        BTreeSet::new()
+    } else {
+        let numbers: Vec<u64> = issue_numbers.iter().copied().collect();
+        match source.existing_issue_numbers(&repository, &numbers).await {
+            Ok(existing) => existing
+                .into_iter()
+                .filter(|number| issue_numbers.contains(number))
+                .collect(),
+            Err(error) => {
+                eprintln!("warning: could not verify release-note issue references: {error}");
+                BTreeSet::new()
+            }
+        }
+    };
+    CollectedReleaseNotes {
+        notes,
+        verified_issues,
+    }
 }

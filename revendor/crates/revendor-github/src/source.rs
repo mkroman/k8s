@@ -5,6 +5,8 @@
 //! GitHub API. Writes such as [`Client::publish`](crate::Client::publish) never
 //! consult the cache.
 
+use std::collections::BTreeSet;
+
 use async_trait::async_trait;
 use revendor_core::{CommitInfo, ReleaseInfo, RepositoryId, SourcePlatform};
 use revendor_fetch::{CacheError, CacheKey, CachePolicy, ObjectId, SourceClient, SourceError};
@@ -12,6 +14,7 @@ use revendor_fetch::{CacheError, CacheKey, CachePolicy, ObjectId, SourceClient, 
 use crate::client::Client;
 use crate::error::{GithubError, Result};
 use crate::http::repo_parts;
+use crate::issues::canonical_issue_numbers;
 use crate::releases::PER_PAGE;
 
 impl Client {
@@ -70,6 +73,36 @@ impl Client {
             .await
             .map_err(cache_failure)?;
         Ok(serde_json::from_slice(object.bytes.as_ref())?)
+    }
+
+    /// Returns which issue or pull request numbers exist, caching the batch for
+    /// the current run.
+    pub(crate) async fn cached_existing_issue_numbers(
+        &self,
+        source: &RepositoryId,
+        numbers: &[u64],
+    ) -> Result<BTreeSet<u64>> {
+        let numbers = canonical_issue_numbers(numbers);
+        if numbers.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let key = CacheKey::new(
+            source.clone(),
+            ObjectId::IssueNumbers {
+                numbers: numbers.clone(),
+            },
+        );
+        let object = self
+            .cache
+            .get_or_fetch(key, CachePolicy::RunSnapshot, || async {
+                let existing = self.fetch_existing_issue_numbers(source, &numbers).await?;
+                let existing: Vec<u64> = existing.into_iter().collect();
+                serde_json::to_vec(&existing).map_err(GithubError::from)
+            })
+            .await
+            .map_err(cache_failure)?;
+        let existing: Vec<u64> = serde_json::from_slice(object.bytes.as_ref())?;
+        Ok(existing.into_iter().collect())
     }
 
     /// Resolves a revision to a commit, caching it for the current run.
@@ -183,6 +216,16 @@ impl SourceClient for Client {
         tag: &str,
     ) -> std::result::Result<ReleaseInfo, SourceError> {
         self.cached_release(source, tag)
+            .await
+            .map_err(SourceError::from)
+    }
+
+    async fn existing_issue_numbers(
+        &self,
+        source: &RepositoryId,
+        numbers: &[u64],
+    ) -> std::result::Result<BTreeSet<u64>, SourceError> {
+        self.cached_existing_issue_numbers(source, numbers)
             .await
             .map_err(SourceError::from)
     }

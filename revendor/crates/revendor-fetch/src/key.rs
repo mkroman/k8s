@@ -76,6 +76,11 @@ pub enum ObjectId {
         /// Upstream tag.
         tag: String,
     },
+    /// A batch of issue or pull request numbers checked for existence.
+    IssueNumbers {
+        /// Sorted, unique issue numbers.
+        numbers: Vec<u64>,
+    },
     /// A revision (tag, branch or commit) resolved to a commit.
     Revision {
         /// The revision that was resolved.

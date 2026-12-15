@@ -90,6 +90,6 @@ pub(super) fn assemble(
         pr_title: title,
         pr_body: String::new(),
     };
-    changeset.pr_body = render_pr_body(&changeset, component);
+    changeset.pr_body = render_pr_body(&changeset, component, upstream.verified_issues);
     Ok(changeset)
 }

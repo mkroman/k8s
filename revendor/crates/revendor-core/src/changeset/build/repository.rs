@@ -4,7 +4,7 @@
 //! checked here before a single byte is written. [`stage`] collects the writes
 //! and deletes in apply order; [`crate::changeset::apply`] performs them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::catalog::{Component, ComponentError};
@@ -38,6 +38,8 @@ pub struct Upstream<'a> {
     pub release_url: Option<String>,
     /// Release notes for the versions being updated through.
     pub notes: &'a [ReleaseNote],
+    /// Issue or pull request numbers verified to exist upstream.
+    pub verified_issues: &'a BTreeSet<u64>,
 }
 
 /// Repository state captured while staging a change set.

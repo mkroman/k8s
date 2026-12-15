@@ -13,6 +13,7 @@ mod client;
 mod download;
 mod error;
 mod http;
+mod issues;
 mod publish;
 mod releases;
 mod source;
