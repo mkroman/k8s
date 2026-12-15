@@ -105,10 +105,14 @@ jobs:
         include:
         - target: x86_64-unknown-linux-gnu
           runner: ubuntu-24.04
-        # ubuntu-24.04-arm is available for public repositories. Drop this
-        # entry (or self-host the runner) if the repository ever moves to a
+        - target: x86_64-unknown-linux-musl
+          runner: ubuntu-24.04
+        # ubuntu-24.04-arm is available for public repositories. Drop these
+        # entries (or self-host the runner) if the repository ever moves to a
         # private plan without arm64 runners.
         - target: aarch64-unknown-linux-gnu
+          runner: ubuntu-24.04-arm
+        - target: aarch64-unknown-linux-musl
           runner: ubuntu-24.04-arm
     env:
       PROJECT: ${{ needs.verify.outputs.project }}
@@ -125,7 +129,16 @@ jobs:
       run: |
         set -euo pipefail
         rustup toolchain install --no-self-update --profile minimal
+        if [[ "${TARGET}" == *-musl ]]; then
+          rustup target add "${TARGET}"
+        fi
         rustc --version
+    - name: Install musl tools
+      if: endsWith(matrix.target, '-musl')
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends musl-tools cmake
     - name: Build release binary
       working-directory: ${{ needs.verify.outputs.project }}
       timeout-minutes: 25
@@ -140,6 +153,13 @@ jobs:
         staging="dist/${package}"
         mkdir -p "${staging}"
         install -m 0755 "${binary}" "${staging}/${PROJECT}"
+        if [[ "${TARGET}" == *-musl ]]; then
+          headers="$(readelf -l "${binary}")"
+          if [[ "${headers}" == *INTERP* ]]; then
+            echo "::error::${binary} is not statically linked"
+            exit 1
+          fi
+        fi
         cp "${PROJECT}/README.md" "${staging}/README.md"
         for license in LICENSE-MIT LICENSE-APACHE; do
           if [[ -f "${license}" ]]; then
