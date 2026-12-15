@@ -15,14 +15,14 @@ keywords = ["kubernetes", "gitops", "testing", "argo-cd", "kind"]
 categories = ["development-tools::testing"]
 
 [workspace.dependencies]
-astrarium-kube = { version = "0.1.4", path = "crates/astrarium-kube" }
-astrarium-observability = { version = "0.1.4", path = "crates/astrarium-observability" }
-astrarium-render = { version = "0.1.4", path = "crates/astrarium-render" }
-astrarium-runtime = { version = "0.1.4", path = "crates/astrarium-runtime" }
-astrarium-selection = { version = "0.1.4", path = "crates/astrarium-selection" }
-astrarium-suite = { version = "0.1.4", path = "crates/astrarium-suite" }
-astrarium-test-support = { version = "0.1.4", path = "crates/astrarium-test-support" }
-astrarium-toolchain = { version = "0.1.4", path = "crates/astrarium-toolchain" }
+astrarium-kube = { path = "crates/astrarium-kube" }
+astrarium-observability = { path = "crates/astrarium-observability" }
+astrarium-render = { path = "crates/astrarium-render" }
+astrarium-runtime = { path = "crates/astrarium-runtime" }
+astrarium-selection = { path = "crates/astrarium-selection" }
+astrarium-suite = { path = "crates/astrarium-suite" }
+astrarium-test-support = { path = "crates/astrarium-test-support" }
+astrarium-toolchain = { path = "crates/astrarium-toolchain" }
 
 axum = "0.8.9"
 base64 = "0.23.0"
