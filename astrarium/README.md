@@ -191,10 +191,10 @@ app-only changes. The legacy shell harness has been removed.
   cluster, pre-pulls the host-side images through the registry proxy, and
   uploads the trace and diagnostics. A manual dispatch runs the whole suite or
   one named app.
-- `.github/actions/setup-project/action.yml` with `project: astrarium` resolves
-  the latest attested release, downloads and verifies its binary, and caches
-  `~/.local/bin/astrarium` by version, OS and architecture. There is no version
-  pin to update.
+- `.github/actions/setup-release-binary/action.yml` with `binary: astrarium`
+  resolves the latest attested release, downloads and verifies its binary, and
+  caches `~/.local/bin/astrarium` by version, OS and architecture. There is no
+  version pin to update.
 
 To cut a release, update the workspace version, commit, then push a matching
 tag:

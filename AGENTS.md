@@ -96,8 +96,8 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
   workflows take a `project` input; the per-project workflows remain thin
   callers for triggers and required aggregate checks. Release tags are
   `astrarium-vX.Y.Z` and `revendor-vX.Y.Z`; release binaries are uploaded to
-  GitHub Releases and cached via the `setup-project` composite action. No new
-  third-party Actions beyond the pinned `jdx/mise-action` and
+  GitHub Releases and cached via the `setup-release-binary` composite action.
+  No new third-party Actions beyond the pinned `jdx/mise-action` and
   `Swatinem/rust-cache`; pin runner images and action SHAs. E2E app jobs need
   repository secrets and skip fork pull requests; the Renovate validator uses
   the registry proxy when secrets are available and otherwise pulls the public

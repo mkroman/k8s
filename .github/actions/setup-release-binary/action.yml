@@ -1,12 +1,12 @@
-name: Setup Project
-description: Resolve, download, verify and cache the latest attested release of a project.
+name: Setup Release Binary
+description: Resolve, download, verify and cache an attested release binary.
 
 inputs:
-  project:
-    description: Release project to set up (astrarium or revendor).
+  binary:
+    description: Release binary to set up (astrarium or revendor).
     required: true
   version:
-    description: Project version without the <project>-v tag prefix, or "latest".
+    description: Release version without the <binary>-v tag prefix, or "latest".
     required: false
     default: latest
   token:
@@ -16,10 +16,10 @@ inputs:
 
 outputs:
   version:
-    description: The resolved project version.
+    description: The resolved release version.
     value: ${{ steps.release.outputs.version }}
   cache-hit:
-    description: Whether the project binary was restored from the actions cache.
+    description: Whether the release binary was restored from the actions cache.
     value: ${{ steps.cache.outputs.cache-hit }}
   bin:
     description: Directory containing the installed binary.
@@ -31,6 +31,8 @@ runs:
   - name: Resolve target
     id: target
     shell: bash
+    env:
+      BINARY: ${{ inputs.binary }}
     run: |
       set -euo pipefail
       case "$(uname -m)" in
@@ -41,65 +43,63 @@ runs:
           target=aarch64-unknown-linux-gnu
           ;;
         *)
-          echo "::error::${PROJECT} does not publish a release for $(uname -m) yet"
+          echo "::error::${BINARY} does not publish a release for $(uname -m) yet"
           exit 1
           ;;
       esac
       echo "target=${target}" >>"${GITHUB_OUTPUT}"
-    env:
-      PROJECT: ${{ inputs.project }}
   - name: Resolve release
     id: release
     shell: bash
     env:
+      BINARY: ${{ inputs.binary }}
       GH_TOKEN: ${{ inputs.token || github.token }}
-      PROJECT: ${{ inputs.project }}
       REPO: ${{ github.repository }}
       REQUESTED_VERSION: ${{ inputs.version }}
     run: |
       set -euo pipefail
-      case "${PROJECT}" in
+      case "${BINARY}" in
         astrarium|revendor) ;;
         *)
-          echo "::error::unknown project: ${PROJECT}"
+          echo "::error::unknown binary: ${BINARY}"
           exit 1
           ;;
       esac
       if [[ "${REQUESTED_VERSION}" == "latest" ]]; then
         # The repository publishes Astrarium and Revendor releases, so the
-        # newest repository release is not necessarily for this project.
+        # newest repository release is not necessarily for this binary.
         tag="$(gh api "repos/${REPO}/releases?per_page=100" --jq \
-          "[.[] | select(.draft == false and .prerelease == false) | .tag_name | select(startswith(\"${PROJECT}-v\"))][0]")"
+          "[.[] | select(.draft == false and .prerelease == false) | .tag_name | select(startswith(\"${BINARY}-v\"))][0]")"
       else
-        tag="${PROJECT}-v${REQUESTED_VERSION}"
+        tag="${BINARY}-v${REQUESTED_VERSION}"
       fi
-      if [[ ! "${tag}" =~ ^${PROJECT}-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        echo "::error::could not resolve a ${PROJECT} release (got ${tag:-nothing})"
+      if [[ ! "${tag}" =~ ^${BINARY}-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "::error::could not resolve a ${BINARY} release (got ${tag:-nothing})"
         exit 1
       fi
-      prefix="${PROJECT}-v"
+      prefix="${BINARY}-v"
       version="${tag#"${prefix}"}"
       echo "version=${version}" >>"${GITHUB_OUTPUT}"
-      echo "Resolved ${PROJECT} ${version} from ${tag}."
-  - name: Cache Project
+      echo "Resolved ${BINARY} ${version} from ${tag}."
+  - name: Cache Release Binary
     id: cache
     uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
     with:
-      path: ~/.local/bin/${{ inputs.project }}
-      key: ${{ inputs.project }}-${{ steps.release.outputs.version }}-${{ runner.os }}-${{ steps.target.outputs.target }}
-  - name: Install Project
+      path: ~/.local/bin/${{ inputs.binary }}
+      key: ${{ inputs.binary }}-${{ steps.release.outputs.version }}-${{ runner.os }}-${{ steps.target.outputs.target }}
+  - name: Install Release Binary
     if: steps.cache.outputs.cache-hit != 'true'
     shell: bash
     env:
+      BINARY: ${{ inputs.binary }}
       GH_TOKEN: ${{ inputs.token || github.token }}
-      PROJECT: ${{ inputs.project }}
       REPO: ${{ github.repository }}
       VERSION: ${{ steps.release.outputs.version }}
       TARGET: ${{ steps.target.outputs.target }}
     run: |
       set -euo pipefail
-      tag="${PROJECT}-v${VERSION}"
-      asset="${PROJECT}-${VERSION}-${TARGET}.tar.gz"
+      tag="${BINARY}-v${VERSION}"
+      asset="${BINARY}-${VERSION}-${TARGET}.tar.gz"
       tmp="$(mktemp -d)"
       trap 'rm -rf "${tmp}"' EXIT
       gh release download "${tag}" \
@@ -122,11 +122,11 @@ runs:
         # new releases are attested by the shared reusable release workflow.
         for workflow in \
           "${REPO}/.github/workflows/rust-release.yaml" \
-          "${REPO}/.github/workflows/${PROJECT}-release.yaml"; do
+          "${REPO}/.github/workflows/${BINARY}-release.yaml"; do
           if gh attestation verify "${tmp}/${asset}" \
             --repo "${REPO}" \
             --signer-workflow "${workflow}" \
-            --source-ref "refs/tags/${PROJECT}-v${VERSION}"; then
+            --source-ref "refs/tags/${BINARY}-v${VERSION}"; then
             return 0
           fi
         done
@@ -139,22 +139,22 @@ runs:
       tar -xzf "${tmp}/${asset}" -C "${tmp}"
       mkdir -p "${HOME}/.local/bin"
       install -m 0755 \
-        "${tmp}/${PROJECT}-${VERSION}-${TARGET}/${PROJECT}" \
-        "${HOME}/.local/bin/${PROJECT}"
-  - name: Verify Project
+        "${tmp}/${BINARY}-${VERSION}-${TARGET}/${BINARY}" \
+        "${HOME}/.local/bin/${BINARY}"
+  - name: Verify Release Binary
     id: verify
     shell: bash
     env:
-      PROJECT: ${{ inputs.project }}
+      BINARY: ${{ inputs.binary }}
       VERSION: ${{ steps.release.outputs.version }}
     run: |
       set -euo pipefail
-      binary="${HOME}/.local/bin/${PROJECT}"
-      chmod +x "${binary}"
-      installed="$("${binary}" --version | awk '{print $2}')"
+      binary_path="${HOME}/.local/bin/${BINARY}"
+      chmod +x "${binary_path}"
+      installed="$("${binary_path}" --version | awk '{print $2}')"
       if [[ "${installed}" != "${VERSION}" ]]; then
-        echo "::error::expected ${PROJECT} ${VERSION}, got ${installed}"
+        echo "::error::expected ${BINARY} ${VERSION}, got ${installed}"
         exit 1
       fi
       echo "bin=${HOME}/.local/bin" >>"${GITHUB_OUTPUT}"
-      echo "${PROJECT} ${installed} is ready."
+      echo "${BINARY} ${installed} is ready."

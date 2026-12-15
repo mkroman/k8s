@@ -58,7 +58,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      # Required by `gh attestation verify` in setup-project.
+      # Required by `gh attestation verify` in setup-release-binary.
       attestations: read
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -72,9 +72,9 @@ jobs:
         fetch-depth: 1
     - name: Set up Revendor
       id: setup
-      uses: $/.github/actions/setup-project
+      uses: $/.github/actions/setup-release-binary
       with:
-        project: revendor
+        binary: revendor
         version: latest
     - name: Add Revendor to PATH
       env:
@@ -137,7 +137,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      # Required by `gh attestation verify` in setup-project.
+      # Required by `gh attestation verify` in setup-release-binary.
       attestations: read
     strategy:
       fail-fast: false
@@ -174,9 +174,9 @@ jobs:
         echo "${HOME}/.local/bin" >>"${GITHUB_PATH}"
     - name: Set up Revendor
       id: setup
-      uses: $/.github/actions/setup-project
+      uses: $/.github/actions/setup-release-binary
       with:
-        project: revendor
+        binary: revendor
         version: ${{ needs.plan.outputs.revendor_version }}
     - name: Add Revendor to PATH
       env:

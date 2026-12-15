@@ -161,10 +161,11 @@ install a tool, persist the token with `persist_github_token: true` or set
   for `revendor-v*` tags through the shared `rust-release.yaml` reusable
   workflow (`project: revendor`). It uses the same protected environment and
   provenance attestation as the Astrarium release.
-- The `setup-project` composite action takes a `project` input (`astrarium` or
-  `revendor`), resolves the latest release (or an explicit version), verifies
-  the downloaded archive with `gh attestation verify`, and caches the binary.
-  It always verifies the checksum and attestation; do not add an opt-out.
+- The `setup-release-binary` composite action takes a `binary` input
+  (`astrarium` or `revendor`), resolves the latest release (or an explicit
+  version), verifies the downloaded archive with `gh attestation verify`, and
+  caches the binary. It always verifies the checksum and attestation; do not
+  add an opt-out.
 - `.github/workflows/revendor-updates.yaml` runs the scheduled vendored-manifest
   updater. It publishes pull requests with `REVENDOR_TOKEN`; without the secret,
   updates are validated but not published.

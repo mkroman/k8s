@@ -77,7 +77,7 @@ jobs:
           # the authenticated app job cannot run there.
           if [[ "${EVENT_NAME}" != "pull_request" ||
             "${PR_HEAD_REPO}" == "${GITHUB_REPOSITORY}" ]]; then
-            if grep -qE '^(\.github/workflows/astrarium-e2e\.yaml$|\.github/actions/setup-project/)' <<<"${changed}"; then
+            if grep -qE '^(\.github/workflows/astrarium-e2e\.yaml$|\.github/actions/setup-release-binary/)' <<<"${changed}"; then
               smoke=true
             fi
           fi
@@ -135,7 +135,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      # Required by `gh attestation verify` in setup-project.
+      # Required by `gh attestation verify` in setup-release-binary.
       attestations: read
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -162,9 +162,9 @@ jobs:
     - name: Set up released Astrarium
       id: astrarium
       if: needs.changes.outputs.source != 'true'
-      uses: $/.github/actions/setup-project
+      uses: $/.github/actions/setup-release-binary
       with:
-        project: astrarium
+        binary: astrarium
         token: ${{ github.token }}
     - name: Add released Astrarium to PATH
       if: needs.changes.outputs.source != 'true'
@@ -222,7 +222,7 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
-      # Required by `gh attestation verify` in setup-project.
+      # Required by `gh attestation verify` in setup-release-binary.
       attestations: read
     env:
       REGISTRY: registry.rwx.im
@@ -254,9 +254,9 @@ jobs:
     - name: Set up released Astrarium
       id: astrarium
       if: needs.changes.outputs.source != 'true'
-      uses: $/.github/actions/setup-project
+      uses: $/.github/actions/setup-release-binary
       with:
-        project: astrarium
+        binary: astrarium
         token: ${{ github.token }}
     - name: Add released Astrarium to PATH
       if: needs.changes.outputs.source != 'true'

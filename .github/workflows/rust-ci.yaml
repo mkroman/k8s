@@ -53,7 +53,7 @@ jobs:
             exit 1
             ;;
         esac
-        shared_pattern='^(\.github/workflows/rust-(ci|release)\.yaml$|\.github/actions/setup-project/)'
+        shared_pattern='^(\.github/workflows/rust-(ci|release)\.yaml$|\.github/actions/setup-release-binary/)'
         rust=true
         if [[ "${EVENT_NAME}" == "pull_request" || "${EVENT_NAME}" == "push" ]]; then
           if [[ -z "${BASE_SHA}" || "${BASE_SHA}" =~ ^0+$ ]]; then
