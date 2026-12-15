@@ -77,7 +77,7 @@ impl Context {
         &self,
         component: &Component,
     ) -> Result<Arc<dyn SourceClient>, SourceError> {
-        self.sources.client(&Self::repository(component)?)
+        Self::source_from(&self.sources, component)
     }
 
     /// Returns a source client that always reads upstream, bypassing the cache.
@@ -90,7 +90,14 @@ impl Context {
         &self,
         component: &Component,
     ) -> Result<Arc<dyn SourceClient>, SourceError> {
-        self.uncached_sources.client(&Self::repository(component)?)
+        Self::source_from(&self.uncached_sources, component)
+    }
+
+    fn source_from(
+        sources: &SourceRegistry,
+        component: &Component,
+    ) -> Result<Arc<dyn SourceClient>, SourceError> {
+        sources.client(&Self::repository(component)?)
     }
 
     /// Looks up a catalog component by name.

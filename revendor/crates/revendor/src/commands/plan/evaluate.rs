@@ -55,6 +55,14 @@ impl EvaluationStatus {
     }
 }
 
+/// Whether a candidate release satisfies every readiness requirement.
+enum Readiness {
+    /// The candidate may be planned now.
+    Ready,
+    /// The candidate is listed but not ready yet, with the reason why.
+    NotReady(String),
+}
+
 pub(in crate::commands) async fn evaluate(
     context: &Context,
     component: &Component,
@@ -80,47 +88,47 @@ pub(in crate::commands) async fn evaluate(
     let latest = candidates.first().cloned();
 
     let Some(current) = current else {
-        return Ok(Evaluation {
-            component: component.name.clone(),
-            current: None,
+        return Ok(evaluation(
+            component,
+            None,
             latest,
-            allowed: None,
-            status: EvaluationStatus::Unlocked,
-        });
+            None,
+            EvaluationStatus::Unlocked,
+        ));
     };
     if lock.as_ref().is_some_and(|lock| lock.hold) {
-        return Ok(Evaluation {
-            component: component.name.clone(),
-            current: Some(current),
+        return Ok(evaluation(
+            component,
+            Some(current),
             latest,
-            allowed: None,
-            status: EvaluationStatus::Held,
-        });
+            None,
+            EvaluationStatus::Held,
+        ));
     }
     if latest
         .as_ref()
         .is_none_or(|candidate| candidate.version <= current)
     {
-        return Ok(Evaluation {
-            component: component.name.clone(),
-            current: Some(current),
+        return Ok(evaluation(
+            component,
+            Some(current),
             latest,
-            allowed: None,
-            status: EvaluationStatus::Current,
-        });
+            None,
+            EvaluationStatus::Current,
+        ));
     }
     let allowed =
         version::latest_allowed(&candidates, &current, component.breaking, allow_major).cloned();
     let Some(allowed) = allowed else {
-        return Ok(Evaluation {
-            component: component.name.clone(),
-            current: Some(current),
+        return Ok(evaluation(
+            component,
+            Some(current),
             latest,
-            allowed: None,
-            status: EvaluationStatus::Refused,
-        });
+            None,
+            EvaluationStatus::Refused,
+        ));
     };
-    let ready = readiness(
+    let status = match readiness(
         context,
         source.as_ref(),
         &repository,
@@ -129,18 +137,34 @@ pub(in crate::commands) async fn evaluate(
         &allowed,
         now,
     )
-    .await?;
-    let status = match ready {
-        Ok(()) => EvaluationStatus::Update,
-        Err(reason) => EvaluationStatus::NotReady(reason),
+    .await?
+    {
+        Readiness::Ready => EvaluationStatus::Update,
+        Readiness::NotReady(reason) => EvaluationStatus::NotReady(reason),
     };
-    Ok(Evaluation {
-        component: component.name.clone(),
-        current: Some(current),
+    Ok(evaluation(
+        component,
+        Some(current),
         latest,
-        allowed: Some(allowed),
+        Some(allowed),
         status,
-    })
+    ))
+}
+
+fn evaluation(
+    component: &Component,
+    current: Option<semver::Version>,
+    latest: Option<Candidate>,
+    allowed: Option<Candidate>,
+    status: EvaluationStatus,
+) -> Evaluation {
+    Evaluation {
+        component: component.name.clone(),
+        current,
+        latest,
+        allowed,
+        status,
+    }
 }
 
 async fn readiness(
@@ -151,24 +175,26 @@ async fn readiness(
     releases: &[ReleaseInfo],
     candidate: &Candidate,
     now: Timestamp,
-) -> miette::Result<Result<(), String>> {
+) -> miette::Result<Readiness> {
     let min_age = component
         .min_age_secs(&context.catalog.settings)
         .into_diagnostic()?;
     let ready_after =
         version::parse_duration(&context.catalog.settings.ready_after).into_diagnostic()?;
     let Some(release) = releases.iter().find(|release| release.tag == candidate.tag) else {
-        return Ok(Err(format!(
+        return Ok(Readiness::NotReady(format!(
             "release {} is no longer listed",
             candidate.tag
         )));
     };
     if min_age > 0 {
         let Some(published) = release.published_at else {
-            return Ok(Err("release has no publication time".to_owned()));
+            return Ok(Readiness::NotReady(
+                "release has no publication time".to_owned(),
+            ));
         };
         if now.as_second() - published.as_second() < min_age {
-            return Ok(Err(format!(
+            return Ok(Readiness::NotReady(format!(
                 "release is younger than the {min_age}s cooldown"
             )));
         }
@@ -181,16 +207,19 @@ async fn readiness(
                 &candidate.version.to_string(),
             );
             let Some(info) = release.assets.iter().find(|item| item.name == asset) else {
-                return Ok(Err(format!("release {} has no {asset} yet", release.tag)));
+                return Ok(Readiness::NotReady(format!(
+                    "release {} has no {asset} yet",
+                    release.tag
+                )));
             };
             if info.digest.is_none() {
-                return Ok(Err(format!("{asset} has no digest yet")));
+                return Ok(Readiness::NotReady(format!("{asset} has no digest yet")));
             }
             let Some(created) = info.created_at else {
-                return Ok(Err(format!("{asset} has no upload time")));
+                return Ok(Readiness::NotReady(format!("{asset} has no upload time")));
             };
             if now.as_second() - created.as_second() < ready_after {
-                return Ok(Err(format!(
+                return Ok(Readiness::NotReady(format!(
                     "{asset} was uploaded less than {ready_after}s ago"
                 )));
             }
@@ -201,7 +230,7 @@ async fn readiness(
                 .await
                 .into_diagnostic()?;
             if now.as_second() - commit.committed_at.as_second() < ready_after {
-                return Ok(Err(format!(
+                return Ok(Readiness::NotReady(format!(
                     "{} was committed less than {ready_after}s ago",
                     candidate.tag
                 )));
@@ -220,8 +249,10 @@ async fn readiness(
             .await
             .into_diagnostic()?
         {
-            return Ok(Err(format!("quay tag {repository}:{tag} does not exist")));
+            return Ok(Readiness::NotReady(format!(
+                "quay tag {repository}:{tag} does not exist"
+            )));
         }
     }
-    Ok(Ok(()))
+    Ok(Readiness::Ready)
 }

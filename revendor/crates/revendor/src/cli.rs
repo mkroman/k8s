@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 
 /// Command-line interface for `revendor`.
 #[derive(Debug, Parser)]
@@ -34,6 +34,35 @@ pub(crate) struct Cli {
     pub(crate) command: Command,
 }
 
+/// Arguments shared by the `plan` and `update` commands.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool maps to an independent clap flag"
+)]
+#[derive(Debug, Args)]
+pub(crate) struct PlanArgs {
+    /// Component name.
+    pub(crate) component: String,
+    /// Target version (without the tag prefix).
+    #[arg(long, conflicts_with = "latest")]
+    pub(crate) to: Option<String>,
+    /// Select the newest allowed release.
+    #[arg(long)]
+    pub(crate) latest: bool,
+    /// Allow breaking version bumps.
+    #[arg(long)]
+    pub(crate) allow_major: bool,
+    /// Allow a release that removes CRDs, deleting stored resources.
+    #[arg(long)]
+    pub(crate) allow_crd_removal: bool,
+    /// Ignore an open human pull request for this component.
+    #[arg(long)]
+    pub(crate) ignore_in_flight: bool,
+    /// Force a fresh change set even if the bot pull request is mergeable.
+    #[arg(long)]
+    pub(crate) refresh: bool,
+}
+
 /// Commands supported by `revendor`.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
@@ -49,26 +78,9 @@ pub(crate) enum Command {
     },
     /// Build a change set for a component.
     Plan {
-        /// Component name.
-        component: String,
-        /// Target version (without the tag prefix).
-        #[arg(long, conflicts_with = "latest")]
-        to: Option<String>,
-        /// Select the newest allowed release.
-        #[arg(long)]
-        latest: bool,
-        /// Allow breaking version bumps.
-        #[arg(long)]
-        allow_major: bool,
-        /// Allow a release that removes CRDs, deleting stored resources.
-        #[arg(long)]
-        allow_crd_removal: bool,
-        /// Ignore an open human pull request for this component.
-        #[arg(long)]
-        ignore_in_flight: bool,
-        /// Force a fresh change set even if the bot pull request is mergeable.
-        #[arg(long)]
-        refresh: bool,
+        /// Plan arguments.
+        #[command(flatten)]
+        plan: PlanArgs,
         /// Write the change set to this path instead of only printing it.
         #[arg(long)]
         changeset: Option<PathBuf>,
@@ -81,26 +93,9 @@ pub(crate) enum Command {
     },
     /// Plan and apply an update in one step.
     Update {
-        /// Component name.
-        component: String,
-        /// Target version (without the tag prefix).
-        #[arg(long, conflicts_with = "latest")]
-        to: Option<String>,
-        /// Select the newest allowed release.
-        #[arg(long)]
-        latest: bool,
-        /// Allow breaking version bumps.
-        #[arg(long)]
-        allow_major: bool,
-        /// Allow a release that removes CRDs, deleting stored resources.
-        #[arg(long)]
-        allow_crd_removal: bool,
-        /// Ignore an open human pull request for this component.
-        #[arg(long)]
-        ignore_in_flight: bool,
-        /// Force a fresh change set even if the bot pull request is mergeable.
-        #[arg(long)]
-        refresh: bool,
+        /// Plan arguments.
+        #[command(flatten)]
+        plan: PlanArgs,
         /// Skip the catalog's validation tasks.
         #[arg(long)]
         no_validate: bool,
@@ -135,7 +130,7 @@ mod tests {
 
     use clap::Parser as _;
 
-    use super::Cli;
+    use super::{Cli, Command};
 
     #[test]
     fn cache_flags_default_to_enabled_and_memory_only() {
@@ -155,5 +150,73 @@ mod tests {
         let cli = Cli::try_parse_from(["revendor", "outdated", "--cache-dir", "/tmp/cache"])
             .expect("parse CLI");
         assert_eq!(cli.cache_dir.as_deref(), Some(Path::new("/tmp/cache")));
+    }
+
+    #[test]
+    fn parses_plan_arguments() {
+        let cli = Cli::try_parse_from([
+            "revendor",
+            "plan",
+            "demo",
+            "--to",
+            "1.2.3",
+            "--allow-major",
+            "--allow-crd-removal",
+            "--ignore-in-flight",
+            "--refresh",
+            "--changeset",
+            "/tmp/changeset.json",
+        ])
+        .expect("parse CLI");
+        let Command::Plan { plan, changeset } = cli.command else {
+            panic!("expected plan command");
+        };
+        assert_eq!(plan.component, "demo");
+        assert_eq!(plan.to.as_deref(), Some("1.2.3"));
+        assert!(!plan.latest);
+        assert!(plan.allow_major);
+        assert!(plan.allow_crd_removal);
+        assert!(plan.ignore_in_flight);
+        assert!(plan.refresh);
+        assert_eq!(changeset.as_deref(), Some(Path::new("/tmp/changeset.json")));
+    }
+
+    #[test]
+    fn parses_update_arguments() {
+        let cli = Cli::try_parse_from([
+            "revendor",
+            "update",
+            "demo",
+            "--latest",
+            "--allow-major",
+            "--allow-crd-removal",
+            "--ignore-in-flight",
+            "--refresh",
+            "--no-validate",
+        ])
+        .expect("parse CLI");
+        let Command::Update { plan, no_validate } = cli.command else {
+            panic!("expected update command");
+        };
+        assert_eq!(plan.component, "demo");
+        assert!(plan.to.is_none());
+        assert!(plan.latest);
+        assert!(plan.allow_major);
+        assert!(plan.allow_crd_removal);
+        assert!(plan.ignore_in_flight);
+        assert!(plan.refresh);
+        assert!(no_validate);
+    }
+
+    #[test]
+    fn rejects_to_with_latest_for_plan_and_update() {
+        for command in ["plan", "update"] {
+            let result =
+                Cli::try_parse_from(["revendor", command, "demo", "--to", "1.2.3", "--latest"]);
+            assert!(
+                result.is_err(),
+                "{command} should reject --to with --latest"
+            );
+        }
     }
 }

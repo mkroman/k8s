@@ -24,51 +24,13 @@ pub(crate) async fn run(cli: Cli) -> miette::Result<i32> {
             component,
             allow_major,
         } => outdated::run(&context, component.as_deref(), allow_major, cli.json).await,
-        Command::Plan {
-            component,
-            to,
-            latest,
-            allow_major,
-            allow_crd_removal,
-            ignore_in_flight,
-            refresh,
-            changeset,
-        } => {
-            let request = plan::PlanRequest {
-                component: &component,
-                to: to.as_deref(),
-                latest,
-                policy: plan::PlanPolicy {
-                    allow_major,
-                    allow_crd_removal,
-                },
-                ignore_in_flight,
-                refresh,
-            };
+        Command::Plan { plan, changeset } => {
+            let request = plan::PlanRequest::from(&plan);
             plan::run(&context, &request, changeset.as_deref(), cli.json).await
         }
         Command::Apply { changeset } => apply::run(&context, &changeset),
-        Command::Update {
-            component,
-            to,
-            latest,
-            allow_major,
-            allow_crd_removal,
-            ignore_in_flight,
-            refresh,
-            no_validate,
-        } => {
-            let request = plan::PlanRequest {
-                component: &component,
-                to: to.as_deref(),
-                latest,
-                policy: plan::PlanPolicy {
-                    allow_major,
-                    allow_crd_removal,
-                },
-                ignore_in_flight,
-                refresh,
-            };
+        Command::Update { plan, no_validate } => {
+            let request = plan::PlanRequest::from(&plan);
             update::run(&context, &request, no_validate).await
         }
         Command::Adopt { component, to } => adopt::run(&context, &component, &to).await,
