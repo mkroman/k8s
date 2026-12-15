@@ -178,10 +178,10 @@ git diff --check
 - `astrarium/Cargo.toml` limits `dev`/`test` debug info to
   `line-tables-only` for workspace crates and disables it for dependencies, so
   backtraces keep file:line only.
-- `validate-helm.sh` renders each chart only with its default `values.yaml`.
-  Other values files are never validated: `values-prod.yaml`,
-  `values-magistr.yaml`, `values-topic-metrics.yaml` and `values-kind.yaml`.
-  When you change one, check it with
+- `validate-helm.sh` renders each chart with its default `values.yaml` and
+  every values file referenced by `applications` or `applicationSets` in
+  `apps/values.yaml`. Unreferenced values files such as `values-kind.yaml` are
+  not validated; when you change one, check it with
   `helm template <chart> -f <chart>/<file>`.
 - CI also runs jactionlint, zizmor and
   `renovate-config-validator --strict renovate.json`. Pin workflow actions to
