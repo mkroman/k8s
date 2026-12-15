@@ -2,9 +2,10 @@
 //!
 //! The native `astrarium.toml` mode remains the default. A suite can opt in to
 //! this adapter with a `[catalog]` table; Astrarium then reads the production
-//! `apps/values.yaml` and the e2e `hack/e2e/apps.yaml`, converts the test
-//! subset into the native [`ProjectSpec`], [`NamespaceSpec`] and [`AppSpec`]
-//! values, and runs the normal manifest validation afterwards.
+//! `apps/values.yaml` and the e2e `hack/e2e/apps.yaml`, converts the
+//! application and applicationSet entries into the native [`ProjectSpec`],
+//! [`NamespaceSpec`] and [`AppSpec`] values, and runs the normal manifest
+//! validation afterwards.
 //!
 //! The adapter is read-only. It never deploys the production `apps` chart and
 //! never writes the catalogues.
@@ -28,7 +29,7 @@ mod model;
 #[cfg(test)]
 mod test_support;
 
-use self::convert::{app_spec, namespace_spec, project_spec};
+use self::convert::{app_spec, application_set_applications, namespace_spec, project_spec};
 use self::index::{
     CatalogSuite, destination_namespace, index_applications, index_namespaces, index_projects,
 };
@@ -99,6 +100,17 @@ pub enum CatalogError {
         app: String,
         /// The missing project.
         project: String,
+    },
+    /// An applicationSet element has neither an element-level nor an
+    /// applicationSet-level project.
+    #[error(
+        "catalog applicationSet {application_set:?} element {element:?} has no project; set element.project or applicationSet.project"
+    )]
+    MissingApplicationSetProject {
+        /// The applicationSet name.
+        application_set: String,
+        /// The element (application) name.
+        element: String,
     },
     /// An e2e app requires another app that the e2e catalogue does not declare.
     #[error("e2e app {app:?} requires {required:?}, which is not declared in the e2e catalog")]
@@ -171,7 +183,9 @@ pub(super) fn load(
 
     let projects = index_projects(values.projects)?;
     let namespaces = index_namespaces(values.namespaces)?;
-    let applications = index_applications(values.applications)?;
+    let mut catalog_applications = values.applications;
+    catalog_applications.extend(application_set_applications(values.application_sets)?);
+    let applications = index_applications(catalog_applications)?;
 
     let mut selected_projects = BTreeSet::new();
     let mut selected_namespaces = BTreeSet::new();
@@ -274,7 +288,7 @@ mod tests {
 
     use super::test_support::{APPS, E2E, MANIFEST, repository_root, write_catalogs, write_chart};
     use super::*;
-    use crate::manifest::{Manifest, ManifestError, UpgradeSecurityProfile};
+    use crate::manifest::{Manifest, ManifestError, RendererKind, UpgradeSecurityProfile};
     use crate::{AppName, NamespaceName};
 
     #[test]
@@ -375,6 +389,155 @@ mod tests {
                 .expect("mosquitto")
                 .upgrade
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn converts_application_set_elements_with_project_and_namespace_fallbacks() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        write_chart(directory.path(), "group");
+        write_catalogs(
+            directory.path(),
+            r#"
+projects:
+  - name: alpha
+    destinations:
+      - namespace: alpha
+  - name: beta
+    destinations:
+      - namespace: beta
+namespaces:
+  - name: alpha
+  - name: beta
+  - name: custom-namespace
+applications: []
+applicationSets:
+  - name: group
+    annotations:
+      argocd.argoproj.io/sync-wave: "2"
+    project: beta
+    source:
+      repoURL: https://github.com/example/k8s
+      targetRevision: HEAD
+      path: group
+    elements:
+      - name: alpha
+        project: alpha
+        namespace: custom-namespace
+        valueFile: values-custom.yaml
+      - name: beta
+        valueFile: values-default.yaml
+"#,
+            r"
+apps:
+  alpha: {}
+  beta: {}
+",
+        );
+
+        let manifest =
+            Manifest::from_toml_str(MANIFEST, directory.path()).expect("catalog manifest");
+
+        let alpha = manifest.app("alpha").expect("alpha");
+        assert_eq!(alpha.namespace.as_str(), "custom-namespace");
+        assert_eq!(alpha.project.as_ref().expect("project").as_str(), "alpha");
+        assert_eq!(alpha.source, PathBuf::from("group"));
+        assert_eq!(alpha.renderer, RendererKind::Helm);
+        assert_eq!(alpha.values, vec![PathBuf::from("values-custom.yaml")]);
+        assert!(alpha.annotations.is_empty());
+        assert!(alpha.sync_policy.automated);
+        assert!(alpha.sync_policy.prune);
+        assert!(alpha.sync_policy.self_heal);
+
+        let beta = manifest.app("beta").expect("beta");
+        assert_eq!(beta.namespace.as_str(), "beta");
+        assert_eq!(beta.project.as_ref().expect("project").as_str(), "beta");
+        assert_eq!(beta.source, PathBuf::from("group"));
+        assert_eq!(beta.values, vec![PathBuf::from("values-default.yaml")]);
+        assert!(beta.annotations.is_empty());
+    }
+
+    #[test]
+    fn duplicate_names_between_applications_and_application_sets_are_rejected() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        write_chart(directory.path(), "alpha");
+        write_catalogs(
+            directory.path(),
+            r"
+projects:
+  - name: alpha
+    destinations:
+      - namespace: alpha
+namespaces:
+  - name: alpha
+applications:
+  - name: alpha
+    project: alpha
+    source:
+      path: alpha
+applicationSets:
+  - name: group
+    project: alpha
+    source:
+      path: alpha
+    elements:
+      - name: alpha
+        valueFile: values.yaml
+",
+            r"
+apps:
+  alpha: {}
+",
+        );
+        let error = Manifest::from_toml_str(MANIFEST, directory.path()).expect_err("duplicate");
+        assert!(
+            matches!(
+                error,
+                ManifestError::Catalog(CatalogError::Duplicate { kind, ref name })
+                    if kind == "application" && name == "alpha"
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn application_set_element_without_project_is_rejected() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        write_chart(directory.path(), "group");
+        write_catalogs(
+            directory.path(),
+            r"
+projects:
+  - name: alpha
+    destinations:
+      - namespace: alpha
+namespaces:
+  - name: alpha
+applications: []
+applicationSets:
+  - name: group
+    source:
+      path: group
+    elements:
+      - name: alpha
+        valueFile: values.yaml
+",
+            r"
+apps:
+  alpha: {}
+",
+        );
+        let error =
+            Manifest::from_toml_str(MANIFEST, directory.path()).expect_err("missing project");
+        assert!(
+            matches!(
+                error,
+                ManifestError::Catalog(CatalogError::MissingApplicationSetProject {
+                    ref application_set,
+                    ref element,
+                }) if application_set == "group" && element == "alpha"
+            ),
+            "{error:?}"
         );
     }
 

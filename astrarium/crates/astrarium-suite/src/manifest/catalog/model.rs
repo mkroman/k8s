@@ -12,8 +12,8 @@ use serde::Deserialize;
 use super::super::config::default_true;
 
 /// The production catalogue. Chart-wide keys such as `repository` and
-/// `argocdNamespace` are intentionally ignored; only the project, namespace
-/// and application lists are imported.
+/// `argocdNamespace` are intentionally ignored; only the project, namespace,
+/// application and applicationSet lists are imported.
 #[derive(Debug, Deserialize)]
 pub(super) struct ValuesCatalog {
     #[serde(default)]
@@ -22,6 +22,8 @@ pub(super) struct ValuesCatalog {
     pub(super) namespaces: Vec<CatalogNamespace>,
     #[serde(default)]
     pub(super) applications: Vec<CatalogApplication>,
+    #[serde(default, rename = "applicationSets")]
+    pub(super) application_sets: Vec<CatalogApplicationSet>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -79,6 +81,33 @@ pub(super) struct CatalogApplication {
     pub(super) annotations: BTreeMap<String, String>,
     #[serde(default, rename = "syncPolicy")]
     pub(super) sync_policy: Option<CatalogSyncPolicy>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(super) struct CatalogApplicationSet {
+    pub(super) name: String,
+    #[serde(default)]
+    pub(super) project: Option<String>,
+    pub(super) source: CatalogApplicationSetSource,
+    pub(super) elements: Vec<CatalogApplicationSetElement>,
+    #[serde(default, rename = "syncPolicy")]
+    pub(super) sync_policy: Option<CatalogSyncPolicy>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(super) struct CatalogApplicationSetSource {
+    pub(super) path: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(super) struct CatalogApplicationSetElement {
+    pub(super) name: String,
+    #[serde(default)]
+    pub(super) project: Option<String>,
+    #[serde(default)]
+    pub(super) namespace: Option<String>,
+    #[serde(rename = "valueFile")]
+    pub(super) value_file: PathBuf,
 }
 
 #[derive(Clone, Debug, Deserialize)]
