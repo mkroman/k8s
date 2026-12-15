@@ -17,8 +17,9 @@
 # Dependency builds are retried a bounded number of times so transient chart
 # download failures (for example, GitHub release CDN 503s) recover.
 #
-# Every values file referenced by apps/values.yaml is rendered with the chart
-# defaults, so the production and variant overlays are validated too. A
+# Every Helm values file referenced by apps/values.yaml is rendered with the
+# chart defaults: source.helm.valueFiles for applications and element
+# valueFile for applicationSets, resolved relative to each source.path. A
 # referenced file that is missing from the chart is a hard error.
 set -euo pipefail
 
@@ -60,14 +61,26 @@ collect_values_overlays() {
     return 1
   fi
 
+  # Collect values files from single-instance applications and from
+  # applicationSets, treating missing or null catalog lists as empty. The
+  # final sort -u orders and deduplicates the (chart, values file) pairs.
   # shellcheck disable=SC2016 # $chart is a yq variable, not a shell variable.
   if ! rows="$(
     yq -r '
-      .applications[]
-      | select(.source.helm.valueFiles != null)
-      | .source.path as $chart
-      | .source.helm.valueFiles[]
-      | "\($chart)\t\(.)"
+      (
+        (.applications // [])[]
+        | select(.source.helm.valueFiles != null)
+        | .source.path as $chart
+        | .source.helm.valueFiles[]
+        | "\($chart)\t\(.)"
+      ),
+      (
+        (.applicationSets // [])[]
+        | .source.path as $chart
+        | (.elements // [])[]
+        | select(.valueFile != null)
+        | "\($chart)\t\(.valueFile)"
+      )
     ' "${APPS_VALUES}" | sort -u
   )"; then
     printf '::error title=Helm validation::cannot read values-file references from %s.\n' \
@@ -76,7 +89,13 @@ collect_values_overlays() {
   fi
 
   while IFS=$'\t' read -r chart values_file; do
-    [[ -n "${chart}" && -n "${values_file}" ]] || continue
+    if [[ -z "${chart}" && -z "${values_file}" ]]; then
+      continue
+    fi
+    if [[ -z "${chart}" || -z "${values_file}" ]]; then
+      printf '::error title=Helm validation::apps/values.yaml contains an incomplete values-file reference.\n' >&2
+      return 1
+    fi
 
     if [[ ! -f "${REPO_ROOT}/${chart}/Chart.yaml" ]]; then
       printf '::error title=Helm validation::apps/values.yaml references %s for %s, which is not a local chart directory.\n' \
