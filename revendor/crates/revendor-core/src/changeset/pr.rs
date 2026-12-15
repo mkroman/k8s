@@ -1,11 +1,9 @@
 //! Pull request body and release-note rendering.
 
 use std::fmt::Write as _;
-use std::sync::OnceLock;
 
 use comrak::Arena;
 use comrak::nodes::{AstNode, NodeValue};
-use regex::Regex;
 
 use super::model::ChangeSet;
 use crate::catalog::Component;
@@ -175,7 +173,7 @@ fn link_issue_references<'a>(arena: &'a Arena<'a>, root: &'a AstNode<'a>, reposi
                     | NodeValue::Escaped
             )
         });
-        if !inside_skipped && issue_reference_regex().is_some_and(|regex| regex.is_match(&text)) {
+        if !inside_skipped {
             candidates.push((node, text));
         }
     }
@@ -190,27 +188,18 @@ fn rewrite_issue_references<'a>(
     text: &str,
     repository: &str,
 ) {
-    let Some(regex) = issue_reference_regex() else {
-        return;
-    };
     let mut replacements: Vec<&'a AstNode<'a>> = Vec::new();
     let mut cursor = 0;
-    for capture in regex.captures_iter(text) {
-        let (Some(whole), Some(prefix), Some(number)) =
-            (capture.get(0), capture.get(1), capture.get(2))
-        else {
-            continue;
-        };
-        if whole.start() > cursor {
-            replacements.push(text_node(arena, &text[cursor..whole.start()]));
+    for issue in find_issue_references(text) {
+        if issue.start > cursor {
+            replacements.push(text_node(arena, &text[cursor..issue.start]));
         }
-        if !prefix.as_str().is_empty() {
-            replacements.push(text_node(arena, prefix.as_str()));
-        }
-        let number = number.as_str();
-        let link = format!("[#{number}](https://github.com/{repository}/issues/{number})");
+        let link = format!(
+            "[#{}](https://github.com/{repository}/issues/{})",
+            issue.number, issue.number
+        );
         replacements.push(arena.alloc(NodeValue::Raw(link).into()));
-        cursor = whole.end();
+        cursor = issue.end;
     }
     if replacements.is_empty() {
         return;
@@ -230,11 +219,52 @@ fn text_node<'a>(arena: &'a Arena<'a>, text: &str) -> &'a AstNode<'a> {
     arena.alloc(NodeValue::Text(text.to_owned().into()).into())
 }
 
-fn issue_reference_regex() -> Option<&'static Regex> {
-    static REGEX: OnceLock<Option<Regex>> = OnceLock::new();
-    REGEX
-        .get_or_init(|| Regex::new(r"(^|[^0-9A-Za-z_/#&])#([1-9][0-9]*)\b").ok())
-        .as_ref()
+struct IssueReference<'a> {
+    start: usize,
+    end: usize,
+    number: &'a str,
+}
+
+fn find_issue_references(text: &str) -> impl Iterator<Item = IssueReference<'_>> {
+    let bytes = text.as_bytes();
+    let mut references = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'#' {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        let prefix_ok = text[..start].chars().next_back().is_none_or(|character| {
+            !(character.is_alphanumeric() || matches!(character, '_' | '/' | '#' | '&'))
+        });
+        if !prefix_ok {
+            index += 1;
+            continue;
+        }
+        let digits_start = start + 1;
+        let mut end = digits_start;
+        while end < bytes.len() && bytes[end].is_ascii_digit() {
+            end += 1;
+        }
+        let valid_number = end > digits_start && bytes[digits_start] != b'0' && {
+            text[end..]
+                .chars()
+                .next()
+                .is_none_or(|character| !(character.is_alphanumeric() || character == '_'))
+        };
+        if !valid_number {
+            index = end.max(digits_start);
+            continue;
+        }
+        references.push(IssueReference {
+            start,
+            end,
+            number: &text[digits_start..end],
+        });
+        index = end;
+    }
+    references.into_iter()
 }
 
 fn assemble_body(prefix: &str, notes: &str, suffix: &str) -> String {
@@ -298,7 +328,7 @@ mod tests {
     #[test]
     fn leaves_issue_like_text_in_code_links_and_other_repositories_alone() {
         let sanitized = sanitize_release_note(
-            "See [#34](https://example.com), `#56`, <https://example.com/#78>, other/repo#90, and \\#11.\n\n```\n#12\n```",
+            "See [#34](https://example.com), `#56`, <https://example.com/#78>, other/repo#90, #0, and \\#11.\n\n```\n#12\n```",
             "example/demo",
         );
         assert!(sanitized.contains("https://example.com"));
