@@ -179,9 +179,9 @@ app-only changes. The legacy shell harness has been removed.
   `project: astrarium`; the `Astrarium Rust required` check reports the result.
 - `.github/workflows/rust-release.yaml` runs on `astrarium-v*` tags, checks the
   tag against the workspace version, and publishes
-  `astrarium-<version>-<target>.tar.gz` for `x86_64-unknown-linux-gnu` and
-  `aarch64-unknown-linux-gnu`, with bash/zsh/fish completions and
-  `SHA256SUMS`.
+  `astrarium-<version>-<target>.tar.gz` for the `x86_64` and `aarch64`
+  `linux-gnu` and static `linux-musl` targets, with bash/zsh/fish completions
+  and `SHA256SUMS`.
 - `.github/workflows/astrarium-e2e.yaml` runs on app and harness changes. It
   builds the tool once when `astrarium/**` or `astrarium.toml` changes,
   otherwise uses the latest attested release. The plan job selects apps from

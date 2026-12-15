@@ -96,12 +96,12 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
   `rust-workspace-ci` composite action and publishes the `Astrarium Rust
   required` and `Revendor Rust required` checks. `rust-release.yaml` derives
   the project from the `astrarium-vX.Y.Z` or `revendor-vX.Y.Z` tag and
-  uploads release binaries to GitHub Releases; `setup-release-binary` resolves
-  and caches them. No new third-party Actions beyond the pinned
-  `jdx/mise-action` and `Swatinem/rust-cache`; pin runner images and action
-  SHAs. E2E app jobs need repository secrets and skip fork pull requests; the
-  Renovate validator uses the registry proxy when secrets are available and
-  otherwise pulls the public image.
+  uploads `linux-gnu` and static `linux-musl` binaries to GitHub Releases;
+  `setup-release-binary` resolves and caches them. No new third-party Actions
+  beyond the pinned `jdx/mise-action` and `Swatinem/rust-cache`; pin runner
+  images and action SHAs. E2E app jobs need repository secrets and skip fork
+  pull requests; the Renovate validator uses the registry proxy when secrets
+  are available and otherwise pulls the public image.
 - Do not add new shell e2e scripts; extend Astrarium instead. `hack/e2e`
   contains only shared inputs (catalogue, kind config and Argo CD overlay).
 - Agent workflow: define shared interfaces first, then parallelize by module

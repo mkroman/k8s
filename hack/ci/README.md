@@ -149,9 +149,10 @@ install a tool, persist the token with `persist_github_token: true` or set
   there; the Renovate validator falls back to a direct public pull.
 - `.github/workflows/rust-release.yaml` publishes the `astrarium` and `revendor`
   binaries for `astrarium-v*` and `revendor-v*` tags, deriving the project from
-  the tag. The publish job waits for the protected `release` environment and
-  attests the archives and `SHA256SUMS` with
-  `actions/attest-build-provenance`.
+  the tag. It builds `x86_64` and `aarch64` `linux-gnu` and static `linux-musl`
+  archives and verifies that the musl binaries have no dynamic interpreter. The
+  publish job waits for the protected `release` environment and attests the
+  archives and `SHA256SUMS` with `actions/attest-build-provenance`.
 - `.github/workflows/container-images.yaml` builds, signs, and pins the ser2net
   image; `.github/workflows/container-images-release.yaml` runs it for
   `ser2net-*` tags.
