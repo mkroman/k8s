@@ -2,6 +2,7 @@
 name = "revendor-core"
 description = "Domain model and planning logic for revendor"
 version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
