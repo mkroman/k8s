@@ -15,7 +15,7 @@ concurrency:
 jobs:
   release:
     name: Release Astrarium
-    uses: ./.github/workflows/rust-release.yaml
+    uses: $/.github/workflows/rust-release.yaml
     with:
       project: astrarium
     permissions:

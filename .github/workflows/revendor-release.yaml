@@ -15,7 +15,7 @@ concurrency:
 jobs:
   release:
     name: Release Revendor
-    uses: ./.github/workflows/rust-release.yaml
+    uses: $/.github/workflows/rust-release.yaml
     with:
       project: revendor
     permissions:
