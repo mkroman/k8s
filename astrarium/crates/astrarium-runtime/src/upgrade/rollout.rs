@@ -168,8 +168,8 @@ impl Rollout<'_> {
         current_request.release_name = self.release.clone();
         current_request.values.inline_values = disable_e2e(current_request.values.inline_values);
 
-        let renderer =
-            HelmRenderer::new(Arc::clone(&self.runner)).with_home(HelmHome::temporary()?);
+        let renderer = HelmRenderer::new(Arc::clone(&self.runner))
+            .with_home(HelmHome::temporary_in(work.path())?);
         let baseline = renderer.render(baseline_request).await?;
         let current = renderer.render(current_request).await?;
         if baseline.content_hash == current.content_hash {
