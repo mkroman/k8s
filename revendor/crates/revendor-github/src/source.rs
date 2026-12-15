@@ -6,10 +6,13 @@
 //! consult the cache.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 
 use async_trait::async_trait;
 use revendor_core::{CommitInfo, ReleaseInfo, RepositoryId, SourcePlatform};
 use revendor_fetch::{CacheError, CacheKey, CachePolicy, ObjectId, SourceClient, SourceError};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use crate::client::Client;
 use crate::error::{GithubError, Result};
@@ -18,6 +21,33 @@ use crate::issues::{IssueDetails, canonical_issue_numbers};
 use crate::releases::PER_PAGE;
 
 impl Client {
+    /// Fetches a JSON-serializable value through the shared cache.
+    ///
+    /// Cache hits decode the stored bytes directly; misses call `fetch` and
+    /// serialize its value into the cache. Cache backend failures are mapped
+    /// with [`cache_failure`] and upstream errors pass through unchanged.
+    async fn cached_json<T, F, Fut>(
+        &self,
+        key: CacheKey,
+        policy: CachePolicy,
+        fetch: F,
+    ) -> Result<T>
+    where
+        T: Serialize + DeserializeOwned,
+        F: FnOnce() -> Fut + Send,
+        Fut: Future<Output = Result<T>> + Send,
+    {
+        let object = self
+            .cache
+            .get_or_fetch(key, policy, || async move {
+                let value = fetch().await?;
+                serde_json::to_vec(&value).map_err(GithubError::from)
+            })
+            .await
+            .map_err(cache_failure)?;
+        Ok(serde_json::from_slice(object.bytes.as_ref())?)
+    }
+
     /// Lists up to `pages` pages of releases, caching each page separately.
     pub(crate) async fn cached_releases(
         &self,
@@ -34,15 +64,11 @@ impl Client {
                     per_page: 100,
                 },
             );
-            let object = self
-                .cache
-                .get_or_fetch(key, CachePolicy::RunSnapshot, || async {
-                    let batch = self.fetch_release_page(source, page).await?;
-                    serde_json::to_vec(&batch).map_err(GithubError::from)
+            let batch: Vec<ReleaseInfo> = self
+                .cached_json(key, CachePolicy::RunSnapshot, || {
+                    self.fetch_release_page(source, page)
                 })
-                .await
-                .map_err(cache_failure)?;
-            let batch: Vec<ReleaseInfo> = serde_json::from_slice(object.bytes.as_ref())?;
+                .await?;
             let short = batch.len() < PER_PAGE;
             releases.extend(batch);
             if short {
@@ -64,15 +90,10 @@ impl Client {
                 tag: tag.to_owned(),
             },
         );
-        let object = self
-            .cache
-            .get_or_fetch(key, CachePolicy::RunSnapshot, || async {
-                let release = self.fetch_release(source, tag).await?;
-                serde_json::to_vec(&release).map_err(GithubError::from)
-            })
-            .await
-            .map_err(cache_failure)?;
-        Ok(serde_json::from_slice(object.bytes.as_ref())?)
+        self.cached_json(key, CachePolicy::RunSnapshot, || {
+            self.fetch_release(source, tag)
+        })
+        .await
     }
 
     /// Returns details for the issue or pull request numbers that exist,
@@ -92,16 +113,12 @@ impl Client {
                 numbers: numbers.clone(),
             },
         );
-        let object = self
-            .cache
-            .get_or_fetch(key, CachePolicy::RunSnapshot, || async {
+        let details: Vec<IssueDetails> = self
+            .cached_json(key, CachePolicy::RunSnapshot, || async {
                 let details = self.fetch_issue_details(source, &numbers).await?;
-                let details: Vec<_> = details.into_values().collect();
-                serde_json::to_vec(&details).map_err(GithubError::from)
+                Ok(details.into_values().collect())
             })
-            .await
-            .map_err(cache_failure)?;
-        let details: Vec<IssueDetails> = serde_json::from_slice(object.bytes.as_ref())?;
+            .await?;
         Ok(details
             .into_iter()
             .map(|details| (details.number, details))
@@ -134,15 +151,10 @@ impl Client {
                 rev: rev.to_owned(),
             },
         );
-        let object = self
-            .cache
-            .get_or_fetch(key, CachePolicy::RunSnapshot, || async {
-                let commit = self.fetch_commit(source, rev).await?;
-                serde_json::to_vec(&commit).map_err(GithubError::from)
-            })
-            .await
-            .map_err(cache_failure)?;
-        Ok(serde_json::from_slice(object.bytes.as_ref())?)
+        self.cached_json(key, CachePolicy::RunSnapshot, || {
+            self.fetch_commit(source, rev)
+        })
+        .await
     }
 
     /// Returns a file's blob id, caching immutable commit-addressed entries.
@@ -153,15 +165,8 @@ impl Client {
         rev: &str,
     ) -> Result<String> {
         let (key, policy) = file_cache_entry(source, path, rev);
-        let object = self
-            .cache
-            .get_or_fetch(key, policy, || async {
-                let sha = self.fetch_file_blob_sha(source, path, rev).await?;
-                serde_json::to_vec(&sha).map_err(GithubError::from)
-            })
+        self.cached_json(key, policy, || self.fetch_file_blob_sha(source, path, rev))
             .await
-            .map_err(cache_failure)?;
-        Ok(serde_json::from_slice(object.bytes.as_ref())?)
     }
 
     /// Fetches a content-addressed blob through the immutable cache.
@@ -339,10 +344,40 @@ fn cache_failure(error: CacheError<GithubError>) -> GithubError {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use revendor_fetch::{CacheHandle, ImmutableCache};
+
     use super::*;
 
     fn repository() -> RepositoryId {
         RepositoryId::github("owner/name").expect("repository")
+    }
+
+    #[tokio::test]
+    async fn cached_json_round_trips_and_reuses_cached_values() -> Result<()> {
+        let cache = Arc::new(ImmutableCache::new());
+        let client = Client::new(None, CacheHandle::enabled(cache))?;
+        let source = repository();
+        let key = CacheKey::new(
+            source,
+            ObjectId::Release {
+                tag: "v1.2.3".to_owned(),
+            },
+        );
+        let calls = AtomicUsize::new(0);
+        for _ in 0..2 {
+            let value: String = client
+                .cached_json(key.clone(), CachePolicy::RunSnapshot, || async {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Ok("release".to_owned())
+                })
+                .await?;
+            assert_eq!(value, "release");
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        Ok(())
     }
 
     #[test]
