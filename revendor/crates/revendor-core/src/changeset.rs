@@ -65,6 +65,20 @@ pub enum ChangeSetError {
         /// Digest computed from the decoded payload.
         actual: String,
     },
+    /// A change set payload's decoded length does not match the recorded size.
+    #[error(
+        "assertion failed for {component}: change set payload for {path} is {actual} bytes, expected {expected}"
+    )]
+    PayloadSize {
+        /// The component being applied.
+        component: String,
+        /// The path whose payload was decoded.
+        path: String,
+        /// Length of the decoded payload in bytes.
+        actual: u64,
+        /// Size recorded in the change set.
+        expected: u64,
+    },
     /// A written file did not retain the contents that were written.
     #[error("assertion failed for {component}: {path} did not retain its contents after writing")]
     WriteVerification {

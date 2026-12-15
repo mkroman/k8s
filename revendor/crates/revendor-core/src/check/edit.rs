@@ -38,18 +38,16 @@ pub(super) fn check_edit(
         if let Some(version) = capture.name("version")
             && version.as_str() != lock.version
         {
-            {
-                issues.push(CheckIssue::new(
-                    Some(name),
-                    format!(
-                        "{} has {} at version {}, lock records {}",
-                        edit.path,
-                        edit.find,
-                        version.as_str(),
-                        lock.version
-                    ),
-                ));
-            }
+            issues.push(CheckIssue::new(
+                Some(name),
+                format!(
+                    "{} has {} at version {}, lock records {}",
+                    edit.path,
+                    edit.find,
+                    version.as_str(),
+                    lock.version
+                ),
+            ));
         }
     }
     if found != edit.count {

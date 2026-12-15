@@ -12,6 +12,7 @@ use revendor_core::template::render;
 
 use super::changeset::write_json;
 use super::summary::print_summary;
+use crate::cli::PlanArgs;
 use crate::context::Context;
 
 mod evaluate;
@@ -46,6 +47,22 @@ pub(super) struct PlanRequest<'a> {
     pub(super) ignore_in_flight: bool,
     /// Force a fresh change set even if the bot pull request is mergeable.
     pub(super) refresh: bool,
+}
+
+impl<'a> From<&'a PlanArgs> for PlanRequest<'a> {
+    fn from(args: &'a PlanArgs) -> Self {
+        Self {
+            component: &args.component,
+            to: args.to.as_deref(),
+            latest: args.latest,
+            policy: PlanPolicy {
+                allow_major: args.allow_major,
+                allow_crd_removal: args.allow_crd_removal,
+            },
+            ignore_in_flight: args.ignore_in_flight,
+            refresh: args.refresh,
+        }
+    }
 }
 
 /// Builds a change set and prints or writes it.
