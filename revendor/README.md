@@ -132,9 +132,9 @@ mise run revendor:build
 mise run validate:vendored
 ```
 
-Releases are cut with a `revendor-vX.Y.Z` tag. The release workflow publishes
-`revendor-<version>-<target>.tar.gz` plus `SHA256SUMS` through the shared
-`rust-release.yaml` workflow (`project: revendor`); `setup-release-binary`
+Releases are cut with a `revendor-vX.Y.Z` tag. The shared `rust-release.yaml`
+workflow derives the project from the tag and publishes
+`revendor-<version>-<target>.tar.gz` plus `SHA256SUMS`; `setup-release-binary`
 with `binary: revendor` resolves the newest published Revendor release at run
 time, verifies its checksum and build provenance attestation, and caches it.
 Bump the workspace version and publish the release; there is no version pin to

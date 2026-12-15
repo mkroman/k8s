@@ -167,19 +167,18 @@ cargo build --locked --release
 ./target/release/astrarium doctor
 ```
 
-The Astrarium CI, release, and E2E workflows are in place. The e2e workflow
-builds the tool for source changes and downloads the latest attested release for
+The Rust CI, release, and E2E workflows are in place. The e2e workflow builds
+the tool for source changes and downloads the latest attested release for
 app-only changes. The legacy shell harness has been removed.
 
 ## CI and releases
 
-- `.github/workflows/astrarium-ci.yaml` runs formatting, Clippy, tests, docs
-  and a release build for changes under `astrarium/`, `astrarium.toml`, and the
-  Astrarium workflows/action through the shared `rust-ci.yaml` workflow
-  (`project: astrarium`).
-- `.github/workflows/astrarium-release.yaml` runs on `astrarium-v*` tags. It
-  checks the tag against the workspace version through the shared
-  `rust-release.yaml` workflow (`project: astrarium`) and publishes
+- `.github/workflows/rust-ci.yaml` runs formatting, Clippy, tests, docs and a
+  release build for changes under `astrarium/`, `astrarium.toml`, and the
+  Astrarium workflows/action through `.github/actions/rust-workspace-ci` with
+  `project: astrarium`; the `Astrarium Rust required` check reports the result.
+- `.github/workflows/rust-release.yaml` runs on `astrarium-v*` tags, checks the
+  tag against the workspace version, and publishes
   `astrarium-<version>-<target>.tar.gz` for `x86_64-unknown-linux-gnu` and
   `aarch64-unknown-linux-gnu`, with bash/zsh/fish completions and
   `SHA256SUMS`.

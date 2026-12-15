@@ -1,87 +1,24 @@
 name: Rust CI
 
+# Both required checks report on every pull request. The workspace action skips
+# the expensive steps when its project has no relevant changes.
 on:
-  workflow_call:
-    inputs:
-      project:
-        description: Rust workspace project to validate (astrarium or revendor).
-        required: true
-        type: string
+  pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
-defaults:
-  run:
-    shell: bash
-
-env:
-  CARGO_TERM_COLOR: always
+concurrency:
+  group: rust-ci-${{ github.workflow }}-${{ github.ref }}
+  # Pull requests supersede each other; main runs queue so the next merge
+  # cannot cancel an in-flight check.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  changes:
-    name: Detect Rust changes
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    outputs:
-      rust: ${{ steps.detect.outputs.rust }}
-    steps:
-    - name: Checkout
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-        fetch-depth: 0
-    - name: Detect Rust changes
-      id: detect
-      env:
-        PROJECT: ${{ inputs.project }}
-        EVENT_NAME: ${{ github.event_name }}
-        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-      run: |
-        set -euo pipefail
-        case "${PROJECT}" in
-          astrarium)
-            trigger_pattern='^(astrarium\.toml$|\.github/workflows/astrarium-)'
-            ignore_pattern='^astrarium/(README\.md|rfd/.*|examples/.*|compose\.yaml)$'
-            ;;
-          revendor)
-            trigger_pattern='^(\.github/workflows/revendor-)'
-            ignore_pattern='^revendor/README\.md$'
-            ;;
-          *)
-            echo "::error::unknown Rust project: ${PROJECT}"
-            exit 1
-            ;;
-        esac
-        shared_pattern='^(\.github/workflows/rust-(ci|release)\.yaml$|\.github/actions/setup-release-binary/)'
-        rust=true
-        if [[ "${EVENT_NAME}" == "pull_request" || "${EVENT_NAME}" == "push" ]]; then
-          if [[ -z "${BASE_SHA}" || "${BASE_SHA}" =~ ^0+$ ]]; then
-            # A new branch has no reliable base; run the checks.
-            rust=true
-          elif ! changed="$(git diff --name-only "${BASE_SHA}" HEAD)"; then
-            echo "::warning::cannot diff ${BASE_SHA}..HEAD; running the checks"
-            rust=true
-          elif grep -qE "${shared_pattern}" <<<"${changed}" ||
-            grep -qE "${trigger_pattern}" <<<"${changed}"; then
-            rust=true
-          else
-            project_paths="$(grep -E "^${PROJECT}/" <<<"${changed}" || true)"
-            if [[ -z "${project_paths}" ]]; then
-              rust=false
-            elif grep -qvE "${ignore_pattern}" <<<"${project_paths}"; then
-              rust=true
-            else
-              rust=false
-            fi
-          fi
-        fi
-        echo "rust=${rust}" >>"${GITHUB_OUTPUT}"
-
-  check:
-    name: Rust checks
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
+  astrarium:
+    name: Astrarium Rust required
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -89,44 +26,23 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-        fetch-depth: 1
-    - name: Install Rust
-      working-directory: ${{ inputs.project }}
-      run: |
-        set -euo pipefail
-        # Honor the project's rust-toolchain.toml so the checks use the pinned
-        # compiler and components.
-        rustup toolchain install --no-self-update --profile minimal
-        rustup component add clippy rustfmt
-        rustc --version
-        cargo --version
-    - name: Cache Rust
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        fetch-depth: 0
+    - name: Run Astrarium Rust checks
+      uses: $/.github/actions/rust-workspace-ci
       with:
-        workspaces: ${{ inputs.project }} -> target
-        shared-key: ${{ inputs.project }}-ci
-        cache-bin: false
-        # Leave this off: the job builds both debug and release, and an
-        # immutable cache saved after a failed run could omit release artifacts.
-        cache-on-failure: false
-        save-if: ${{ github.ref == 'refs/heads/main' }}
-    - name: Check formatting
-      working-directory: ${{ inputs.project }}
-      timeout-minutes: 5
-      run: cargo fmt --all --check
-    - name: Run Clippy
-      working-directory: ${{ inputs.project }}
-      timeout-minutes: 10
-      run: cargo clippy --locked --all-targets --all-features -- -D warnings
-    - name: Run tests
-      working-directory: ${{ inputs.project }}
-      timeout-minutes: 10
-      run: cargo test --locked --all-features
-    - name: Build documentation
-      working-directory: ${{ inputs.project }}
-      timeout-minutes: 10
-      run: cargo doc --locked --no-deps
-    - name: Build release binary
-      working-directory: ${{ inputs.project }}
-      timeout-minutes: 15
-      run: cargo build --locked --release
+        project: astrarium
+
+  revendor:
+    name: Revendor Rust required
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Run Revendor Rust checks
+      uses: $/.github/actions/rust-workspace-ci
+      with:
+        project: revendor

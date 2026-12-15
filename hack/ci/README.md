@@ -71,9 +71,9 @@ kind-specific values or overlays. `E2E required` aggregates the plan, build and
 matrix jobs; it always reports and is the check to require in the ruleset.
 
 `Astrarium Rust required` and `Revendor Rust required` do the same for the two
-Rust workspaces. Their workflows are unconditional; a path detector skips the
-expensive jobs when nothing relevant changed, and the aggregate reports success
-for that case. Require these aggregate names, not the path-filtered jobs.
+Rust workspaces. The Rust CI workflow is unconditional; each required job runs
+a workspace action that skips the expensive steps when nothing relevant
+changed, and still reports success for that case.
 
 See [`hack/e2e/README.md`](../e2e/README.md) for the flow, the kind support
 conventions, and how to add an app or a prerequisite.
@@ -118,7 +118,7 @@ Set `REGISTRY` to override the default registry host.
 ## Workflows
 
 Workflow display names are short title-case phrases that name the subject and
-the action (`Astrarium CI`, `Validate Manifests`), and file names match in
+the action (`Rust CI`, `Validate Manifests`), and file names match in
 lowercase kebab-case. Job display names are unique, sentence-case outcome
 phrases because GitHub uses job names as status-check names. Matrix job IDs show
 as `Matrix: <id>` on the run page, and a reusable workflow caller name becomes
@@ -136,31 +136,25 @@ new tool, add it to that job's `install_args`. If a later step genuinely must
 install a tool, persist the token with `persist_github_token: true` or set
 `GITHUB_TOKEN` in that step's environment.
 
-- `.github/workflows/astrarium-ci.yaml` runs the Astrarium formatting, Clippy,
-  test, documentation, and release-build checks through the shared
-  `rust-ci.yaml` reusable workflow (`project: astrarium`). `Astrarium Rust
-  required` aggregates the change detector and those checks.
+- `.github/workflows/rust-ci.yaml` runs formatting, Clippy, tests,
+  documentation, and release builds for the Astrarium and Revendor workspaces.
+  Its jobs publish the required checks `Astrarium Rust required` and `Revendor
+  Rust required` and delegate change detection and checks to
+  `.github/actions/rust-workspace-ci/action.yml` (`project` input); unrelated
+  changes skip the expensive steps.
 - `.github/workflows/astrarium-e2e.yaml` runs the changed-application e2e
   tests on kind through Astrarium; see [`astrarium/README.md`](../../astrarium/README.md)
   and [`hack/e2e/README.md`](../e2e/README.md). The authenticated `app` job is
   skipped for fork pull requests because repository secrets are not exposed
   there; the Renovate validator falls back to a direct public pull.
-- `.github/workflows/astrarium-release.yaml` publishes the `astrarium` binaries
-  for `astrarium-v*` tags through the shared `rust-release.yaml` reusable
-  workflow (`project: astrarium`). The publish job waits for the protected
-  `release` environment and attests the archives and `SHA256SUMS` with
+- `.github/workflows/rust-release.yaml` publishes the `astrarium` and `revendor`
+  binaries for `astrarium-v*` and `revendor-v*` tags, deriving the project from
+  the tag. The publish job waits for the protected `release` environment and
+  attests the archives and `SHA256SUMS` with
   `actions/attest-build-provenance`.
 - `.github/workflows/container-images.yaml` builds, signs, and pins the ser2net
   image; `.github/workflows/container-images-release.yaml` runs it for
   `ser2net-*` tags.
-- `.github/workflows/revendor-ci.yaml` runs the Revendor formatting, Clippy,
-  test, documentation, and release-build checks through the shared
-  `rust-ci.yaml` reusable workflow (`project: revendor`). `Revendor Rust
-  required` aggregates the change detector and those checks.
-- `.github/workflows/revendor-release.yaml` publishes the `revendor` binaries
-  for `revendor-v*` tags through the shared `rust-release.yaml` reusable
-  workflow (`project: revendor`). It uses the same protected environment and
-  provenance attestation as the Astrarium release.
 - The `setup-release-binary` composite action takes a `binary` input
   (`astrarium` or `revendor`), resolves the latest release (or an explicit
   version), verifies the downloaded archive with `gh attestation verify`, and
@@ -186,7 +180,7 @@ install a tool, persist the token with `persist_github_token: true` or set
 Rust jobs use the pinned `Swatinem/rust-cache`. It caches the Cargo registry and
 dependency artifacts in each workspace target, prunes workspace crates,
 incremental output and stale artifacts before saving, and sets
-`CARGO_INCREMENTAL=0`. Each Rust workflow has its own pruned key
+`CARGO_INCREMENTAL=0`. Each Rust job has its own pruned key
 (`astrarium-ci`, `astrarium-e2e`, `revendor-ci`, `revendor-vendored`) because
 jobs that build different profiles should not share one entry. Only `main`
 saves; pull requests restore. The `jdx/mise-action` cache follows the same rule:

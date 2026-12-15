@@ -1,0 +1,111 @@
+name: Rust Workspace CI
+description: Detect relevant changes and run checks for a Rust workspace project.
+
+inputs:
+  project:
+    description: Rust workspace project to validate (astrarium or revendor).
+    required: true
+
+runs:
+  using: composite
+  steps:
+  - name: Detect changes
+    id: changes
+    shell: bash
+    env:
+      PROJECT: ${{ inputs.project }}
+      EVENT_NAME: ${{ github.event_name }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+    run: |
+      set -euo pipefail
+      case "${PROJECT}" in
+        astrarium)
+          trigger_pattern='^(astrarium\.toml$|\.github/workflows/astrarium-)'
+          ignore_pattern='^astrarium/(README\.md|rfd/.*|examples/.*|compose\.yaml)$'
+          ;;
+        revendor)
+          trigger_pattern='^(\.github/workflows/revendor-)'
+          ignore_pattern='^revendor/README\.md$'
+          ;;
+        *)
+          echo "::error::unknown Rust project: ${PROJECT}"
+          exit 1
+          ;;
+      esac
+      shared_pattern='^(\.github/workflows/rust-(ci|release)\.yaml$|\.github/actions/(setup-release-binary|rust-workspace-ci)/)'
+      run=true
+      if [[ "${EVENT_NAME}" == "pull_request" || "${EVENT_NAME}" == "push" ]]; then
+        if [[ -z "${BASE_SHA}" || "${BASE_SHA}" =~ ^0+$ ]]; then
+          # A new branch has no reliable base; run the checks.
+          run=true
+        elif ! changed="$(git diff --name-only "${BASE_SHA}" HEAD)"; then
+          echo "::warning::cannot diff ${BASE_SHA}..HEAD; running the checks"
+          run=true
+        elif grep -qE "${shared_pattern}" <<<"${changed}" ||
+          grep -qE "${trigger_pattern}" <<<"${changed}"; then
+          run=true
+        else
+          project_paths="$(grep -E "^${PROJECT}/" <<<"${changed}" || true)"
+          if [[ -z "${project_paths}" ]]; then
+            run=false
+          elif grep -qvE "${ignore_pattern}" <<<"${project_paths}"; then
+            run=true
+          else
+            run=false
+          fi
+        fi
+      fi
+      echo "run=${run}" >>"${GITHUB_OUTPUT}"
+      if [[ "${run}" == "true" ]]; then
+        echo "Running ${PROJECT} checks."
+      else
+        echo "No ${PROJECT} changes; skipping checks."
+      fi
+  - name: Install Rust
+    if: steps.changes.outputs.run == 'true'
+    shell: bash
+    working-directory: ${{ inputs.project }}
+    run: |
+      set -euo pipefail
+      # Honor the project's rust-toolchain.toml so the checks use the pinned
+      # compiler and components.
+      rustup toolchain install --no-self-update --profile minimal
+      rustup component add clippy rustfmt
+      rustc --version
+      cargo --version
+  - name: Cache Rust
+    if: steps.changes.outputs.run == 'true'
+    uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+    with:
+      workspaces: ${{ inputs.project }} -> target
+      shared-key: ${{ inputs.project }}-ci
+      cache-bin: false
+      # Leave this off: the job builds both debug and release, and an
+      # immutable cache saved after a failed run could omit release artifacts.
+      cache-on-failure: false
+      save-if: ${{ github.ref == 'refs/heads/main' }}
+  - name: Check formatting
+    if: steps.changes.outputs.run == 'true'
+    shell: bash
+    working-directory: ${{ inputs.project }}
+    run: cargo fmt --all --check
+  - name: Run Clippy
+    if: steps.changes.outputs.run == 'true'
+    shell: bash
+    working-directory: ${{ inputs.project }}
+    run: cargo clippy --locked --all-targets --all-features -- -D warnings
+  - name: Run tests
+    if: steps.changes.outputs.run == 'true'
+    shell: bash
+    working-directory: ${{ inputs.project }}
+    run: cargo test --locked --all-features
+  - name: Build documentation
+    if: steps.changes.outputs.run == 'true'
+    shell: bash
+    working-directory: ${{ inputs.project }}
+    run: cargo doc --locked --no-deps
+  - name: Build release binary
+    if: steps.changes.outputs.run == 'true'
+    shell: bash
+    working-directory: ${{ inputs.project }}
+    run: cargo build --locked --release
