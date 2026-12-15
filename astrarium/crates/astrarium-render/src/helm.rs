@@ -91,11 +91,31 @@ impl HelmHome {
             .prefix("astrarium-helm-")
             .tempdir()
             .map_err(|source| RenderError::io(std::env::temp_dir(), source))?;
+        Ok(Self::from_temporary(temporary))
+    }
+
+    /// Creates a temporary Helm home inside `root` that is removed on drop.
+    ///
+    /// Use this when the caller already owns a temporary working directory, so
+    /// the Helm home is cleaned up with that directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RenderError::Io`] when the temporary directory cannot be
+    /// created.
+    pub fn temporary_in(root: impl AsRef<Path>) -> Result<Self, RenderError> {
+        let root = root.as_ref();
+        let temporary =
+            tempfile::tempdir_in(root).map_err(|source| RenderError::io(root, source))?;
+        Ok(Self::from_temporary(temporary))
+    }
+
+    fn from_temporary(temporary: TempDir) -> Self {
         let root = temporary.path().to_path_buf();
-        Ok(Self {
+        Self {
             root,
             _temporary: Some(temporary),
-        })
+        }
     }
 
     /// Uses `root` as a persistent Helm home.
@@ -470,6 +490,20 @@ fn read_tree(root: &Path) -> Result<Vec<(String, Vec<u8>)>, RenderError> {
 mod tests {
     use super::*;
     use crate::testing::version;
+
+    #[test]
+    fn temporary_home_in_parent_is_cleaned_up_on_drop() {
+        let parent = tempfile::tempdir().expect("parent tempdir");
+        let home = HelmHome::temporary_in(parent.path()).expect("temporary Helm home");
+        assert_eq!(home.root().parent(), Some(parent.path()));
+        assert!(home.root().is_dir());
+        let root = home.root().to_path_buf();
+        drop(home);
+        assert!(
+            !root.exists(),
+            "the temporary Helm home must be removed on drop"
+        );
+    }
 
     #[test]
     fn retry_backoff_is_bounded() {
