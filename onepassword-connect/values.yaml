@@ -32,7 +32,7 @@ connect:
 
     # -- Connect version used for both connect-api and connect-sync.
     # renovate: datasource=docker depName=1password/connect-api
-    version: "1.8.4"
+    version: "1.8.5"
 
     # -- Existing Secret contract for the 1password-credentials.json file.
     credentialsName: op-credentials
