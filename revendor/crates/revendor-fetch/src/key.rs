@@ -14,6 +14,7 @@ pub const CACHE_KEY_VERSION: u16 = 1;
 
 /// A cache key for one immutable object or one per-run snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CacheKey {
     version: u16,
     source: RepositoryId,
@@ -62,7 +63,7 @@ impl CacheKey {
 
 /// The upstream object a cache entry describes.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum ObjectId {
     /// One page of a release listing.
     ReleasePage {
@@ -76,7 +77,7 @@ pub enum ObjectId {
         /// Upstream tag.
         tag: String,
     },
-    /// A batch of issue or pull request numbers checked for existence.
+    /// A batch of issue or pull request numbers looked up for details.
     IssueNumbers {
         /// Sorted, unique issue numbers.
         numbers: Vec<u64>,

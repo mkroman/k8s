@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use reqwest::Method;
 use revendor_core::RepositoryId;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::client::Client;
 use crate::error::{GithubError, Result};
@@ -14,18 +14,36 @@ use crate::http::{API, endpoint, repo_parts};
 /// Maximum number of issue numbers sent in one GraphQL query.
 const MAX_ISSUES_PER_LOOKUP: usize = 100;
 
+/// The kind of an issue reference returned by GitHub.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum IssueKind {
+    /// A repository issue.
+    Issue,
+    /// A pull request.
+    PullRequest,
+}
+
+/// Details of one existing issue or pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct IssueDetails {
+    /// The issue or pull request number.
+    pub(crate) number: u64,
+    /// Whether the number refers to an issue or a pull request.
+    pub(crate) kind: IssueKind,
+}
+
 /// A GraphQL issue-or-pull-request lookup response.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 struct RawIssueLookup {
-    #[serde(default)]
     data: Option<RawIssueLookupData>,
-    #[serde(default)]
     errors: Vec<RawGraphQlError>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 struct RawIssueLookupData {
-    #[serde(default)]
     repository: Option<BTreeMap<String, Option<RawIssueNode>>>,
 }
 
@@ -35,28 +53,29 @@ struct RawIssueNode {
     typename: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 struct RawGraphQlError {
     message: String,
-    #[serde(rename = "type", default)]
+    #[serde(rename = "type")]
     kind: Option<String>,
-    #[serde(default)]
     path: Vec<serde_json::Value>,
 }
 
 impl Client {
-    /// Fetches which issue or pull request numbers exist in `source`.
+    /// Fetches details for the issue or pull request numbers in `source` that
+    /// exist.
     ///
     /// Numbers are deduplicated, sorted, and sent in GraphQL batches of at most
     /// [`MAX_ISSUES_PER_LOOKUP`] aliases.
-    pub(crate) async fn fetch_existing_issue_numbers(
+    pub(crate) async fn fetch_issue_details(
         &self,
         source: &RepositoryId,
         numbers: &[u64],
-    ) -> Result<BTreeSet<u64>> {
+    ) -> Result<BTreeMap<u64, IssueDetails>> {
         let (owner, name) = repo_parts(source.locator())?;
         let url = endpoint(API, &["graphql"])?;
-        let mut existing = BTreeSet::new();
+        let mut details = BTreeMap::new();
         for batch in numbers.chunks(MAX_ISSUES_PER_LOOKUP) {
             let body = serde_json::json!({
                 "query": issue_query(batch),
@@ -66,9 +85,9 @@ impl Client {
                 },
             });
             let raw: RawIssueLookup = self.request_json(Method::POST, &url, Some(&body)).await?;
-            existing.extend(decode_issue_lookup(raw, batch)?);
+            details.extend(decode_issue_lookup(raw, batch)?);
         }
-        Ok(existing)
+        Ok(details)
     }
 }
 
@@ -96,7 +115,10 @@ fn issue_query(numbers: &[u64]) -> String {
     query
 }
 
-fn decode_issue_lookup(response: RawIssueLookup, numbers: &[u64]) -> Result<Vec<u64>> {
+fn decode_issue_lookup(
+    response: RawIssueLookup,
+    numbers: &[u64],
+) -> Result<BTreeMap<u64, IssueDetails>> {
     let errors: Vec<_> = response
         .errors
         .into_iter()
@@ -116,7 +138,7 @@ fn decode_issue_lookup(response: RawIssueLookup, numbers: &[u64]) -> Result<Vec<
         context: "issue lookup".to_owned(),
         field: "data.repository".to_owned(),
     })?;
-    let mut existing = Vec::new();
+    let mut details = BTreeMap::new();
     for (alias, node) in repository {
         let Some(index) = alias
             .strip_prefix('i')
@@ -124,13 +146,25 @@ fn decode_issue_lookup(response: RawIssueLookup, numbers: &[u64]) -> Result<Vec<
         else {
             continue;
         };
-        if let (Some(number), Some(node)) = (numbers.get(index), node)
-            && matches!(node.typename.as_str(), "Issue" | "PullRequest")
-        {
-            existing.push(*number);
+        let Some(node) = node else {
+            continue;
+        };
+        let kind = match node.typename.as_str() {
+            "Issue" => IssueKind::Issue,
+            "PullRequest" => IssueKind::PullRequest,
+            _ => continue,
+        };
+        if let Some(number) = numbers.get(index) {
+            details.insert(
+                *number,
+                IssueDetails {
+                    number: *number,
+                    kind,
+                },
+            );
         }
     }
-    Ok(existing)
+    Ok(details)
 }
 
 fn is_missing_alias_error(error: &RawGraphQlError, requested: usize) -> bool {
@@ -180,8 +214,26 @@ mod tests {
             }
         });
         let response: RawIssueLookup = serde_json::from_value(value)?;
-        let existing = decode_issue_lookup(response, &[7, 42, 99]).expect("issue lookup decodes");
-        assert_eq!(existing, vec![7, 99]);
+        let details = decode_issue_lookup(response, &[7, 42, 99]).expect("issue lookup decodes");
+        assert_eq!(
+            details,
+            BTreeMap::from([
+                (
+                    7,
+                    IssueDetails {
+                        number: 7,
+                        kind: IssueKind::Issue,
+                    },
+                ),
+                (
+                    99,
+                    IssueDetails {
+                        number: 99,
+                        kind: IssueKind::PullRequest,
+                    },
+                ),
+            ])
+        );
         Ok(())
     }
 
@@ -203,8 +255,10 @@ mod tests {
             }]
         });
         let response: RawIssueLookup = serde_json::from_value(value)?;
-        let existing = decode_issue_lookup(response, &[7, 42, 99]).expect("issue lookup decodes");
-        assert_eq!(existing, vec![7, 99]);
+        let details = decode_issue_lookup(response, &[7, 42, 99]).expect("issue lookup decodes");
+        assert_eq!(details.keys().copied().collect::<Vec<_>>(), vec![7, 99]);
+        assert_eq!(details[&7].kind, IssueKind::Issue);
+        assert_eq!(details[&99].kind, IssueKind::PullRequest);
         Ok(())
     }
 

@@ -54,7 +54,6 @@ struct RawSha {
 #[derive(Debug, Deserialize)]
 struct RawPull {
     number: u64,
-    #[serde(default)]
     html_url: Option<String>,
 }
 
