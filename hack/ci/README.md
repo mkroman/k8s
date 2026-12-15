@@ -45,6 +45,7 @@ select a group:
 | --- | --- |
 | `mise run lint` | every `lint:*` task |
 | `mise run lint:workflows` | `jactionlint` over the workflows and composite actions |
+| `mise run lint:zizmor` | `zizmor .github` workflow security audit |
 | `mise run lint:shell` | `shellcheck hack/ci/*.sh` |
 | `mise run lint:yaml` | `lint-yaml.sh` |
 | `mise run validate` | the manifest and chart validations below, except Vector |
@@ -70,9 +71,9 @@ kind-specific values or overlays. `E2E required` aggregates the plan, build and
 matrix jobs; it always reports and is the check to require in the ruleset.
 
 `Astrarium Rust required` and `Revendor Rust required` do the same for the two
-Rust workspaces. Their workflows are unconditional; a path detector skips the
-expensive jobs when nothing relevant changed, and the aggregate reports success
-for that case. Require these aggregate names, not the path-filtered jobs.
+Rust workspaces. The Rust CI workflow is unconditional; each required job runs
+a workspace action that skips the expensive steps when nothing relevant
+changed, and still reports success for that case.
 
 See [`hack/e2e/README.md`](../e2e/README.md) for the flow, the kind support
 conventions, and how to add an app or a prerequisite.
@@ -117,7 +118,7 @@ Set `REGISTRY` to override the default registry host.
 ## Workflows
 
 Workflow display names are short title-case phrases that name the subject and
-the action (`Astrarium CI`, `Validate Manifests`), and file names match in
+the action (`Rust CI`, `Validate Manifests`), and file names match in
 lowercase kebab-case. Job display names are unique, sentence-case outcome
 phrases because GitHub uses job names as status-check names. Matrix job IDs show
 as `Matrix: <id>` on the run page, and a reusable workflow caller name becomes
@@ -135,30 +136,30 @@ new tool, add it to that job's `install_args`. If a later step genuinely must
 install a tool, persist the token with `persist_github_token: true` or set
 `GITHUB_TOKEN` in that step's environment.
 
-- `.github/workflows/astrarium-ci.yaml` runs the Astrarium formatting, Clippy,
-  test, documentation, and release-build checks. `Astrarium Rust required`
-  aggregates the change detector and those checks.
+- `.github/workflows/rust-ci.yaml` runs formatting, Clippy, tests,
+  documentation, and release builds for the Astrarium and Revendor workspaces.
+  Its jobs publish the required checks `Astrarium Rust required` and `Revendor
+  Rust required` and delegate change detection and checks to
+  `.github/actions/rust-workspace-ci/action.yml` (`project` input); unrelated
+  changes skip the expensive steps.
 - `.github/workflows/astrarium-e2e.yaml` runs the changed-application e2e
   tests on kind through Astrarium; see [`astrarium/README.md`](../../astrarium/README.md)
   and [`hack/e2e/README.md`](../e2e/README.md). The authenticated `app` job is
   skipped for fork pull requests because repository secrets are not exposed
   there; the Renovate validator falls back to a direct public pull.
-- `.github/workflows/astrarium-release.yaml` publishes the `astrarium` binaries
-  for `astrarium-v*` tags. The publish job waits for the protected `release`
-  environment and attests the archives and `SHA256SUMS` with
+- `.github/workflows/rust-release.yaml` publishes the `astrarium` and `revendor`
+  binaries for `astrarium-v*` and `revendor-v*` tags, deriving the project from
+  the tag. The publish job waits for the protected `release` environment and
+  attests the archives and `SHA256SUMS` with
   `actions/attest-build-provenance`.
 - `.github/workflows/container-images.yaml` builds, signs, and pins the ser2net
   image; `.github/workflows/container-images-release.yaml` runs it for
   `ser2net-*` tags.
-- `.github/workflows/revendor-ci.yaml` runs the Revendor formatting, Clippy,
-  test, documentation, and release-build checks. `Revendor Rust required`
-  aggregates the change detector and those checks.
-- `.github/workflows/revendor-release.yaml` publishes the `revendor` binaries
-  for `revendor-v*` tags. It uses the same protected environment and
-  provenance attestation as the Astrarium release.
-- The `setup-astrarium` and `setup-revendor` composite actions verify the
-  downloaded archive with `gh attestation verify` before extracting it. Release
-  setup always verifies the checksum and attestation; do not add an opt-out.
+- The `setup-release-binary` composite action takes a `binary` input
+  (`astrarium` or `revendor`), resolves the latest release (or an explicit
+  version), verifies the downloaded archive with `gh attestation verify`, and
+  caches the binary. It always verifies the checksum and attestation; do not
+  add an opt-out.
 - `.github/workflows/revendor-updates.yaml` runs the scheduled vendored-manifest
   updater. It publishes pull requests with `REVENDOR_TOKEN`; without the secret,
   updates are validated but not published.
@@ -171,17 +172,15 @@ install a tool, persist the token with `persist_github_token: true` or set
   app-of-apps, Helm, chart-case, e2e-contract, dashboard JSON, and vendored
   manifest checks above. The vendored job resolves the newest published
   Revendor release and verifies its checksum and build provenance.
-- `.github/astrarium-version` is updated by Renovate from published GitHub
-  releases; the grouped pin PR auto-merges after the required checks pass. Do
-  not bump it by hand. Revendor has no version pin: its workflows resolve the
-  newest attested release at run time.
+- Neither Astrarium nor Revendor has a version pin: their workflows resolve
+  the newest attested release at run time.
 - `.github/workflows/validate-vector-config.yaml` validates the Vector
   configuration contracts.
 
 Rust jobs use the pinned `Swatinem/rust-cache`. It caches the Cargo registry and
 dependency artifacts in each workspace target, prunes workspace crates,
 incremental output and stale artifacts before saving, and sets
-`CARGO_INCREMENTAL=0`. Each Rust workflow has its own pruned key
+`CARGO_INCREMENTAL=0`. Each Rust job has its own pruned key
 (`astrarium-ci`, `astrarium-e2e`, `revendor-ci`, `revendor-vendored`) because
 jobs that build different profiles should not share one entry. Only `main`
 saves; pull requests restore. The `jdx/mise-action` cache follows the same rule:
@@ -193,11 +192,11 @@ this with a raw `actions/cache` of `target/`, which grows without pruning and
 evicts more useful entries from the 10 GB repository cache.
 
 The workflows use official `actions/*` and `azure/*` actions, `jdx/mise-action`,
-`Swatinem/rust-cache`, the official zizmor action, and the pinned
-`docker/login-action` used by the image build. The e2e job pulls its host
-images through the configured registry proxy; kind nodes pull workload images
-through the containerd mirror configuration. The CLI tools are installed by
-`jdx/mise-action` from `mise.toml` and verified against `mise.lock`.
+`Swatinem/rust-cache`, and the pinned `docker/login-action` used by the image
+build. The e2e job pulls its host images through the configured registry proxy;
+kind nodes pull workload images through the containerd mirror configuration.
+The CLI tools, including zizmor, are installed by `jdx/mise-action` from
+`mise.toml` and verified against `mise.lock`.
 
 All actions are pinned to commit SHAs. Workflows use read-only `contents`
 permissions, `persist-credentials: false`, per-workflow concurrency, and

@@ -1,0 +1,48 @@
+name: Rust CI
+
+# Both required checks report on every pull request. The workspace action skips
+# the expensive steps when its project has no relevant changes.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-ci-${{ github.workflow }}-${{ github.ref }}
+  # Pull requests supersede each other; main runs queue so the next merge
+  # cannot cancel an in-flight check.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  astrarium:
+    name: Astrarium Rust required
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Run Astrarium Rust checks
+      uses: $/.github/actions/rust-workspace-ci
+      with:
+        project: astrarium
+
+  revendor:
+    name: Revendor Rust required
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Run Revendor Rust checks
+      uses: $/.github/actions/rust-workspace-ci
+      with:
+        project: revendor

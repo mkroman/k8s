@@ -114,7 +114,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      # Required by `gh attestation verify` in setup-revendor.
+      # Required by `gh attestation verify` in setup-release-binary.
       attestations: read
     steps:
       - name: Checkout
@@ -123,8 +123,9 @@ jobs:
           persist-credentials: false
       - name: Set up Revendor
         id: revendor
-        uses: $/.github/actions/setup-revendor
+        uses: $/.github/actions/setup-release-binary
         with:
+          binary: revendor
           version: latest
           token: ${{ github.token }}
       - name: Check vendored manifests

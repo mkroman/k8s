@@ -1,11 +1,11 @@
 name: Astrarium E2E
 
 # Astrarium E2E. Pull requests and pushes select apps from the diff; a manual
-# dispatch runs the whole suite or one app. The workflow downloads the pinned
-# release from `.github/astrarium-version`.
+# dispatch runs the whole suite or one app. The workflow downloads the latest
+# attested release.
 #
 # Source changes build Astrarium once and share the binary through an artifact;
-# app changes use the pinned release. Follow-ups:
+# app changes use the latest attested release. Follow-ups:
 # - pass previous-run results with `--previous-results` and grant `actions:
 #   read` for that lookup;
 # - gate the full suite on an `e2e/full` label, with the smoke set as default.
@@ -68,8 +68,8 @@ jobs:
         smoke=false
         if [[ "${EVENT_NAME}" != "workflow_dispatch" &&
           -n "${BASE_SHA}" && ! "${BASE_SHA}" =~ ^0+$ ]]; then
-          if git diff --name-only "${BASE_SHA}" HEAD |
-            grep -qE '^(astrarium\.toml$|astrarium/(\.cargo/|(.*/)?build\.rs$|clippy\.toml$|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|rustfmt\.toml$|crates/))'; then
+          changed="$(git diff --name-only "${BASE_SHA}" HEAD)"
+          if grep -qE '^(astrarium\.toml$|astrarium/(\.cargo/|(.*/)?build\.rs$|clippy\.toml$|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|rustfmt\.toml$|crates/))' <<<"${changed}"; then
             source=true
           fi
           # A workflow-only change selects no app by path. Exercise the changed
@@ -77,8 +77,7 @@ jobs:
           # the authenticated app job cannot run there.
           if [[ "${EVENT_NAME}" != "pull_request" ||
             "${PR_HEAD_REPO}" == "${GITHUB_REPOSITORY}" ]]; then
-            if git diff --name-only "${BASE_SHA}" HEAD |
-              grep -qE '^(\.github/workflows/astrarium-e2e\.yaml$|\.github/actions/setup-astrarium/)'; then
+            if grep -qE '^(\.github/workflows/astrarium-e2e\.yaml$|\.github/actions/setup-release-binary/)' <<<"${changed}"; then
               smoke=true
             fi
           fi
@@ -136,7 +135,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      # Required by `gh attestation verify` in setup-astrarium.
+      # Required by `gh attestation verify` in setup-release-binary.
       attestations: read
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -147,11 +146,6 @@ jobs:
       with:
         fetch-depth: 0
         persist-credentials: false
-    - name: Read Astrarium version
-      id: version
-      run: |
-        set -euo pipefail
-        echo "version=$(tr -d '[:space:]' < .github/astrarium-version)" >>"${GITHUB_OUTPUT}"
     - name: Download built Astrarium
       if: needs.changes.outputs.source == 'true'
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -168,9 +162,9 @@ jobs:
     - name: Set up released Astrarium
       id: astrarium
       if: needs.changes.outputs.source != 'true'
-      uses: $/.github/actions/setup-astrarium
+      uses: $/.github/actions/setup-release-binary
       with:
-        version: ${{ steps.version.outputs.version }}
+        binary: astrarium
         token: ${{ github.token }}
     - name: Add released Astrarium to PATH
       if: needs.changes.outputs.source != 'true'
@@ -228,7 +222,7 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
-      # Required by `gh attestation verify` in setup-astrarium.
+      # Required by `gh attestation verify` in setup-release-binary.
       attestations: read
     env:
       REGISTRY: registry.rwx.im
@@ -244,11 +238,6 @@ jobs:
       with:
         fetch-depth: 1
         persist-credentials: false
-    - name: Read Astrarium version
-      id: version
-      run: |
-        set -euo pipefail
-        echo "version=$(tr -d '[:space:]' < .github/astrarium-version)" >>"${GITHUB_OUTPUT}"
     - name: Download built Astrarium
       if: needs.changes.outputs.source == 'true'
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -265,9 +254,9 @@ jobs:
     - name: Set up released Astrarium
       id: astrarium
       if: needs.changes.outputs.source != 'true'
-      uses: $/.github/actions/setup-astrarium
+      uses: $/.github/actions/setup-release-binary
       with:
-        version: ${{ steps.version.outputs.version }}
+        binary: astrarium
         token: ${{ github.token }}
     - name: Add released Astrarium to PATH
       if: needs.changes.outputs.source != 'true'

@@ -167,32 +167,33 @@ cargo build --locked --release
 ./target/release/astrarium doctor
 ```
 
-The Astrarium CI, release, and E2E workflows are in place. The e2e workflow
-builds the tool for source changes and downloads the pinned release for app-only
-changes. The legacy shell harness has been removed.
+The Rust CI, release, and E2E workflows are in place. The e2e workflow builds
+the tool for source changes and downloads the latest attested release for
+app-only changes. The legacy shell harness has been removed.
 
 ## CI and releases
 
-- `.github/workflows/astrarium-ci.yaml` runs formatting, Clippy, tests, docs
-  and a release build for changes under `astrarium/`, `astrarium.toml`, and the
-  Astrarium workflows/action.
-- `.github/workflows/astrarium-release.yaml` runs on `astrarium-v*` tags. It
-  checks the tag against the workspace version and publishes
+- `.github/workflows/rust-ci.yaml` runs formatting, Clippy, tests, docs and a
+  release build for changes under `astrarium/`, `astrarium.toml`, and the
+  Astrarium workflows/action through `.github/actions/rust-workspace-ci` with
+  `project: astrarium`; the `Astrarium Rust required` check reports the result.
+- `.github/workflows/rust-release.yaml` runs on `astrarium-v*` tags, checks the
+  tag against the workspace version, and publishes
   `astrarium-<version>-<target>.tar.gz` for `x86_64-unknown-linux-gnu` and
   `aarch64-unknown-linux-gnu`, with bash/zsh/fish completions and
   `SHA256SUMS`.
 - `.github/workflows/astrarium-e2e.yaml` runs on app and harness changes. It
   builds the tool once when `astrarium/**` or `astrarium.toml` changes,
-  otherwise uses the pinned release. The plan job selects apps from the diff and
-  fans out one job per selected app. Each job logs in with
+  otherwise uses the latest attested release. The plan job selects apps from
+  the diff and fans out one job per selected app. Each job logs in with
   `docker/login-action`, runs `hack/ci/validate-ci-images.sh` before creating a
   cluster, pre-pulls the host-side images through the registry proxy, and
   uploads the trace and diagnostics. A manual dispatch runs the whole suite or
   one named app.
-- `.github/actions/setup-astrarium/action.yml` downloads and verifies a
-  released binary, and caches `~/.local/bin/astrarium` by version, OS and
-  architecture. `.github/astrarium-version` pins the e2e version; Renovate
-  updates it after a release.
+- `.github/actions/setup-release-binary/action.yml` with `binary: astrarium`
+  resolves the latest attested release, downloads and verifies its binary, and
+  caches `~/.local/bin/astrarium` by version, OS and architecture. There is no
+  version pin to update.
 
 To cut a release, update the workspace version, commit, then push a matching
 tag:

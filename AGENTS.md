@@ -92,12 +92,15 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
 - Prefer one inherent impl per type per module. Split a type's impl only for a
   real dependency, protocol or feature boundary, and make a method that does
   not use `self` a free function.
-- CI/release: project CI builds/tests/checks the workspace. Release tags are
-  `astrarium-vX.Y.Z`; release binaries are uploaded to GitHub Releases and
-  cached via a local composite action. No new third-party Actions beyond the
-  pinned `jdx/mise-action` and `Swatinem/rust-cache`; pin runner images and
-  action SHAs. E2E app jobs need repository secrets and skip fork pull requests;
-  the Renovate validator uses the registry proxy when secrets are available and
+- CI/release: `rust-ci.yaml` runs both workspaces through the
+  `rust-workspace-ci` composite action and publishes the `Astrarium Rust
+  required` and `Revendor Rust required` checks. `rust-release.yaml` derives
+  the project from the `astrarium-vX.Y.Z` or `revendor-vX.Y.Z` tag and
+  uploads release binaries to GitHub Releases; `setup-release-binary` resolves
+  and caches them. No new third-party Actions beyond the pinned
+  `jdx/mise-action` and `Swatinem/rust-cache`; pin runner images and action
+  SHAs. E2E app jobs need repository secrets and skip fork pull requests; the
+  Renovate validator uses the registry proxy when secrets are available and
   otherwise pulls the public image.
 - Do not add new shell e2e scripts; extend Astrarium instead. `hack/e2e`
   contains only shared inputs (catalogue, kind config and Argo CD overlay).
@@ -130,11 +133,11 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
   it, updates are planned and validated but never published. Each update is
   validated with `mise run validate:kustomize` and `mise run lint:yaml` before
   it is published.
-- `.github/workflows/revendor-ci.yaml` runs the Revendor format, Clippy, test,
-  documentation, and release-build gates.
-  `.github/workflows/revendor-release.yaml` publishes `revendor-vX.Y.Z`
-  binaries. Bump the workspace version and publish the release. The scheduled
-  and validation workflows resolve the newest published Revendor release at run
+- `.github/workflows/rust-ci.yaml` runs the Revendor format, Clippy, test,
+  documentation, and release-build gates for the `revendor` workspace.
+  `.github/workflows/rust-release.yaml` publishes `revendor-vX.Y.Z` binaries.
+  Bump the workspace version and publish the release. The scheduled and
+  validation workflows resolve the newest published Revendor release at run
   time and verify its checksum and build provenance before use; there is no
   version pin to update.
 
@@ -160,7 +163,7 @@ The same gates run through mise from the repository root (`rust:fmt`,
 descriptions. Repository checks:
 
 ```bash
-mise run lint                               # jactionlint, ShellCheck, YAML
+mise run lint                               # jactionlint, zizmor, ShellCheck, YAML
 mise run validate                           # Kustomize, Helm, chart cases, e2e contract, dashboards, vendored
 mise run validate:helm                      # every chart
 mise run validate:helm spegel               # one chart, useful while iterating
@@ -183,9 +186,9 @@ git diff --check
   `apps/values.yaml`. Unreferenced values files such as `values-kind.yaml` are
   not validated; when you change one, check it with
   `helm template <chart> -f <chart>/<file>`.
-- CI also runs jactionlint, zizmor and
-  `renovate-config-validator --strict renovate.json`. Pin workflow actions to
-  commit SHAs.
+- `mise run lint` runs jactionlint, zizmor, ShellCheck and YAML lint. CI also
+  runs `renovate-config-validator --strict renovate.json`. Pin workflow actions
+  to commit SHAs.
 - Tools are pinned in `mise.toml`; checksums and download URLs live in
   `mise.lock`. After changing a tool, refresh them with `mise lock`, never by
   hand. The mise CLI version lives in the `jdx/mise-action` `version` inputs

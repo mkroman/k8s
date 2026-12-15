@@ -1,9 +1,12 @@
-name: Setup Revendor
-description: Resolve, download, verify and cache the latest attested Revendor release.
+name: Setup Release Binary
+description: Resolve, download, verify and cache an attested release binary.
 
 inputs:
+  binary:
+    description: Release binary to set up (astrarium or revendor).
+    required: true
   version:
-    description: Revendor version without the revendor-v prefix, or "latest".
+    description: Release version without the <binary>-v tag prefix, or "latest".
     required: false
     default: latest
   token:
@@ -13,10 +16,10 @@ inputs:
 
 outputs:
   version:
-    description: The resolved Revendor version.
+    description: The resolved release version.
     value: ${{ steps.release.outputs.version }}
   cache-hit:
-    description: Whether the Revendor binary was restored from the actions cache.
+    description: Whether the release binary was restored from the actions cache.
     value: ${{ steps.cache.outputs.cache-hit }}
   bin:
     description: Directory containing the installed binary.
@@ -28,6 +31,8 @@ runs:
   - name: Resolve target
     id: target
     shell: bash
+    env:
+      BINARY: ${{ inputs.binary }}
     run: |
       set -euo pipefail
       case "$(uname -m)" in
@@ -38,7 +43,7 @@ runs:
           target=aarch64-unknown-linux-gnu
           ;;
         *)
-          echo "::error::Revendor does not publish a release for $(uname -m) yet"
+          echo "::error::${BINARY} does not publish a release for $(uname -m) yet"
           exit 1
           ;;
       esac
@@ -47,44 +52,54 @@ runs:
     id: release
     shell: bash
     env:
+      BINARY: ${{ inputs.binary }}
       GH_TOKEN: ${{ inputs.token || github.token }}
       REPO: ${{ github.repository }}
       REQUESTED_VERSION: ${{ inputs.version }}
     run: |
       set -euo pipefail
+      case "${BINARY}" in
+        astrarium|revendor) ;;
+        *)
+          echo "::error::unknown binary: ${BINARY}"
+          exit 1
+          ;;
+      esac
       if [[ "${REQUESTED_VERSION}" == "latest" ]]; then
         # The repository publishes Astrarium and Revendor releases, so the
-        # newest repository release is not necessarily a Revendor release.
+        # newest repository release is not necessarily for this binary.
         tag="$(gh api "repos/${REPO}/releases?per_page=100" --jq \
-          '[.[] | select(.draft == false and .prerelease == false) | .tag_name | select(startswith("revendor-v"))][0]')"
+          "[.[] | select(.draft == false and .prerelease == false) | .tag_name | select(startswith(\"${BINARY}-v\"))][0]")"
       else
-        tag="revendor-v${REQUESTED_VERSION}"
+        tag="${BINARY}-v${REQUESTED_VERSION}"
       fi
-      if [[ ! "${tag}" =~ ^revendor-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        echo "::error::could not resolve a Revendor release (got ${tag:-nothing})"
+      if [[ ! "${tag}" =~ ^${BINARY}-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "::error::could not resolve a ${BINARY} release (got ${tag:-nothing})"
         exit 1
       fi
-      version="${tag#revendor-v}"
+      prefix="${BINARY}-v"
+      version="${tag#"${prefix}"}"
       echo "version=${version}" >>"${GITHUB_OUTPUT}"
-      echo "Resolved Revendor ${version} from ${tag}."
-  - name: Cache Revendor
+      echo "Resolved ${BINARY} ${version} from ${tag}."
+  - name: Cache Release Binary
     id: cache
     uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
     with:
-      path: ~/.local/bin/revendor
-      key: revendor-${{ steps.release.outputs.version }}-${{ runner.os }}-${{ steps.target.outputs.target }}
-  - name: Install Revendor
+      path: ~/.local/bin/${{ inputs.binary }}
+      key: ${{ inputs.binary }}-${{ steps.release.outputs.version }}-${{ runner.os }}-${{ steps.target.outputs.target }}
+  - name: Install Release Binary
     if: steps.cache.outputs.cache-hit != 'true'
     shell: bash
     env:
+      BINARY: ${{ inputs.binary }}
       GH_TOKEN: ${{ inputs.token || github.token }}
       REPO: ${{ github.repository }}
       VERSION: ${{ steps.release.outputs.version }}
       TARGET: ${{ steps.target.outputs.target }}
     run: |
       set -euo pipefail
-      tag="revendor-v${VERSION}"
-      asset="revendor-${VERSION}-${TARGET}.tar.gz"
+      tag="${BINARY}-v${VERSION}"
+      asset="${BINARY}-${VERSION}-${TARGET}.tar.gz"
       tmp="$(mktemp -d)"
       trap 'rm -rf "${tmp}"' EXIT
       gh release download "${tag}" \
@@ -101,31 +116,45 @@ runs:
         echo "::error::checksum verification failed for ${asset}"
         exit 1
       fi
-      if ! gh attestation verify "${tmp}/${asset}" \
-        --repo "${REPO}" \
-        --signer-workflow "${REPO}/.github/workflows/revendor-release.yaml" \
-        --source-ref "refs/tags/revendor-v${VERSION}"; then
+      verify_attestation() {
+        local workflow
+        # Older releases were attested by their per-project release workflows;
+        # new releases are attested by the shared reusable release workflow.
+        for workflow in \
+          "${REPO}/.github/workflows/rust-release.yaml" \
+          "${REPO}/.github/workflows/${BINARY}-release.yaml"; do
+          if gh attestation verify "${tmp}/${asset}" \
+            --repo "${REPO}" \
+            --signer-workflow "${workflow}" \
+            --source-ref "refs/tags/${BINARY}-v${VERSION}"; then
+            return 0
+          fi
+        done
+        return 1
+      }
+      if ! verify_attestation; then
         echo "::error::attestation verification failed for ${asset}"
         exit 1
       fi
       tar -xzf "${tmp}/${asset}" -C "${tmp}"
       mkdir -p "${HOME}/.local/bin"
       install -m 0755 \
-        "${tmp}/revendor-${VERSION}-${TARGET}/revendor" \
-        "${HOME}/.local/bin/revendor"
-  - name: Verify Revendor
+        "${tmp}/${BINARY}-${VERSION}-${TARGET}/${BINARY}" \
+        "${HOME}/.local/bin/${BINARY}"
+  - name: Verify Release Binary
     id: verify
     shell: bash
     env:
+      BINARY: ${{ inputs.binary }}
       VERSION: ${{ steps.release.outputs.version }}
     run: |
       set -euo pipefail
-      binary="${HOME}/.local/bin/revendor"
-      chmod +x "${binary}"
-      installed="$("${binary}" --version | awk '{print $2}')"
+      binary_path="${HOME}/.local/bin/${BINARY}"
+      chmod +x "${binary_path}"
+      installed="$("${binary_path}" --version | awk '{print $2}')"
       if [[ "${installed}" != "${VERSION}" ]]; then
-        echo "::error::expected Revendor ${VERSION}, got ${installed}"
+        echo "::error::expected ${BINARY} ${VERSION}, got ${installed}"
         exit 1
       fi
       echo "bin=${HOME}/.local/bin" >>"${GITHUB_OUTPUT}"
-      echo "Revendor ${installed} is ready."
+      echo "${BINARY} ${installed} is ready."

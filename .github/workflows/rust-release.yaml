@@ -1,15 +1,16 @@
-name: Astrarium Release
+name: Rust Release
 
 on:
   push:
     tags:
-    - "astrarium-v*"
+      - "astrarium-v*"
+      - "revendor-v*"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: astrarium-release
+  group: rust-release-${{ github.ref }}
   cancel-in-progress: false
 
 defaults:
@@ -27,6 +28,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      project: ${{ steps.project.outputs.project }}
       version: ${{ steps.version.outputs.version }}
     steps:
     - name: Checkout
@@ -34,6 +36,20 @@ jobs:
       with:
         persist-credentials: false
         fetch-depth: 0
+    - name: Resolve project
+      id: project
+      env:
+        TAG: ${{ github.ref_name }}
+      run: |
+        set -euo pipefail
+        case "${TAG}" in
+          astrarium-v*) echo "project=astrarium" >>"${GITHUB_OUTPUT}" ;;
+          revendor-v*) echo "project=revendor" >>"${GITHUB_OUTPUT}" ;;
+          *)
+            echo "::error::unexpected tag ${TAG}; expected astrarium-v<version> or revendor-v<version>"
+            exit 1
+            ;;
+        esac
     - name: Check tag ancestry
       env:
         TAG: ${{ github.ref_name }}
@@ -46,33 +62,35 @@ jobs:
         fi
         echo "Tag ${TAG} is on main."
     - name: Install Rust
-      working-directory: astrarium
+      working-directory: ${{ steps.project.outputs.project }}
       run: |
         set -euo pipefail
         rustup toolchain install --no-self-update --profile minimal
         rustc --version
     - name: Check tag against workspace version
       id: version
-      working-directory: astrarium
+      working-directory: ${{ steps.project.outputs.project }}
       env:
+        PROJECT: ${{ steps.project.outputs.project }}
         TAG: ${{ github.ref_name }}
       run: |
         set -euo pipefail
-        if [[ "${TAG}" != astrarium-v* ]]; then
-          echo "::error::unexpected tag ${TAG}; expected astrarium-v<version>"
+        prefix="${PROJECT}-v"
+        if [[ "${TAG}" != "${prefix}"* ]]; then
+          echo "::error::unexpected tag ${TAG}; expected ${prefix}<version>"
           exit 1
         fi
-        version="${TAG#astrarium-v}"
+        version="${TAG#"${prefix}"}"
         manifest_version="$(
           cargo metadata --locked --no-deps --format-version 1 |
-            jq -r '.packages[] | select(.name == "astrarium") | .version'
+            jq -r --arg package "${PROJECT}" '.packages[] | select(.name == $package) | .version'
         )"
         if [[ -z "${manifest_version}" || "${version}" != "${manifest_version}" ]]; then
-          echo "::error::tag ${TAG} does not match the astrarium workspace version ${manifest_version:-<unknown>}"
+          echo "::error::tag ${TAG} does not match the ${PROJECT} workspace version ${manifest_version:-<unknown>}"
           exit 1
         fi
         echo "version=${version}" >>"${GITHUB_OUTPUT}"
-        echo "Tag ${TAG} matches Astrarium ${version}."
+        echo "Tag ${TAG} matches ${PROJECT} ${version}."
 
   build:
     name: Build ${{ matrix.target }}
@@ -93,6 +111,7 @@ jobs:
         - target: aarch64-unknown-linux-gnu
           runner: ubuntu-24.04-arm
     env:
+      PROJECT: ${{ needs.verify.outputs.project }}
       VERSION: ${{ needs.verify.outputs.version }}
       TARGET: ${{ matrix.target }}
     steps:
@@ -102,15 +121,13 @@ jobs:
         persist-credentials: false
         fetch-depth: 1
     - name: Install Rust
-      working-directory: astrarium
+      working-directory: ${{ needs.verify.outputs.project }}
       run: |
         set -euo pipefail
-        # Use the toolchain pinned by astrarium/rust-toolchain.toml, the same
-        # one the CI checks use.
         rustup toolchain install --no-self-update --profile minimal
         rustc --version
     - name: Build release binary
-      working-directory: astrarium
+      working-directory: ${{ needs.verify.outputs.project }}
       timeout-minutes: 25
       run: |
         set -euo pipefail
@@ -118,28 +135,31 @@ jobs:
     - name: Package release
       run: |
         set -euo pipefail
-        binary="astrarium/target/${TARGET}/release/astrarium"
-        package="astrarium-${VERSION}-${TARGET}"
+        binary="${PROJECT}/target/${TARGET}/release/${PROJECT}"
+        package="${PROJECT}-${VERSION}-${TARGET}"
         staging="dist/${package}"
-        mkdir -p "${staging}/completions"
-        install -m 0755 "${binary}" "${staging}/astrarium"
-        cp astrarium/README.md "${staging}/README.md"
+        mkdir -p "${staging}"
+        install -m 0755 "${binary}" "${staging}/${PROJECT}"
+        cp "${PROJECT}/README.md" "${staging}/README.md"
         for license in LICENSE-MIT LICENSE-APACHE; do
           if [[ -f "${license}" ]]; then
             cp "${license}" "${staging}/${license}"
-          elif [[ -f "astrarium/${license}" ]]; then
-            cp "astrarium/${license}" "${staging}/${license}"
+          elif [[ -f "${PROJECT}/${license}" ]]; then
+            cp "${PROJECT}/${license}" "${staging}/${license}"
           fi
         done
-        for shell in bash zsh fish; do
-          "${binary}" completions "${shell}" >"${staging}/completions/astrarium.${shell}"
-        done
+        if [[ "${PROJECT}" == "astrarium" ]]; then
+          mkdir -p "${staging}/completions"
+          for shell in bash zsh fish; do
+            "${binary}" completions "${shell}" >"${staging}/completions/${PROJECT}.${shell}"
+          done
+        fi
         tar -C dist -czf "dist/${package}.tar.gz" "${package}"
         ls -lh "dist/${package}.tar.gz"
     - name: Upload package
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: astrarium-${{ matrix.target }}
+        name: ${{ needs.verify.outputs.project }}-${{ matrix.target }}
         path: dist/*.tar.gz
         if-no-files-found: error
         retention-days: 1
@@ -161,13 +181,14 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      PROJECT: ${{ needs.verify.outputs.project }}
       TAG: ${{ github.ref_name }}
       VERSION: ${{ needs.verify.outputs.version }}
     steps:
     - name: Download packages
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
-        pattern: astrarium-*
+        pattern: ${{ needs.verify.outputs.project }}-*
         path: dist
         merge-multiple: true
     - name: Generate checksums
@@ -179,15 +200,29 @@ jobs:
     - name: Write release notes
       run: |
         set -euo pipefail
+        case "${PROJECT}" in
+          astrarium)
+            description="Clockwork test orchestration for Kubernetes GitOps."
+            archive_note="Each archive contains the \`astrarium\` binary, the README, and bash, zsh and fish completions."
+            ;;
+          revendor)
+            description="Keep vendored upstream manifests in step with their releases."
+            archive_note="Each archive contains the \`revendor\` binary and the README."
+            ;;
+          *)
+            echo "::error::unknown Rust project: ${PROJECT}"
+            exit 1
+            ;;
+        esac
+        title="${PROJECT^} ${VERSION}"
         cat >release-notes.md <<EOF
-        ## Astrarium ${VERSION}
+        ## ${title}
 
-        Clockwork test orchestration for Kubernetes GitOps.
+        ${description}
 
-        Each archive contains the \`astrarium\` binary, the README, and bash, zsh
-        and fish completions. Verify downloads with \`sha256sum -c SHA256SUMS\`,
+        ${archive_note} Verify downloads with \`sha256sum -c SHA256SUMS\`,
         verify provenance with \`gh attestation verify <archive> --repo ${GH_REPO}\`,
-        then run \`./astrarium --version\`.
+        then run \`./${PROJECT} --version\`.
 
         See \`README.md\` in the archive for usage.
         EOF
@@ -195,6 +230,7 @@ jobs:
       id: draft
       run: |
         set -euo pipefail
+        title="${PROJECT^} ${VERSION}"
         if gh release view "${TAG}" >/dev/null 2>&1; then
           echo "::error::release ${TAG} already exists; refusing to overwrite its assets"
           exit 1
@@ -202,7 +238,7 @@ jobs:
         gh release create "${TAG}" \
           --verify-tag \
           --draft \
-          --title "Astrarium ${VERSION}" \
+          --title "${title}" \
           --notes-file release-notes.md
         # Ownership marker for the cleanup step: only a draft this run created
         # may be deleted after a later step fails.
