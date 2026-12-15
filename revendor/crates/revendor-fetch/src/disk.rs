@@ -6,18 +6,16 @@
 //! of the key, so the hash covers the key version, the source platform and the
 //! object identity.
 //!
-//! Writes stage both files in unique temporary files in the entry directory
-//! and rename them into place, with the metadata renamed last. A per-key lock
+//! Writes stage both files in temporary files in the entry directory and
+//! persist them into place, with the metadata persisted last. A per-key lock
 //! file serializes writers and keeps readers from observing a half-replaced
 //! entry, so concurrent writers cannot leave a body that disagrees with its
 //! metadata.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
-use std::process;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use jiff::Timestamp;
@@ -43,9 +41,6 @@ const META_FILE: &str = "meta.json";
 
 /// Name of the body file inside an entry directory.
 const BODY_FILE: &str = "body";
-
-/// Sequence used to make temporary file names unique within a process.
-static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// A persistent cache backend that stores entries in a directory tree.
 ///
@@ -115,34 +110,20 @@ impl DiskStore {
             fetched_at: object.fetched_at,
         };
         let meta_bytes = serde_json::to_vec(&metadata)?;
-        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let pid = process::id();
-        let body_temp = entry.join(format!(".body-{pid}-{sequence}.tmp"));
-        let meta_temp = entry.join(format!(".meta-{pid}-{sequence}.tmp"));
-        if let Err(error) = write_temp(&body_temp, object.bytes.as_ref()) {
-            let _ = fs::remove_file(&body_temp);
-            return Err(error);
-        }
-        if let Err(error) = write_temp(&meta_temp, &meta_bytes) {
-            let _ = fs::remove_file(&body_temp);
-            let _ = fs::remove_file(&meta_temp);
-            return Err(error);
-        }
         let body_path = entry.join(BODY_FILE);
         let meta_path = entry.join(META_FILE);
-        if let Err(source) = fs::rename(&body_temp, &body_path) {
-            let _ = fs::remove_file(&body_temp);
-            let _ = fs::remove_file(&meta_temp);
-            return Err(io_error(&body_path, source));
+        let body_temp = stage_temp(&entry, ".body-", object.bytes.as_ref(), &body_path)?;
+        let meta_temp = stage_temp(&entry, ".meta-", &meta_bytes, &meta_path)?;
+        if let Err(error) = body_temp.persist(&body_path) {
+            return Err(io_error(&body_path, error.error));
         }
-        if let Err(source) = fs::rename(&meta_temp, &meta_path) {
-            let _ = fs::remove_file(&meta_temp);
-            // The renamed body belongs to this failed write. Drop it together
+        if let Err(error) = meta_temp.persist(&meta_path) {
+            // The persisted body belongs to this failed write. Drop it together
             // with any older metadata so readers see an absent entry rather
             // than a body that disagrees with its metadata.
             let _ = fs::remove_file(&body_path);
             let _ = fs::remove_file(&meta_path);
-            return Err(io_error(&meta_path, source));
+            return Err(io_error(&meta_path, error.error));
         }
         Ok(())
     }
@@ -285,9 +266,27 @@ fn read_required(path: &Path, missing: &str) -> Result<Vec<u8>, CacheStoreError>
     }
 }
 
-/// Writes a temporary file inside the entry directory.
-fn write_temp(path: &Path, bytes: &[u8]) -> Result<(), CacheStoreError> {
-    fs::write(path, bytes).map_err(|source| io_error(path, source))
+/// Creates a temporary file in `directory`, writes `bytes` to it, and returns
+/// it ready to be persisted onto `target`.
+fn stage_temp(
+    directory: &Path,
+    prefix: &str,
+    bytes: &[u8],
+    target: &Path,
+) -> Result<tempfile::NamedTempFile, CacheStoreError> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(prefix);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        builder.permissions(fs::Permissions::from_mode(0o666));
+    }
+    let mut temp = builder
+        .tempfile_in(directory)
+        .map_err(|source| io_error(target, source))?;
+    temp.write_all(bytes)
+        .map_err(|source| io_error(target, source))?;
+    Ok(temp)
 }
 
 /// Opens a per-key lock file, creating it when absent.
@@ -372,6 +371,21 @@ mod tests {
     fn write_metadata(entry: &Path, metadata: &EntryMetadata) {
         let bytes = serde_json::to_vec(metadata).expect("metadata json");
         fs::write(entry.join(META_FILE), bytes).expect("metadata");
+    }
+
+    fn entry_file_names(entry: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(entry)
+            .expect("entry directory")
+            .map(|entry| {
+                entry
+                    .expect("directory entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
     }
 
     #[test]
@@ -589,18 +603,25 @@ mod tests {
         assert_eq!(&*stored.bytes, b"second");
         assert_eq!(stored.digest, object.digest);
         assert_eq!(stored.media_type.as_deref(), Some("text/plain"));
-        let mut names: Vec<String> = fs::read_dir(entry_path(&store, &key))
-            .expect("entry directory")
-            .map(|entry| {
-                entry
-                    .expect("directory entry")
-                    .file_name()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect();
-        names.sort();
-        assert_eq!(names, vec!["body", "meta.json"]);
+        assert_eq!(
+            entry_file_names(&entry_path(&store, &key)),
+            vec!["body", "meta.json"]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn leaves_no_temporary_files_after_a_write() -> Result<(), CacheStoreError> {
+        let temp = TempDir::new().expect("temp dir");
+        let store = DiskStore::new(temp.path().join("cache"))?;
+        let key = key_for("no-temporaries");
+        store
+            .put(&key, &CachedObject::new(b"hello".to_vec(), None))
+            .await?;
+        assert_eq!(
+            entry_file_names(&entry_path(&store, &key)),
+            vec!["body", "meta.json"]
+        );
         Ok(())
     }
 
