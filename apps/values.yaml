@@ -981,9 +981,6 @@ applications:
 #    that Application and its resources.
 applicationSets:
   - name: chadgpt
-    # Temporary: keep child resources alive while these ApplicationSets adopt
-    # the previously chart-rendered Applications. Remove after the first sync.
-    preserveResourcesOnDeletion: true
     source:
       repoURL: https://github.com/mkroman/k8s
       path: chadgpt
@@ -1005,9 +1002,6 @@ applicationSets:
 
   - name: mqtt2prometheus
     project: mqtt2prometheus
-    # Temporary: keep child resources alive while these ApplicationSets adopt
-    # the previously chart-rendered Applications. Remove after the first sync.
-    preserveResourcesOnDeletion: true
     source:
       repoURL: https://github.com/mkroman/k8s
       path: mqtt2prometheus
@@ -1022,9 +1016,6 @@ applicationSets:
 
   - name: zeta
     project: zeta
-    # Temporary: keep child resources alive while these ApplicationSets adopt
-    # the previously chart-rendered Applications. Remove after the first sync.
-    preserveResourcesOnDeletion: true
     source:
       repoURL: https://github.com/mkroman/k8s
       path: zeta

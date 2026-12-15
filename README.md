@@ -40,8 +40,10 @@ the headless Argo CD overlay), not a separate shell harness.
 | agentgateway                | [`agentgateway`](agentgateway/)                  | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=agentgateway)](https://argo-cd.infra.rwx.im/applications/agentgateway) |
 | cert-manager                | [`cert-manager`](cert-manager/)                  | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=cert-manager)](https://argo-cd.infra.rwx.im/applications/cert-manager) |
 | chadgpt                     | [`chadgpt`](chadgpt/)                           | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=chadgpt)](https://argo-cd.infra.rwx.im/applications/chadgpt) |
+| chadgpt-gork                | [`chadgpt`](chadgpt/)                           | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=chadgpt-gork)](https://argo-cd.infra.rwx.im/applications/chadgpt-gork) |
 | chadgpt-magistr             | [`chadgpt`](chadgpt/)                           | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=chadgpt-magistr)](https://argo-cd.infra.rwx.im/applications/chadgpt-magistr) |
 | cloudnative-pg              | [`cloudnative-pg`](cloudnative-pg/)              | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=cloudnative-pg)](https://argo-cd.infra.rwx.im/applications/cloudnative-pg) |
+| cluster-exporters           | [`monitoring/cluster-exporters`](monitoring/cluster-exporters/) | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=cluster-exporters)](https://argo-cd.infra.rwx.im/applications/cluster-exporters) |
 | gateway-api                 | [`gateway-api`](gateway-api/)                    | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=gateway-api)](https://argo-cd.infra.rwx.im/applications/gateway-api) |
 | grafana                     | [`grafana`](grafana/)                           | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=grafana)](https://argo-cd.infra.rwx.im/applications/grafana) |
 | longhorn                    | [`longhorn`](longhorn/)                         | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=longhorn)](https://argo-cd.infra.rwx.im/applications/longhorn) |
@@ -59,6 +61,7 @@ the headless Argo CD overlay), not a separate shell harness.
 | prometheus-operator         | [`prometheus-operator/base`](prometheus-operator/base/) | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=prometheus-operator)](https://argo-cd.infra.rwx.im/applications/prometheus-operator) |
 | quickwit                    | [`quickwit`](quickwit/)                         | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=quickwit)](https://argo-cd.infra.rwx.im/applications/quickwit) |
 | redis                       | [`redis`](redis/)                               | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=redis)](https://argo-cd.infra.rwx.im/applications/redis) |
+| renovate                    | [`renovate`](renovate/)                         | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=renovate)](https://argo-cd.infra.rwx.im/applications/renovate) |
 | sealed-secrets              | [`sealed-secrets`](sealed-secrets/)              | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=sealed-secrets)](https://argo-cd.infra.rwx.im/applications/sealed-secrets) |
 | ser2net                     | [`ser2net`](ser2net/)                           | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=ser2net)](https://argo-cd.infra.rwx.im/applications/ser2net) |
 | spegel                      | [`spegel`](spegel/)                              | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=spegel)](https://argo-cd.infra.rwx.im/applications/spegel) |
@@ -67,6 +70,7 @@ the headless Argo CD overlay), not a separate shell harness.
 | vector-agent                | [`vector`](vector/)                             | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=vector-agent)](https://argo-cd.infra.rwx.im/applications/vector-agent) |
 | vector-aggregator           | [`vector`](vector/)                             | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=vector-aggregator)](https://argo-cd.infra.rwx.im/applications/vector-aggregator) |
 | zeta                        | [`zeta`](zeta/)                                 | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=zeta)](https://argo-cd.infra.rwx.im/applications/zeta) |
+| zeta-magistr                | [`zeta`](zeta/)                                 | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=zeta-magistr)](https://argo-cd.infra.rwx.im/applications/zeta-magistr) |
 | zigbee2mqtt                 | [`zigbee2mqtt`](zigbee2mqtt/)                   | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=zigbee2mqtt)](https://argo-cd.infra.rwx.im/applications/zigbee2mqtt) |
 
 Container images built from this repository are documented in
