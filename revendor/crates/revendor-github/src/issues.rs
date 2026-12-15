@@ -38,6 +38,10 @@ struct RawIssueNode {
 #[derive(Debug, Deserialize)]
 struct RawGraphQlError {
     message: String,
+    #[serde(rename = "type", default)]
+    kind: Option<String>,
+    #[serde(default)]
+    path: Vec<serde_json::Value>,
 }
 
 impl Client {
@@ -93,14 +97,16 @@ fn issue_query(numbers: &[u64]) -> String {
 }
 
 fn decode_issue_lookup(response: RawIssueLookup, numbers: &[u64]) -> Result<Vec<u64>> {
-    if !response.errors.is_empty() {
-        let message = response
-            .errors
-            .into_iter()
-            .map(|error| error.message)
-            .collect::<Vec<_>>()
-            .join("; ");
-        return Err(GithubError::GraphQl { message });
+    let errors: Vec<_> = response
+        .errors
+        .into_iter()
+        .filter(|error| !is_missing_alias_error(error, numbers.len()))
+        .map(|error| error.message)
+        .collect();
+    if !errors.is_empty() {
+        return Err(GithubError::GraphQl {
+            message: errors.join("; "),
+        });
     }
     let data = response.data.ok_or_else(|| GithubError::MissingField {
         context: "issue lookup".to_owned(),
@@ -125,6 +131,23 @@ fn decode_issue_lookup(response: RawIssueLookup, numbers: &[u64]) -> Result<Vec<
         }
     }
     Ok(existing)
+}
+
+fn is_missing_alias_error(error: &RawGraphQlError, requested: usize) -> bool {
+    if error.kind.as_deref() != Some("NOT_FOUND") {
+        return false;
+    }
+    let [repository, alias] = error.path.as_slice() else {
+        return false;
+    };
+    if repository.as_str() != Some("repository") {
+        return false;
+    }
+    alias
+        .as_str()
+        .and_then(|alias| alias.strip_prefix('i'))
+        .and_then(|index| index.parse::<usize>().ok())
+        .is_some_and(|index| index < requested)
 }
 
 #[cfg(test)]
@@ -163,6 +186,29 @@ mod tests {
     }
 
     #[test]
+    fn ignores_not_found_errors_for_requested_aliases() -> std::result::Result<(), serde_json::Error>
+    {
+        let value = serde_json::json!({
+            "data": {
+                "repository": {
+                    "i0": {"__typename": "Issue"},
+                    "i1": null,
+                    "i2": {"__typename": "PullRequest"}
+                }
+            },
+            "errors": [{
+                "type": "NOT_FOUND",
+                "path": ["repository", "i1"],
+                "message": "Could not resolve to an Issue or PullRequest with the number of 42."
+            }]
+        });
+        let response: RawIssueLookup = serde_json::from_value(value)?;
+        let existing = decode_issue_lookup(response, &[7, 42, 99]).expect("issue lookup decodes");
+        assert_eq!(existing, vec![7, 99]);
+        Ok(())
+    }
+
+    #[test]
     fn surfaces_graphql_errors() -> std::result::Result<(), serde_json::Error> {
         let value = serde_json::json!({
             "errors": [{"message": "rate limited"}]
@@ -171,6 +217,45 @@ mod tests {
         assert!(matches!(
             decode_issue_lookup(response, &[7]),
             Err(GithubError::GraphQl { message }) if message == "rate limited"
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_not_found_errors_that_do_not_name_a_requested_alias()
+    -> std::result::Result<(), serde_json::Error> {
+        let value = serde_json::json!({
+            "data": {"repository": null},
+            "errors": [{
+                "type": "NOT_FOUND",
+                "path": ["repository"],
+                "message": "Could not resolve to a Repository with the name 'example/missing'."
+            }]
+        });
+        let response: RawIssueLookup = serde_json::from_value(value)?;
+        assert!(matches!(
+            decode_issue_lookup(response, &[7]),
+            Err(GithubError::GraphQl { message })
+                if message.contains("Could not resolve to a Repository")
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn surfaces_non_not_found_errors_even_with_partial_data()
+    -> std::result::Result<(), serde_json::Error> {
+        let value = serde_json::json!({
+            "data": {"repository": {"i0": {"__typename": "Issue"}}},
+            "errors": [{
+                "type": "FORBIDDEN",
+                "path": ["repository", "i0"],
+                "message": "Resource not accessible"
+            }]
+        });
+        let response: RawIssueLookup = serde_json::from_value(value)?;
+        assert!(matches!(
+            decode_issue_lookup(response, &[7]),
+            Err(GithubError::GraphQl { message }) if message == "Resource not accessible"
         ));
         Ok(())
     }
