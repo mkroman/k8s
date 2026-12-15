@@ -65,8 +65,9 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
 - Native `astrarium.toml` mode remains supported. This repository opts into
   the typed, read-only `[catalog]` adapter for its existing app-of-apps
   catalogues (`apps/values.yaml` and `hack/e2e/apps.yaml`). The adapter imports
-  projects, namespaces, applications and Helm repositories before normal
-  validation; it does not use the production `apps` chart for deployment.
+  projects, namespaces, applications, applicationSets and Helm repositories
+  before normal validation; it does not use the production `apps` chart for
+  deployment.
   A manifest must use either native tables or `[catalog]`, never both. Create
   Namespaces, AppProjects, and Applications directly from Rust.
 - Keep the production `apps` chart as the app-of-apps source of truth for
