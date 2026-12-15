@@ -209,6 +209,18 @@
       "minimumReleaseAge": "3 days"
     },
     {
+      "description": "Point Connect image updates at the 1Password Connect repository and CHANGELOG instead of the Chainguard base-image labels the image inherits",
+      "matchPackageNames": [
+        "1password/connect-api",
+        "1password/connect-sync"
+      ],
+      "sourceUrl": "https://github.com/1Password/connect",
+      "changelogUrl": "https://github.com/1Password/connect/blob/main/CHANGELOG.md",
+      "prBodyDefinitions": {
+        "Package": "[{{{depName}}}]({{{sourceUrl}}}) ([changelog]({{{changelogUrl}}}))"
+      }
+    },
+    {
       "description": "The self-hosted Renovate image is controlled by the chart appVersion",
       "matchManagers": [
         "helm-values"
