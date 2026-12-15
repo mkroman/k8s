@@ -45,6 +45,7 @@ select a group:
 | --- | --- |
 | `mise run lint` | every `lint:*` task |
 | `mise run lint:workflows` | `jactionlint` over the workflows and composite actions |
+| `mise run lint:zizmor` | `zizmor .github` workflow security audit |
 | `mise run lint:shell` | `shellcheck hack/ci/*.sh` |
 | `mise run lint:yaml` | `lint-yaml.sh` |
 | `mise run validate` | the manifest and chart validations below, except Vector |
@@ -196,11 +197,11 @@ this with a raw `actions/cache` of `target/`, which grows without pruning and
 evicts more useful entries from the 10 GB repository cache.
 
 The workflows use official `actions/*` and `azure/*` actions, `jdx/mise-action`,
-`Swatinem/rust-cache`, the official zizmor action, and the pinned
-`docker/login-action` used by the image build. The e2e job pulls its host
-images through the configured registry proxy; kind nodes pull workload images
-through the containerd mirror configuration. The CLI tools are installed by
-`jdx/mise-action` from `mise.toml` and verified against `mise.lock`.
+`Swatinem/rust-cache`, and the pinned `docker/login-action` used by the image
+build. The e2e job pulls its host images through the configured registry proxy;
+kind nodes pull workload images through the containerd mirror configuration.
+The CLI tools, including zizmor, are installed by `jdx/mise-action` from
+`mise.toml` and verified against `mise.lock`.
 
 All actions are pinned to commit SHAs. Workflows use read-only `contents`
 permissions, `persist-credentials: false`, per-workflow concurrency, and

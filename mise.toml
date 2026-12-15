@@ -26,6 +26,7 @@ kubeconform = "0.8.0"
 shellcheck = "0.12.0"
 vector = "0.63.0"
 yq = "4.54.3"
+zizmor = "1.33.1"
 
 # Helm publishes only signature assets on GitHub, not installable archives.
 # The alias keeps GitHub as the version source; the archive comes from the
@@ -46,6 +47,11 @@ tags = "lint"
 # jactionlint reads the profile and durable ignores from
 # .github/jactionlint.yaml.
 run = "jactionlint"
+
+[tasks."lint:zizmor"]
+description = "Audit GitHub workflows and composite actions with zizmor"
+tags = "lint"
+run = "mise exec -- zizmor .github"
 
 [tasks."lint:shell"]
 description = "Run ShellCheck over the hack/ci scripts"
