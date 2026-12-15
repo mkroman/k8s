@@ -2,10 +2,8 @@
 
 use std::fmt::Write as _;
 
-use comrak::Arena;
-use comrak::nodes::{AstNode, NodeLink, NodeValue};
-
 use super::model::ChangeSet;
+use super::release_notes;
 use crate::catalog::Component;
 use crate::markdown::escape_markdown;
 use crate::release::ReleaseNote;
@@ -105,7 +103,7 @@ fn render_release_notes(notes: &[ReleaseNote], repository: &str) -> String {
         );
         match &note.body {
             Some(body) => {
-                let sanitized = sanitize_release_note(body, repository);
+                let sanitized = release_notes::render_body(body, repository);
                 out.push_str(&sanitized);
                 if !sanitized.ends_with('\n') {
                     out.push('\n');
@@ -115,163 +113,6 @@ fn render_release_notes(notes: &[ReleaseNote], repository: &str) -> String {
         }
     }
     out
-}
-
-/// Parses a release-note body, drops raw HTML nodes (including comments such as
-/// `<!-- 1.28 -->`), links `#123` issue references to the upstream repository,
-/// and renders `CommonMark`.
-fn sanitize_release_note(body: &str, repository: &str) -> String {
-    let mut options = comrak::Options::default();
-    options.extension.table = true;
-    options.extension.strikethrough = true;
-    options.extension.autolink = true;
-    options.extension.tasklist = true;
-    options.extension.footnotes = true;
-    options.extension.description_lists = true;
-    options.parse.escaped_char_spans = true;
-
-    let arena = Arena::new();
-    let root = comrak::parse_document(&arena, body, &options);
-    let mut html_nodes = Vec::new();
-    for node in root.descendants() {
-        let is_html = matches!(
-            node.data.borrow().value,
-            NodeValue::HtmlBlock(_) | NodeValue::HtmlInline(_)
-        );
-        if is_html {
-            html_nodes.push(node);
-        }
-    }
-    for node in html_nodes {
-        node.detach();
-    }
-    link_issue_references(&arena, root, repository);
-
-    let mut output = String::new();
-    if comrak::format_commonmark(root, &options, &mut output).is_err() {
-        output.clear();
-    }
-    output
-}
-
-fn link_issue_references<'a>(arena: &'a Arena<'a>, root: &'a AstNode<'a>, repository: &str) {
-    let mut candidates = Vec::new();
-    for node in root.descendants() {
-        let text = {
-            let data = node.data.borrow();
-            match &data.value {
-                NodeValue::Text(text) => text.to_string(),
-                _ => continue,
-            }
-        };
-        let inside_skipped = node.ancestors().skip(1).any(|ancestor| {
-            matches!(
-                ancestor.data().value,
-                NodeValue::Link(_)
-                    | NodeValue::Image(_)
-                    | NodeValue::WikiLink(_)
-                    | NodeValue::Escaped
-            )
-        });
-        if !inside_skipped {
-            candidates.push((node, text));
-        }
-    }
-    for (node, text) in candidates {
-        rewrite_issue_references(arena, node, &text, repository);
-    }
-}
-
-fn rewrite_issue_references<'a>(
-    arena: &'a Arena<'a>,
-    node: &'a AstNode<'a>,
-    text: &str,
-    repository: &str,
-) {
-    let mut replacements: Vec<&'a AstNode<'a>> = Vec::new();
-    let mut cursor = 0;
-    for issue in find_issue_references(text) {
-        if issue.start > cursor {
-            replacements.push(text_node(arena, &text[cursor..issue.start]));
-        }
-        let link = arena.alloc(
-            NodeValue::Link(Box::new(NodeLink::new(
-                format!("https://github.com/{repository}/issues/{}", issue.number),
-                "",
-            )))
-            .into(),
-        );
-        // The CommonMark formatter escapes `#` in text labels; the label is
-        // only `#` plus ASCII digits, so emit it verbatim inside the link node.
-        let label = arena.alloc(NodeValue::Raw(format!("#{}", issue.number)).into());
-        link.append(label);
-        replacements.push(link);
-        cursor = issue.end;
-    }
-    if replacements.is_empty() {
-        return;
-    }
-    if cursor < text.len() {
-        replacements.push(text_node(arena, &text[cursor..]));
-    }
-    let mut previous = node;
-    for replacement in replacements {
-        previous.insert_after(replacement);
-        previous = replacement;
-    }
-    node.detach();
-}
-
-fn text_node<'a>(arena: &'a Arena<'a>, text: &str) -> &'a AstNode<'a> {
-    arena.alloc(NodeValue::Text(text.to_owned().into()).into())
-}
-
-struct IssueReference<'a> {
-    start: usize,
-    end: usize,
-    number: &'a str,
-}
-
-fn find_issue_references(text: &str) -> impl Iterator<Item = IssueReference<'_>> {
-    let bytes = text.as_bytes();
-    let mut references = Vec::new();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] != b'#' {
-            index += 1;
-            continue;
-        }
-        let start = index;
-        let prefix_ok = text[..start].chars().next_back().is_none_or(|character| {
-            !(character.is_alphanumeric() || matches!(character, '_' | '/' | '#' | '&'))
-        });
-        if !prefix_ok {
-            index += 1;
-            continue;
-        }
-        let digits_start = start + 1;
-        let mut end = digits_start;
-        while end < bytes.len() && bytes[end].is_ascii_digit() {
-            end += 1;
-        }
-        let valid_number = end > digits_start && bytes[digits_start] != b'0' && {
-            text[end..]
-                .chars()
-                .next()
-                .is_none_or(|character| !(character.is_alphanumeric() || character == '_'))
-        };
-        if !valid_number {
-            index = end.max(digits_start);
-            continue;
-        }
-        references.push(IssueReference {
-            start,
-            end,
-            number: &text[digits_start..end],
-        });
-        index = end;
-    }
-    references.into_iter()
 }
 
 fn assemble_body(prefix: &str, notes: &str, suffix: &str) -> String {
@@ -316,38 +157,6 @@ mod tests {
         let body = assemble_body(&prefix, &notes, &suffix);
         assert!(body.chars().count() <= PR_BODY_LIMIT);
         assert!(body.contains("truncated"));
-    }
-
-    #[test]
-    fn strips_release_note_html_comments_and_links_issues() {
-        let sanitized = sanitize_release_note(
-            "Fixes #12, pings @team and <b>bold</b>\n<!-- 1.28 -->\nkept",
-            "example/demo",
-        );
-        assert!(!sanitized.contains("<!--"));
-        assert!(!sanitized.contains("<b>"));
-        assert!(sanitized.contains("kept"));
-        assert!(sanitized.contains("Fixes [#12](https://github.com/example/demo/issues/12)"));
-        assert!(sanitized.contains("\\@team"));
-        assert!(!sanitized.contains("&lt;b&gt;"));
-    }
-
-    #[test]
-    fn leaves_issue_like_text_in_code_links_and_other_repositories_alone() {
-        let sanitized = sanitize_release_note(
-            "See [#34](https://example.com), `#56`, <https://example.com/#78>, other/repo#90, #0, and \\#11.\n\n```\n#12\n```",
-            "example/demo",
-        );
-        assert!(sanitized.contains("https://example.com"));
-        assert!(sanitized.contains("`#56`"));
-        assert!(sanitized.contains("https://example.com/"), "{sanitized:?}");
-        assert!(sanitized.contains("other/repo"));
-        assert!(sanitized.contains("\\#11"));
-        assert!(
-            !sanitized.contains("https://github.com/example/demo/issues/"),
-            "{sanitized:?}"
-        );
-        assert!(sanitized.contains("#12"));
     }
 
     #[test]

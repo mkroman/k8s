@@ -6,6 +6,7 @@ mod apply;
 mod build;
 mod model;
 mod pr;
+mod release_notes;
 
 pub use apply::apply;
 pub use build::{BuildOptions, Upstream, build};
