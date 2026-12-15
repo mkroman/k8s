@@ -11,6 +11,7 @@ use astrarium_toolchain::command::{CommandRunner, CommandSpec, Tool};
 
 use crate::error::RenderError;
 use crate::output::{content_hash, manifest_count};
+use crate::package::package_chart;
 use crate::rendered::{RenderedApp, default_chart_version};
 use crate::renderer::ChartRenderer;
 use crate::request::RenderRequest;
@@ -135,20 +136,15 @@ impl KustomizeRenderer {
             &rendered.stdout,
         )?;
 
-        std::fs::create_dir_all(&request.output_dir)
-            .map_err(|source| RenderError::io(request.output_dir.clone(), source))?;
-        let output_dir = std::fs::canonicalize(&request.output_dir)
-            .map_err(|source| RenderError::io(request.output_dir.clone(), source))?;
-        let package = CommandSpec::with_program(Tool::Helm, &request.toolchain.helm_program)
-            .args(["package", &wrapper.directory.display().to_string()])
-            .arg("--destination")
-            .arg(output_dir.display().to_string())
-            .arg("--version")
-            .arg(version.to_string())
-            .timeout(request.toolchain.timeout);
-        self.runner.run(package).await?;
-
-        let chart_path = output_dir.join(format!("{}-{version}.tgz", wrapper.name));
+        let chart_path = package_chart(
+            self.runner.as_ref(),
+            request,
+            &wrapper.directory,
+            &wrapper.name,
+            &version,
+            &[],
+        )
+        .await?;
         let hash_parts = [
             ("chart-name".to_owned(), wrapper.name.clone().into_bytes()),
             ("chart-version".to_owned(), version.to_string().into_bytes()),

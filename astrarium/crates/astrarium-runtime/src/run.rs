@@ -39,8 +39,8 @@ use astrarium_kube::argocd::{
 use astrarium_kube::cluster::{ClusterHandle, ClusterOptions, KindCluster};
 use astrarium_kube::kube::{ApplyOptions, KubeApi, KubeClient};
 use astrarium_render::{
-    ChartRenderer, ChartRepositoryServer, HelmHome, HttpChartRepository, RenderRequest,
-    RenderedApp, Renderers, ServedChartRepository,
+    ChartRenderer, HelmHome, HttpChartRepository, RenderRequest, RenderedApp, Renderers,
+    ServedChartRepository,
 };
 use astrarium_suite::NamespaceName;
 use astrarium_suite::clock::Clock;

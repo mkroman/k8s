@@ -27,6 +27,7 @@ mod error;
 mod helm;
 mod kustomize;
 mod output;
+mod package;
 mod rendered;
 mod renderer;
 mod repository;
@@ -46,8 +47,6 @@ pub use kustomize::{
 pub use output::manifest_count;
 pub use rendered::{RenderedApp, default_chart_version};
 pub use renderer::{ChartRenderer, Renderers};
-pub use repository::{
-    ChartRepositoryServer, HttpChartRepository, ServedChartRepository, resolve_host,
-};
+pub use repository::{HttpChartRepository, ServedChartRepository, resolve_host};
 pub use request::{RenderRequest, RenderToolchain, RenderValues};
 pub use values::{load_values_file, merge_values, merged_values};
