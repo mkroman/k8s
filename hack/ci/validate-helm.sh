@@ -53,7 +53,7 @@ collect_charts() {
 }
 
 collect_values_overlays() {
-  local chart values_file rows
+  local chart values_file row rows
 
   if [[ ! -f "${APPS_VALUES}" ]]; then
     printf '::error title=Helm validation::%s is missing; cannot validate referenced values files.\n' \
@@ -62,24 +62,25 @@ collect_values_overlays() {
   fi
 
   # Collect values files from single-instance applications and from
-  # applicationSets, treating missing or null catalog lists as empty. The
-  # final sort -u orders and deduplicates the (chart, values file) pairs.
-  # shellcheck disable=SC2016 # $chart is a yq variable, not a shell variable.
+  # applicationSets, treating missing or null catalog lists as empty. Missing
+  # source.path or valueFile values become empty fields so the incomplete
+  # reference check below rejects them. The final sort -u orders and
+  # deduplicates the (chart, values file) pairs.
+  # shellcheck disable=SC2016 # $chart and $file are yq variables, not shell variables.
   if ! rows="$(
     yq -r '
       (
         (.applications // [])[]
         | select(.source.helm.valueFiles != null)
-        | .source.path as $chart
+        | (.source.path // "") as $chart
         | .source.helm.valueFiles[]
-        | "\($chart)\t\(.)"
+        | ((. // "") as $file | $chart + "\t" + $file)
       ),
       (
         (.applicationSets // [])[]
-        | .source.path as $chart
+        | (.source.path // "") as $chart
         | (.elements // [])[]
-        | select(.valueFile != null)
-        | "\($chart)\t\(.valueFile)"
+        | ((.valueFile // "") as $file | $chart + "\t" + $file)
       )
     ' "${APPS_VALUES}" | sort -u
   )"; then
@@ -88,10 +89,11 @@ collect_values_overlays() {
     return 1
   fi
 
-  while IFS=$'\t' read -r chart values_file; do
-    if [[ -z "${chart}" && -z "${values_file}" ]]; then
+  while IFS= read -r row; do
+    if [[ -z "${row}" ]]; then
       continue
     fi
+    IFS=$'\t' read -r chart values_file <<<"${row}"
     if [[ -z "${chart}" || -z "${values_file}" ]]; then
       printf '::error title=Helm validation::apps/values.yaml contains an incomplete values-file reference.\n' >&2
       return 1

@@ -115,8 +115,34 @@ add_upgrade_images() {
     return 0
   fi
 
-  entry="$(yq -o=json -I=0 \
-    ".applications[] | select(.name == \"${app}\")" "${VALUES_FILE}")"
+  entry="$(
+    yq -o=json -I=0 \
+      '{"applications": (.applications // []), "applicationSets": (.applicationSets // [])}' \
+      "${VALUES_FILE}" |
+      jq -c --arg app "${app}" '
+        [
+          ((.applications // [])[] | select(.name == $app)),
+          (
+            (.applicationSets // [])[] as $applicationSet
+            | ($applicationSet.elements // [])[]
+            | select(.name == $app)
+            | {
+                name: .name,
+                project: (.project // $applicationSet.project),
+                destination: {
+                  namespace: (.namespace // .name)
+                },
+                source: {
+                  path: $applicationSet.source.path,
+                  helm: {
+                    valueFiles: [.valueFile]
+                  }
+                }
+              }
+          )
+        ] | .[0] // empty
+      '
+  )"
   [[ -n "${entry}" ]] || die "${app} is not defined in apps/values.yaml"
 
   path="$(jq -r '.source.path // .name' <<<"${entry}")"
