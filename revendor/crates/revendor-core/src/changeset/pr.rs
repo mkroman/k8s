@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use comrak::Arena;
-use comrak::nodes::{AstNode, NodeValue};
+use comrak::nodes::{AstNode, NodeLink, NodeValue};
 
 use super::model::ChangeSet;
 use crate::catalog::Component;
@@ -194,11 +194,18 @@ fn rewrite_issue_references<'a>(
         if issue.start > cursor {
             replacements.push(text_node(arena, &text[cursor..issue.start]));
         }
-        let link = format!(
-            "[#{}](https://github.com/{repository}/issues/{})",
-            issue.number, issue.number
+        let link = arena.alloc(
+            NodeValue::Link(Box::new(NodeLink::new(
+                format!("https://github.com/{repository}/issues/{}", issue.number),
+                "",
+            )))
+            .into(),
         );
-        replacements.push(arena.alloc(NodeValue::Raw(link).into()));
+        // The CommonMark formatter escapes `#` in text labels; the label is
+        // only `#` plus ASCII digits, so emit it verbatim inside the link node.
+        let label = arena.alloc(NodeValue::Raw(format!("#{}", issue.number)).into());
+        link.append(label);
+        replacements.push(link);
         cursor = issue.end;
     }
     if replacements.is_empty() {
