@@ -152,6 +152,13 @@ project must allow.
 - A `packageRule` groups the chart and both images into one
   `1password-connect` PR and applies `minimumReleaseAge: 3 days`, because
   merging to `main` deploys immediately via Argo CD.
+- The Connect images inherit Chainguard's `glibc-dynamic` base-image
+  `org.opencontainers.image.source` and `.url` labels, so Renovate's `docker`
+  datasource would otherwise link updates to that base image. Another
+  `packageRule` overrides `sourceUrl` and `changelogUrl` with the upstream
+  [1Password/connect](https://github.com/1Password/connect) repository and its
+  [CHANGELOG](https://github.com/1Password/connect/blob/main/CHANGELOG.md),
+  and overrides the PR table's Package column to use those links.
 - Digest pinning is disabled for this chart's values file (see above).
 
 ## Observability
