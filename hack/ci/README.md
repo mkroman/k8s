@@ -10,7 +10,7 @@ locally so failures can be reproduced without pushing.
 | `lint-yaml.sh` | Plain YAML syntax and duplicate keys. Helm templates are excluded because they contain Go templating. |
 | `validate-kustomize.sh` | Every `kustomization.yaml` builds, then kubeconform validates the rendered manifests. |
 | `validate-app-of-apps.sh` | The root `apps` Application keeps `ServerSideApply=true` and `ServerSideDiff=true`, so Argo CD's controller-owned delete-hook finalizers stay out of the app-of-apps diff. |
-| `validate-helm.sh` | Every chart builds its dependencies, lints, and renders with its default values; kubeconform validates the result. Every values file referenced by `apps/values.yaml` is also rendered, and a missing referenced file fails the check. |
+| `validate-helm.sh` | Every chart builds its dependencies, lints, and renders with its default values; kubeconform validates the result. Every values file referenced by applications and applicationSets in `apps/values.yaml` is also rendered, and a missing referenced file fails the check. |
 | `validate-chart-cases.sh` | Data-driven render and negative-render cases under `chart-cases/`. |
 | `validate-e2e-contract.sh` | Every Helm app that exposes `e2e` has the standard probe labels, hooks, image, and restricted security context. |
 | `validate-ci-images.sh` | The kind node image, compose images, and rendered upgrade-app images exist in the prefixed registry. Uses `docker buildx imagetools inspect`. |

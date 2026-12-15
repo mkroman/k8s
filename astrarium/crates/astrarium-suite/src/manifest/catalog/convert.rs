@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use super::CatalogError;
 use super::index::{Indexed, ProjectIndex, destination_namespace};
 use super::model::{
-    CatalogApplication, CatalogNamespace, CatalogProject, CatalogPrometheusTargets,
-    CatalogResourceKind, CatalogResourceRef, CatalogStaleProbeResources, CatalogUpgrade,
-    CatalogUpgradeDefaults, E2eApp,
+    CatalogApplication, CatalogApplicationSet, CatalogDestination, CatalogHelm, CatalogNamespace,
+    CatalogProject, CatalogPrometheusTargets, CatalogResourceKind, CatalogResourceRef,
+    CatalogSource, CatalogStaleProbeResources, CatalogUpgrade, CatalogUpgradeDefaults, E2eApp,
 };
 use crate::manifest::{
     AppSpec, HelmOptions, KustomizeOptions, NamespaceSpec, ProjectDestination, ProjectSpec,
@@ -101,6 +101,59 @@ pub(super) fn namespace_spec(
         labels,
         annotations,
     })
+}
+
+pub(super) fn application_set_applications(
+    application_sets: Vec<CatalogApplicationSet>,
+) -> Result<Vec<CatalogApplication>, CatalogError> {
+    let mut applications = Vec::new();
+    for application_set in application_sets {
+        let CatalogApplicationSet {
+            name: application_set_name,
+            project: application_set_project,
+            source,
+            elements,
+            sync_policy,
+        } = application_set;
+        for element in elements {
+            let project = element
+                .project
+                .as_deref()
+                .filter(|project| !project.is_empty())
+                .or_else(|| {
+                    application_set_project
+                        .as_deref()
+                        .filter(|project| !project.is_empty())
+                })
+                .map(str::to_owned)
+                .ok_or_else(|| CatalogError::MissingApplicationSetProject {
+                    application_set: application_set_name.clone(),
+                    element: element.name.clone(),
+                })?;
+            let namespace = element
+                .namespace
+                .filter(|namespace| !namespace.is_empty())
+                .unwrap_or_else(|| element.name.clone());
+            applications.push(CatalogApplication {
+                name: element.name,
+                project,
+                destination: Some(CatalogDestination {
+                    server: None,
+                    name: Some("in-cluster".to_owned()),
+                    namespace,
+                }),
+                source: CatalogSource {
+                    path: source.path.clone(),
+                    helm: Some(CatalogHelm {
+                        value_files: vec![element.value_file],
+                    }),
+                },
+                annotations: BTreeMap::new(),
+                sync_policy: sync_policy.clone(),
+            });
+        }
+    }
+    Ok(applications)
 }
 
 #[allow(clippy::too_many_arguments)]

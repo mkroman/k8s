@@ -13,7 +13,8 @@ pub(in crate::manifest) struct CatalogSuite {
     /// Namespaces required by the selected applications and project
     /// destinations.
     pub namespaces: Vec<NamespaceSpec>,
-    /// Applications listed in the e2e catalogue.
+    /// Applications selected by the e2e catalogue, including `ApplicationSet`
+    /// elements.
     pub apps: Vec<AppSpec>,
     /// Helm repositories from the e2e catalogue.
     pub helm_repositories: Vec<HelmRepository>,

@@ -14,9 +14,12 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
   - `projects`: AppProjects
   - `namespaces`: every Namespace, with Pod Security labels. Applications do
     not use `CreateNamespace`, so a new namespace must be added here.
-  - `applications`: local apps; external repositories live in `apps-of-apps/`
-- A chart directory with no `applications` entry is not deployed (for
-  example `immich`, `kanidm`, `flaresolverr`).
+  - `applications`: local apps
+  - `applicationSets`: multi-instance charts, one element per Application.
+    Element names are the Application names; renaming or removing an element
+    deletes that Application and its resources.
+- A chart directory with no `applications` or `applicationSets` entry is not
+  deployed (for example `immich`, `kanidm`, `flaresolverr`).
 - AppProject defaults in `apps/templates/appproject.yaml`: if
   `clusterResourceWhitelist` is omitted it renders `[]`, so no cluster-scoped
   kinds are allowed. If neither namespace list is set, ResourceQuota,
@@ -175,10 +178,10 @@ git diff --check
 - `astrarium/Cargo.toml` limits `dev`/`test` debug info to
   `line-tables-only` for workspace crates and disables it for dependencies, so
   backtraces keep file:line only.
-- `validate-helm.sh` renders each chart only with its default `values.yaml`.
-  Other values files are never validated: `values-prod.yaml`,
-  `values-magistr.yaml`, `values-topic-metrics.yaml` and `values-kind.yaml`.
-  When you change one, check it with
+- `validate-helm.sh` renders each chart with its default `values.yaml` and
+  every values file referenced by `applications` or `applicationSets` in
+  `apps/values.yaml`. Unreferenced values files such as `values-kind.yaml` are
+  not validated; when you change one, check it with
   `helm template <chart> -f <chart>/<file>`.
 - CI also runs jactionlint, zizmor and
   `renovate-config-validator --strict renovate.json`. Pin workflow actions to
@@ -288,8 +291,10 @@ astrarium run --app spegel --reuse-cluster --fast-fail
 - Never commit plaintext Secrets. SealedSecrets come from per-app
   `make secrets` (`op2secret | kubeseal`), which needs 1Password and cluster
   access. Ask the user to regenerate them.
-- To register a new app: add a project, namespace and `applications`
-  entry in `apps/values.yaml`, and add a row to the `README.md` table.
+- To register a new app: add a project, namespace and `applications` entry
+  in `apps/values.yaml`, and add a row to the `README.md` table. An
+  additional instance of an existing chart is an `applicationSets` element
+  instead.
 
 ## Cluster / containerd
 

@@ -78,8 +78,34 @@ check_app() {
   local app="$1"
   local entry path namespace chart_dir copy rendered job
 
-  entry="$(yq -o=json -I=0 \
-    ".applications[] | select(.name == \"${app}\")" "${VALUES_FILE}")"
+  entry="$(
+    yq -o=json -I=0 \
+      '{"applications": (.applications // []), "applicationSets": (.applicationSets // [])}' \
+      "${VALUES_FILE}" |
+      jq -c --arg app "${app}" '
+        [
+          ((.applications // [])[] | select(.name == $app)),
+          (
+            (.applicationSets // [])[] as $applicationSet
+            | ($applicationSet.elements // [])[]
+            | select(.name == $app)
+            | {
+                name: .name,
+                project: (.project // $applicationSet.project),
+                destination: {
+                  namespace: (.namespace // .name)
+                },
+                source: {
+                  path: $applicationSet.source.path,
+                  helm: {
+                    valueFiles: [.valueFile]
+                  }
+                }
+              }
+          )
+        ] | .[0] // empty
+      '
+  )"
   [[ -n "${entry}" ]] || {
     FAILURES+=("${app}: missing from apps/values.yaml")
     return
