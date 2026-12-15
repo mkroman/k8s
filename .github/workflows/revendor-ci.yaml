@@ -1,9 +1,9 @@
 name: Revendor CI
 
 # The workflow itself is unconditional so `Revendor Rust required` reports on
-# every pull request and can be a required check. A path detector skips the
-# expensive Rust jobs when nothing relevant changed; the aggregate still
-# reports success for that case.
+# every pull request and can be a required check. A path detector in the shared
+# Rust CI workflow skips the expensive checks when nothing relevant changed;
+# the aggregate still reports success for that case.
 on:
   pull_request:
   push:
@@ -18,114 +18,18 @@ concurrency:
   # cannot cancel an in-flight check.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-defaults:
-  run:
-    shell: bash
-
-env:
-  CARGO_TERM_COLOR: always
-  RUST_VERSION: "1.100.1"
-
 jobs:
-  changes:
-    name: Detect Revendor Rust changes
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    outputs:
-      rust: ${{ steps.detect.outputs.rust }}
-    steps:
-    - name: Checkout
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-        fetch-depth: 0
-    - name: Detect Revendor Rust changes
-      id: detect
-      env:
-        EVENT_NAME: ${{ github.event_name }}
-        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-      run: |
-        set -euo pipefail
-        rust=true
-        if [[ "${EVENT_NAME}" == "pull_request" || "${EVENT_NAME}" == "push" ]]; then
-          if [[ -z "${BASE_SHA}" || "${BASE_SHA}" =~ ^0+$ ]]; then
-            # A new branch has no reliable base; run the checks.
-            rust=true
-          elif ! changed="$(git diff --name-only "${BASE_SHA}" HEAD)"; then
-            echo "::warning::cannot diff ${BASE_SHA}..HEAD; running the checks"
-            rust=true
-          else
-            # Revendor's README does not affect the Rust build. Any other
-            # revendor path, or a workflow / setup-action change, still runs
-            # the checks.
-            if grep -qE '^(\.github/workflows/revendor-|\.github/actions/setup-revendor/)' <<<"${changed}"; then
-              rust=true
-            else
-              revendor_paths="$(grep '^revendor/' <<<"${changed}" || true)"
-              if [[ -z "${revendor_paths}" ]]; then
-                rust=false
-              elif grep -qvE '^revendor/README\.md$' <<<"${revendor_paths}"; then
-                rust=true
-              else
-                rust=false
-              fi
-            fi
-          fi
-        fi
-        echo "rust=${rust}" >>"${GITHUB_OUTPUT}"
-
-  revendor:
-    name: Revendor Rust checks
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    steps:
-    - name: Checkout
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-        fetch-depth: 1
-    - name: Install Rust
-      run: |
-        set -euo pipefail
-        if ! rustup toolchain list | grep -q "^${RUST_VERSION}"; then
-          rustup toolchain install "${RUST_VERSION}" \
-            --component clippy,rustfmt --profile minimal
-        fi
-        rustup component add --toolchain "${RUST_VERSION}" clippy rustfmt
-        rustup default "${RUST_VERSION}"
-        rustc --version
-        cargo --version
-    - name: Cache Rust
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      with:
-        workspaces: revendor -> target
-        shared-key: revendor-ci
-        cache-bin: false
-        # Leave this off: the job builds both debug and release, and an
-        # immutable cache saved after a failed run could omit release artifacts.
-        cache-on-failure: false
-        save-if: ${{ github.ref == 'refs/heads/main' }}
-    - name: Check formatting
-      timeout-minutes: 5
-      run: cargo fmt --manifest-path revendor/Cargo.toml --all -- --check
-    - name: Run Clippy
-      timeout-minutes: 10
-      run: cargo clippy --locked --manifest-path revendor/Cargo.toml --all-targets --all-features -- -D warnings
-    - name: Run tests
-      timeout-minutes: 10
-      run: cargo test --locked --manifest-path revendor/Cargo.toml --all-features
-    - name: Build documentation
-      timeout-minutes: 10
-      run: cargo doc --locked --no-deps --manifest-path revendor/Cargo.toml
-    - name: Build release binary
-      timeout-minutes: 15
-      run: cargo build --locked --release --manifest-path revendor/Cargo.toml
+  check:
+    name: Check Revendor Rust workspace
+    uses: ./.github/workflows/rust-ci.yaml
+    with:
+      project: revendor
+    permissions:
+      contents: read
 
   required:
     name: Revendor Rust required
-    needs: [changes, revendor]
+    needs: [check]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5

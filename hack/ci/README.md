@@ -136,30 +136,34 @@ install a tool, persist the token with `persist_github_token: true` or set
 `GITHUB_TOKEN` in that step's environment.
 
 - `.github/workflows/astrarium-ci.yaml` runs the Astrarium formatting, Clippy,
-  test, documentation, and release-build checks. `Astrarium Rust required`
-  aggregates the change detector and those checks.
+  test, documentation, and release-build checks through the shared
+  `rust-ci.yaml` reusable workflow (`project: astrarium`). `Astrarium Rust
+  required` aggregates the change detector and those checks.
 - `.github/workflows/astrarium-e2e.yaml` runs the changed-application e2e
   tests on kind through Astrarium; see [`astrarium/README.md`](../../astrarium/README.md)
   and [`hack/e2e/README.md`](../e2e/README.md). The authenticated `app` job is
   skipped for fork pull requests because repository secrets are not exposed
   there; the Renovate validator falls back to a direct public pull.
 - `.github/workflows/astrarium-release.yaml` publishes the `astrarium` binaries
-  for `astrarium-v*` tags. The publish job waits for the protected `release`
-  environment and attests the archives and `SHA256SUMS` with
+  for `astrarium-v*` tags through the shared `rust-release.yaml` reusable
+  workflow (`project: astrarium`). The publish job waits for the protected
+  `release` environment and attests the archives and `SHA256SUMS` with
   `actions/attest-build-provenance`.
 - `.github/workflows/container-images.yaml` builds, signs, and pins the ser2net
   image; `.github/workflows/container-images-release.yaml` runs it for
   `ser2net-*` tags.
 - `.github/workflows/revendor-ci.yaml` runs the Revendor formatting, Clippy,
-  test, documentation, and release-build checks. `Revendor Rust required`
-  aggregates the change detector and those checks.
+  test, documentation, and release-build checks through the shared
+  `rust-ci.yaml` reusable workflow (`project: revendor`). `Revendor Rust
+  required` aggregates the change detector and those checks.
 - `.github/workflows/revendor-release.yaml` publishes the `revendor` binaries
-  for `revendor-v*` tags. It uses the same protected environment and
+  for `revendor-v*` tags through the shared `rust-release.yaml` reusable
+  workflow (`project: revendor`). It uses the same protected environment and
   provenance attestation as the Astrarium release.
-- The `setup-astrarium` and `setup-revendor` composite actions resolve the
-  latest release (or an explicit version), verify the downloaded archive with
-  `gh attestation verify`, and cache the binary. Both always verify the
-  checksum and attestation; do not add an opt-out.
+- The `setup-project` composite action takes a `project` input (`astrarium` or
+  `revendor`), resolves the latest release (or an explicit version), verifies
+  the downloaded archive with `gh attestation verify`, and caches the binary.
+  It always verifies the checksum and attestation; do not add an opt-out.
 - `.github/workflows/revendor-updates.yaml` runs the scheduled vendored-manifest
   updater. It publishes pull requests with `REVENDOR_TOKEN`; without the secret,
   updates are validated but not published.

@@ -1,9 +1,12 @@
-name: Setup Astrarium
-description: Resolve, download, verify and cache the latest attested Astrarium release.
+name: Setup Project
+description: Resolve, download, verify and cache the latest attested release of a project.
 
 inputs:
+  project:
+    description: Release project to set up (astrarium or revendor).
+    required: true
   version:
-    description: Astrarium version without the astrarium-v tag prefix, or "latest".
+    description: Project version without the <project>-v tag prefix, or "latest".
     required: false
     default: latest
   token:
@@ -13,10 +16,10 @@ inputs:
 
 outputs:
   version:
-    description: The resolved Astrarium version.
+    description: The resolved project version.
     value: ${{ steps.release.outputs.version }}
   cache-hit:
-    description: Whether the Astrarium binary was restored from the actions cache.
+    description: Whether the project binary was restored from the actions cache.
     value: ${{ steps.cache.outputs.cache-hit }}
   bin:
     description: Directory containing the installed binary.
@@ -38,53 +41,65 @@ runs:
           target=aarch64-unknown-linux-gnu
           ;;
         *)
-          echo "::error::Astrarium does not publish a release for $(uname -m) yet"
+          echo "::error::${PROJECT} does not publish a release for $(uname -m) yet"
           exit 1
           ;;
       esac
       echo "target=${target}" >>"${GITHUB_OUTPUT}"
+    env:
+      PROJECT: ${{ inputs.project }}
   - name: Resolve release
     id: release
     shell: bash
     env:
       GH_TOKEN: ${{ inputs.token || github.token }}
+      PROJECT: ${{ inputs.project }}
       REPO: ${{ github.repository }}
       REQUESTED_VERSION: ${{ inputs.version }}
     run: |
       set -euo pipefail
+      case "${PROJECT}" in
+        astrarium|revendor) ;;
+        *)
+          echo "::error::unknown project: ${PROJECT}"
+          exit 1
+          ;;
+      esac
       if [[ "${REQUESTED_VERSION}" == "latest" ]]; then
         # The repository publishes Astrarium and Revendor releases, so the
-        # newest repository release is not necessarily an Astrarium release.
+        # newest repository release is not necessarily for this project.
         tag="$(gh api "repos/${REPO}/releases?per_page=100" --jq \
-          '[.[] | select(.draft == false and .prerelease == false) | .tag_name | select(startswith("astrarium-v"))][0]')"
+          "[.[] | select(.draft == false and .prerelease == false) | .tag_name | select(startswith(\"${PROJECT}-v\"))][0]")"
       else
-        tag="astrarium-v${REQUESTED_VERSION}"
+        tag="${PROJECT}-v${REQUESTED_VERSION}"
       fi
-      if [[ ! "${tag}" =~ ^astrarium-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        echo "::error::could not resolve an Astrarium release (got ${tag:-nothing})"
+      if [[ ! "${tag}" =~ ^${PROJECT}-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "::error::could not resolve a ${PROJECT} release (got ${tag:-nothing})"
         exit 1
       fi
-      version="${tag#astrarium-v}"
+      prefix="${PROJECT}-v"
+      version="${tag#"${prefix}"}"
       echo "version=${version}" >>"${GITHUB_OUTPUT}"
-      echo "Resolved Astrarium ${version} from ${tag}."
-  - name: Cache Astrarium
+      echo "Resolved ${PROJECT} ${version} from ${tag}."
+  - name: Cache Project
     id: cache
     uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
     with:
-      path: ~/.local/bin/astrarium
-      key: astrarium-${{ steps.release.outputs.version }}-${{ runner.os }}-${{ steps.target.outputs.target }}
-  - name: Install Astrarium
+      path: ~/.local/bin/${{ inputs.project }}
+      key: ${{ inputs.project }}-${{ steps.release.outputs.version }}-${{ runner.os }}-${{ steps.target.outputs.target }}
+  - name: Install Project
     if: steps.cache.outputs.cache-hit != 'true'
     shell: bash
     env:
       GH_TOKEN: ${{ inputs.token || github.token }}
+      PROJECT: ${{ inputs.project }}
       REPO: ${{ github.repository }}
       VERSION: ${{ steps.release.outputs.version }}
       TARGET: ${{ steps.target.outputs.target }}
     run: |
       set -euo pipefail
-      tag="astrarium-v${VERSION}"
-      asset="astrarium-${VERSION}-${TARGET}.tar.gz"
+      tag="${PROJECT}-v${VERSION}"
+      asset="${PROJECT}-${VERSION}-${TARGET}.tar.gz"
       tmp="$(mktemp -d)"
       trap 'rm -rf "${tmp}"' EXIT
       gh release download "${tag}" \
@@ -101,31 +116,45 @@ runs:
         echo "::error::checksum verification failed for ${asset}"
         exit 1
       fi
-      if ! gh attestation verify "${tmp}/${asset}" \
-        --repo "${REPO}" \
-        --signer-workflow "${REPO}/.github/workflows/astrarium-release.yaml" \
-        --source-ref "refs/tags/astrarium-v${VERSION}"; then
+      verify_attestation() {
+        local workflow
+        # Older releases were attested by their per-project release workflows;
+        # new releases are attested by the shared reusable release workflow.
+        for workflow in \
+          "${REPO}/.github/workflows/rust-release.yaml" \
+          "${REPO}/.github/workflows/${PROJECT}-release.yaml"; do
+          if gh attestation verify "${tmp}/${asset}" \
+            --repo "${REPO}" \
+            --signer-workflow "${workflow}" \
+            --source-ref "refs/tags/${PROJECT}-v${VERSION}"; then
+            return 0
+          fi
+        done
+        return 1
+      }
+      if ! verify_attestation; then
         echo "::error::attestation verification failed for ${asset}"
         exit 1
       fi
       tar -xzf "${tmp}/${asset}" -C "${tmp}"
       mkdir -p "${HOME}/.local/bin"
       install -m 0755 \
-        "${tmp}/astrarium-${VERSION}-${TARGET}/astrarium" \
-        "${HOME}/.local/bin/astrarium"
-  - name: Verify Astrarium
+        "${tmp}/${PROJECT}-${VERSION}-${TARGET}/${PROJECT}" \
+        "${HOME}/.local/bin/${PROJECT}"
+  - name: Verify Project
     id: verify
     shell: bash
     env:
+      PROJECT: ${{ inputs.project }}
       VERSION: ${{ steps.release.outputs.version }}
     run: |
       set -euo pipefail
-      binary="${HOME}/.local/bin/astrarium"
+      binary="${HOME}/.local/bin/${PROJECT}"
       chmod +x "${binary}"
       installed="$("${binary}" --version | awk '{print $2}')"
       if [[ "${installed}" != "${VERSION}" ]]; then
-        echo "::error::expected Astrarium ${VERSION}, got ${installed}"
+        echo "::error::expected ${PROJECT} ${VERSION}, got ${installed}"
         exit 1
       fi
       echo "bin=${HOME}/.local/bin" >>"${GITHUB_OUTPUT}"
-      echo "Astrarium ${installed} is ready."
+      echo "${PROJECT} ${installed} is ready."

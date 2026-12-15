@@ -68,8 +68,8 @@ jobs:
         smoke=false
         if [[ "${EVENT_NAME}" != "workflow_dispatch" &&
           -n "${BASE_SHA}" && ! "${BASE_SHA}" =~ ^0+$ ]]; then
-          if git diff --name-only "${BASE_SHA}" HEAD |
-            grep -qE '^(astrarium\.toml$|astrarium/(\.cargo/|(.*/)?build\.rs$|clippy\.toml$|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|rustfmt\.toml$|crates/))'; then
+          changed="$(git diff --name-only "${BASE_SHA}" HEAD)"
+          if grep -qE '^(astrarium\.toml$|astrarium/(\.cargo/|(.*/)?build\.rs$|clippy\.toml$|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|rustfmt\.toml$|crates/))' <<<"${changed}"; then
             source=true
           fi
           # A workflow-only change selects no app by path. Exercise the changed
@@ -77,8 +77,7 @@ jobs:
           # the authenticated app job cannot run there.
           if [[ "${EVENT_NAME}" != "pull_request" ||
             "${PR_HEAD_REPO}" == "${GITHUB_REPOSITORY}" ]]; then
-            if git diff --name-only "${BASE_SHA}" HEAD |
-              grep -qE '^(\.github/workflows/astrarium-e2e\.yaml$|\.github/actions/setup-astrarium/)'; then
+            if grep -qE '^(\.github/workflows/astrarium-e2e\.yaml$|\.github/actions/setup-project/)' <<<"${changed}"; then
               smoke=true
             fi
           fi
@@ -136,7 +135,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      # Required by `gh attestation verify` in setup-astrarium.
+      # Required by `gh attestation verify` in setup-project.
       attestations: read
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -163,8 +162,9 @@ jobs:
     - name: Set up released Astrarium
       id: astrarium
       if: needs.changes.outputs.source != 'true'
-      uses: $/.github/actions/setup-astrarium
+      uses: $/.github/actions/setup-project
       with:
+        project: astrarium
         token: ${{ github.token }}
     - name: Add released Astrarium to PATH
       if: needs.changes.outputs.source != 'true'
@@ -222,7 +222,7 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
-      # Required by `gh attestation verify` in setup-astrarium.
+      # Required by `gh attestation verify` in setup-project.
       attestations: read
     env:
       REGISTRY: registry.rwx.im
@@ -254,8 +254,9 @@ jobs:
     - name: Set up released Astrarium
       id: astrarium
       if: needs.changes.outputs.source != 'true'
-      uses: $/.github/actions/setup-astrarium
+      uses: $/.github/actions/setup-project
       with:
+        project: astrarium
         token: ${{ github.token }}
     - name: Add released Astrarium to PATH
       if: needs.changes.outputs.source != 'true'

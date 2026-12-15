@@ -175,9 +175,11 @@ app-only changes. The legacy shell harness has been removed.
 
 - `.github/workflows/astrarium-ci.yaml` runs formatting, Clippy, tests, docs
   and a release build for changes under `astrarium/`, `astrarium.toml`, and the
-  Astrarium workflows/action.
+  Astrarium workflows/action through the shared `rust-ci.yaml` workflow
+  (`project: astrarium`).
 - `.github/workflows/astrarium-release.yaml` runs on `astrarium-v*` tags. It
-  checks the tag against the workspace version and publishes
+  checks the tag against the workspace version through the shared
+  `rust-release.yaml` workflow (`project: astrarium`) and publishes
   `astrarium-<version>-<target>.tar.gz` for `x86_64-unknown-linux-gnu` and
   `aarch64-unknown-linux-gnu`, with bash/zsh/fish completions and
   `SHA256SUMS`.
@@ -189,8 +191,8 @@ app-only changes. The legacy shell harness has been removed.
   cluster, pre-pulls the host-side images through the registry proxy, and
   uploads the trace and diagnostics. A manual dispatch runs the whole suite or
   one named app.
-- `.github/actions/setup-astrarium/action.yml` resolves the latest attested
-  release, downloads and verifies its binary, and caches
+- `.github/actions/setup-project/action.yml` with `project: astrarium` resolves
+  the latest attested release, downloads and verifies its binary, and caches
   `~/.local/bin/astrarium` by version, OS and architecture. There is no version
   pin to update.
 

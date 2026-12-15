@@ -92,13 +92,16 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
 - Prefer one inherent impl per type per module. Split a type's impl only for a
   real dependency, protocol or feature boundary, and make a method that does
   not use `self` a free function.
-- CI/release: project CI builds/tests/checks the workspace. Release tags are
-  `astrarium-vX.Y.Z`; release binaries are uploaded to GitHub Releases and
-  cached via a local composite action. No new third-party Actions beyond the
-  pinned `jdx/mise-action` and `Swatinem/rust-cache`; pin runner images and
-  action SHAs. E2E app jobs need repository secrets and skip fork pull requests;
-  the Renovate validator uses the registry proxy when secrets are available and
-  otherwise pulls the public image.
+- CI/release: the shared `rust-ci.yaml` and `rust-release.yaml` reusable
+  workflows take a `project` input; the per-project workflows remain thin
+  callers for triggers and required aggregate checks. Release tags are
+  `astrarium-vX.Y.Z` and `revendor-vX.Y.Z`; release binaries are uploaded to
+  GitHub Releases and cached via the `setup-project` composite action. No new
+  third-party Actions beyond the pinned `jdx/mise-action` and
+  `Swatinem/rust-cache`; pin runner images and action SHAs. E2E app jobs need
+  repository secrets and skip fork pull requests; the Renovate validator uses
+  the registry proxy when secrets are available and otherwise pulls the public
+  image.
 - Do not add new shell e2e scripts; extend Astrarium instead. `hack/e2e`
   contains only shared inputs (catalogue, kind config and Argo CD overlay).
 - Agent workflow: define shared interfaces first, then parallelize by module
@@ -131,12 +134,12 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
   validated with `mise run validate:kustomize` and `mise run lint:yaml` before
   it is published.
 - `.github/workflows/revendor-ci.yaml` runs the Revendor format, Clippy, test,
-  documentation, and release-build gates.
-  `.github/workflows/revendor-release.yaml` publishes `revendor-vX.Y.Z`
-  binaries. Bump the workspace version and publish the release. The scheduled
-  and validation workflows resolve the newest published Revendor release at run
-  time and verify its checksum and build provenance before use; there is no
-  version pin to update.
+  documentation, and release-build gates through the shared `rust-ci.yaml`
+  workflow. `.github/workflows/revendor-release.yaml` publishes `revendor-vX.Y.Z`
+  binaries through the shared `rust-release.yaml` workflow. Bump the workspace
+  version and publish the release. The scheduled and validation workflows
+  resolve the newest published Revendor release at run time and verify its
+  checksum and build provenance before use; there is no version pin to update.
 
 ## Checks
 
