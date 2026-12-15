@@ -6,11 +6,13 @@ mod apply;
 mod build;
 mod model;
 mod pr;
+mod release_notes;
 
 pub use apply::apply;
 pub use build::{BuildOptions, Upstream, build};
 pub use model::{CHANGESET_FORMAT, ChangeSet, FileChange};
 pub use pr::PR_BODY_LIMIT;
+pub use release_notes::{PreparedReleaseNote, prepare_release_note_body};
 
 /// Errors raised while building, decoding, or applying a change set.
 #[derive(Debug, Error)]

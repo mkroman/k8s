@@ -138,7 +138,7 @@ pub(super) async fn plan(
                 .map_err(|error| miette::miette!("{}: {error}", component.name))
         })
         .transpose()?;
-    let notes = release_notes(context, component, current.as_ref(), &version).await;
+    let collected = release_notes(context, component, current.as_ref(), &version).await;
     let fetched = fetch_upstream(context, component, &version, &tag, lock.as_ref()).await?;
     let upstream = Upstream {
         version: &fetched.version,
@@ -149,7 +149,8 @@ pub(super) async fn plan(
         source_ref: fetched.source_ref.clone(),
         bytes: &fetched.bytes,
         release_url: fetched.release_url.clone(),
-        notes: &notes,
+        notes: &collected.notes,
+        rendered_notes: &collected.rendered_notes,
     };
     let changeset = changeset::build(
         &context.root,

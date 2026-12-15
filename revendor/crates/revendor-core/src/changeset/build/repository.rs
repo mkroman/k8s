@@ -38,6 +38,8 @@ pub struct Upstream<'a> {
     pub release_url: Option<String>,
     /// Release notes for the versions being updated through.
     pub notes: &'a [ReleaseNote],
+    /// Pre-rendered release-note bodies, parallel to `notes`.
+    pub rendered_notes: &'a [Option<String>],
 }
 
 /// Repository state captured while staging a change set.

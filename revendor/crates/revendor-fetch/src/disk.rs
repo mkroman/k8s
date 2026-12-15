@@ -228,6 +228,7 @@ impl CacheStore for DiskStore {
 
 /// The integrity metadata stored next to a cached body.
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct EntryMetadata {
     /// Version of the on-disk entry format.
     format: u16,

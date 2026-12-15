@@ -44,7 +44,7 @@ pub(super) async fn run(context: &Context, name: &str, text: &str) -> miette::Re
         size: bytes.len() as u64,
         hold: existing.is_some_and(|lock| lock.hold),
     };
-    let notes = release_notes(context, component, None, &version).await;
+    let collected = release_notes(context, component, None, &version).await;
     let upstream = Upstream {
         version: &fetched.version,
         tag: &fetched.tag,
@@ -54,7 +54,8 @@ pub(super) async fn run(context: &Context, name: &str, text: &str) -> miette::Re
         source_ref: fetched.source_ref.clone(),
         bytes: &fetched.bytes,
         release_url: fetched.release_url.clone(),
-        notes: &notes,
+        notes: &collected.notes,
+        rendered_notes: &collected.rendered_notes,
     };
     let base = context.base()?;
     let plan = changeset::build(

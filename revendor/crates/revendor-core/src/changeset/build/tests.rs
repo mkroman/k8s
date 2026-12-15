@@ -66,6 +66,7 @@ fn upstream<'a>(
         bytes,
         release_url: None,
         notes: &[],
+        rendered_notes: &[],
     }
 }
 

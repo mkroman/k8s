@@ -103,6 +103,12 @@ pub enum GithubError {
         /// The field that was absent.
         field: String,
     },
+    /// GitHub's GraphQL API returned one or more errors.
+    #[error("GitHub GraphQL error: {message}")]
+    GraphQl {
+        /// Combined GraphQL error messages.
+        message: String,
+    },
     /// A change set does not record the commit it was planned against.
     #[error("change set has no base commit; re-plan from a default-branch checkout")]
     MissingBase,

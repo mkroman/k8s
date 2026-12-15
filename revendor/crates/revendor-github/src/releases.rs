@@ -24,9 +24,7 @@ struct RawRelease {
     draft: bool,
     #[serde(default)]
     prerelease: bool,
-    #[serde(default)]
     published_at: Option<String>,
-    #[serde(default)]
     body: Option<String>,
     #[serde(default)]
     assets: Vec<RawAsset>,
@@ -64,10 +62,8 @@ impl RawRelease {
 struct RawAsset {
     name: String,
     id: u64,
-    #[serde(default)]
     digest: Option<String>,
     size: u64,
-    #[serde(default)]
     created_at: Option<String>,
 }
 
@@ -136,9 +132,7 @@ struct RawPull {
     title: String,
     #[serde(default)]
     draft: bool,
-    #[serde(default)]
     mergeable: Option<bool>,
-    #[serde(default)]
     mergeable_state: Option<String>,
 }
 
