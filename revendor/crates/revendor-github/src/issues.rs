@@ -50,10 +50,6 @@ impl Client {
         source: &RepositoryId,
         numbers: &[u64],
     ) -> Result<BTreeSet<u64>> {
-        let numbers = canonical_issue_numbers(numbers);
-        if numbers.is_empty() {
-            return Ok(BTreeSet::new());
-        }
         let (owner, name) = repo_parts(source.locator())?;
         let url = endpoint(API, &["graphql"])?;
         let mut existing = BTreeSet::new();
@@ -73,17 +69,17 @@ impl Client {
 }
 
 /// Canonicalizes issue numbers into the sorted, unique subset GitHub can address.
-pub(crate) fn canonical_issue_numbers(numbers: &[u64]) -> Vec<u64> {
-    let numbers: BTreeSet<u64> = numbers
+pub(crate) fn canonical_issue_numbers(numbers: &BTreeSet<u64>) -> Vec<u64> {
+    numbers
         .iter()
         .copied()
         .filter(|&number| number > 0 && i32::try_from(number).is_ok())
-        .collect();
-    numbers.into_iter().collect()
+        .collect()
 }
 
 fn issue_query(numbers: &[u64]) -> String {
-    let mut query = String::from(
+    let mut query = String::with_capacity(90 + numbers.len() * 50);
+    query.push_str(
         "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {",
     );
     for (index, number) in numbers.iter().enumerate() {
@@ -115,9 +111,14 @@ fn decode_issue_lookup(response: RawIssueLookup, numbers: &[u64]) -> Result<Vec<
         field: "data.repository".to_owned(),
     })?;
     let mut existing = Vec::new();
-    for (index, number) in numbers.iter().enumerate() {
-        let alias = format!("i{index}");
-        if let Some(Some(node)) = repository.get(&alias)
+    for (alias, node) in repository {
+        let Some(index) = alias
+            .strip_prefix('i')
+            .and_then(|index| index.parse::<usize>().ok())
+        else {
+            continue;
+        };
+        if let (Some(number), Some(node)) = (numbers.get(index), node)
             && matches!(node.typename.as_str(), "Issue" | "PullRequest")
         {
             existing.push(*number);
@@ -132,10 +133,8 @@ mod tests {
 
     #[test]
     fn canonicalizes_issue_numbers() {
-        assert_eq!(
-            canonical_issue_numbers(&[42, 7, 42, 0, 2_147_483_648]),
-            vec![7, 42]
-        );
+        let numbers = BTreeSet::from([42, 7, 0, 2_147_483_648]);
+        assert_eq!(canonical_issue_numbers(&numbers), vec![7, 42]);
     }
 
     #[test]

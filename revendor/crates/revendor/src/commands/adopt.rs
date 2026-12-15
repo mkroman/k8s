@@ -55,7 +55,7 @@ pub(super) async fn run(context: &Context, name: &str, text: &str) -> miette::Re
         bytes: &fetched.bytes,
         release_url: fetched.release_url.clone(),
         notes: &collected.notes,
-        verified_issues: &collected.verified_issues,
+        rendered_notes: &collected.rendered_notes,
     };
     let base = context.base()?;
     let plan = changeset::build(

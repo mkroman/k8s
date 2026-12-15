@@ -150,7 +150,7 @@ pub(super) async fn plan(
         bytes: &fetched.bytes,
         release_url: fetched.release_url.clone(),
         notes: &collected.notes,
-        verified_issues: &collected.verified_issues,
+        rendered_notes: &collected.rendered_notes,
     };
     let changeset = changeset::build(
         &context.root,

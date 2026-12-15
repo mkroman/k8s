@@ -3,51 +3,121 @@
 use std::collections::BTreeSet;
 
 use comrak::Arena;
-use comrak::nodes::{AstNode, NodeLink, NodeValue};
+use comrak::nodes::{AstNode, NodeValue};
 
-/// Returns the issue or pull request numbers referenced by a release-note body.
-///
-/// References inside HTML, code, existing links, escaped text and cross-repository
-/// references are ignored.
+/// A sanitized release-note body with issue references linked to the upstream
+/// repository, ready to downgrade references that could not be verified.
+#[derive(Debug)]
+pub struct PreparedReleaseNote {
+    rendered: String,
+    marker: String,
+    issues: BTreeSet<u64>,
+}
+
+impl PreparedReleaseNote {
+    /// Returns the issue or pull request numbers referenced by the body.
+    #[must_use]
+    pub const fn issues(&self) -> &BTreeSet<u64> {
+        &self.issues
+    }
+
+    /// Finalizes the body by keeping links for verified issues and restoring
+    /// unverified issue references as plain escaped text.
+    #[must_use]
+    pub fn finish(self, repository: &str, verified_issues: &BTreeSet<u64>) -> String {
+        let mut output = String::with_capacity(self.rendered.len());
+        finish_rendered_body(
+            &self.rendered,
+            &self.marker,
+            repository,
+            verified_issues,
+            &mut output,
+        );
+        output
+    }
+}
+
+/// Parses a release-note body once, links every eligible `#123` reference, and
+/// returns both the rendered `CommonMark` and the referenced issue numbers.
 #[must_use]
-pub fn issue_reference_numbers(body: &str) -> BTreeSet<u64> {
+pub fn prepare_release_note_body(body: &str) -> PreparedReleaseNote {
     let options = options();
     let arena = Arena::new();
     let root = comrak::parse_document(&arena, body, &options);
     remove_html_nodes(root);
 
-    let mut numbers = BTreeSet::new();
-    for node in root.descendants() {
-        if is_inside_skipped_node(node) {
-            continue;
-        }
-        let text = {
-            let data = node.data.borrow();
-            match &data.value {
-                NodeValue::Text(text) if text.contains('#') => text.to_string(),
-                _ => continue,
-            }
-        };
-        numbers.extend(issue_references(&text).map(|issue| issue.number));
+    let marker = unique_marker(body);
+    let mut issues = BTreeSet::new();
+    link_issue_references(&arena, root, &marker, &mut issues);
+
+    let mut rendered = String::new();
+    if comrak::format_commonmark(root, &options, &mut rendered).is_err() {
+        rendered.clear();
     }
-    numbers
+    PreparedReleaseNote {
+        rendered,
+        marker,
+        issues,
+    }
 }
 
 /// Parses a release-note body, drops raw HTML nodes (including comments such as
 /// `<!-- 1.28 -->`), links verified `#123` issue references to the upstream
 /// repository, and renders `CommonMark`.
 pub(super) fn render_body(body: &str, repository: &str, verified_issues: &BTreeSet<u64>) -> String {
-    let options = options();
-    let arena = Arena::new();
-    let root = comrak::parse_document(&arena, body, &options);
-    remove_html_nodes(root);
-    link_issue_references(&arena, root, repository, verified_issues);
+    prepare_release_note_body(body).finish(repository, verified_issues)
+}
 
-    let mut output = String::new();
-    if comrak::format_commonmark(root, &options, &mut output).is_err() {
-        output.clear();
+fn unique_marker(body: &str) -> String {
+    if let Some(character) = ('\u{e000}'..='\u{f8ff}').find(|&character| !body.contains(character))
+    {
+        return character.to_string();
     }
-    output
+    let mut marker = String::from("\u{e000}");
+    while body.contains(&marker) {
+        marker.push('\u{e000}');
+    }
+    marker
+}
+
+fn finish_rendered_body(
+    input: &str,
+    marker: &str,
+    repository: &str,
+    verified_issues: &BTreeSet<u64>,
+    output: &mut String,
+) {
+    let mut rest = input;
+    while let Some(position) = rest.find(marker) {
+        output.push_str(&rest[..position]);
+        let after_marker = &rest[position + marker.len()..];
+        let digits_len = after_marker.bytes().take_while(u8::is_ascii_digit).count();
+        let number_text = &after_marker[..digits_len];
+        let close_marker = &after_marker[digits_len..];
+        if digits_len > 0
+            && close_marker.starts_with(marker)
+            && let Ok(number) = number_text.parse::<u64>()
+        {
+            if verified_issues.contains(&number) {
+                output.push_str("[#");
+                output.push_str(number_text);
+                output.push_str("](https://github.com/");
+                output.push_str(repository);
+                output.push_str("/issues/");
+                output.push_str(number_text);
+                output.push(')');
+            } else {
+                output.push('\\');
+                output.push('#');
+                output.push_str(number_text);
+            }
+            rest = &close_marker[marker.len()..];
+        } else {
+            output.push_str(marker);
+            rest = after_marker;
+        }
+    }
+    output.push_str(rest);
 }
 
 fn options() -> comrak::Options<'static> {
@@ -80,8 +150,8 @@ fn remove_html_nodes<'a>(root: &'a AstNode<'a>) {
 fn link_issue_references<'a>(
     arena: &'a Arena<'a>,
     root: &'a AstNode<'a>,
-    repository: &str,
-    verified_issues: &BTreeSet<u64>,
+    marker: &str,
+    issues: &mut BTreeSet<u64>,
 ) {
     let candidates: Vec<_> = root
         .descendants()
@@ -94,7 +164,7 @@ fn link_issue_references<'a>(
         })
         .collect();
     for node in candidates {
-        rewrite_issue_references(arena, node, repository, verified_issues);
+        rewrite_issue_references(arena, node, marker, issues);
     }
 }
 
@@ -110,30 +180,25 @@ fn is_inside_skipped_node<'a>(node: &'a AstNode<'a>) -> bool {
 fn rewrite_issue_references<'a>(
     arena: &'a Arena<'a>,
     node: &'a AstNode<'a>,
-    repository: &str,
-    verified_issues: &BTreeSet<u64>,
+    marker: &str,
+    issues: &mut BTreeSet<u64>,
 ) {
-    let text = {
-        let data = node.data.borrow();
-        let NodeValue::Text(text) = &data.value else {
-            return;
-        };
-        text.to_string()
+    let data = node.data.borrow();
+    let NodeValue::Text(text) = &data.value else {
+        return;
     };
     let mut cursor = 0;
     let mut previous = node;
-    for issue in issue_references(&text) {
-        if !verified_issues.contains(&issue.number) {
-            continue;
-        }
+    for issue in issue_references(text) {
+        issues.insert(issue.number);
         if issue.start > cursor {
             let prefix = text_node(arena, &text[cursor..issue.start]);
             previous.insert_after(prefix);
             previous = prefix;
         }
-        let link = issue_link_node(arena, repository, issue.number);
-        previous.insert_after(link);
-        previous = link;
+        let placeholder = marker_node(arena, marker, issue.number);
+        previous.insert_after(placeholder);
+        previous = placeholder;
         cursor = issue.end;
     }
     if previous.same_node(node) {
@@ -142,17 +207,17 @@ fn rewrite_issue_references<'a>(
     if cursor < text.len() {
         previous.insert_after(text_node(arena, &text[cursor..]));
     }
+    drop(data);
     node.detach();
 }
 
-fn issue_link_node<'a>(arena: &'a Arena<'a>, repository: &str, number: u64) -> &'a AstNode<'a> {
-    let url = format!("https://github.com/{repository}/issues/{number}");
-    let link = arena.alloc(NodeValue::Link(Box::new(NodeLink::new(url, ""))).into());
-    // The CommonMark formatter escapes `#` in text labels; the label is only
-    // `#` plus ASCII digits, so emit it verbatim inside the link node.
-    let label = arena.alloc(NodeValue::Raw(format!("#{number}")).into());
-    link.append(label);
-    link
+fn marker_node<'a>(arena: &'a Arena<'a>, marker: &str, number: u64) -> &'a AstNode<'a> {
+    let number = number.to_string();
+    let mut placeholder = String::with_capacity(marker.len() * 2 + number.len());
+    placeholder.push_str(marker);
+    placeholder.push_str(&number);
+    placeholder.push_str(marker);
+    arena.alloc(NodeValue::Raw(placeholder).into())
 }
 
 fn text_node<'a>(arena: &'a Arena<'a>, text: &str) -> &'a AstNode<'a> {
@@ -279,10 +344,37 @@ mod tests {
 
     #[test]
     fn extracts_reference_numbers_from_eligible_text() {
-        let numbers = issue_reference_numbers(
+        let prepared = prepare_release_note_body(
             "Fixes #12 and (#34).\n`#56` [#78](https://example.com) <!-- #90 -->\n```\n#111\n```",
         );
-        assert_eq!(numbers, verified(&[12, 34]));
+        assert_eq!(prepared.issues(), &verified(&[12, 34]));
+    }
+
+    #[test]
+    fn prepared_body_links_all_verified_issues() {
+        let prepared = prepare_release_note_body("Fixes #12 and #34.");
+        assert_eq!(prepared.issues(), &verified(&[12, 34]));
+        let rendered = prepared.finish("example/demo", &verified(&[12, 34]));
+        assert!(rendered.contains("[#12](https://github.com/example/demo/issues/12)"));
+        assert!(rendered.contains("[#34](https://github.com/example/demo/issues/34)"));
+    }
+
+    #[test]
+    fn prepared_body_downgrades_only_unverified_links() {
+        let prepared = prepare_release_note_body("Fixes #12 and #13.");
+        let rendered = prepared.finish("example/demo", &verified(&[12]));
+        assert!(rendered.contains("[#12](https://github.com/example/demo/issues/12)"));
+        assert!(!rendered.contains("issues/13"), "{rendered:?}");
+        assert!(rendered.contains("\\#13"), "{rendered:?}");
+    }
+
+    #[test]
+    fn prepared_body_keeps_generated_link_text_inside_code_spans() {
+        let prepared = prepare_release_note_body(
+            "Fixes #12 and `[#13](https://github.com/example/demo/issues/13)`.",
+        );
+        let rendered = prepared.finish("example/demo", &verified(&[12]));
+        assert!(rendered.contains("`[#13](https://github.com/example/demo/issues/13)`"));
     }
 
     #[test]

@@ -15,19 +15,15 @@ pub const PR_BODY_LIMIT: usize = 65_536;
 pub(super) fn render_pr_body(
     changeset: &ChangeSet,
     component: &Component,
-    verified_issues: &BTreeSet<u64>,
+    rendered_notes: &[Option<String>],
 ) -> String {
     let mut prefix = String::new();
-    let previous = changeset
-        .previous_version
-        .as_deref()
-        .unwrap_or("none")
-        .to_owned();
+    let previous = changeset.previous_version.as_deref().unwrap_or("none");
     let _ = writeln!(
         prefix,
         "## {}: {} → {}\n",
         escape_markdown(&changeset.component),
-        escape_markdown(&previous),
+        escape_markdown(previous),
         escape_markdown(&changeset.version)
     );
     prefix.push_str("| | |\n|---|---|\n");
@@ -89,7 +85,7 @@ pub(super) fn render_pr_body(
         &render_release_notes(
             &changeset.release_notes,
             &component.repository,
-            verified_issues,
+            rendered_notes,
         ),
         &suffix,
     )
@@ -98,7 +94,7 @@ pub(super) fn render_pr_body(
 fn render_release_notes(
     notes: &[ReleaseNote],
     repository: &str,
-    verified_issues: &BTreeSet<u64>,
+    rendered_notes: &[Option<String>],
 ) -> String {
     if notes.is_empty() {
         return String::new();
@@ -107,7 +103,7 @@ fn render_release_notes(
     for note in notes {
         let _ = writeln!(out, "- [{}]({})", escape_markdown(&note.version), note.url);
     }
-    for note in notes {
+    for (index, note) in notes.iter().enumerate() {
         let _ = writeln!(
             out,
             "\n#### [{}]({})\n",
@@ -116,9 +112,13 @@ fn render_release_notes(
         );
         match &note.body {
             Some(body) => {
-                let sanitized = release_notes::render_body(body, repository, verified_issues);
-                out.push_str(&sanitized);
-                if !sanitized.ends_with('\n') {
+                if let Some(rendered) = rendered_notes.get(index).and_then(Option::as_deref) {
+                    out.push_str(rendered);
+                } else {
+                    let empty = BTreeSet::new();
+                    out.push_str(&release_notes::render_body(body, repository, &empty));
+                }
+                if !out.ends_with('\n') {
                     out.push('\n');
                 }
             }
@@ -180,7 +180,10 @@ mod tests {
             url: "https://github.com/example/demo/releases/tag/v1.0.0".to_owned(),
             body: Some("Includes #6060 and (#6061).".to_owned()),
         }];
-        let rendered = render_release_notes(&notes, "example/demo", &BTreeSet::from([6060, 6061]));
+        let prepared = release_notes::prepare_release_note_body("Includes #6060 and (#6061).");
+        let verified = BTreeSet::from([6060, 6061]);
+        let rendered_notes = [Some(prepared.finish("example/demo", &verified))];
+        let rendered = render_release_notes(&notes, "example/demo", &rendered_notes);
         assert!(rendered.contains("[#6060](https://github.com/example/demo/issues/6060)"));
         assert!(rendered.contains("([#6061](https://github.com/example/demo/issues/6061))"));
     }

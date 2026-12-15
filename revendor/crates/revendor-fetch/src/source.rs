@@ -41,7 +41,7 @@ pub trait SourceClient: std::fmt::Debug + Send + Sync {
     async fn existing_issue_numbers(
         &self,
         source: &RepositoryId,
-        numbers: &[u64],
+        numbers: &BTreeSet<u64>,
     ) -> Result<BTreeSet<u64>, SourceError>;
 
     /// Resolves a revision to the commit it points at.
@@ -167,7 +167,7 @@ mod tests {
         async fn existing_issue_numbers(
             &self,
             _source: &RepositoryId,
-            _numbers: &[u64],
+            _numbers: &BTreeSet<u64>,
         ) -> Result<BTreeSet<u64>, SourceError> {
             Ok(BTreeSet::new())
         }

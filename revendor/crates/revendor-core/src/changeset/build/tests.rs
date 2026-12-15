@@ -1,7 +1,5 @@
 //! Change set build tests.
 
-use std::collections::BTreeSet;
-
 use super::*;
 use crate::catalog::Catalog;
 use crate::changeset::ChangeSetError;
@@ -12,7 +10,6 @@ use crate::lock::{DigestKind, LOCK_FORMAT};
 use crate::release::CommitInfo;
 
 const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-static NO_VERIFIED_ISSUES: BTreeSet<u64> = BTreeSet::new();
 
 const COMPONENT: &str = r#"
 [[components]]
@@ -69,7 +66,7 @@ fn upstream<'a>(
         bytes,
         release_url: None,
         notes: &[],
-        verified_issues: &NO_VERIFIED_ISSUES,
+        rendered_notes: &[],
     }
 }
 

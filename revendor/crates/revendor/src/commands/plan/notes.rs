@@ -3,19 +3,19 @@
 use std::collections::BTreeSet;
 
 use revendor_core::catalog::Component;
-use revendor_core::changeset::issue_reference_numbers;
+use revendor_core::changeset::prepare_release_note_body;
 use revendor_core::release::{ReleaseInfo, ReleaseNote};
 use revendor_core::version;
 
 use crate::context::Context;
 
-/// Release notes selected for an update and the issue numbers verified upstream.
+/// Release notes selected for an update and their rendered bodies.
 #[derive(Debug, Default)]
 pub(in crate::commands) struct CollectedReleaseNotes {
     /// Release notes between the locked and target version.
     pub(in crate::commands) notes: Vec<ReleaseNote>,
-    /// Issue or pull request numbers verified to exist in the upstream repository.
-    pub(in crate::commands) verified_issues: BTreeSet<u64>,
+    /// Rendered release-note bodies, parallel to `notes`.
+    pub(in crate::commands) rendered_notes: Vec<Option<String>>,
 }
 
 pub(in crate::commands) async fn release_notes(
@@ -64,40 +64,49 @@ pub(in crate::commands) async fn release_notes(
         }
     }
     selected.sort_by(|left, right| right.0.cmp(&left.0));
-    let notes: Vec<ReleaseNote> = selected
-        .into_iter()
-        .map(|(version, release)| ReleaseNote {
+    let mut notes = Vec::with_capacity(selected.len());
+    let mut prepared = Vec::with_capacity(selected.len());
+    let mut issue_numbers = BTreeSet::new();
+    for (version, release) in selected {
+        let body = release.body.filter(|body| !body.trim().is_empty());
+        let prepared_note = body.as_deref().map(|body| {
+            let prepared = prepare_release_note_body(body);
+            issue_numbers.extend(prepared.issues().iter().copied());
+            prepared
+        });
+        notes.push(ReleaseNote {
             version: version.to_string(),
             tag: release.tag.clone(),
             url: format!(
                 "https://github.com/{}/releases/tag/{}",
                 component.repository, release.tag
             ),
-            body: release.body.filter(|body| !body.trim().is_empty()),
-        })
-        .collect();
-    let issue_numbers: BTreeSet<u64> = notes
-        .iter()
-        .filter_map(|note| note.body.as_deref())
-        .flat_map(issue_reference_numbers)
-        .collect();
+            body,
+        });
+        prepared.push(prepared_note);
+    }
     let verified_issues = if issue_numbers.is_empty() {
         BTreeSet::new()
     } else {
-        let numbers: Vec<u64> = issue_numbers.iter().copied().collect();
-        match source.existing_issue_numbers(&repository, &numbers).await {
-            Ok(existing) => existing
-                .into_iter()
-                .filter(|number| issue_numbers.contains(number))
-                .collect(),
+        match source
+            .existing_issue_numbers(&repository, &issue_numbers)
+            .await
+        {
+            Ok(existing) => existing,
             Err(error) => {
                 eprintln!("warning: could not verify release-note issue references: {error}");
                 BTreeSet::new()
             }
         }
     };
+    let rendered_notes = prepared
+        .into_iter()
+        .map(|prepared| {
+            prepared.map(|prepared| prepared.finish(&component.repository, &verified_issues))
+        })
+        .collect();
     CollectedReleaseNotes {
         notes,
-        verified_issues,
+        rendered_notes,
     }
 }

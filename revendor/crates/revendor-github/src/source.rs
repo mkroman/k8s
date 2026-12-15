@@ -80,7 +80,7 @@ impl Client {
     pub(crate) async fn cached_existing_issue_numbers(
         &self,
         source: &RepositoryId,
-        numbers: &[u64],
+        numbers: &BTreeSet<u64>,
     ) -> Result<BTreeSet<u64>> {
         let numbers = canonical_issue_numbers(numbers);
         if numbers.is_empty() {
@@ -223,7 +223,7 @@ impl SourceClient for Client {
     async fn existing_issue_numbers(
         &self,
         source: &RepositoryId,
-        numbers: &[u64],
+        numbers: &BTreeSet<u64>,
     ) -> std::result::Result<BTreeSet<u64>, SourceError> {
         self.cached_existing_issue_numbers(source, numbers)
             .await
