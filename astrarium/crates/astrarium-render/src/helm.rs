@@ -16,6 +16,7 @@ use astrarium_toolchain::command::{CommandError, CommandOutput, CommandRunner, C
 use crate::chart::{ChartMetadata, repositories_for_chart, resolve_version};
 use crate::error::RenderError;
 use crate::output::{content_hash, manifest_count};
+use crate::package::package_chart;
 use crate::rendered::RenderedApp;
 use crate::renderer::ChartRenderer;
 use crate::request::RenderRequest;
@@ -218,24 +219,15 @@ impl HelmRenderer {
         };
 
         let version = resolve_version(&metadata, &chart_directory, request.chart_version.as_ref())?;
-        std::fs::create_dir_all(&request.output_dir)
-            .map_err(|source| RenderError::io(request.output_dir.clone(), source))?;
-        let output_dir = std::fs::canonicalize(&request.output_dir)
-            .map_err(|source| RenderError::io(request.output_dir.clone(), source))?;
-
-        let mut package = CommandSpec::with_program(Tool::Helm, &request.toolchain.helm_program)
-            .args(["package", &chart_directory.display().to_string()])
-            .arg("--destination")
-            .arg(output_dir.display().to_string())
-            .arg("--version")
-            .arg(version.to_string())
-            .timeout(request.toolchain.timeout);
-        for (key, value) in &environment {
-            package = package.env(key.clone(), value.clone());
-        }
-        self.runner.run(package).await?;
-
-        let chart_path = output_dir.join(format!("{}-{version}.tgz", metadata.name));
+        let chart_path = package_chart(
+            self.runner.as_ref(),
+            request,
+            &chart_directory,
+            &metadata.name,
+            &version,
+            &environment,
+        )
+        .await?;
         let chart_files = read_tree(&chart_directory)?;
         let mut parts = vec![
             ("chart-name".to_owned(), metadata.name.as_bytes().to_vec()),

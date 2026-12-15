@@ -20,7 +20,6 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
-use astrarium_suite::BoxFuture;
 use astrarium_suite::manifest::Manifest;
 use astrarium_toolchain::command::{CommandRunner, CommandSpec, RealCommandRunner, Tool};
 use astrarium_toolchain::host;
@@ -53,19 +52,6 @@ impl ServedChartRepository {
     pub fn chart_url(&self, chart: &str, version: &str) -> String {
         format!("{}/{chart}-{version}.tgz", self.url)
     }
-}
-
-/// Starts a chart repository server.
-pub trait ChartRepositoryServer: Send + Sync {
-    /// Indexes `directory` for the bound URL and serves it on an ephemeral
-    /// port.
-    ///
-    /// Call this after every chart has been packaged: `helm repo index` is run
-    /// once and later packages are not added to `index.yaml` automatically.
-    fn serve(
-        &self,
-        directory: PathBuf,
-    ) -> BoxFuture<'_, Result<ServedChartRepository, RenderError>>;
 }
 
 /// The production chart repository server.
@@ -152,6 +138,20 @@ impl HttpChartRepository {
         self
     }
 
+    /// Indexes `directory` for the bound URL and serves it on an ephemeral
+    /// port.
+    ///
+    /// Call this after every chart has been packaged: `helm repo index` is run
+    /// once and later packages are not added to `index.yaml` automatically.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RenderError`] when the directory cannot be resolved, the
+    /// socket cannot be bound, or `helm repo index` fails.
+    pub async fn serve(&self, directory: PathBuf) -> Result<ServedChartRepository, RenderError> {
+        self.serve_with_index(&directory).await
+    }
+
     /// Writes `index.yaml` for `http://host:port`.
     ///
     /// # Errors
@@ -180,33 +180,13 @@ impl HttpChartRepository {
         &self,
         directory: &Path,
     ) -> Result<ServedChartRepository, RenderError> {
-        std::fs::create_dir_all(directory).map_err(|source| RenderError::io(directory, source))?;
-        let root = std::fs::canonicalize(directory)
-            .map_err(|source| RenderError::io(directory, source))?;
-        let listener =
-            TcpListener::bind(self.bind)
-                .await
-                .map_err(|source| RenderError::Listen {
-                    address: self.bind.to_string(),
-                    source,
-                })?;
-        let address = listener
-            .local_addr()
-            .map_err(|source| RenderError::Listen {
-                address: self.bind.to_string(),
-                source,
-            })?;
-        let host = resolve_host(self.host.as_deref())?;
-        let url = format_url(host, address.port())?;
-        let shutdown = spawn_server(listener, root.clone());
-        debug!(%url, directory = %root.display(), "serving Helm chart repository");
-        Ok(ServedChartRepository {
-            url,
-            host,
-            port: address.port(),
-            directory: root,
-            shutdown,
-        })
+        let bound = self.bind_repository(directory).await?;
+        debug!(
+            url = %bound.url,
+            directory = %bound.root.display(),
+            "serving Helm chart repository"
+        );
+        Ok(bound.serve())
     }
 
     /// Binds, writes `index.yaml` for the bound URL and serves the directory.
@@ -219,6 +199,17 @@ impl HttpChartRepository {
         &self,
         directory: &Path,
     ) -> Result<ServedChartRepository, RenderError> {
+        let bound = self.bind_repository(directory).await?;
+        self.index(&bound.root, &bound.url).await?;
+        debug!(
+            url = %bound.url,
+            directory = %bound.root.display(),
+            "serving indexed Helm chart repository"
+        );
+        Ok(bound.serve())
+    }
+
+    async fn bind_repository(&self, directory: &Path) -> Result<BoundRepository, RenderError> {
         std::fs::create_dir_all(directory).map_err(|source| RenderError::io(directory, source))?;
         let root = std::fs::canonicalize(directory)
             .map_err(|source| RenderError::io(directory, source))?;
@@ -237,31 +228,41 @@ impl HttpChartRepository {
             })?;
         let host = resolve_host(self.host.as_deref())?;
         let url = format_url(host, address.port())?;
-        self.index(&root, &url).await?;
-        let shutdown = spawn_server(listener, root.clone());
-        debug!(%url, directory = %root.display(), "serving indexed Helm chart repository");
-        Ok(ServedChartRepository {
-            url,
+        Ok(BoundRepository {
+            listener,
+            root,
             host,
             port: address.port(),
-            directory: root,
-            shutdown,
+            url,
         })
+    }
+}
+
+/// A repository socket that is bound and ready to serve.
+struct BoundRepository {
+    listener: TcpListener,
+    root: PathBuf,
+    host: IpAddr,
+    port: u16,
+    url: String,
+}
+
+impl BoundRepository {
+    fn serve(self) -> ServedChartRepository {
+        let shutdown = spawn_server(self.listener, self.root.clone());
+        ServedChartRepository {
+            url: self.url,
+            host: self.host,
+            port: self.port,
+            directory: self.root,
+            shutdown,
+        }
     }
 }
 
 impl Default for HttpChartRepository {
     fn default() -> Self {
         Self::new(Arc::new(RealCommandRunner))
-    }
-}
-
-impl ChartRepositoryServer for HttpChartRepository {
-    fn serve(
-        &self,
-        directory: PathBuf,
-    ) -> BoxFuture<'_, Result<ServedChartRepository, RenderError>> {
-        Box::pin(async move { self.serve_with_index(&directory).await })
     }
 }
 
@@ -410,6 +411,37 @@ fn content_type(path: &Path) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use astrarium_test_support::FakeCommandRunner;
+
+    #[tokio::test]
+    async fn serve_creates_the_directory_and_indexes_it() {
+        let parent = tempfile::tempdir().expect("tempdir");
+        let directory = parent.path().join("nested/repository");
+        let runner = Arc::new(FakeCommandRunner::new());
+        let server = HttpChartRepository::new(runner.clone())
+            .with_host("127.0.0.1")
+            .serve(directory.clone())
+            .await
+            .expect("server");
+
+        assert!(server.directory.is_absolute());
+        assert_eq!(
+            server.directory,
+            std::fs::canonicalize(&directory).expect("canonical directory")
+        );
+        assert_eq!(runner.calls().len(), 1);
+        assert_eq!(
+            runner.calls()[0].args,
+            vec![
+                "repo".to_owned(),
+                "index".to_owned(),
+                server.directory.display().to_string(),
+                "--url".to_owned(),
+                server.url.clone(),
+            ]
+        );
+        server.shutdown();
+    }
 
     #[tokio::test]
     async fn serves_only_the_repository_directory() {
