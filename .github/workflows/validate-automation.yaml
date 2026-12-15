@@ -20,10 +20,9 @@ defaults:
     shell: bash
 
 env:
-  # The mise-action installs each job's tools with GITHUB_TOKEN. A later
-  # `mise run` must not lazily install the rest of mise.toml: those requests are
-  # unauthenticated and hit GitHub's 60-requests-per-hour IP limit.
-  MISE_TASK_RUN_AUTO_INSTALL: "false"
+  # The mise-action installs each job's tools with GITHUB_TOKEN. Disable every
+  # automatic install so later mise commands cannot fetch tools anonymously.
+  MISE_AUTO_INSTALL: "false"
 
 jobs:
   actionlint:
@@ -136,5 +135,6 @@ jobs:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
       - name: Audit workflows
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Recognized by both zizmor and mise for authenticated GitHub requests.
+          GITHUB_TOKEN: ${{ github.token }}
         run: mise run lint:zizmor

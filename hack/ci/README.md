@@ -128,13 +128,13 @@ so rename a file only when the new name is worth that churn. See
 [RFD 0009](../../astrarium/rfd/0009-github-actions-naming.md) for the full rules
 and the current mapping.
 
-CI sets `MISE_TASK_RUN_AUTO_INSTALL=false`. Each job installs its own tools
-through `jdx/mise-action`, which authenticates the install with `github.token`.
-A later `mise run` must not lazily install missing tools: those requests are
-anonymous and share GitHub's 60-requests-per-hour IP limit. If a task needs a
-new tool, add it to that job's `install_args`. If a later step genuinely must
-install a tool, persist the token with `persist_github_token: true` or set
-`GITHUB_TOKEN` in that step's environment.
+CI sets `MISE_AUTO_INSTALL=false`, which disables mise's task, `mise exec`, and
+shim auto-installs. Each job installs its own tools through `jdx/mise-action`,
+which authenticates the install with `github.token`. Tasks invoke installed
+tools directly rather than bare `mise exec`, which would resolve and install
+every configured tool. If a task needs a new tool, add it to that job's
+`install_args`. Later steps that need authenticated GitHub requests receive
+`GITHUB_TOKEN`; mise does not read `GH_TOKEN`.
 
 - `.github/workflows/rust-ci.yaml` runs formatting, Clippy, tests,
   documentation, and release builds for the Astrarium and Revendor workspaces.

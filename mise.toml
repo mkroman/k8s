@@ -51,7 +51,7 @@ run = "jactionlint"
 [tasks."lint:zizmor"]
 description = "Audit GitHub workflows and composite actions with zizmor"
 tags = "lint"
-run = "mise exec -- zizmor .github"
+run = "zizmor .github"
 
 [tasks."lint:shell"]
 description = "Run ShellCheck over the hack/ci scripts"
