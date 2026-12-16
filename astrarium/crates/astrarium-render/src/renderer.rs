@@ -42,7 +42,8 @@ impl Renderers {
         self
     }
 
-    /// Replaces the retry policy used for `helm dependency build`.
+    /// Replaces the retry policy used for Helm repository registration and
+    /// `helm dependency build`.
     #[must_use]
     pub fn with_retry_policy(mut self, policy: RetryPolicy) -> Self {
         self.helm = self.helm.with_retry_policy(policy);
