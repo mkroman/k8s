@@ -1,0 +1,69 @@
+//! Cluster provider and kind cluster settings.
+
+use std::path::PathBuf;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::ClusterName;
+
+/// The cluster provider.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ClusterProvider {
+    /// Create a disposable kind cluster.
+    #[default]
+    Kind,
+    /// Use an existing cluster from the current kubeconfig.
+    Existing,
+}
+
+/// kind cluster configuration.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClusterConfig {
+    /// The cluster provider.
+    #[serde(default)]
+    pub provider: ClusterProvider,
+    /// The cluster name. Astrarium only deletes clusters with this name or the
+    /// `astrarium-` prefix.
+    #[serde(default = "default_cluster_name")]
+    pub name: ClusterName,
+    /// The kind configuration file, relative to the repository root.
+    pub kind_config: Option<PathBuf>,
+    /// Where to write the cluster kubeconfig. Relative paths are resolved
+    /// against the repository root.
+    #[serde(default = "default_kubeconfig")]
+    pub kubeconfig: PathBuf,
+    /// Reuse an existing cluster with the configured name.
+    #[serde(default)]
+    pub reuse: bool,
+    /// Keep the cluster after a successful run.
+    #[serde(default)]
+    pub keep: bool,
+    /// Override the kind node image.
+    pub node_image: Option<String>,
+}
+
+fn default_cluster_name() -> ClusterName {
+    ClusterName::new("astrarium")
+        .unwrap_or_else(|_| unreachable!("astrarium is a static cluster name"))
+}
+
+fn default_kubeconfig() -> PathBuf {
+    PathBuf::from(".astrarium/kubeconfig")
+}
+
+impl Default for ClusterConfig {
+    fn default() -> Self {
+        Self {
+            provider: ClusterProvider::Kind,
+            name: default_cluster_name(),
+            kind_config: None,
+            kubeconfig: default_kubeconfig(),
+            reuse: false,
+            keep: false,
+            node_image: None,
+        }
+    }
+}
