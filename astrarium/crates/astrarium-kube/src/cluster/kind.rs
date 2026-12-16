@@ -12,7 +12,7 @@ use astrarium_toolchain::command::{CommandOutput, CommandRunner, CommandSpec, To
 use super::ClusterError;
 use super::ClusterOptions;
 use super::kind_config;
-use super::registry::{self, resolve_registry_host};
+use super::registry::{self, MirrorMount, resolve_registry_host};
 
 /// How long kind may take to create a cluster.
 const CREATE_WAIT: Duration = Duration::from_secs(180);
@@ -35,6 +35,24 @@ pub struct ClusterHandle {
     /// The working directory that contains the generated kind configuration
     /// and registry mirror files.
     pub work_dir: PathBuf,
+}
+
+impl ClusterHandle {
+    /// Creates a handle for a kind cluster.
+    #[must_use]
+    pub const fn new(
+        name: ClusterName,
+        kubeconfig: PathBuf,
+        created: bool,
+        work_dir: PathBuf,
+    ) -> Self {
+        Self {
+            name,
+            kubeconfig,
+            created,
+            work_dir,
+        }
+    }
 }
 
 /// Returns true when the cluster name is safe for Astrarium to delete.
@@ -94,80 +112,22 @@ impl<R: CommandRunner> KindCluster<R> {
             )));
         }
 
-        fs::create_dir_all(&options.work_dir)
-            .map_err(|source| ClusterError::io(&options.work_dir, source))?;
-        let work_dir = fs::canonicalize(&options.work_dir)
-            .map_err(|source| ClusterError::io(&options.work_dir, source))?;
-
-        if let Some(parent) = options.kubeconfig.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent).map_err(|source| ClusterError::io(parent, source))?;
-        }
+        let work_dir = prepare_directories(&options)?;
 
         if exists {
-            if options.registry_enabled && !options.mirrors.is_empty() {
-                warn!(
-                    cluster = %options.name,
-                    "reusing a cluster does not apply registry mirror mounts; recreate the cluster to pick them up"
-                );
-            }
-            self.export_kubeconfig(&options.name, &options.kubeconfig)
-                .await?;
-            return Ok(ClusterHandle {
-                name: options.name,
-                kubeconfig: options.kubeconfig,
-                created: false,
-                work_dir,
-            });
+            return self.reuse_cluster(options, work_dir).await;
         }
 
-        let registry_host = if options.registry_enabled && !options.mirrors.is_empty() {
-            Some(resolve_registry_host(
-                options.registry_host.as_deref().unwrap_or("auto"),
-            )?)
-        } else {
-            None
-        };
-        let mounts = if let Some(host) = &registry_host {
-            registry::prepare(&work_dir, host, &options.mirrors)?
-        } else {
-            Vec::new()
-        };
-
-        let base = options
-            .kind_config
-            .as_ref()
-            .map(|path| fs::read_to_string(path).map_err(|source| ClusterError::io(path, source)))
-            .transpose()?;
-        let config = kind_config::generate(base.as_deref(), &mounts)?;
-        let config_path = work_dir.join("kind-config.yaml");
-        fs::write(&config_path, config).map_err(|source| ClusterError::io(&config_path, source))?;
-
-        let mut arguments = vec![
-            "create".to_owned(),
-            "cluster".to_owned(),
-            "--name".to_owned(),
-            options.name.as_str().to_owned(),
-            "--config".to_owned(),
-            config_path.display().to_string(),
-            "--kubeconfig".to_owned(),
-            options.kubeconfig.display().to_string(),
-            "--wait".to_owned(),
-            format!("{}s", CREATE_WAIT.as_secs()),
-        ];
-        if let Some(image) = &options.node_image {
-            arguments.push("--image".to_owned());
-            arguments.push(image.clone());
-        }
-
+        let mounts = prepare_registry_mounts(&options, &work_dir)?;
+        let config_path = write_kind_config(&options, &work_dir, &mounts)?;
+        let arguments = create_arguments(&options, &config_path);
         self.run_kind(arguments, CREATE_TIMEOUT).await?;
-        Ok(ClusterHandle {
-            name: options.name,
-            kubeconfig: options.kubeconfig,
-            created: true,
+        Ok(ClusterHandle::new(
+            options.name,
+            options.kubeconfig,
+            true,
             work_dir,
-        })
+        ))
     }
 
     /// Deletes a kind cluster.
@@ -240,6 +200,27 @@ impl<R: CommandRunner> KindCluster<R> {
         self.delete_cluster(&handle.name).await
     }
 
+    async fn reuse_cluster(
+        &self,
+        options: ClusterOptions,
+        work_dir: PathBuf,
+    ) -> Result<ClusterHandle, ClusterError> {
+        if options.registry_enabled && !options.mirrors.is_empty() {
+            warn!(
+                cluster = %options.name,
+                "reusing a cluster does not apply registry mirror mounts; recreate the cluster to pick them up"
+            );
+        }
+        self.export_kubeconfig(&options.name, &options.kubeconfig)
+            .await?;
+        Ok(ClusterHandle::new(
+            options.name,
+            options.kubeconfig,
+            false,
+            work_dir,
+        ))
+    }
+
     async fn export_kubeconfig(
         &self,
         name: &ClusterName,
@@ -270,6 +251,68 @@ impl<R: CommandRunner> KindCluster<R> {
             .timeout(timeout);
         self.runner.run(spec).await.map_err(ClusterError::from)
     }
+}
+
+fn prepare_directories(options: &ClusterOptions) -> Result<PathBuf, ClusterError> {
+    fs::create_dir_all(&options.work_dir)
+        .map_err(|source| ClusterError::io(&options.work_dir, source))?;
+    let work_dir = fs::canonicalize(&options.work_dir)
+        .map_err(|source| ClusterError::io(&options.work_dir, source))?;
+
+    if let Some(parent) = options.kubeconfig.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|source| ClusterError::io(parent, source))?;
+    }
+
+    Ok(work_dir)
+}
+
+fn prepare_registry_mounts(
+    options: &ClusterOptions,
+    work_dir: &Path,
+) -> Result<Vec<MirrorMount>, ClusterError> {
+    if !options.registry_enabled || options.mirrors.is_empty() {
+        return Ok(Vec::new());
+    }
+    let host = resolve_registry_host(options.registry_host.as_deref().unwrap_or("auto"))?;
+    registry::prepare(work_dir, &host, &options.mirrors)
+}
+
+fn write_kind_config(
+    options: &ClusterOptions,
+    work_dir: &Path,
+    mounts: &[MirrorMount],
+) -> Result<PathBuf, ClusterError> {
+    let base = options
+        .kind_config
+        .as_ref()
+        .map(|path| fs::read_to_string(path).map_err(|source| ClusterError::io(path, source)))
+        .transpose()?;
+    let config = kind_config::generate(base.as_deref(), mounts)?;
+    let config_path = work_dir.join("kind-config.yaml");
+    fs::write(&config_path, config).map_err(|source| ClusterError::io(&config_path, source))?;
+    Ok(config_path)
+}
+
+fn create_arguments(options: &ClusterOptions, config_path: &Path) -> Vec<String> {
+    let mut arguments = vec![
+        "create".to_owned(),
+        "cluster".to_owned(),
+        "--name".to_owned(),
+        options.name.as_str().to_owned(),
+        "--config".to_owned(),
+        config_path.display().to_string(),
+        "--kubeconfig".to_owned(),
+        options.kubeconfig.display().to_string(),
+        "--wait".to_owned(),
+        format!("{}s", CREATE_WAIT.as_secs()),
+    ];
+    if let Some(image) = &options.node_image {
+        arguments.push("--image".to_owned());
+        arguments.push(image.clone());
+    }
+    arguments
 }
 
 #[cfg(test)]
