@@ -21,7 +21,7 @@ use tracing::{debug, warn};
 use astrarium_suite::BoxFuture;
 use astrarium_suite::ContentHash;
 use astrarium_suite::manifest::RendererKind;
-use astrarium_toolchain::command::{CommandOutput, CommandRunner, CommandSpec, Tool};
+use astrarium_toolchain::command::{CommandRunner, CommandSpec, Tool};
 
 use crate::chart::{ChartMetadata, repositories_for_chart, resolve_version};
 use crate::error::RenderError;
@@ -32,7 +32,6 @@ use crate::renderer::ChartRenderer;
 use crate::request::RenderRequest;
 use crate::values::merged_values;
 
-use retry::is_retryable;
 use tree::{copy_directory, read_tree};
 
 /// Builds a Helm command with a timeout and ordered environment overrides.
@@ -84,7 +83,8 @@ impl HelmRenderer {
         self
     }
 
-    /// Replaces the `helm dependency build` retry policy.
+    /// Replaces the retry policy used for Helm repository registration and
+    /// `helm dependency build`.
     #[must_use]
     pub const fn with_retry_policy(mut self, retry: RetryPolicy) -> Self {
         self.retry = retry;
@@ -201,7 +201,7 @@ impl HelmRenderer {
                 &repository.url,
                 "--force-update",
             ]);
-            match self.run_with_retries(command).await {
+            match self.retry.run(self.runner.as_ref(), command).await {
                 Ok(_) => {}
                 Err(error) if is_declared => return Err(error),
                 Err(error) => {
@@ -235,7 +235,10 @@ impl HelmRenderer {
             "build",
             &chart_directory.display().to_string(),
         ]);
-        self.run_with_retries(command).await.map(|_| ())
+        self.retry
+            .run(self.runner.as_ref(), command)
+            .await
+            .map(|_| ())
     }
 
     async fn template(
@@ -259,29 +262,6 @@ impl HelmRenderer {
         .arg("--include-crds");
         let output = self.runner.run(command).await?;
         Ok(output.stdout)
-    }
-
-    async fn run_with_retries(&self, command: CommandSpec) -> Result<CommandOutput, RenderError> {
-        let attempts = self.retry.attempts.max(1);
-        let mut attempt = 1;
-        loop {
-            match self.runner.run(command.clone()).await {
-                Ok(output) => return Ok(output),
-                Err(error) if attempt < attempts && is_retryable(&error) => {
-                    let delay = self.retry.backoff(attempt);
-                    warn!(
-                        attempt,
-                        attempts,
-                        delay = ?delay,
-                        %error,
-                        "Helm command failed; retrying"
-                    );
-                    tokio::time::sleep(delay).await;
-                    attempt += 1;
-                }
-                Err(error) => return Err(RenderError::Command(error)),
-            }
-        }
     }
 }
 
