@@ -82,7 +82,6 @@ impl Lock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::digest::sha256_hex;
     use crate::lock::LOCK_FORMAT;
 
     fn lock() -> Lock {
