@@ -6,17 +6,16 @@
 //! [`super::helm`] runs Helm against the target cluster.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tracing::{info, warn};
 
 mod marker;
+mod prepare;
 
 use astrarium_kube::kube::{DeleteOptions, KubeApi, KubeError, NAMESPACE, ResourceKey};
-use astrarium_render::{ChartRenderer, HelmHome, HelmRenderer, RenderRequest};
-use astrarium_suite::NamespaceName;
 use astrarium_suite::clock::Clock;
 use astrarium_suite::manifest::{AppSpec, Manifest, UpgradeSecurityProfile, UpgradeSpec};
 use astrarium_suite::poll::Poll;
@@ -27,9 +26,10 @@ use super::checks::{
 };
 use super::error::UpgradeError;
 use super::helm::HelmRelease;
-use super::names::{disable_e2e, rollout_names, write_values};
+use super::names::rollout_names;
 
 use marker::{verify_marker, write_marker};
+use prepare::PreparedRollout;
 
 /// The namespace and replacement pod of a completed upgrade rollout.
 #[derive(Debug)]
@@ -91,7 +91,7 @@ pub(super) async fn perform_upgrade(rollout: Rollout<'_>) -> Result<UpgradeOutco
     )
     .await?;
 
-    let prepared = rollout.prepare(&target).await?;
+    let prepared = prepare::prepare(&rollout, &target).await?;
     let baseline = rollout.install_baseline(&target, &prepared).await?;
     let replacement_name = rollout
         .upgrade_and_verify(&target, &prepared, &baseline)
@@ -115,14 +115,6 @@ pub(super) async fn perform_upgrade(rollout: Rollout<'_>) -> Result<UpgradeOutco
         namespace: target.namespace,
         pod: replacement_name,
     })
-}
-
-/// The rendered charts and values files for one rollout.
-struct PreparedRollout {
-    _work: tempfile::TempDir,
-    chart: String,
-    baseline_values_path: PathBuf,
-    current_values_path: PathBuf,
 }
 
 /// The state captured after the baseline release became ready.
@@ -155,55 +147,6 @@ impl Rollout<'_> {
             release,
             timeout,
             selector,
-        })
-    }
-
-    /// Renders the pinned baseline and the current chart.
-    async fn prepare(&self, target: &RolloutTarget) -> Result<PreparedRollout, UpgradeError> {
-        let work = tempfile::Builder::new()
-            .prefix("astrarium-upgrade-")
-            .tempdir()
-            .map_err(|source| UpgradeError::io(std::env::temp_dir(), source))?;
-        let output_dir = work.path().join("charts");
-        let base_request = RenderRequest::from_manifest(self.manifest, self.app, output_dir)?;
-        let mut baseline_request = base_request.clone();
-        baseline_request.namespace = NamespaceName::new(target.namespace.clone())?;
-        baseline_request.release_name = target.release.clone();
-        baseline_request.values.inline_values =
-            disable_e2e(baseline_request.values.inline_values.clone());
-        baseline_request.values.values_files.extend(
-            self.upgrade
-                .from_values
-                .iter()
-                .map(|path| self.manifest.resolve_path(&self.app.source.join(path)))
-                .collect::<Result<Vec<_>, _>>()?,
-        );
-
-        let mut current_request = base_request;
-        current_request.namespace = NamespaceName::new(target.namespace.clone())?;
-        current_request.release_name = target.release.clone();
-        current_request.values.inline_values = disable_e2e(current_request.values.inline_values);
-
-        let renderer = HelmRenderer::new(Arc::clone(&self.runner))
-            .with_home(HelmHome::temporary_in(work.path())?);
-        let baseline = renderer.render(baseline_request).await?;
-        let current = renderer.render(current_request).await?;
-        if baseline.content_hash == current.content_hash {
-            return Err(UpgradeError::Check(
-                "upgrade.from_values did not change the rendered chart or values; the test would not exercise an upgrade".to_owned(),
-            ));
-        }
-
-        let baseline_values_path = work.path().join("values-baseline.json");
-        let current_values_path = work.path().join("values-current.json");
-        write_values(&baseline_values_path, &baseline.values)?;
-        write_values(&current_values_path, &current.values)?;
-
-        Ok(PreparedRollout {
-            _work: work,
-            chart: current.chart_path.display().to_string(),
-            baseline_values_path,
-            current_values_path,
         })
     }
 
