@@ -66,10 +66,9 @@ pub(in crate::manifest) fn load(
     }
 
     let converted_projects = projects
-        .order
-        .iter()
-        .filter(|name| selected_projects.contains(*name))
-        .map(|name| project_spec(&projects.items[name]))
+        .iter_ordered()
+        .filter(|project| selected_projects.contains(project.name.as_str()))
+        .map(project_spec)
         .collect::<Result<Vec<_>, _>>()?;
 
     let converted_namespaces = selected_namespaces
