@@ -251,4 +251,95 @@ impl ProxyRequest {
             path,
         }
     }
+
+    /// Returns the API server path for this service proxy request.
+    ///
+    /// A missing leading `/` is added to the proxy path.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message describing the invalid path segment or path.
+    pub(crate) fn api_path(&self) -> Result<String, String> {
+        for (field, value) in [
+            ("namespace", self.namespace.as_str()),
+            ("service", self.service.as_str()),
+        ] {
+            if value.is_empty() || value.contains('/') || value.contains('?') || value.contains('#')
+            {
+                return Err(format!("the {field} path segment {value:?} is invalid"));
+            }
+        }
+        if self.path.contains(char::is_whitespace) {
+            return Err("the proxy path must not contain whitespace".to_owned());
+        }
+        let proxy_path = if self.path.starts_with('/') {
+            self.path.clone()
+        } else {
+            format!("/{}", self.path)
+        };
+        Ok(format!(
+            "/api/v1/namespaces/{}/services/{}:{}/proxy{proxy_path}",
+            self.namespace, self.service, self.port
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proxy_request_api_path_normalizes_leading_slash() {
+        let expected = "/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/targets?state=active";
+        let with_slash = ProxyRequest::new(
+            "monitoring",
+            "prometheus",
+            9090,
+            "/api/v1/targets?state=active",
+        );
+        let without_slash = ProxyRequest::new(
+            "monitoring",
+            "prometheus",
+            9090,
+            "api/v1/targets?state=active",
+        );
+        assert_eq!(with_slash.api_path(), Ok(expected.to_owned()));
+        assert_eq!(without_slash.api_path(), Ok(expected.to_owned()));
+    }
+
+    #[test]
+    fn proxy_request_api_path_rejects_invalid_segments() {
+        for (field, value) in [
+            ("namespace", ""),
+            ("namespace", "a/b"),
+            ("namespace", "a?b"),
+            ("namespace", "a#b"),
+            ("service", ""),
+            ("service", "a/b"),
+            ("service", "a?b"),
+            ("service", "a#b"),
+        ] {
+            let (namespace, service) = if field == "namespace" {
+                (value.to_owned(), "svc".to_owned())
+            } else {
+                ("ns".to_owned(), value.to_owned())
+            };
+            let request = ProxyRequest::new(namespace, service, 80, "/");
+            assert_eq!(
+                request.api_path(),
+                Err(format!("the {field} path segment {value:?} is invalid"))
+            );
+        }
+    }
+
+    #[test]
+    fn proxy_request_api_path_rejects_whitespace() {
+        for path in ["/a b", "/a\tb", "/a\nb"] {
+            let request = ProxyRequest::new("ns", "svc", 80, path);
+            assert_eq!(
+                request.api_path(),
+                Err("the proxy path must not contain whitespace".to_owned())
+            );
+        }
+    }
 }

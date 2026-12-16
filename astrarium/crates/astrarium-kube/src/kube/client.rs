@@ -145,34 +145,7 @@ impl KubeApi for KubeClient {
 
     fn service_proxy(&self, request: ProxyRequest) -> BoxFuture<'_, Result<String, KubeError>> {
         Box::pin(async move {
-            for (field, value) in [
-                ("namespace", request.namespace.as_str()),
-                ("service", request.service.as_str()),
-            ] {
-                if value.is_empty()
-                    || value.contains('/')
-                    || value.contains('?')
-                    || value.contains('#')
-                {
-                    return Err(KubeError::request(format!(
-                        "the {field} path segment {value:?} is invalid"
-                    )));
-                }
-            }
-            if request.path.contains(char::is_whitespace) {
-                return Err(KubeError::request(
-                    "the proxy path must not contain whitespace",
-                ));
-            }
-            let proxy_path = if request.path.starts_with('/') {
-                request.path.clone()
-            } else {
-                format!("/{}", request.path)
-            };
-            let path = format!(
-                "/api/v1/namespaces/{}/services/{}:{}/proxy{proxy_path}",
-                request.namespace, request.service, request.port
-            );
+            let path = request.api_path().map_err(KubeError::request)?;
             let http_request = http::Request::get(&path)
                 .header(http::header::ACCEPT, "application/json")
                 .body(Vec::new())
