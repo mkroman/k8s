@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use tracing::{info, warn};
 
-use astrarium_kube::kube::{
-    DEFAULT_EXEC_TIMEOUT, DeleteOptions, ExecOutput, ExecRequest, KubeApi, NAMESPACE, ResourceKey,
-};
+mod marker;
+
+use astrarium_kube::kube::{DeleteOptions, KubeApi, NAMESPACE, ResourceKey};
 use astrarium_render::{ChartRenderer, HelmHome, HelmRenderer, RenderRequest};
 use astrarium_suite::NamespaceName;
 use astrarium_suite::clock::Clock;
@@ -26,8 +26,10 @@ use super::checks::{
     check_restricted, container_name, pvc_snapshot, wait_for_ready_pod, wait_for_replacement_pod,
 };
 use super::error::UpgradeError;
-use super::helm::helm;
-use super::names::{disable_e2e, marker_path, rollout_names, write_values};
+use super::helm::HelmRelease;
+use super::names::{disable_e2e, rollout_names, write_values};
+
+use marker::{verify_marker, write_marker};
 
 /// The namespace and replacement pod of a completed upgrade rollout.
 #[derive(Debug)]
@@ -78,25 +80,7 @@ pub(super) async fn perform_upgrade(rollout: Rollout<'_>) -> Result<UpgradeOutco
     // Start from a clean rollout namespace. A previous failed attempt may
     // still own the Helm release name, and leftover PVCs would invalidate the
     // retention check.
-    if helm(
-        rollout.runner.as_ref(),
-        rollout.manifest,
-        rollout.kubeconfig,
-        target.timeout,
-        [
-            "uninstall",
-            &target.release,
-            "--namespace",
-            &target.namespace,
-            "--wait",
-            "--timeout",
-            &format!("{}s", target.timeout.as_secs()),
-        ]
-        .map(str::to_owned),
-    )
-    .await
-    .is_err()
-    {
+    if rollout.release(&target).uninstall().await.is_err() {
         info!(release = %target.release, namespace = %target.namespace, "no previous rollout release to remove");
     }
     delete_namespace(
@@ -149,6 +133,18 @@ struct BaselineState {
 }
 
 impl Rollout<'_> {
+    /// Binds Helm release operations to the rollout target.
+    fn release<'a>(&'a self, target: &'a RolloutTarget) -> HelmRelease<'a> {
+        HelmRelease::new(
+            self.runner.as_ref(),
+            self.manifest,
+            self.kubeconfig,
+            target.timeout,
+            &target.release,
+            &target.namespace,
+        )
+    }
+
     /// Derives the rollout namespace, release, timeout and pod selector.
     fn target(&self) -> Result<RolloutTarget, UpgradeError> {
         let (namespace, release) = rollout_names(self.app, self.run_id)?;
@@ -217,27 +213,9 @@ impl Rollout<'_> {
         target: &RolloutTarget,
         prepared: &PreparedRollout,
     ) -> Result<BaselineState, UpgradeError> {
-        helm(
-            self.runner.as_ref(),
-            self.manifest,
-            self.kubeconfig,
-            target.timeout,
-            [
-                "install",
-                &target.release,
-                &prepared.chart,
-                "--namespace",
-                &target.namespace,
-                "--create-namespace",
-                "--wait",
-                "--timeout",
-                &format!("{}s", target.timeout.as_secs()),
-                "--values",
-                &prepared.baseline_values_path.display().to_string(),
-            ]
-            .map(str::to_owned),
-        )
-        .await?;
+        self.release(target)
+            .install(&prepared.chart, &prepared.baseline_values_path)
+            .await?;
 
         let pod = wait_for_ready_pod(
             self.kube,
@@ -285,26 +263,9 @@ impl Rollout<'_> {
         baseline: &BaselineState,
     ) -> Result<String, UpgradeError> {
         info!(app = %self.app.name, namespace = %target.namespace, %self.run_id, "upgrading the Helm release");
-        helm(
-            self.runner.as_ref(),
-            self.manifest,
-            self.kubeconfig,
-            target.timeout,
-            [
-                "upgrade",
-                &target.release,
-                &prepared.chart,
-                "--namespace",
-                &target.namespace,
-                "--wait",
-                "--timeout",
-                &format!("{}s", target.timeout.as_secs()),
-                "--values",
-                &prepared.current_values_path.display().to_string(),
-            ]
-            .map(str::to_owned),
-        )
-        .await?;
+        self.release(target)
+            .upgrade(&prepared.chart, &prepared.current_values_path)
+            .await?;
 
         let replacement = wait_for_replacement_pod(
             self.kube,
@@ -349,23 +310,7 @@ impl Rollout<'_> {
         target: &RolloutTarget,
         baseline: &BaselineState,
     ) -> Result<(), UpgradeError> {
-        helm(
-            self.runner.as_ref(),
-            self.manifest,
-            self.kubeconfig,
-            target.timeout,
-            [
-                "uninstall",
-                &target.release,
-                "--namespace",
-                &target.namespace,
-                "--wait",
-                "--timeout",
-                &format!("{}s", target.timeout.as_secs()),
-            ]
-            .map(str::to_owned),
-        )
-        .await?;
+        self.release(target).uninstall().await?;
 
         if self.upgrade.verify_pvc_retention && !baseline.before_pvcs.is_empty() {
             let retained = pvc_snapshot(self.kube, &target.namespace).await?;
@@ -385,82 +330,6 @@ impl Rollout<'_> {
 
         Ok(())
     }
-}
-
-/// Executes `command` in the rollout pod's container.
-async fn exec_in_pod(
-    kube: &dyn KubeApi,
-    namespace: &str,
-    pod: &str,
-    container: &str,
-    command: Vec<String>,
-) -> Result<ExecOutput, UpgradeError> {
-    let output = kube
-        .exec(ExecRequest {
-            namespace: namespace.to_owned(),
-            pod: pod.to_owned(),
-            container: Some(container.to_owned()),
-            command,
-            timeout: DEFAULT_EXEC_TIMEOUT,
-        })
-        .await?;
-    Ok(output)
-}
-
-/// Writes the persistence marker into a rollout pod.
-async fn write_marker(
-    kube: &dyn KubeApi,
-    namespace: &str,
-    pod: &str,
-    container: &str,
-    data_path: &str,
-) -> Result<(), UpgradeError> {
-    let marker = marker_path(data_path);
-    let output = exec_in_pod(
-        kube,
-        namespace,
-        pod,
-        container,
-        vec![
-            "/bin/sh".to_owned(),
-            "-ec".to_owned(),
-            format!("printf '%s' e2e-rollout > '{marker}'"),
-        ],
-    )
-    .await?;
-    if !output.success {
-        return Err(UpgradeError::Check(format!(
-            "could not write the rollout marker below {data_path}: {}",
-            output.stderr.trim()
-        )));
-    }
-    Ok(())
-}
-
-/// Verifies that the persistence marker survived the rollout.
-async fn verify_marker(
-    kube: &dyn KubeApi,
-    namespace: &str,
-    pod: &str,
-    container: &str,
-    data_path: &str,
-) -> Result<(), UpgradeError> {
-    let marker = marker_path(data_path);
-    let output = exec_in_pod(
-        kube,
-        namespace,
-        pod,
-        container,
-        vec!["cat".to_owned(), marker],
-    )
-    .await?;
-    if !output.success || output.stdout.trim() != "e2e-rollout" {
-        return Err(UpgradeError::Check(format!(
-            "the data marker did not survive the rollout (got {:?})",
-            output.stdout.trim()
-        )));
-    }
-    Ok(())
 }
 
 /// Deletes the namespace and waits until it is gone.
