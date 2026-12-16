@@ -1,7 +1,6 @@
 //! The `verify` command.
 
 use miette::IntoDiagnostic as _;
-use revendor_core::digest::sha256_hex;
 use revendor_core::path::read_bytes;
 
 use super::plan::fetch;
@@ -40,8 +39,7 @@ pub(super) async fn run(context: &Context, only: Option<&str>) -> miette::Result
         }
         match read_bytes(&context.root, &lock.file) {
             Ok(bytes) => {
-                let digest = format!("sha256:{}", sha256_hex(&bytes));
-                if digest != lock.digest || bytes.len() as u64 != lock.size {
+                if !lock.file_issues(&bytes).is_empty() {
                     eprintln!(
                         "::error component={}::{} does not match the lock",
                         component.name, lock.file
