@@ -3,7 +3,6 @@
 //! Collection is best effort: every Kubernetes API call degrades to empty
 //! diagnostics with a warning instead of failing the run.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 use futures::StreamExt as _;
@@ -11,15 +10,15 @@ use jiff::Timestamp;
 use tracing::warn;
 
 use astrarium_kube::argocd::ApplicationStatus;
-use astrarium_kube::kube::{APPLICATION, EVENT, KubeApi, LogRequest, POD, ResourceKey};
-use astrarium_suite::{AppName, NamespaceName};
+use astrarium_kube::kube::{APPLICATION, KubeApi, ResourceKey};
+use astrarium_suite::AppName;
 use astrarium_toolchain::redact;
 
 use super::argocd;
-use super::parse::{compare_events, parse_application_status, parse_event, parse_pod};
+use super::parse::parse_application_status;
+use super::pods;
 use crate::diagnostics::report::{
-    AppDiagnostics, AppRequest, DiagnosticsReport, DiagnosticsRequest, EventDiagnostic,
-    PodDiagnostic, ResourceDiagnostic,
+    AppDiagnostics, AppRequest, DiagnosticsReport, DiagnosticsRequest, ResourceDiagnostic,
 };
 
 /// The Argo CD status fields extracted for one app's diagnostics.
@@ -146,9 +145,10 @@ impl<'a> DiagnosticsCollector<'a> {
     async fn collect_app(&self, request: &AppRequest) -> AppDiagnostics {
         let status = self.application_status(&request.app).await;
         let summary = ApplicationSummary::from(status.as_ref());
-        let pods = self.collect_pods(&request.app, &request.namespace).await;
-        let (logs, previous_logs) = self.collect_pod_logs(&request.namespace, &pods).await;
-        let events = self.collect_events(&request.app, &request.namespace).await;
+        let pods = pods::collect_pods(self.kube, &request.app, &request.namespace).await;
+        let (logs, previous_logs) =
+            pods::collect_pod_logs(self.kube, &request.namespace, &pods, self.log_tail_lines).await;
+        let events = pods::collect_events(self.kube, &request.app, &request.namespace).await;
         let resources = redact_resources(&request.resources);
 
         AppDiagnostics {
@@ -171,44 +171,6 @@ impl<'a> DiagnosticsCollector<'a> {
         }
     }
 
-    async fn collect_pods(&self, app: &AppName, namespace: &NamespaceName) -> Vec<PodDiagnostic> {
-        let objects = match self.kube.list(POD, Some(namespace.to_string()), None).await {
-            Ok(objects) => objects,
-            Err(error) => {
-                warn!(%app, %error, "failed to list pods for diagnostics");
-                return Vec::new();
-            }
-        };
-        let mut pods: Vec<PodDiagnostic> = objects.iter().filter_map(parse_pod).collect();
-        pods.sort_by(|left, right| left.name.cmp(&right.name));
-        for pod in &mut pods {
-            pod.containers
-                .sort_by(|left, right| left.name.cmp(&right.name));
-        }
-        pods
-    }
-
-    async fn collect_events(
-        &self,
-        app: &AppName,
-        namespace: &NamespaceName,
-    ) -> Vec<EventDiagnostic> {
-        let objects = match self
-            .kube
-            .list(EVENT, Some(namespace.to_string()), None)
-            .await
-        {
-            Ok(objects) => objects,
-            Err(error) => {
-                warn!(%app, %error, "failed to list events for diagnostics");
-                return Vec::new();
-            }
-        };
-        let mut events: Vec<EventDiagnostic> = objects.iter().filter_map(parse_event).collect();
-        events.sort_by(compare_events);
-        events
-    }
-
     async fn application_status(&self, app: &AppName) -> Option<ApplicationStatus> {
         let key = ResourceKey::namespaced(APPLICATION, self.argocd_namespace.clone(), app.as_str());
         match self.kube.get(key).await {
@@ -216,66 +178,6 @@ impl<'a> DiagnosticsCollector<'a> {
             Ok(None) => None,
             Err(error) => {
                 warn!(%app, %error, "failed to read the Application for diagnostics");
-                None
-            }
-        }
-    }
-
-    async fn collect_pod_logs(
-        &self,
-        namespace: &NamespaceName,
-        pods: &[PodDiagnostic],
-    ) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
-        let mut logs = BTreeMap::new();
-        let mut previous_logs = BTreeMap::new();
-
-        for pod in pods {
-            for container in &pod.containers {
-                let key = format!("{namespace}/{}/{}", pod.name, container.name);
-                if let Some(log) = self
-                    .pod_logs(namespace, &pod.name, &container.name, false)
-                    .await
-                {
-                    logs.insert(key.clone(), log);
-                }
-                if container.restart_count > 0
-                    && let Some(log) = self
-                        .pod_logs(namespace, &pod.name, &container.name, true)
-                        .await
-                {
-                    previous_logs.insert(key, log);
-                }
-            }
-        }
-
-        (logs, previous_logs)
-    }
-
-    async fn pod_logs(
-        &self,
-        namespace: &NamespaceName,
-        pod: &str,
-        container: &str,
-        previous: bool,
-    ) -> Option<String> {
-        let request = LogRequest {
-            namespace: namespace.to_string(),
-            pod: pod.to_owned(),
-            container: Some(container.to_owned()),
-            previous,
-            tail_lines: self.log_tail_lines,
-        };
-        match self.kube.logs(request).await {
-            Ok(log) => Some(redact::text(&log)),
-            Err(error) => {
-                warn!(
-                    %namespace,
-                    pod,
-                    container,
-                    previous,
-                    %error,
-                    "failed to read container logs for diagnostics"
-                );
                 None
             }
         }
