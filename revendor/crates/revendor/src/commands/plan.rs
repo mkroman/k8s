@@ -4,7 +4,6 @@ use std::path::Path;
 
 use jiff::Timestamp;
 use miette::IntoDiagnostic as _;
-use revendor_core::PullInfo;
 use revendor_core::catalog::{Component, Preflight};
 use revendor_core::changeset::ChangeSet;
 use revendor_core::lock::Lock;
@@ -19,12 +18,17 @@ mod build;
 mod evaluate;
 mod fetch;
 mod notes;
+mod pull;
+mod target;
 
 pub(super) use build::build_changeset;
 pub(super) use evaluate::{EvaluationStatus, evaluate};
 use fetch::Fetched;
 pub(super) use fetch::{fetch, fetch_cached};
 pub(super) use notes::release_notes;
+use pull::{find_human_pull, skip_existing_pull};
+pub(super) use target::explicit_target;
+use target::resolve_target;
 
 /// Policy switches that bound which releases may be selected.
 #[derive(Clone, Copy)]
@@ -114,19 +118,13 @@ pub(super) async fn plan(
     let base = context.base()?;
     if !request.ignore_in_flight
         && let Some(target) = target
+        && let Some(pull) = find_human_pull(&pulls, name, target, default_branch)
     {
-        let prefix = format!("{name}/");
-        if let Some(pull) = pulls.iter().find(|pull| {
-            pull.head.starts_with(&prefix)
-                && pull.head_repo.as_deref() == Some(target)
-                && pull.base_ref == default_branch
-        }) {
-            println!(
-                "skip: {name} already has an open pull request #{} ({})",
-                pull.number, pull.head
-            );
-            return Ok(None);
-        }
+        println!(
+            "skip: {name} already has an open pull request #{} ({})",
+            pull.number, pull.head
+        );
+        return Ok(None);
     }
     let lock = context.lock(name)?;
     let Some((version, tag)) =
@@ -171,111 +169,6 @@ pub(super) async fn plan(
     Ok(Some(changeset))
 }
 
-/// Parses an explicit target version and returns it with its upstream tag.
-///
-/// # Errors
-///
-/// Returns an error when `text` is not a semantic version.
-pub(super) fn explicit_target(
-    component: &Component,
-    text: &str,
-) -> miette::Result<(semver::Version, String)> {
-    let version: semver::Version = text
-        .parse()
-        .map_err(|error| miette::miette!("{text:?} is not a version: {error}"))?;
-    Ok((version, format!("{}{text}", component.tag_prefix)))
-}
-
-/// Selects the version and tag to plan, or prints why there is nothing to do.
-async fn resolve_target(
-    context: &Context,
-    component: &Component,
-    request: &PlanRequest<'_>,
-    now: Timestamp,
-) -> miette::Result<Option<(semver::Version, String)>> {
-    let name = component.name.as_str();
-    if let Some(text) = request.to {
-        return Ok(Some(explicit_target(component, text)?));
-    }
-    let evaluation = evaluate(context, component, request.policy.allow_major, now).await?;
-    match evaluation.status {
-        EvaluationStatus::Update | EvaluationStatus::Unlocked => {
-            let Some(candidate) = evaluation.allowed.or(evaluation.latest) else {
-                println!("skip: {name} has no releases");
-                return Ok(None);
-            };
-            Ok(Some((candidate.version, candidate.tag)))
-        }
-        EvaluationStatus::Current => {
-            println!("skip: {name} is up to date");
-            Ok(None)
-        }
-        EvaluationStatus::NotReady(reason) => {
-            println!("skip: {name} is not ready ({reason})");
-            Ok(None)
-        }
-        EvaluationStatus::Refused => {
-            println!("skip: {name} has no non-breaking update");
-            Ok(None)
-        }
-        EvaluationStatus::Held => {
-            println!("skip: {name} is held in its lock");
-            Ok(None)
-        }
-    }
-}
-
-/// Inspects an existing bot pull request and decides whether to skip planning.
-async fn skip_existing_pull(
-    context: &Context,
-    name: &str,
-    target: &str,
-    pulls: &[PullInfo],
-    default_branch: &str,
-    title: &str,
-    refresh: bool,
-) -> miette::Result<bool> {
-    let branch = format!("vendor/{name}");
-    let Some(candidate) = pulls.iter().find(|pull| {
-        pull.head == branch
-            && pull.head_repo.as_deref() == Some(target)
-            && pull.base_ref == default_branch
-            && pull.title == title
-    }) else {
-        return Ok(false);
-    };
-    let pull = if candidate.mergeable.is_none() {
-        context
-            .client
-            .pull(target, candidate.number)
-            .await
-            .into_diagnostic()?
-    } else {
-        candidate.clone()
-    };
-    let still_matches = pull.head == branch
-        && pull.head_repo.as_deref() == Some(target)
-        && pull.base_ref == default_branch
-        && pull.title == title;
-    if !still_matches {
-        println!("skip: {name} pull request changed while planning");
-        return Ok(true);
-    }
-    if pull.mergeable.is_none() && pull.merge_state_status.is_none() {
-        println!("skip: {name} mergeability is not computed yet; leaving it for the next run");
-        return Ok(true);
-    }
-    if !needs_refresh(&pull, refresh) {
-        println!("skip: {name} already has an open update pull request for {title}");
-        return Ok(true);
-    }
-    println!(
-        "refreshing {name}: regenerating pull request #{} from {default_branch}",
-        pull.number
-    );
-    Ok(false)
-}
-
 /// Fetches the upstream artifact and validates its preflight requirement.
 async fn fetch_upstream(
     context: &Context,
@@ -305,39 +198,4 @@ async fn fetch_upstream(
         }
     }
     Ok(fetched)
-}
-
-fn needs_refresh(pull: &PullInfo, force: bool) -> bool {
-    force || pull.merge_state_status.as_deref() == Some("dirty")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::needs_refresh;
-    use revendor_core::PullInfo;
-
-    fn pull(mergeable: Option<bool>, state: Option<&str>) -> PullInfo {
-        PullInfo {
-            number: 1,
-            head: "vendor/demo".to_owned(),
-            head_repo: Some("mkroman/k8s".to_owned()),
-            base_ref: "main".to_owned(),
-            title: "demo: Update to v1.0.0".to_owned(),
-            draft: false,
-            mergeable,
-            merge_state_status: state.map(ToOwned::to_owned),
-        }
-    }
-
-    #[test]
-    fn refreshes_conflicting_or_forced_pulls() {
-        assert!(!needs_refresh(&pull(Some(true), Some("clean")), false));
-        assert!(needs_refresh(&pull(Some(false), Some("dirty")), false));
-        assert!(needs_refresh(&pull(Some(true), Some("dirty")), false));
-        assert!(needs_refresh(&pull(Some(true), Some("clean")), true));
-        assert!(!needs_refresh(&pull(None, None), false));
-        assert!(!needs_refresh(&pull(Some(true), Some("blocked")), false));
-        assert!(!needs_refresh(&pull(Some(true), Some("behind")), false));
-        assert!(!needs_refresh(&pull(Some(true), Some("unstable")), false));
-    }
 }
