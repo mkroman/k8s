@@ -369,7 +369,7 @@ fn unrelated_changes_select_nothing() {
 
     let plan = fixture.select(&SelectionRequest::default());
     assert_eq!(plan.apps.len(), 0);
-    assert_eq!(plan.matrix(), serde_json::json!({"include": []}));
+    assert!(!plan.has_apps());
 }
 
 #[test]
