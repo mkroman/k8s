@@ -25,6 +25,11 @@ use crate::kube::{
     ResourceKey, STATEFUL_SET, condition_is_true, object,
 };
 
+/// The interval between `CustomResourceDefinition` readiness checks.
+const CRD_POLL_INTERVAL: Duration = Duration::from_millis(250);
+/// The interval between workload readiness checks.
+const WORKLOAD_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
 /// An error while installing Argo CD.
 #[derive(Debug, Error)]
 pub enum InstallError {
@@ -93,21 +98,7 @@ pub async fn install_argo_cd(
         .await?;
 
     let documents = split_kubernetes_documents(&output.stdout)?;
-    let mut crds = Vec::new();
-    let mut resources = Vec::new();
-    for document in documents {
-        let object: DynamicObject =
-            serde_json::from_value(document).map_err(InstallError::Manifest)?;
-        let kind = object
-            .types
-            .as_ref()
-            .map_or_default(|types| types.kind.as_str());
-        if kind == CUSTOM_RESOURCE_DEFINITION.kind {
-            crds.push(object);
-        } else {
-            resources.push(object);
-        }
-    }
+    let (crds, mut resources) = partition_objects(documents)?;
 
     apply_all(api, &crds).await?;
     wait_for_crds(api, &crds, manifest.argocd.wait_timeout.get(), clock).await?;
@@ -155,13 +146,29 @@ pub async fn install_argo_cd(
     Ok(())
 }
 
+fn partition_objects(
+    documents: impl IntoIterator<Item = Value>,
+) -> Result<(Vec<DynamicObject>, Vec<DynamicObject>), InstallError> {
+    let mut crds = Vec::new();
+    let mut resources = Vec::new();
+    for document in documents {
+        let object: DynamicObject =
+            serde_json::from_value(document).map_err(InstallError::Manifest)?;
+        let kind = object
+            .types
+            .as_ref()
+            .map_or_default(|types| types.kind.as_str());
+        if kind == CUSTOM_RESOURCE_DEFINITION.kind {
+            crds.push(object);
+        } else {
+            resources.push(object);
+        }
+    }
+    Ok((crds, resources))
+}
+
 async fn apply_all(api: &dyn KubeApi, objects: &[DynamicObject]) -> Result<(), InstallError> {
-    let options = ApplyOptions {
-        field_manager: "astrarium".to_owned(),
-        strict: true,
-        dry_run: false,
-        force: true,
-    };
+    let options = ApplyOptions::default();
     for object in objects {
         let kind = object
             .types
@@ -172,6 +179,24 @@ async fn apply_all(api: &dyn KubeApi, objects: &[DynamicObject]) -> Result<(), I
         api.apply_dynamic(object.clone(), options.clone()).await?;
     }
     Ok(())
+}
+
+async fn wait_until_ready(
+    poll: &Poll<'_>,
+    timeout: Duration,
+    interval: Duration,
+    what: String,
+    mut ready: impl AsyncFnMut() -> Result<bool, KubeError>,
+) -> Result<(), InstallError> {
+    loop {
+        if ready().await? {
+            return Ok(());
+        }
+        if poll.expired() {
+            return Err(InstallError::Timeout { what, timeout });
+        }
+        poll.sleep(interval).await;
+    }
 }
 
 async fn wait_for_crds(
@@ -185,25 +210,24 @@ async fn wait_for_crds(
         let Some(name) = crd.metadata.name.as_deref() else {
             continue;
         };
-        loop {
-            let reference = crate::kube::ObjectReference::cluster(
-                "apiextensions.k8s.io/v1",
-                "CustomResourceDefinition",
-                name,
-            );
-            if let Some(current) = api.get_object(reference).await?
-                && condition_is_true(&current, "Established")
-            {
-                break;
-            }
-            if poll.expired() {
-                return Err(InstallError::Timeout {
-                    what: format!("CustomResourceDefinition {name}"),
-                    timeout,
-                });
-            }
-            poll.sleep(Duration::from_millis(250)).await;
-        }
+        let reference = crate::kube::ObjectReference::cluster(
+            "apiextensions.k8s.io/v1",
+            "CustomResourceDefinition",
+            name,
+        );
+        wait_until_ready(
+            &poll,
+            timeout,
+            CRD_POLL_INTERVAL,
+            format!("CustomResourceDefinition {name}"),
+            async || {
+                Ok(api
+                    .get_object(reference.clone())
+                    .await?
+                    .is_some_and(|current| condition_is_true(&current, "Established")))
+            },
+        )
+        .await?;
     }
     Ok(())
 }
@@ -217,21 +241,20 @@ async fn wait_for_workload(
     clock: &dyn Clock,
 ) -> Result<(), InstallError> {
     let poll = Poll::new(clock, timeout);
-    loop {
-        let key = ResourceKey::namespaced(resource, namespace, name);
-        if let Some(object) = api.get(key).await?
-            && workload_ready(resource, &object)
-        {
-            return Ok(());
-        }
-        if poll.expired() {
-            return Err(InstallError::Timeout {
-                what: format!("{}/{}", resource.kind, name),
-                timeout,
-            });
-        }
-        poll.sleep(Duration::from_millis(500)).await;
-    }
+    let key = ResourceKey::namespaced(resource, namespace, name);
+    wait_until_ready(
+        &poll,
+        timeout,
+        WORKLOAD_POLL_INTERVAL,
+        format!("{}/{}", resource.kind, name),
+        async || {
+            Ok(api
+                .get(key.clone())
+                .await?
+                .is_some_and(|object| workload_ready(resource, &object)))
+        },
+    )
+    .await
 }
 
 fn workload_ready(resource: crate::kube::ResourceType, object: &DynamicObject) -> bool {
@@ -287,6 +310,39 @@ mod tests {
             "metadata": {"name": name, "namespace": "argocd"},
             "status": {"readyReplicas": 1},
         }))
+    }
+
+    #[test]
+    fn partition_objects_separates_crds_from_resources() {
+        let documents = vec![
+            serde_json::json!({
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "metadata": {"name": "argocd-redis"},
+            }),
+            serde_json::json!({
+                "apiVersion": "apiextensions.k8s.io/v1",
+                "kind": "CustomResourceDefinition",
+                "metadata": {"name": "applications.argoproj.io"},
+            }),
+        ];
+
+        let (crds, resources) = partition_objects(documents).expect("partitioned");
+
+        assert_eq!(crds.len(), 1);
+        assert_eq!(
+            crds[0].metadata.name.as_deref(),
+            Some("applications.argoproj.io")
+        );
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].metadata.name.as_deref(), Some("argocd-redis"));
+    }
+
+    #[test]
+    fn partition_objects_rejects_non_object_documents() {
+        let error =
+            partition_objects([Value::String("not an object".to_owned())]).expect_err("rejected");
+        assert!(matches!(error, InstallError::Manifest(_)));
     }
 
     #[test]

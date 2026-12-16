@@ -274,67 +274,25 @@ impl<R: CommandRunner> KindCluster<R> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
-    use std::os::unix::process::ExitStatusExt as _;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use astrarium_suite::manifest::RegistryMirror;
-    use astrarium_toolchain::command::{CommandError, CommandSpec};
+    use astrarium_test_support::FakeCommandRunner;
 
     use super::*;
 
-    #[derive(Clone, Default)]
-    struct FakeRunner {
-        calls: Arc<Mutex<Vec<CommandSpec>>>,
-        responses: Arc<Mutex<VecDeque<CommandOutput>>>,
-    }
-
-    impl FakeRunner {
-        fn with_stdout(outputs: impl IntoIterator<Item = &'static str>) -> Self {
-            let runner = Self::default();
-            for stdout in outputs {
-                runner
-                    .responses
-                    .lock()
-                    .expect("responses lock")
-                    .push_back(success(stdout));
-            }
-            runner
+    fn runner_with_outputs(
+        outputs: impl IntoIterator<Item = &'static str>,
+    ) -> Arc<FakeCommandRunner> {
+        let runner = Arc::new(FakeCommandRunner::new());
+        for stdout in outputs {
+            runner.push_output(stdout);
         }
-
-        fn calls(&self) -> Vec<CommandSpec> {
-            self.calls.lock().expect("calls lock").clone()
-        }
-    }
-
-    fn success(stdout: &str) -> CommandOutput {
-        CommandOutput {
-            status: std::process::ExitStatus::from_raw(0),
-            stdout: stdout.to_owned(),
-            stderr: String::new(),
-        }
+        runner
     }
 
     fn name(value: &str) -> ClusterName {
         ClusterName::new(value).expect("valid cluster name")
-    }
-
-    impl CommandRunner for FakeRunner {
-        fn run(
-            &self,
-            spec: CommandSpec,
-        ) -> astrarium_suite::BoxFuture<'_, Result<CommandOutput, CommandError>> {
-            Box::pin(async move {
-                self.calls.lock().expect("calls lock").push(spec.clone());
-                let response = self
-                    .responses
-                    .lock()
-                    .expect("responses lock")
-                    .pop_front()
-                    .unwrap_or_else(|| success(""));
-                Ok(response)
-            })
-        }
     }
 
     fn options(work_dir: &Path) -> ClusterOptions {
@@ -386,7 +344,7 @@ mod tests {
     #[tokio::test]
     async fn create_generates_config_and_registry_mounts() {
         let directory = tempfile::tempdir().expect("tempdir");
-        let runner = FakeRunner::with_stdout([""]);
+        let runner = runner_with_outputs([""]);
         let cluster = KindCluster::new(runner.clone());
 
         let handle = cluster
@@ -428,7 +386,7 @@ mod tests {
     #[tokio::test]
     async fn reuse_does_not_create_and_exports_kubeconfig() {
         let directory = tempfile::tempdir().expect("tempdir");
-        let runner = FakeRunner::with_stdout(["astrarium-test\n", ""]);
+        let runner = runner_with_outputs(["astrarium-test\n", ""]);
         let cluster = KindCluster::new(runner.clone());
         let mut options = options(directory.path());
         options.reuse = true;
@@ -446,7 +404,7 @@ mod tests {
     #[tokio::test]
     async fn existing_cluster_without_reuse_is_an_error() {
         let directory = tempfile::tempdir().expect("tempdir");
-        let runner = FakeRunner::with_stdout(["astrarium-test\n"]);
+        let runner = runner_with_outputs(["astrarium-test\n"]);
         let cluster = KindCluster::new(runner.clone());
         let error = cluster
             .create_cluster(options(directory.path()))
@@ -458,7 +416,7 @@ mod tests {
 
     #[tokio::test]
     async fn delete_refuses_unowned_clusters_without_running_kind() {
-        let runner = FakeRunner::default();
+        let runner = Arc::new(FakeCommandRunner::new());
         let cluster = KindCluster::new(runner.clone());
         let error = cluster
             .delete_cluster(&name("e2e-mosquitto"))
@@ -470,7 +428,7 @@ mod tests {
 
     #[tokio::test]
     async fn delete_runs_kind_for_owned_clusters() {
-        let runner = FakeRunner::with_stdout([""]);
+        let runner = runner_with_outputs([""]);
         let cluster = KindCluster::new(runner.clone());
         cluster
             .delete_cluster(&name("astrarium-mosquitto"))
@@ -484,7 +442,7 @@ mod tests {
 
     #[tokio::test]
     async fn cleanup_respects_keep_and_reuse() {
-        let runner = FakeRunner::with_stdout([""]);
+        let runner = runner_with_outputs([""]);
         let cluster = KindCluster::new(runner.clone());
         let created = ClusterHandle {
             name: name("astrarium-test"),
@@ -508,7 +466,7 @@ mod tests {
 
     #[tokio::test]
     async fn list_clusters_is_sorted() {
-        let runner = FakeRunner::with_stdout(["zeta\nalpha\n\n"]);
+        let runner = runner_with_outputs(["zeta\nalpha\n\n"]);
         let cluster = KindCluster::new(runner);
         assert_eq!(
             cluster.list_clusters().await.expect("list"),
@@ -518,7 +476,7 @@ mod tests {
 
     #[tokio::test]
     async fn list_clusters_rejects_invalid_kind_output() {
-        let runner = FakeRunner::with_stdout(["astrarium\nNot_A_Cluster\n"]);
+        let runner = runner_with_outputs(["astrarium\nNot_A_Cluster\n"]);
         let cluster = KindCluster::new(runner);
         let error = cluster
             .list_clusters()
