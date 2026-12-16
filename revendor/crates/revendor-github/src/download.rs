@@ -68,14 +68,7 @@ impl Client {
                 Auth::Anonymous
             };
             let response = self
-                .send_raw(
-                    &self.download,
-                    Method::GET,
-                    url.as_str(),
-                    ASSET_ACCEPT,
-                    None,
-                    auth,
-                )
+                .send_raw(Method::GET, url.as_str(), ASSET_ACCEPT, None, auth)
                 .await?;
             let status = response.status();
             if status.is_redirection() {

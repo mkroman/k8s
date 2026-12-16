@@ -352,7 +352,6 @@ impl Client {
         let url = with_query(&endpoint(QUAY, &segments)?, &[("specificTag", tag)])?;
         let response = self
             .send_raw(
-                &self.download,
                 reqwest::Method::GET,
                 &url,
                 "application/json",
