@@ -6,8 +6,10 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use crate::catalog::{Assertion, Edit, Preflight, Settings, Source, SourcePlatform};
+use crate::duration::parse_duration;
 use crate::error::Result;
 use crate::path::safe_join;
+use crate::version::Breaking;
 
 /// The version placeholder in [`Component::file`].
 const VERSION_PLACEHOLDER: &str = "{version}";
@@ -114,7 +116,7 @@ impl Component {
             }
         }
         if let Some(min_age) = &self.min_age {
-            crate::version::parse_duration(min_age)?;
+            parse_duration(min_age)?;
         }
         match &self.source {
             Source::ReleaseAsset { asset } => {
@@ -147,7 +149,7 @@ impl Component {
     /// `1h30m`.
     pub fn min_age_secs(&self, defaults: &Settings) -> Result<i64> {
         let value = self.min_age.as_deref().unwrap_or(&defaults.min_age);
-        crate::version::parse_duration(value)
+        Ok(parse_duration(value)?)
     }
 
     /// Renders the commit and pull request title for `version`.
@@ -258,17 +260,6 @@ const fn default_platform() -> SourcePlatform {
 
 fn default_commit_template() -> String {
     "{name}: Update to v{version}".to_owned()
-}
-
-/// How a version bump is classified as breaking.
-#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Breaking {
-    /// Only the major component is breaking; 0.x minors are allowed.
-    #[default]
-    Major,
-    /// The first non-zero component is breaking, as in cargo's caret ranges.
-    Caret,
 }
 
 #[cfg(test)]

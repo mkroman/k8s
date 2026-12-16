@@ -12,7 +12,7 @@
 
 use thiserror::Error;
 
-use crate::version::DurationError;
+use crate::duration::DurationError;
 
 mod component;
 mod edit;
@@ -22,7 +22,8 @@ mod repository;
 mod settings;
 mod source;
 
-pub use component::{Breaking, Component, ComponentError};
+pub use crate::version::Breaking;
+pub use component::{Component, ComponentError};
 pub use edit::Edit;
 pub use platform::{SourcePlatform, SourcePlatformError};
 pub use registry::Catalog;

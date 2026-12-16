@@ -2,11 +2,11 @@
 
 use jiff::Timestamp;
 use miette::IntoDiagnostic as _;
-use revendor_core::RepositoryId;
 use revendor_core::catalog::{Component, Preflight, Source};
 use revendor_core::release::ReleaseInfo;
 use revendor_core::template::render;
 use revendor_core::version::{self, Candidate};
+use revendor_core::{CoreError, RepositoryId};
 use revendor_fetch::SourceClient;
 
 use crate::context::Context;
@@ -179,8 +179,9 @@ async fn readiness(
     let min_age = component
         .min_age_secs(&context.catalog.settings)
         .into_diagnostic()?;
-    let ready_after =
-        version::parse_duration(&context.catalog.settings.ready_after).into_diagnostic()?;
+    let ready_after = version::parse_duration(&context.catalog.settings.ready_after)
+        .map_err(CoreError::from)
+        .into_diagnostic()?;
     let Some(release) = releases.iter().find(|release| release.tag == candidate.tag) else {
         return Ok(Readiness::NotReady(format!(
             "release {} is no longer listed",

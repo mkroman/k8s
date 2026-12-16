@@ -56,7 +56,7 @@ impl Catalog {
             }
             component.validate()?;
         }
-        crate::version::parse_duration(&self.settings.ready_after)?;
+        crate::duration::parse_duration(&self.settings.ready_after)?;
         if let Some(repository) = &self.settings.publish_repository
             && repository.split('/').count() != 2
         {
