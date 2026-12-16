@@ -4,10 +4,12 @@
 //! `index.yaml`. Astrarium binds an ephemeral TCP port, writes the index with
 //! the reachable host address, and serves exactly that directory read-only.
 //!
-//! This module owns the public server lifecycle, configuration and host
-//! resolution. HTTP request handling and path security live in `handler`.
+//! This module owns the public server lifecycle and configuration. HTTP
+//! request handling and path security live in `handler`; host resolution and
+//! URL formatting live in `host`.
 
 mod handler;
+mod host;
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -21,12 +23,13 @@ use tracing::debug;
 
 use astrarium_suite::manifest::Manifest;
 use astrarium_toolchain::command::{CommandRunner, RealCommandRunner, Tool};
-use astrarium_toolchain::host;
 
 use crate::error::RenderError;
 use crate::helm::helm_spec;
 
 use handler::spawn_server;
+
+pub use host::resolve_host;
 
 /// A chart repository served over HTTP for Argo CD.
 #[derive(Debug)]
@@ -228,7 +231,7 @@ impl HttpChartRepository {
                 source,
             })?;
         let host = resolve_host(self.host.as_deref())?;
-        let url = format_url(host, address.port())?;
+        let url = host::format_url(host, address.port())?;
         Ok(BoundRepository {
             listener,
             root,
@@ -267,64 +270,13 @@ impl Default for HttpChartRepository {
     }
 }
 
-/// Resolves the host address advertised to Argo CD.
-///
-/// The order is: the explicit value, `ASTRARIUM_HOST_IP`, the default-route
-/// address reported by `local-ip-address`, then `127.0.0.1`. An explicit value
-/// that is not an IP address is an error; the loopback fallback is only used
-/// when automatic detection fails.
-///
-/// # Errors
-///
-/// Returns [`RenderError::Host`] when an explicit host is not an IP address.
-pub fn resolve_host(explicit: Option<&str>) -> Result<IpAddr, RenderError> {
-    if let Some(value) = explicit.and_then(host::usable) {
-        return parse_host(value);
-    }
-    if let Ok(value) = std::env::var(host::HOST_IP_ENV)
-        && let Some(value) = host::usable(&value)
-    {
-        return parse_host(value);
-    }
-    host::local_ip().map_or_else(
-        || {
-            debug!("could not determine the host address; using loopback");
-            Ok(IpAddr::V4(Ipv4Addr::LOCALHOST))
-        },
-        Ok,
-    )
-}
-
-fn parse_host(value: &str) -> Result<IpAddr, RenderError> {
-    host::parse_ip(value).map_err(|error| render_host_error(value, &error))
-}
-
-fn render_host_error(value: &str, error: &host::HostError) -> RenderError {
-    RenderError::Host {
-        value: value.to_owned(),
-        message: error.to_string(),
-    }
-}
-
-/// Formats a repository URL.
-///
-/// # Errors
-///
-/// Returns [`RenderError::Host`] when the host or port cannot be represented
-/// in an HTTP URL.
-pub(crate) fn format_url(address: IpAddr, port: u16) -> Result<String, RenderError> {
-    host::format_http_url(address, port)
-        .map_err(|error| render_host_error(&host::format_host(address), &error))
-}
-
 #[cfg(test)]
 mod tests {
-    use std::net::{IpAddr, Ipv4Addr};
     use std::sync::Arc;
 
     use astrarium_test_support::FakeCommandRunner;
 
-    use super::{HttpChartRepository, format_url, resolve_host};
+    use super::HttpChartRepository;
 
     #[tokio::test]
     async fn serve_creates_the_directory_and_indexes_it() {
@@ -354,36 +306,5 @@ mod tests {
             ]
         );
         server.shutdown();
-    }
-
-    #[test]
-    fn formats_ipv4_and_ipv6_urls() {
-        assert_eq!(
-            format_url(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10)), 8080).expect("ipv4 URL"),
-            "http://192.0.2.10:8080"
-        );
-        assert_eq!(
-            format_url("::1".parse().expect("ipv6"), 8080).expect("ipv6 URL"),
-            "http://[::1]:8080"
-        );
-    }
-
-    #[test]
-    fn explicit_hosts_must_be_ip_addresses() {
-        assert_eq!(
-            resolve_host(Some("127.0.0.1")).expect("host"),
-            IpAddr::V4(Ipv4Addr::LOCALHOST)
-        );
-        let error = resolve_host(Some("example.test")).expect_err("hostname rejected");
-        assert!(
-            error
-                .to_string()
-                .contains("expected an IPv4 or IPv6 address"),
-            "{error}"
-        );
-        assert_eq!(
-            resolve_host(Some("auto")).expect("auto"),
-            resolve_host(None).expect("auto")
-        );
     }
 }
