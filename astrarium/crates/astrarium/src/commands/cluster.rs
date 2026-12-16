@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use astrarium_kube::cluster::{ClusterOptions, KindCluster, is_owned_cluster_name};
+use astrarium_kube::cluster::{
+    ClusterOptions, ClusterOverrides, KindCluster, is_owned_cluster_name,
+};
 use astrarium_suite::ClusterName;
 use astrarium_suite::manifest::{ClusterProvider, Manifest};
 use astrarium_toolchain::command::RealCommandRunner;
@@ -30,38 +32,17 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Resu
                 ));
             }
 
-            let name = name
-                .as_deref()
-                .map(ClusterName::new)
-                .transpose()
-                .into_diagnostic()?
-                .unwrap_or_else(|| manifest.cluster.name.clone());
-            let kubeconfig = kubeconfig_path(manifest, kubeconfig.as_deref())?;
-            let work_dir = manifest
-                .project
-                .root
-                .join(".astrarium")
-                .join("clusters")
-                .join(name.as_str());
-            let options = ClusterOptions {
-                name: name.clone(),
-                kind_config: manifest
-                    .cluster
-                    .kind_config
-                    .as_ref()
-                    .map(|path| manifest.resolve_path(path))
+            let overrides = ClusterOverrides {
+                name: name
+                    .as_deref()
+                    .map(ClusterName::new)
                     .transpose()
                     .into_diagnostic()?,
-                kubeconfig: kubeconfig.clone(),
-                node_image: node_image
-                    .clone()
-                    .or_else(|| manifest.cluster.node_image.clone()),
-                reuse: *reuse || manifest.cluster.reuse,
-                registry_enabled: manifest.registry.enabled,
-                registry_host: Some(manifest.registry.host.clone()),
-                mirrors: manifest.registry.mirrors.clone(),
-                work_dir: work_dir.clone(),
+                kubeconfig: kubeconfig_override(kubeconfig.as_deref()),
+                node_image: node_image.clone(),
+                reuse: Some(*reuse || manifest.cluster.reuse),
             };
+            let options = ClusterOptions::from_manifest(manifest, overrides).into_diagnostic()?;
 
             let handle = cluster.create_cluster(options).await.into_diagnostic()?;
             if handle.created {
@@ -111,32 +92,19 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Resu
     Ok(())
 }
 
-fn kubeconfig_path(manifest: &Manifest, explicit: Option<&Path>) -> Result<PathBuf> {
-    let configured = manifest
-        .resolve_output_path(&manifest.cluster.kubeconfig)
-        .into_diagnostic()?;
+fn kubeconfig_override(explicit: Option<&Path>) -> Option<PathBuf> {
     let environment = std::env::var_os("KUBECONFIG");
-    Ok(choose_kubeconfig(
-        explicit,
-        environment.as_deref(),
-        &configured,
-    ))
+    choose_kubeconfig(explicit, environment.as_deref())
 }
 
 fn choose_kubeconfig(
     explicit: Option<&Path>,
     environment: Option<&std::ffi::OsStr>,
-    configured: &Path,
-) -> PathBuf {
+) -> Option<PathBuf> {
     if let Some(path) = explicit {
-        return path.to_path_buf();
+        return Some(path.to_path_buf());
     }
-    if let Some(environment) = environment
-        && let Some(path) = std::env::split_paths(environment).next()
-    {
-        return path;
-    }
-    configured.to_path_buf()
+    environment.and_then(|environment| std::env::split_paths(environment).next())
 }
 
 #[cfg(test)]
@@ -154,24 +122,19 @@ mod tests {
         let path = choose_kubeconfig(
             Some(Path::new("/tmp/explicit")),
             Some(&os("/tmp/environment")),
-            Path::new("/tmp/configured"),
         );
-        assert_eq!(path.as_path(), Path::new("/tmp/explicit"));
+        assert_eq!(path.as_deref(), Some(Path::new("/tmp/explicit")));
     }
 
     #[test]
     fn kubeconfig_environment_is_used_before_the_manifest() {
-        let path = choose_kubeconfig(
-            None,
-            Some(&os("/tmp/first:/tmp/second")),
-            Path::new("/tmp/configured"),
-        );
-        assert_eq!(path.as_path(), Path::new("/tmp/first"));
+        let path = choose_kubeconfig(None, Some(&os("/tmp/first:/tmp/second")));
+        assert_eq!(path.as_deref(), Some(Path::new("/tmp/first")));
     }
 
     #[test]
     fn the_manifest_path_is_the_fallback() {
-        let path = choose_kubeconfig(None, None, Path::new("/tmp/configured"));
-        assert_eq!(path.as_path(), Path::new("/tmp/configured"));
+        let path = choose_kubeconfig(None, None);
+        assert_eq!(path, None);
     }
 }
