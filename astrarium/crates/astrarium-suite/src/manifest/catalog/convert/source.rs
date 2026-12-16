@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::super::CatalogError;
 use super::super::model::CatalogApplication;
-use crate::manifest::{RendererKind, normalize_lexically};
+use crate::manifest::{RendererKind, is_kustomization_dir, kind_overlay, normalize_lexically};
 
 /// The resolved source directory, renderer, value files and watch paths for an
 /// application.
@@ -88,17 +88,14 @@ fn kind_source(root: &Path, path: &Path, app: &str) -> Result<PathBuf, CatalogEr
         });
     }
 
-    let overlay = normalize_lexically(&path.join("overlays/kind"));
-    let overlay_path = root.join(&overlay);
-    if is_kustomization_dir(&overlay_path) {
-        Ok(overlay)
-    } else {
-        Ok(path.to_path_buf())
-    }
-}
-
-fn is_kustomization_dir(path: &Path) -> bool {
-    ["kustomization.yaml", "kustomization.yml", "Kustomization"]
-        .iter()
-        .any(|name| path.join(name).is_file())
+    kind_overlay(&root.join(path)).map_or_else(
+        || Ok(path.to_path_buf()),
+        |overlay| {
+            let relative = overlay.strip_prefix(root).map_or_else(
+                |_| normalize_lexically(&path.join("overlays/kind")),
+                Path::to_path_buf,
+            );
+            Ok(relative)
+        },
+    )
 }

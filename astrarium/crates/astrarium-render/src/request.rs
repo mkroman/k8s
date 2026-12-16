@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use astrarium_suite::manifest::{AppSpec, HelmRepository, Manifest, RendererKind};
+use astrarium_suite::manifest::{AppSpec, HelmRepository, Manifest, RendererKind, kind_overlay};
 use astrarium_suite::{AppName, ChartVersion, NamespaceName};
 
 use crate::error::RenderError;
@@ -97,11 +97,10 @@ impl RenderRequest {
     ) -> Result<Self, RenderError> {
         let chart_source = manifest.resolve_path(&app.source)?;
         let mut source = chart_source.clone();
-        if app.renderer == RendererKind::Kustomize {
-            let overlay = source.join("overlays").join("kind");
-            if is_kustomization_dir(&overlay) {
-                source = overlay;
-            }
+        if app.renderer == RendererKind::Kustomize
+            && let Some(overlay) = kind_overlay(&source)
+        {
+            source = overlay;
         }
         if !source.exists() {
             return Err(RenderError::MissingSource { path: source });
@@ -168,12 +167,6 @@ fn resolve_values_file(
     } else {
         Ok(from_root)
     }
-}
-
-fn is_kustomization_dir(path: &Path) -> bool {
-    ["kustomization.yaml", "kustomization.yml", "Kustomization"]
-        .iter()
-        .any(|name| path.join(name).is_file())
 }
 
 #[cfg(test)]

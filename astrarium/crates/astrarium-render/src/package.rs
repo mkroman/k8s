@@ -3,9 +3,10 @@
 use std::path::{Path, PathBuf};
 
 use astrarium_suite::ChartVersion;
-use astrarium_toolchain::command::{CommandRunner, CommandSpec, Tool};
+use astrarium_toolchain::command::CommandRunner;
 
 use crate::error::RenderError;
+use crate::helm::helm_spec;
 use crate::request::RenderRequest;
 
 /// Packages `chart_directory` into the request's output directory.
@@ -30,16 +31,16 @@ pub(crate) async fn package_chart(
     let output_dir = std::fs::canonicalize(&request.output_dir)
         .map_err(|source| RenderError::io(request.output_dir.clone(), source))?;
 
-    let mut command = CommandSpec::with_program(Tool::Helm, &request.toolchain.helm_program)
-        .args(["package", &chart_directory.display().to_string()])
-        .arg("--destination")
-        .arg(output_dir.display().to_string())
-        .arg("--version")
-        .arg(version.to_string())
-        .timeout(request.toolchain.timeout);
-    for (key, value) in environment {
-        command = command.env(key.clone(), value.clone());
-    }
+    let command = helm_spec(
+        &request.toolchain.helm_program,
+        request.toolchain.timeout,
+        environment,
+    )
+    .args(["package", &chart_directory.display().to_string()])
+    .arg("--destination")
+    .arg(output_dir.display().to_string())
+    .arg("--version")
+    .arg(version.to_string());
     runner.run(command).await?;
 
     Ok(output_dir.join(format!("{chart_name}-{version}.tgz")))

@@ -20,10 +20,11 @@ use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
 use astrarium_suite::manifest::Manifest;
-use astrarium_toolchain::command::{CommandRunner, CommandSpec, RealCommandRunner, Tool};
+use astrarium_toolchain::command::{CommandRunner, RealCommandRunner, Tool};
 use astrarium_toolchain::host;
 
 use crate::error::RenderError;
+use crate::helm::helm_spec;
 
 use handler::spawn_server;
 
@@ -159,11 +160,10 @@ impl HttpChartRepository {
     ///
     /// Returns [`RenderError`] when `helm repo index` fails.
     pub async fn index(&self, directory: &Path, url: &str) -> Result<(), RenderError> {
-        let command = CommandSpec::with_program(Tool::Helm, &self.helm_program)
+        let command = helm_spec(&self.helm_program, self.timeout, &[])
             .args(["repo", "index", &directory.display().to_string()])
             .arg("--url")
-            .arg(url)
-            .timeout(self.timeout);
+            .arg(url);
         self.runner.run(command).await?;
         Ok(())
     }
