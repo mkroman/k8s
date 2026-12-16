@@ -297,12 +297,10 @@ mod tests {
             9090,
             "/api/v1/targets?state=active",
         );
-        let without_slash = ProxyRequest::new(
-            "monitoring",
-            "prometheus",
-            9090,
-            "api/v1/targets?state=active",
-        );
+        let without_slash = ProxyRequest {
+            path: "api/v1/targets?state=active".to_owned(),
+            ..ProxyRequest::new("monitoring", "prometheus", 9090, "/")
+        };
         assert_eq!(with_slash.api_path(), Ok(expected.to_owned()));
         assert_eq!(without_slash.api_path(), Ok(expected.to_owned()));
     }
