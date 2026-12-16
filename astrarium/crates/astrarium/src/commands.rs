@@ -3,22 +3,19 @@
 pub(crate) mod cluster;
 pub(crate) mod doctor;
 pub(crate) mod manifest;
+pub(crate) mod plan;
 pub(crate) mod render;
 pub(crate) mod run;
+pub(crate) mod suite;
 pub(crate) mod upgrade;
 
 mod telemetry;
 
-use std::path::PathBuf;
-
+use astrarium_suite::AppName;
+use astrarium_suite::Manifest;
 use miette::{IntoDiagnostic, Result};
 
-use astrarium_selection::select;
-use astrarium_suite::Manifest;
-use astrarium_suite::plan::{SelectionRequest, append_step_summary, write_github_output};
-use astrarium_suite::{AppName, Revision};
-
-use crate::cli::{Cli, Command, ManifestCommand, PlanArgs};
+use crate::cli::{Cli, Command, ManifestCommand};
 
 /// Dispatches a parsed CLI command.
 pub(crate) async fn dispatch(cli: Cli, manifest: Option<&Manifest>) -> Result<()> {
@@ -37,7 +34,7 @@ pub(crate) async fn dispatch(cli: Cli, manifest: Option<&Manifest>) -> Result<()
             ManifestCommand::Validate => manifest::validate(&cli.config),
             ManifestCommand::Schema => manifest::schema(),
         },
-        Command::Plan(args) => plan(manifest, &args).await,
+        Command::Plan(args) => plan::run(manifest, &args).await,
         Command::Run(args) => run::run(manifest, &args).await,
         Command::Upgrade(args) => upgrade::run(manifest, &args).await,
         Command::Render(args) => render::run(manifest, &args).await,
@@ -45,58 +42,47 @@ pub(crate) async fn dispatch(cli: Cli, manifest: Option<&Manifest>) -> Result<()
     }
 }
 
-async fn plan(manifest: Option<&Manifest>, args: &PlanArgs) -> Result<()> {
-    let manifest = manifest.ok_or_else(|| miette::miette!("a manifest is required for `plan`"))?;
-
-    let base = args
-        .base
-        .as_ref()
-        .map(|value| Revision::new(value.clone()))
-        .transpose()
-        .into_diagnostic()?;
-    let apps = args
-        .apps
-        .iter()
-        .map(|name| AppName::new(name.clone()).into_diagnostic())
-        .collect::<Result<Vec<_>>>()?;
-    let request = SelectionRequest {
-        base,
-        head: None,
-        previous_results: args.previous_results.clone(),
-        apps,
-        all: args.all,
-    };
-    let selected = select(manifest, &request).await.into_diagnostic()?;
-
-    if args.json {
-        let value = selected.to_json().into_diagnostic()?;
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&value).into_diagnostic()?
-        );
-    } else {
-        print!("{}", selected.summary());
-    }
-
-    if let Some(path) = args
-        .github_output
-        .clone()
-        .or_else(|| environment_path("GITHUB_OUTPUT"))
-    {
-        write_github_output(&selected, path).into_diagnostic()?;
-    }
-    if let Some(path) = args
-        .step_summary
-        .clone()
-        .or_else(|| environment_path("GITHUB_STEP_SUMMARY"))
-    {
-        append_step_summary(&selected, path).into_diagnostic()?;
-    }
-    Ok(())
+/// Returns the manifest or a diagnostic naming the command that requires it.
+pub(super) fn require_manifest<'a>(
+    manifest: Option<&'a Manifest>,
+    command: &str,
+) -> Result<&'a Manifest> {
+    manifest.ok_or_else(|| miette::miette!("a manifest is required for `{command}`"))
 }
 
-fn environment_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
+/// Parses the repeated `--app` values into validated app names.
+pub(super) fn app_names(names: &[String]) -> Result<Vec<AppName>> {
+    names
+        .iter()
+        .map(|name| AppName::new(name.clone()).into_diagnostic())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use astrarium_suite::AppName;
+
+    use super::{app_names, require_manifest};
+
+    #[test]
+    fn require_manifest_names_the_command() {
+        let error = require_manifest(None, "run").expect_err("manifest is missing");
+        assert_eq!(error.to_string(), "a manifest is required for `run`");
+    }
+
+    #[test]
+    fn app_names_validates_each_name() {
+        let names = vec!["demo".to_owned(), "api".to_owned()];
+        let parsed = app_names(&names).expect("valid names");
+        assert_eq!(
+            parsed,
+            vec![
+                AppName::new("demo").expect("demo"),
+                AppName::new("api").expect("api")
+            ]
+        );
+
+        let error = app_names(&["Not_Valid".to_owned()]).expect_err("invalid app name");
+        assert!(error.to_string().contains("invalid app name"));
+    }
 }

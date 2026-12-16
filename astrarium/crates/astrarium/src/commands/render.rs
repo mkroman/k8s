@@ -9,9 +9,11 @@ use miette::{IntoDiagnostic, Result, miette};
 
 use crate::cli::RenderArgs;
 
+use super::require_manifest;
+
 /// Renders one app into a packaged Helm chart and prints a summary.
 pub(crate) async fn run(manifest: Option<&Manifest>, args: &RenderArgs) -> Result<()> {
-    let manifest = manifest.ok_or_else(|| miette!("a manifest is required for `render`"))?;
+    let manifest = require_manifest(manifest, "render")?;
     let app = manifest.app(&args.app).ok_or_else(|| {
         miette!(
             "app {:?} is not declared in {}",
