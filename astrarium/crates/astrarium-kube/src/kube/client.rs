@@ -7,6 +7,7 @@ use kube::Client;
 use kube::api::{Api, DeleteParams, ListParams, LogParams, Patch, PatchParams};
 use kube::core::{DynamicObject, GroupVersionKind};
 use kube::discovery::{Scope, pinned_kind};
+use tokio::io::AsyncReadExt;
 
 use astrarium_suite::BoxFuture;
 
@@ -82,9 +83,39 @@ impl KubeClient {
         }
     }
 
-    async fn exec_command(&self, request: ExecRequest) -> Result<ExecOutput, KubeError> {
-        use tokio::io::AsyncReadExt as _;
+    async fn dynamic_api(
+        &self,
+        api_version: &str,
+        kind: &str,
+        namespace: Option<&str>,
+    ) -> Result<Api<DynamicObject>, KubeError> {
+        let (group, version) = split_api_version(api_version)?;
+        let gvk = GroupVersionKind::gvk(group, version, kind);
+        let (api_resource, capabilities) =
+            pinned_kind(&self.client, &gvk)
+                .await
+                .map_err(|source| KubeError::Discovery {
+                    api_version: api_version.to_owned(),
+                    kind: kind.to_owned(),
+                    source: Box::new(source),
+                })?;
+        match capabilities.scope {
+            Scope::Namespaced => {
+                let namespace = namespace.ok_or_else(|| KubeError::MissingObjectNamespace {
+                    api_version: api_version.to_owned(),
+                    kind: kind.to_owned(),
+                })?;
+                Ok(Api::namespaced_with(
+                    self.client.clone(),
+                    namespace,
+                    &api_resource,
+                ))
+            }
+            Scope::Cluster => Ok(Api::all_with(self.client.clone(), &api_resource)),
+        }
+    }
 
+    async fn exec_command(&self, request: ExecRequest) -> Result<ExecOutput, KubeError> {
         let api: Api<Pod> = Api::namespaced(self.client.clone(), &request.namespace);
         let mut params = kube::api::AttachParams::default().stdout(true).stderr(true);
         if let Some(container) = &request.container {
@@ -99,26 +130,8 @@ impl KubeClient {
         // object. A non-zero exit is reported through the status, not as
         // a transport error.
         let status = process.take_status();
-        let mut stdout = String::new();
-        if let Some(mut reader) = process.stdout() {
-            reader
-                .read_to_string(&mut stdout)
-                .await
-                .map_err(|source| KubeError::Exec {
-                    pod: request.pod.clone(),
-                    message: source.to_string(),
-                })?;
-        }
-        let mut stderr = String::new();
-        if let Some(mut reader) = process.stderr() {
-            reader
-                .read_to_string(&mut stderr)
-                .await
-                .map_err(|source| KubeError::Exec {
-                    pod: request.pod.clone(),
-                    message: source.to_string(),
-                })?;
-        }
+        let stdout = read_exec_stream(process.stdout(), &request.pod).await?;
+        let mut stderr = read_exec_stream(process.stderr(), &request.pod).await?;
         // The remote-command protocol sends a Status object on success as
         // well as on failure, so inspect it instead of treating every
         // status as an error.
@@ -155,16 +168,7 @@ impl KubeApi for KubeClient {
     ) -> BoxFuture<'_, Result<DynamicObject, KubeError>> {
         Box::pin(async move {
             let api = self.api(key.resource, key.namespace.as_deref())?;
-            let mut params = PatchParams::apply(&options.field_manager);
-            if options.strict {
-                params = params.validation_strict();
-            }
-            if options.force {
-                params = params.force();
-            }
-            if options.dry_run {
-                params = params.dry_run();
-            }
+            let params = apply_patch_params(&options);
             api.patch(&key.name, &params, &Patch::Apply(&object))
                 .await
                 .map_err(|source| KubeError::api(key.resource.kind, key.name, source))
@@ -191,40 +195,10 @@ impl KubeApi for KubeClient {
                 .ok_or_else(|| KubeError::Request {
                     message: format!("{api_version} {kind} has no metadata.name"),
                 })?;
-            let namespace = object.metadata.namespace.clone();
-            let (group, version) = split_api_version(&api_version)?;
-            let gvk = GroupVersionKind::gvk(group, version, &kind);
-            let (api_resource, capabilities) =
-                pinned_kind(&self.client, &gvk)
-                    .await
-                    .map_err(|source| KubeError::Discovery {
-                        api_version: api_version.clone(),
-                        kind: kind.clone(),
-                        source: Box::new(source),
-                    })?;
-            let api: Api<DynamicObject> = match capabilities.scope {
-                Scope::Namespaced => {
-                    let namespace =
-                        namespace
-                            .as_deref()
-                            .ok_or_else(|| KubeError::MissingObjectNamespace {
-                                api_version: api_version.clone(),
-                                kind: kind.clone(),
-                            })?;
-                    Api::namespaced_with(self.client.clone(), namespace, &api_resource)
-                }
-                Scope::Cluster => Api::all_with(self.client.clone(), &api_resource),
-            };
-            let mut params = PatchParams::apply(&options.field_manager);
-            if options.strict {
-                params = params.validation_strict();
-            }
-            if options.force {
-                params = params.force();
-            }
-            if options.dry_run {
-                params = params.dry_run();
-            }
+            let api = self
+                .dynamic_api(&api_version, &kind, object.metadata.namespace.as_deref())
+                .await?;
+            let params = apply_patch_params(&options);
             api.patch(&name, &params, &Patch::Apply(&object))
                 .await
                 .map_err(|source| KubeError::ApiObject {
@@ -250,28 +224,13 @@ impl KubeApi for KubeClient {
         reference: ObjectReference,
     ) -> BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
         Box::pin(async move {
-            let (group, version) = split_api_version(&reference.api_version)?;
-            let gvk = GroupVersionKind::gvk(group, version, &reference.kind);
-            let (api_resource, capabilities) =
-                pinned_kind(&self.client, &gvk)
-                    .await
-                    .map_err(|source| KubeError::Discovery {
-                        api_version: reference.api_version.clone(),
-                        kind: reference.kind.clone(),
-                        source: Box::new(source),
-                    })?;
-            let api: Api<DynamicObject> = match capabilities.scope {
-                Scope::Namespaced => {
-                    let namespace = reference.namespace.as_deref().ok_or_else(|| {
-                        KubeError::MissingObjectNamespace {
-                            api_version: reference.api_version.clone(),
-                            kind: reference.kind.clone(),
-                        }
-                    })?;
-                    Api::namespaced_with(self.client.clone(), namespace, &api_resource)
-                }
-                Scope::Cluster => Api::all_with(self.client.clone(), &api_resource),
-            };
+            let api = self
+                .dynamic_api(
+                    &reference.api_version,
+                    &reference.kind,
+                    reference.namespace.as_deref(),
+                )
+                .await?;
             api.get_opt(&reference.name)
                 .await
                 .map_err(|source| KubeError::ApiObject {
@@ -400,6 +359,38 @@ impl KubeApi for KubeClient {
     }
 }
 
+fn apply_patch_params(options: &ApplyOptions) -> PatchParams {
+    let mut params = PatchParams::apply(&options.field_manager);
+    if options.strict {
+        params = params.validation_strict();
+    }
+    if options.force {
+        params = params.force();
+    }
+    if options.dry_run {
+        params = params.dry_run();
+    }
+    params
+}
+
+async fn read_exec_stream<R>(reader: Option<R>, pod: &str) -> Result<String, KubeError>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let Some(mut reader) = reader else {
+        return Ok(String::new());
+    };
+    let mut output = String::new();
+    reader
+        .read_to_string(&mut output)
+        .await
+        .map_err(|source| KubeError::Exec {
+            pod: pod.to_owned(),
+            message: source.to_string(),
+        })?;
+    Ok(output)
+}
+
 fn split_api_version(api_version: &str) -> Result<(&str, &str), KubeError> {
     if api_version.starts_with('/') {
         return Err(KubeError::Request {
@@ -430,5 +421,32 @@ mod tests {
         );
         assert!(split_api_version("/v1").is_err());
         assert!(split_api_version("").is_err());
+        assert!(split_api_version("argoproj.io/").is_err());
+    }
+
+    #[test]
+    fn builds_apply_patch_params_from_options() {
+        let defaults = apply_patch_params(&ApplyOptions::default());
+        assert_eq!(defaults.field_manager.as_deref(), Some("astrarium"));
+        assert_eq!(
+            defaults
+                .field_validation
+                .as_ref()
+                .map(kube::api::ValidationDirective::as_str),
+            Some("Strict")
+        );
+        assert!(defaults.force);
+        assert!(!defaults.dry_run);
+
+        let relaxed = apply_patch_params(&ApplyOptions {
+            field_manager: "other".to_owned(),
+            strict: false,
+            dry_run: true,
+            force: false,
+        });
+        assert_eq!(relaxed.field_manager.as_deref(), Some("other"));
+        assert!(relaxed.field_validation.is_none());
+        assert!(!relaxed.force);
+        assert!(relaxed.dry_run);
     }
 }
