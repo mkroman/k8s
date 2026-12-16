@@ -90,7 +90,6 @@ impl Client {
     /// 403, 429, or 5xx response carries a numeric `Retry-After` header.
     pub(crate) async fn send_raw(
         &self,
-        client: &reqwest::Client,
         method: Method,
         url: &str,
         accept: &str,
@@ -99,7 +98,8 @@ impl Client {
     ) -> Result<Response> {
         let mut retried = false;
         loop {
-            let mut request = client
+            let mut request = self
+                .http
                 .request(method.clone(), url)
                 .header(reqwest::header::ACCEPT, accept);
             if auth == Auth::Token {
@@ -136,7 +136,7 @@ impl Client {
         body: Option<&[u8]>,
     ) -> Result<Response> {
         let response = self
-            .send_raw(&self.api, method, url, JSON_ACCEPT, body, Auth::Token)
+            .send_raw(method, url, JSON_ACCEPT, body, Auth::Token)
             .await?;
         let status = response.status();
         if status.is_success() {

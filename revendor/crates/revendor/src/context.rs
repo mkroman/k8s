@@ -40,7 +40,7 @@ impl Context {
         let token = revendor_github::discover_token();
         let cache = cache_handle(cli)?;
         let client = Client::new(token.clone(), cache).into_diagnostic()?;
-        let uncached = Client::new(token.clone(), CacheHandle::disabled()).into_diagnostic()?;
+        let uncached = client.with_cache(CacheHandle::disabled());
         let mut sources = SourceRegistry::new();
         sources.insert(github_source(client.clone()));
         let mut uncached_sources = SourceRegistry::new();

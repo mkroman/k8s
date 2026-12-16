@@ -4,11 +4,11 @@ use revendor_fetch::CacheHandle;
 
 use crate::error::Result;
 
-/// A GitHub client with an optional token and a shared upstream cache.
+/// A GitHub client with an optional token, one HTTP client, and a shared
+/// upstream cache.
 #[derive(Clone)]
 pub struct Client {
-    pub(crate) api: reqwest::Client,
-    pub(crate) download: reqwest::Client,
+    pub(crate) http: reqwest::Client,
     pub(crate) cache: CacheHandle,
     token: Option<String>,
 }
@@ -16,6 +16,9 @@ pub struct Client {
 impl Client {
     /// Builds a client. Without a token, API requests are anonymous and rate
     /// limited to 60 per hour per IP.
+    ///
+    /// The HTTP client uses the crate user agent and disables automatic
+    /// redirects so callers can authenticate each hop explicitly.
     ///
     /// Read requests go through `cache`; publishing and other writes never do.
     ///
@@ -25,20 +28,26 @@ impl Client {
     /// cannot be constructed, for example when the TLS backend cannot be
     /// initialised.
     pub fn new(token: Option<String>, cache: CacheHandle) -> Result<Self> {
-        let api = reqwest::Client::builder()
+        let http = reqwest::Client::builder()
             .user_agent(concat!("revendor/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
-        let download = reqwest::Client::builder()
-            .user_agent(concat!("revendor/", env!("CARGO_PKG_VERSION")))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
-        Ok(Self {
-            api,
-            download,
+        Ok(Self { http, cache, token })
+    }
+
+    /// Returns a client that shares this client's HTTP client and token but
+    /// uses `cache` for subsequent reads.
+    ///
+    /// This avoids constructing another `reqwest` client and its connection
+    /// pool when a caller needs cached and uncached views of the same
+    /// upstream.
+    #[must_use]
+    pub fn with_cache(&self, cache: CacheHandle) -> Self {
+        Self {
+            http: self.http.clone(),
             cache,
-            token,
-        })
+            token: self.token.clone(),
+        }
     }
 
     /// Returns the token, if one was configured.
@@ -90,4 +99,36 @@ pub fn discover_token() -> Option<String> {
     let token = String::from_utf8(output.stdout).ok()?;
     let token = token.trim().to_owned();
     (!token.is_empty()).then_some(token)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use revendor_fetch::ImmutableCache;
+
+    use super::*;
+
+    #[test]
+    fn with_cache_shares_the_token_and_replaces_the_cache() -> Result<()> {
+        let cache = CacheHandle::enabled(Arc::new(ImmutableCache::new()));
+        let client = Client::new(Some("secret".to_owned()), cache)?;
+        let uncached = client.with_cache(CacheHandle::disabled());
+        assert_eq!(uncached.token(), Some("secret"));
+        assert!(client.cache.is_enabled());
+        assert!(!uncached.cache.is_enabled());
+        Ok(())
+    }
+
+    #[test]
+    fn debug_redacts_the_token_on_all_cache_views() -> Result<()> {
+        let client = Client::new(Some("secret".to_owned()), CacheHandle::disabled())?;
+        let uncached = client.with_cache(CacheHandle::enabled(Arc::new(ImmutableCache::new())));
+        for client in [&client, &uncached] {
+            let debug = format!("{client:?}");
+            assert!(!debug.contains("secret"));
+            assert!(debug.contains("<redacted>"));
+        }
+        Ok(())
+    }
 }
