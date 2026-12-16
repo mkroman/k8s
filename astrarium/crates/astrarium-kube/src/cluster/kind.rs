@@ -7,10 +7,10 @@ use std::time::Duration;
 use tracing::warn;
 
 use astrarium_suite::ClusterName;
-use astrarium_suite::manifest::RegistryMirror;
 use astrarium_toolchain::command::{CommandOutput, CommandRunner, CommandSpec, Tool};
 
 use super::ClusterError;
+use super::ClusterOptions;
 use super::kind_config;
 use super::registry::{self, resolve_registry_host};
 
@@ -22,44 +22,6 @@ const CREATE_TIMEOUT: Duration = Duration::from_secs(300);
 const DELETE_TIMEOUT: Duration = Duration::from_secs(300);
 /// The timeout for `kind get clusters` and `kind export kubeconfig`.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// Options for creating a test cluster.
-#[derive(Clone, Debug)]
-pub struct ClusterOptions {
-    /// The cluster name.
-    ///
-    /// Astrarium only deletes clusters named `astrarium` or prefixed with
-    /// `astrarium-`.
-    pub name: ClusterName,
-    /// The kind configuration file.
-    ///
-    /// The file is used as a base: nodes, kubeadm patches and other settings are
-    /// preserved, and Astrarium adds the containerd settings and registry
-    /// mounts it needs.
-    pub kind_config: Option<PathBuf>,
-    /// Where to write the kubeconfig.
-    pub kubeconfig: PathBuf,
-    /// A kind node image override.
-    pub node_image: Option<String>,
-    /// Reuse an existing cluster instead of creating one.
-    pub reuse: bool,
-    /// Mount containerd registry mirrors into the kind nodes.
-    pub registry_enabled: bool,
-    /// The host address reachable from kind nodes, or `auto`.
-    ///
-    /// `None` is treated as `auto`. The resolution order is
-    /// [`resolve_registry_host`].
-    pub registry_host: Option<String>,
-    /// Registry mirrors to mount as containerd `hosts.toml` files.
-    pub mirrors: Vec<RegistryMirror>,
-    /// A working directory owned by the run.
-    ///
-    /// Generated kind configuration and `hosts.toml` files are written here.
-    /// The directory must outlive the cluster: kind bind-mounts the
-    /// `hosts.toml` files into the nodes and containerd reads them when it
-    /// pulls an image.
-    pub work_dir: PathBuf,
-}
 
 /// A created or reused cluster.
 #[derive(Clone, Debug)]
@@ -316,6 +278,7 @@ mod tests {
     use std::os::unix::process::ExitStatusExt as _;
     use std::sync::{Arc, Mutex};
 
+    use astrarium_suite::manifest::RegistryMirror;
     use astrarium_toolchain::command::{CommandError, CommandSpec};
 
     use super::*;

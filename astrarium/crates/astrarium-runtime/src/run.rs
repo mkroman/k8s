@@ -36,7 +36,7 @@ use astrarium_kube::argocd::{
     PublishedChart, app_project, application_for_manifest, apply_app_project, apply_application,
     apply_namespace, install_argo_cd,
 };
-use astrarium_kube::cluster::{ClusterHandle, ClusterOptions, KindCluster};
+use astrarium_kube::cluster::{ClusterHandle, ClusterOptions, ClusterOverrides, KindCluster};
 use astrarium_kube::kube::{ApplyOptions, KubeApi, KubeClient};
 use astrarium_render::{
     ChartRenderer, HelmHome, HttpChartRepository, RenderRequest, RenderedApp, Renderers,
@@ -154,28 +154,16 @@ async fn create_environment(
     RunError,
 > {
     fs::create_dir_all(work_dir).map_err(|source| RunError::io(work_dir, source))?;
-    let kind_config = manifest
-        .cluster
-        .kind_config
-        .as_ref()
-        .map(|path| manifest.resolve_path(path))
-        .transpose()?;
-    let kubeconfig = manifest.resolve_output_path(&manifest.cluster.kubeconfig)?;
+    let cluster_options = ClusterOptions::from_manifest(
+        manifest,
+        ClusterOverrides {
+            reuse: Some(options.cluster.reuse()),
+            ..ClusterOverrides::default()
+        },
+    )?;
 
     let cluster = KindCluster::new(runner.clone());
-    let handle = cluster
-        .create_cluster(ClusterOptions {
-            name: manifest.cluster.name.clone(),
-            kind_config,
-            kubeconfig: kubeconfig.clone(),
-            node_image: manifest.cluster.node_image.clone(),
-            reuse: options.cluster.reuse(),
-            registry_enabled: manifest.registry.enabled,
-            registry_host: Some(manifest.registry.host.clone()),
-            mirrors: manifest.registry.mirrors.clone(),
-            work_dir: work_dir.to_path_buf(),
-        })
-        .await?;
+    let handle = cluster.create_cluster(cluster_options).await?;
 
     info!(
         cluster = %handle.name,
