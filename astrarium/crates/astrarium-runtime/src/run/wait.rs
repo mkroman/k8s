@@ -259,7 +259,7 @@ pub(super) async fn wait_for_cluster_crds(
                     .filter(|crd| !crd_established(crd))
                     .filter_map(|crd| crd.metadata.name.clone())
                     .collect();
-                Ok((!pending.is_empty()).then_some(()))
+                Ok(pending.is_empty().then_some(()))
             },
         )
         .await?;
@@ -578,6 +578,18 @@ mod tests {
             .with_pod("demo", "other-reason", 3, Some("ImagePullBackOff"));
 
         assert_eq!(fatal_pod(&kube, app).await.expect("fatal pod"), None);
+    }
+
+    #[tokio::test]
+    async fn cluster_crd_wait_succeeds_when_no_crds_are_pending() {
+        let kube = FakeKubeApi::new();
+        let clock = FakeClock::default();
+
+        wait_for_cluster_crds(&kube, &clock)
+            .await
+            .expect("no pending CRDs");
+
+        assert_eq!(clock.sleep_count(), 0);
     }
 
     #[tokio::test]
