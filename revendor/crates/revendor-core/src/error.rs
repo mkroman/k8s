@@ -6,8 +6,8 @@ use thiserror::Error;
 
 use crate::catalog::{CatalogError, ComponentError};
 use crate::changeset::ChangeSetError;
+use crate::duration::DurationError;
 use crate::lock::LockError;
-use crate::version::DurationError;
 
 /// Result alias used throughout `revendor-core`.
 pub type Result<T> = std::result::Result<T, CoreError>;

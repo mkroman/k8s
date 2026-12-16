@@ -8,6 +8,7 @@ pub mod catalog;
 pub mod changeset;
 pub mod check;
 pub mod digest;
+pub mod duration;
 pub mod error;
 pub mod lock;
 pub mod markdown;
@@ -18,13 +19,14 @@ pub mod template;
 pub mod version;
 
 pub use catalog::{
-    Breaking, Catalog, CatalogError, Component, ComponentError, Edit, Preflight, RepositoryId,
+    Catalog, CatalogError, Component, ComponentError, Edit, Preflight, RepositoryId,
     RepositoryIdError, Settings, Source, SourcePlatform, SourcePlatformError,
 };
 pub use changeset::{ChangeSet, ChangeSetError, FileChange};
 pub use check::CheckIssue;
+pub use duration::DurationError;
 pub use error::{CoreError, Result};
 pub use lock::{DigestKind, Lock, LockError, LockFileIssue};
 pub use release::{AssetInfo, CommitInfo, PullInfo, ReleaseInfo, ReleaseNote};
 pub use summary::Summary;
-pub use version::DurationError;
+pub use version::Breaking;
