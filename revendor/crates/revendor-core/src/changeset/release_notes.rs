@@ -1,9 +1,23 @@
 //! Release-note body sanitization and issue-reference linking.
+//!
+//! The root exposes the public preparation API and owns the pipeline that
+//! removes raw HTML, replaces eligible issue references with placeholders,
+//! renders `CommonMark` and finalizes verified links:
+//!
+//! - `issues` scans inline text for eligible `#123` references.
+//! - `tests` covers rendering, sanitization and issue scanning.
+
+mod issues;
+
+#[cfg(test)]
+mod tests;
 
 use std::collections::BTreeSet;
 
 use comrak::Arena;
 use comrak::nodes::{AstNode, NodeValue};
+
+use issues::issue_references;
 
 /// A sanitized release-note body with issue references linked to the upstream
 /// repository, ready to downgrade references that could not be verified.
@@ -222,174 +236,4 @@ fn marker_node<'a>(arena: &'a Arena<'a>, marker: &str, number: u64) -> &'a AstNo
 
 fn text_node<'a>(arena: &'a Arena<'a>, text: &str) -> &'a AstNode<'a> {
     arena.alloc(NodeValue::Text(text.to_owned().into()).into())
-}
-
-struct IssueReference {
-    start: usize,
-    end: usize,
-    number: u64,
-}
-
-struct IssueReferences<'a> {
-    text: &'a str,
-    index: usize,
-}
-
-impl Iterator for IssueReferences<'_> {
-    type Item = IssueReference;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let bytes = self.text.as_bytes();
-        while self.index < bytes.len() {
-            if bytes[self.index] != b'#' {
-                self.index += 1;
-                continue;
-            }
-            let start = self.index;
-            self.index += 1;
-            if !prefix_allows_issue_reference(self.text[..start].chars().next_back()) {
-                continue;
-            }
-            let digits_start = start + 1;
-            let mut end = digits_start;
-            while end < bytes.len() && bytes[end].is_ascii_digit() {
-                end += 1;
-            }
-            let valid_format = end > digits_start
-                && bytes[digits_start] != b'0'
-                && suffix_allows_issue_reference(self.text[end..].chars().next());
-            if !valid_format {
-                self.index = end.max(digits_start);
-                continue;
-            }
-            let Ok(number) = self.text[digits_start..end].parse::<u64>() else {
-                self.index = end;
-                continue;
-            };
-            self.index = end;
-            return Some(IssueReference { start, end, number });
-        }
-        None
-    }
-}
-
-const fn issue_references(text: &str) -> IssueReferences<'_> {
-    IssueReferences { text, index: 0 }
-}
-
-fn prefix_allows_issue_reference(character: Option<char>) -> bool {
-    character.is_none_or(|character| {
-        !(character.is_alphanumeric() || matches!(character, '_' | '/' | '#' | '&'))
-    })
-}
-
-fn suffix_allows_issue_reference(character: Option<char>) -> bool {
-    character.is_none_or(|character| !(character.is_alphanumeric() || character == '_'))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn verified(numbers: &[u64]) -> BTreeSet<u64> {
-        numbers.iter().copied().collect()
-    }
-
-    #[test]
-    fn strips_html_comments_and_links_verified_issues() {
-        let sanitized = render_body(
-            "Fixes #12, pings @team and <b>bold</b>\n<!-- 1.28 -->\nkept",
-            "example/demo",
-            &verified(&[12]),
-        );
-        assert!(!sanitized.contains("<!--"));
-        assert!(!sanitized.contains("<b>"));
-        assert!(sanitized.contains("kept"));
-        assert!(sanitized.contains("Fixes [#12](https://github.com/example/demo/issues/12)"));
-        assert!(sanitized.contains("\\@team"));
-        assert!(!sanitized.contains("&lt;b&gt;"));
-    }
-
-    #[test]
-    fn leaves_unverified_issues_unlinked() {
-        let sanitized = render_body(
-            "Fixes #12, #13, and (#14)",
-            "example/demo",
-            &verified(&[12, 14]),
-        );
-        assert!(sanitized.contains("[#12](https://github.com/example/demo/issues/12)"));
-        assert!(sanitized.contains("([#14](https://github.com/example/demo/issues/14))"));
-        assert!(!sanitized.contains("issues/13"), "{sanitized:?}");
-        assert!(sanitized.contains("13"));
-    }
-
-    #[test]
-    fn leaves_issue_like_text_in_code_links_and_other_repositories_alone() {
-        let sanitized = render_body(
-            "See [#34](https://example.com), `#56`, <https://example.com/#78>, other/repo#90, #0, and \\#11.\n\n```\n#12\n```",
-            "example/demo",
-            &verified(&[11, 12, 34, 56, 78, 90]),
-        );
-        assert!(sanitized.contains("https://example.com"));
-        assert!(sanitized.contains("`#56`"));
-        assert!(sanitized.contains("https://example.com/"), "{sanitized:?}");
-        assert!(sanitized.contains("other/repo"));
-        assert!(sanitized.contains("\\#11"));
-        assert!(
-            !sanitized.contains("https://github.com/example/demo/issues/"),
-            "{sanitized:?}"
-        );
-        assert!(sanitized.contains("#12"));
-    }
-
-    #[test]
-    fn extracts_reference_numbers_from_eligible_text() {
-        let prepared = prepare_release_note_body(
-            "Fixes #12 and (#34).\n`#56` [#78](https://example.com) <!-- #90 -->\n```\n#111\n```",
-        );
-        assert_eq!(prepared.issues(), &verified(&[12, 34]));
-    }
-
-    #[test]
-    fn prepared_body_links_all_verified_issues() {
-        let prepared = prepare_release_note_body("Fixes #12 and #34.");
-        assert_eq!(prepared.issues(), &verified(&[12, 34]));
-        let rendered = prepared.finish("example/demo", &verified(&[12, 34]));
-        assert!(rendered.contains("[#12](https://github.com/example/demo/issues/12)"));
-        assert!(rendered.contains("[#34](https://github.com/example/demo/issues/34)"));
-    }
-
-    #[test]
-    fn prepared_body_downgrades_only_unverified_links() {
-        let prepared = prepare_release_note_body("Fixes #12 and #13.");
-        let rendered = prepared.finish("example/demo", &verified(&[12]));
-        assert!(rendered.contains("[#12](https://github.com/example/demo/issues/12)"));
-        assert!(!rendered.contains("issues/13"), "{rendered:?}");
-        assert!(rendered.contains("\\#13"), "{rendered:?}");
-    }
-
-    #[test]
-    fn prepared_body_keeps_generated_link_text_inside_code_spans() {
-        let prepared = prepare_release_note_body(
-            "Fixes #12 and `[#13](https://github.com/example/demo/issues/13)`.",
-        );
-        let rendered = prepared.finish("example/demo", &verified(&[12]));
-        assert!(rendered.contains("`[#13](https://github.com/example/demo/issues/13)`"));
-    }
-
-    #[test]
-    fn scans_issue_references_lazily() {
-        let text = "#1 and (#23), #456";
-        let found: Vec<_> = issue_references(text)
-            .map(|issue| (issue.number, &text[issue.start..issue.end]))
-            .collect();
-        assert_eq!(found, vec![(1, "#1"), (23, "#23"), (456, "#456")]);
-    }
-
-    #[test]
-    fn rejects_issue_like_text() {
-        let text = "# #0 #012 foo#1 a/#1 &#1 #12a #1_2 é#4 #5#6 #7";
-        let found: Vec<_> = issue_references(text).map(|issue| issue.number).collect();
-        assert_eq!(found, vec![5, 7]);
-    }
 }
