@@ -5,12 +5,14 @@ use std::path::PathBuf;
 use astrarium_selection::select;
 use astrarium_suite::Manifest;
 use astrarium_suite::Revision;
-use astrarium_suite::plan::{SelectionRequest, append_step_summary, write_github_output};
+use astrarium_suite::plan::SelectionRequest;
 use miette::{IntoDiagnostic, Result};
 
 use crate::cli::PlanArgs;
 
 use super::{app_names, require_manifest};
+
+mod render;
 
 /// Selects the apps affected by a change.
 pub(crate) async fn run(manifest: Option<&Manifest>, args: &PlanArgs) -> Result<()> {
@@ -33,13 +35,13 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &PlanArgs) -> Result<
     let selected = select(manifest, &request).await.into_diagnostic()?;
 
     if args.json {
-        let value = selected.to_json().into_diagnostic()?;
+        let value = render::to_json(&selected).into_diagnostic()?;
         println!(
             "{}",
             serde_json::to_string_pretty(&value).into_diagnostic()?
         );
     } else {
-        print!("{}", selected.summary());
+        print!("{}", render::summary(&selected));
     }
 
     if let Some(path) = args
@@ -47,14 +49,14 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &PlanArgs) -> Result<
         .clone()
         .or_else(|| environment_path("GITHUB_OUTPUT"))
     {
-        write_github_output(&selected, path).into_diagnostic()?;
+        render::write_github_output(&selected, path).into_diagnostic()?;
     }
     if let Some(path) = args
         .step_summary
         .clone()
         .or_else(|| environment_path("GITHUB_STEP_SUMMARY"))
     {
-        append_step_summary(&selected, path).into_diagnostic()?;
+        render::append_step_summary(&selected, path).into_diagnostic()?;
     }
     Ok(())
 }

@@ -6,10 +6,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
-use std::fmt::Write as _;
-use std::fs::OpenOptions;
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -173,96 +170,6 @@ impl Plan {
     pub const fn has_apps(&self) -> bool {
         !self.apps.is_empty()
     }
-
-    /// Renders the GitHub Actions matrix.
-    #[must_use]
-    pub fn matrix(&self) -> serde_json::Value {
-        let include: Vec<serde_json::Value> = self
-            .apps
-            .iter()
-            .map(|app| serde_json::json!({"app": app.name.as_str()}))
-            .collect();
-        serde_json::json!({ "include": include })
-    }
-
-    /// Renders the plan and its matrix as JSON.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the plan cannot be serialized.
-    pub fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
-        let mut value = serde_json::to_value(self)?;
-        value["matrix"] = self.matrix();
-        value["has_apps"] = serde_json::Value::Bool(self.has_apps());
-        Ok(value)
-    }
-
-    /// Renders the plan as a human-readable summary.
-    #[must_use]
-    pub fn summary(&self) -> String {
-        let mut output = String::new();
-        output.push_str("Astrarium plan\n");
-        match &self.base {
-            Some(base) => {
-                let _ = writeln!(output, "  base: {base}");
-            }
-            None => output.push_str("  base: (empty tree)\n"),
-        }
-        let _ = writeln!(output, "  head: {}", self.head);
-        if self.apps.is_empty() {
-            output.push_str("  apps: none\n");
-            return output;
-        }
-        let _ = writeln!(output, "  apps: {} (in dependency order)", self.apps.len());
-        for app in &self.apps {
-            let _ = writeln!(
-                output,
-                "    {} (wave {}, {})",
-                app.name, app.wave, app.reason
-            );
-        }
-        output
-    }
-
-    /// Renders the GitHub Actions outputs (`matrix` and `has_apps`).
-    #[must_use]
-    pub fn github_output(&self) -> String {
-        let matrix = serde_json::to_string(&self.matrix())
-            .unwrap_or_else(|_| r#"{"include":[]}"#.to_owned());
-        format!("matrix={matrix}\nhas_apps={}\n", self.has_apps())
-    }
-
-    /// Renders a GitHub Actions step summary in Markdown.
-    #[must_use]
-    pub fn step_summary(&self) -> String {
-        let mut output = String::new();
-        output.push_str("## Astrarium plan\n\n");
-        match &self.base {
-            Some(base) => {
-                let _ = writeln!(output, "- Base: `{base}`");
-            }
-            None => output.push_str("- Base: empty tree\n"),
-        }
-        let _ = writeln!(output, "- Head: `{}`", self.head);
-
-        if self.apps.is_empty() {
-            output.push_str("\nNo apps selected.\n");
-            return output;
-        }
-
-        let _ = writeln!(output, "\n{} app(s) selected:\n", self.apps.len());
-        output.push_str("| App | Wave | Reason |\n");
-        output.push_str("| --- | ---: | --- |\n");
-        for app in &self.apps {
-            let reason = app
-                .reason
-                .to_string()
-                .replace('|', "\\|")
-                .replace('\n', " ");
-            let _ = writeln!(output, "| {} | {} | {} |", app.name, app.wave, reason);
-        }
-        output
-    }
 }
 
 /// An error while building a plan.
@@ -280,17 +187,6 @@ pub enum PlanError {
     /// `--all` and `--app` were both supplied.
     #[error("select either every app or specific apps, not both")]
     ConflictingSelection,
-    /// A GitHub Actions output file could not be written.
-    #[error("failed to write {what} {path}: {source}")]
-    Output {
-        /// What was being written, for example `GitHub output`.
-        what: &'static str,
-        /// The output path.
-        path: PathBuf,
-        /// The underlying I/O error.
-        #[source]
-        source: io::Error,
-    },
 }
 
 /// Builds a plan containing every app.
@@ -328,44 +224,6 @@ pub fn select_explicit(
         .map(|name| (name.clone(), SelectionReason::Explicit))
         .collect();
     build_plan(manifest, selected, None, head)
-}
-
-/// Writes `matrix` and `has_apps` to a GitHub Actions output file, appending
-/// when the file already exists.
-///
-/// # Errors
-///
-/// Returns [`PlanError::Output`] when the file cannot be written.
-pub fn write_github_output(plan: &Plan, path: impl AsRef<Path>) -> Result<(), PlanError> {
-    append_output(path.as_ref(), &plan.github_output(), "GitHub output")
-}
-
-/// Appends a Markdown plan summary to a GitHub Actions step summary file.
-///
-/// # Errors
-///
-/// Returns [`PlanError::Output`] when the file cannot be written.
-pub fn append_step_summary(plan: &Plan, path: impl AsRef<Path>) -> Result<(), PlanError> {
-    let summary = format!("\n{}\n", plan.step_summary());
-    append_output(path.as_ref(), &summary, "GitHub step summary")
-}
-
-fn append_output(path: &Path, contents: &str, what: &'static str) -> Result<(), PlanError> {
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(|source| PlanError::Output {
-            what,
-            path: path.to_path_buf(),
-            source,
-        })?;
-    file.write_all(contents.as_bytes())
-        .map_err(|source| PlanError::Output {
-            what,
-            path: path.to_path_buf(),
-            source,
-        })
 }
 
 /// Adds transitive prerequisites and orders the selected apps.
@@ -437,88 +295,7 @@ fn sync_wave(depth: u32) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    fn sample_plan(apps: Vec<PlannedApp>) -> Plan {
-        Plan {
-            base: None,
-            head: Revision::new("abc").unwrap(),
-            apps,
-        }
-    }
-
-    fn sample_app(name: &str, reason: SelectionReason) -> PlannedApp {
-        PlannedApp {
-            name: AppName::new(name).unwrap(),
-            reason,
-            wave: 0,
-            requires: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn matrix_shape_is_stable() {
-        let plan = sample_plan(vec![sample_app("alpha", SelectionReason::All)]);
-        assert_eq!(
-            plan.matrix(),
-            serde_json::json!({"include": [{"app": "alpha"}]})
-        );
-    }
-
-    #[test]
-    fn empty_matrix_is_empty_include() {
-        let plan = sample_plan(Vec::new());
-        assert_eq!(plan.matrix(), serde_json::json!({"include": []}));
-        assert!(!plan.has_apps());
-        assert!(plan.github_output().contains("has_apps=false"));
-        assert!(plan.github_output().contains(r#"matrix={"include":[]}"#));
-        assert!(plan.step_summary().contains("No apps selected."));
-    }
-
-    #[test]
-    fn github_output_and_step_summary_include_apps() {
-        let plan = sample_plan(vec![sample_app(
-            "alpha",
-            SelectionReason::Changed(vec![PathBuf::from("alpha/Chart.yaml")]),
-        )]);
-        let output = plan.github_output();
-        assert!(output.contains(r#"matrix={"include":[{"app":"alpha"}]}"#));
-        assert!(output.contains("has_apps=true"));
-        let summary = plan.step_summary();
-        assert!(summary.contains("| alpha | 0 | changed (alpha/Chart.yaml) |"));
-        assert!(summary.contains("1 app(s) selected"));
-    }
-
-    #[test]
-    fn outputs_append_to_existing_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let output = dir.path().join("github-output");
-        let summary = dir.path().join("summary.md");
-        std::fs::write(&output, "existing=1\n").unwrap();
-        std::fs::write(&summary, "# previous\n").unwrap();
-
-        let plan = sample_plan(vec![sample_app("alpha", SelectionReason::All)]);
-        write_github_output(&plan, &output).unwrap();
-        append_step_summary(&plan, &summary).unwrap();
-
-        let output = std::fs::read_to_string(&output).unwrap();
-        assert!(output.starts_with("existing=1\n"));
-        assert!(output.contains("has_apps=true"));
-        let summary = std::fs::read_to_string(&summary).unwrap();
-        assert!(summary.starts_with("# previous\n"));
-        assert!(summary.contains("## Astrarium plan"));
-    }
-
-    #[test]
-    fn json_envelope_contains_the_matrix() {
-        let plan = sample_plan(vec![sample_app("alpha", SelectionReason::All)]);
-        let value = plan.to_json().unwrap();
-        assert_eq!(
-            value["matrix"],
-            serde_json::json!({"include": [{"app": "alpha"}]})
-        );
-        assert_eq!(value["apps"][0]["name"], "alpha");
-    }
+    use super::{PreviousResults, PreviousRunStatus};
 
     #[test]
     fn previous_run_status_parses_unknown_values() {
