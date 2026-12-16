@@ -6,12 +6,14 @@ use std::sync::Mutex;
 use kube::core::DynamicObject;
 use serde_json::json;
 
+use astrarium_kube::argocd::{ApplicationStatus, HealthStatus, OperationState, SyncStatus};
 use astrarium_kube::kube::{
     ApplyOptions, DeleteOptions, KubeApi, KubeError, LogRequest, ResourceKey, ResourceType,
 };
 use astrarium_suite::{AppName, NamespaceName};
 
 use super::DiagnosticsCollector;
+use super::app::ApplicationSummary;
 use crate::diagnostics::report::{AppRequest, DiagnosticsRequest, ResourceDiagnostic};
 use crate::telemetry::RunResult;
 
@@ -269,6 +271,96 @@ fn request() -> DiagnosticsRequest {
             message: "token=shhh".to_owned(),
         }]),
     )
+}
+
+#[test]
+fn application_summary_extracts_healthy_synced_status() {
+    let status = ApplicationStatus {
+        health: Some(HealthStatus {
+            status: Some("Healthy".to_owned()),
+            message: None,
+        }),
+        sync: Some(SyncStatus {
+            status: Some("Synced".to_owned()),
+            revision: Some("rev-1".to_owned()),
+        }),
+        operation_state: None,
+    };
+
+    let summary = ApplicationSummary::from(Some(&status));
+
+    assert_eq!(summary.health.as_deref(), Some("Healthy"));
+    assert_eq!(summary.health_message, None);
+    assert_eq!(summary.sync.as_deref(), Some("Synced"));
+    assert_eq!(summary.revision.as_deref(), Some("rev-1"));
+    assert_eq!(summary.operation, None);
+    assert_eq!(summary.operation_message, None);
+}
+
+#[test]
+fn application_summary_handles_missing_fields() {
+    assert_eq!(
+        ApplicationSummary::from(None),
+        ApplicationSummary::default()
+    );
+
+    let status = ApplicationStatus {
+        health: Some(HealthStatus {
+            status: Some("Progressing".to_owned()),
+            message: None,
+        }),
+        sync: Some(SyncStatus {
+            status: Some("Synced".to_owned()),
+            revision: None,
+        }),
+        operation_state: None,
+    };
+
+    let summary = ApplicationSummary::from(Some(&status));
+
+    assert_eq!(summary.health.as_deref(), Some("Progressing"));
+    assert_eq!(summary.health_message, None);
+    assert_eq!(summary.sync.as_deref(), Some("Synced"));
+    assert_eq!(summary.revision, None);
+    assert_eq!(summary.operation, None);
+    assert_eq!(summary.operation_message, None);
+
+    let empty = ApplicationStatus::default();
+    assert_eq!(
+        ApplicationSummary::from(Some(&empty)),
+        ApplicationSummary::default()
+    );
+}
+
+#[test]
+fn application_summary_redacts_messages() {
+    let status = ApplicationStatus {
+        health: Some(HealthStatus {
+            status: Some("Degraded".to_owned()),
+            message: Some("token=health-secret".to_owned()),
+        }),
+        sync: Some(SyncStatus {
+            status: Some("OutOfSync".to_owned()),
+            revision: Some("rev-1".to_owned()),
+        }),
+        operation_state: Some(OperationState {
+            phase: "Failed".to_owned(),
+            message: Some("password=operation-secret".to_owned()),
+            ..OperationState::default()
+        }),
+    };
+
+    let summary = ApplicationSummary::from(Some(&status));
+
+    assert_eq!(summary.health.as_deref(), Some("Degraded"));
+    assert_eq!(summary.health_message.as_deref(), Some("token=<redacted>"));
+    assert_eq!(summary.sync.as_deref(), Some("OutOfSync"));
+    assert_eq!(summary.revision.as_deref(), Some("rev-1"));
+    assert_eq!(summary.operation.as_deref(), Some("Failed"));
+    assert_eq!(
+        summary.operation_message.as_deref(),
+        Some("password=<redacted>")
+    );
 }
 
 #[tokio::test]
