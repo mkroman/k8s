@@ -17,84 +17,11 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use thiserror::Error;
 
-use astrarium_suite::NamespaceName;
 use astrarium_suite::manifest::{AppSpec, PrometheusTargets, ResourceRef};
 
 use crate::kube::{KubeApi, ObjectReference, ProxyRequest};
 
 const PROMETHEUS_TARGETS_PATH: &str = "/api/v1/targets?state=active";
-
-/// A resource that must exist after an app is healthy.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResourceExpectation {
-    /// `apiVersion`.
-    pub api_version: String,
-    /// `kind`.
-    pub kind: String,
-    /// The namespace, or `None` for cluster-scoped resources.
-    pub namespace: Option<NamespaceName>,
-    /// The object name.
-    pub name: String,
-}
-
-impl From<&ResourceRef> for ResourceExpectation {
-    fn from(resource: &ResourceRef) -> Self {
-        Self {
-            api_version: resource.api_version.clone(),
-            kind: resource.kind.clone(),
-            namespace: resource.namespace.clone(),
-            name: resource.name.clone(),
-        }
-    }
-}
-
-impl ResourceExpectation {
-    /// Converts the expectation into a discovery-based object reference.
-    #[must_use]
-    pub fn as_reference(&self) -> ObjectReference {
-        self.namespace.as_ref().map_or_else(
-            || {
-                ObjectReference::cluster(
-                    self.api_version.clone(),
-                    self.kind.clone(),
-                    self.name.clone(),
-                )
-            },
-            |namespace| {
-                ObjectReference::namespaced(
-                    self.api_version.clone(),
-                    self.kind.clone(),
-                    namespace.as_str(),
-                    self.name.clone(),
-                )
-            },
-        )
-    }
-}
-
-/// Prometheus targets that must all be up.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PrometheusExpectation {
-    /// The namespace of the Prometheus service.
-    pub namespace: NamespaceName,
-    /// The Prometheus service.
-    pub service: String,
-    /// The Prometheus port.
-    pub port: u16,
-    /// The job labels.
-    pub jobs: Vec<String>,
-}
-
-impl From<&PrometheusTargets> for PrometheusExpectation {
-    fn from(targets: &PrometheusTargets) -> Self {
-        Self {
-            namespace: targets.namespace.clone(),
-            service: targets.service.clone(),
-            port: targets.port,
-            jobs: targets.jobs.clone(),
-        }
-    }
-}
 
 /// The number of checks an app declared and that passed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -150,23 +77,17 @@ pub enum ProbeError {
 ///
 /// Returns the first failed check.
 pub async fn check_app(api: &dyn KubeApi, app: &AppSpec) -> Result<ProbeOutcome, ProbeError> {
-    let resources = app
-        .resources
-        .iter()
-        .map(ResourceExpectation::from)
-        .collect::<Vec<_>>();
-    check_resources(api, &resources).await?;
+    check_resources(api, &app.resources).await?;
 
     let jobs_checked = if let Some(targets) = &app.prometheus_targets {
-        let expectation = PrometheusExpectation::from(targets);
-        check_prometheus(api, &expectation).await?;
-        expectation.jobs.len()
+        check_prometheus(api, targets).await?;
+        targets.jobs.len()
     } else {
         0
     };
 
     Ok(ProbeOutcome {
-        resources_checked: resources.len(),
+        resources_checked: app.resources.len(),
         jobs_checked,
     })
 }
@@ -179,22 +100,45 @@ pub async fn check_app(api: &dyn KubeApi, app: &AppSpec) -> Result<ProbeOutcome,
 /// [`ProbeError::Kube`] when the API request fails.
 pub async fn check_resources(
     api: &dyn KubeApi,
-    expectations: &[ResourceExpectation],
+    resources: &[ResourceRef],
 ) -> Result<(), ProbeError> {
-    for expectation in expectations {
-        let reference = expectation.as_reference();
-        if api.get_object(reference).await?.is_none() {
+    for resource in resources {
+        if api
+            .get_object(resource_reference(resource))
+            .await?
+            .is_none()
+        {
             return Err(ProbeError::MissingResource {
-                kind: expectation.kind.clone(),
-                namespace: expectation
+                kind: resource.kind.clone(),
+                namespace: resource
                     .namespace
                     .as_ref()
                     .map_or_else(|| "-".to_owned(), ToString::to_string),
-                name: expectation.name.clone(),
+                name: resource.name.clone(),
             });
         }
     }
     Ok(())
+}
+
+fn resource_reference(resource: &ResourceRef) -> ObjectReference {
+    resource.namespace.as_ref().map_or_else(
+        || {
+            ObjectReference::cluster(
+                resource.api_version.clone(),
+                resource.kind.clone(),
+                resource.name.clone(),
+            )
+        },
+        |namespace| {
+            ObjectReference::namespaced(
+                resource.api_version.clone(),
+                resource.kind.clone(),
+                namespace.as_str(),
+                resource.name.clone(),
+            )
+        },
+    )
 }
 
 /// Queries the Prometheus targets API through the Kubernetes service proxy.
@@ -206,16 +150,16 @@ pub async fn check_resources(
 /// `up`.
 pub async fn check_prometheus(
     api: &dyn KubeApi,
-    expectation: &PrometheusExpectation,
+    targets: &PrometheusTargets,
 ) -> Result<(), ProbeError> {
     let request = ProxyRequest::new(
-        expectation.namespace.as_str(),
-        &expectation.service,
-        expectation.port,
+        targets.namespace.as_str(),
+        &targets.service,
+        targets.port,
         PROMETHEUS_TARGETS_PATH,
     );
     let payload = api.service_proxy(request).await?;
-    check_targets_payload(&payload, &expectation.jobs)
+    check_targets_payload(&payload, &targets.jobs)
 }
 
 /// Validates a Prometheus `/api/v1/targets?state=active` response.
