@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use miette::IntoDiagnostic as _;
 use revendor_core::PullInfo;
 use revendor_core::catalog::{Component, Preflight};
-use revendor_core::changeset::{self, BuildOptions, ChangeSet, Upstream};
+use revendor_core::changeset::ChangeSet;
 use revendor_core::lock::Lock;
 use revendor_core::template::render;
 
@@ -15,13 +15,15 @@ use super::summary::print_summary;
 use crate::cli::PlanArgs;
 use crate::context::Context;
 
+mod build;
 mod evaluate;
 mod fetch;
 mod notes;
 
+pub(super) use build::build_changeset;
 pub(super) use evaluate::{EvaluationStatus, evaluate};
 use fetch::Fetched;
-pub(super) use fetch::fetch;
+pub(super) use fetch::{fetch, fetch_cached};
 pub(super) use notes::release_notes;
 
 /// Policy switches that bound which releases may be selected.
@@ -157,32 +159,31 @@ pub(super) async fn plan(
         .transpose()?;
     let collected = release_notes(context, component, current.as_ref(), &version).await;
     let fetched = fetch_upstream(context, component, &version, &tag, lock.as_ref()).await?;
-    let upstream = Upstream {
-        version: &fetched.version,
-        tag: &fetched.tag,
-        commit: &fetched.commit,
-        digest: fetched.digest.clone(),
-        digest_kind: fetched.digest_kind,
-        source_ref: fetched.source_ref.clone(),
-        bytes: &fetched.bytes,
-        release_url: fetched.release_url.clone(),
-        notes: &collected.notes,
-        rendered_notes: &collected.rendered_notes,
-    };
-    let changeset = changeset::build(
-        &context.root,
+    let changeset = build_changeset(
+        context,
         component,
         lock.as_ref(),
-        &upstream,
-        &BuildOptions {
-            tool_version: env!("CARGO_PKG_VERSION"),
-            lock_dir: &context.catalog.settings.lock_dir,
-            base: &base,
-            allow_crd_removal: request.policy.allow_crd_removal,
-        },
-    )
-    .into_diagnostic()?;
+        &fetched,
+        &collected,
+        &base,
+        request.policy.allow_crd_removal,
+    )?;
     Ok(Some(changeset))
+}
+
+/// Parses an explicit target version and returns it with its upstream tag.
+///
+/// # Errors
+///
+/// Returns an error when `text` is not a semantic version.
+pub(super) fn explicit_target(
+    component: &Component,
+    text: &str,
+) -> miette::Result<(semver::Version, String)> {
+    let version: semver::Version = text
+        .parse()
+        .map_err(|error| miette::miette!("{text:?} is not a version: {error}"))?;
+    Ok((version, format!("{}{text}", component.tag_prefix)))
 }
 
 /// Selects the version and tag to plan, or prints why there is nothing to do.
@@ -194,10 +195,7 @@ async fn resolve_target(
 ) -> miette::Result<Option<(semver::Version, String)>> {
     let name = component.name.as_str();
     if let Some(text) = request.to {
-        let version: semver::Version = text
-            .parse()
-            .map_err(|error| miette::miette!("{text:?} is not a version: {error}"))?;
-        return Ok(Some((version, format!("{}{text}", component.tag_prefix))));
+        return Ok(Some(explicit_target(component, text)?));
     }
     let evaluation = evaluate(context, component, request.policy.allow_major, now).await?;
     match evaluation.status {
@@ -287,8 +285,7 @@ async fn fetch_upstream(
     lock: Option<&Lock>,
 ) -> miette::Result<Fetched> {
     let name = component.name.as_str();
-    let source = context.source(component).into_diagnostic()?;
-    let fetched = fetch(source.as_ref(), component, version, tag).await?;
+    let fetched = fetch_cached(context, component, version, tag).await?;
     if let Some(Preflight::QuayTag {
         repository,
         tag: template,

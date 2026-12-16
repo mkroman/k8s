@@ -1,24 +1,20 @@
 //! The `adopt` command.
 
 use miette::IntoDiagnostic as _;
-use revendor_core::changeset::{self, BuildOptions, Upstream};
+use revendor_core::changeset;
 use revendor_core::digest::sha256_hex;
 use revendor_core::lock::{LOCK_FORMAT, Lock};
 use revendor_core::path::read_bytes;
 
-use super::plan::{fetch, release_notes};
+use super::plan::{build_changeset, explicit_target, fetch_cached, release_notes};
 use super::summary::print_summary;
 use crate::context::Context;
 
 /// Records the current vendored file in a lock without changing it.
 pub(super) async fn run(context: &Context, name: &str, text: &str) -> miette::Result<i32> {
     let component = context.component(name)?;
-    let version: semver::Version = text
-        .parse()
-        .map_err(|error| miette::miette!("{text:?} is not a version: {error}"))?;
-    let tag = format!("{}{text}", component.tag_prefix);
-    let source = context.source(component).into_diagnostic()?;
-    let fetched = fetch(source.as_ref(), component, &version, &tag).await?;
+    let (version, tag) = explicit_target(component, text)?;
+    let fetched = fetch_cached(context, component, &version, &tag).await?;
     let file = component.file_for(text);
     let bytes = read_bytes(&context.root, &file).into_diagnostic()?;
     let digest = format!("sha256:{}", sha256_hex(&bytes));
@@ -45,32 +41,16 @@ pub(super) async fn run(context: &Context, name: &str, text: &str) -> miette::Re
         hold: existing.is_some_and(|lock| lock.hold),
     };
     let collected = release_notes(context, component, None, &version).await;
-    let upstream = Upstream {
-        version: &fetched.version,
-        tag: &fetched.tag,
-        commit: &fetched.commit,
-        digest: fetched.digest.clone(),
-        digest_kind: fetched.digest_kind,
-        source_ref: fetched.source_ref.clone(),
-        bytes: &fetched.bytes,
-        release_url: fetched.release_url.clone(),
-        notes: &collected.notes,
-        rendered_notes: &collected.rendered_notes,
-    };
     let base = context.base()?;
-    let plan = changeset::build(
-        &context.root,
+    let plan = build_changeset(
+        context,
         component,
         Some(&previous),
-        &upstream,
-        &BuildOptions {
-            tool_version: env!("CARGO_PKG_VERSION"),
-            lock_dir: &context.catalog.settings.lock_dir,
-            base: &base,
-            allow_crd_removal: false,
-        },
-    )
-    .into_diagnostic()?;
+        &fetched,
+        &collected,
+        &base,
+        false,
+    )?;
     changeset::apply(&context.root, &plan).into_diagnostic()?;
     print_summary(&plan);
     Ok(0)
