@@ -14,7 +14,8 @@
 //!
 //! - `document` holds the top-level document and its path resolution.
 //! - `error` holds the manifest error type.
-//! - `app` holds application specs, upgrade tests and renderer options.
+//! - `app` holds application specs, renderer options, upgrade tests and probe
+//!   expectations.
 //! - `catalog` holds the read-only YAML catalogue adapter.
 //! - `config` holds suite, cluster, Argo CD, render and telemetry settings.
 //! - `graph` holds application dependency ordering and depth.
