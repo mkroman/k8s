@@ -11,6 +11,7 @@ use tracing::info;
 
 use astrarium_suite::ClusterName;
 
+use super::containerd;
 use super::error::ClusterError;
 
 /// Removes an image from every node in the cluster.
@@ -102,26 +103,11 @@ pub async fn verify_containerd_config(cluster: &ClusterName) -> Result<(), Clust
                 message: format!("could not read config: {}", stderr.trim()),
             });
         }
-        for (needle, message) in [
-            (
-                "config_path = \"/etc/containerd/certs.d\"",
-                "config_path is not /etc/containerd/certs.d",
-            ),
-            (
-                "discard_unpacked_layers = false",
-                "discard_unpacked_layers is not false",
-            ),
-            (
-                "content_sharing_policy = \"isolated\"",
-                "content_sharing_policy is not isolated",
-            ),
-        ] {
-            if !stdout.lines().any(|line| line.trim() == needle) {
-                return Err(ClusterError::Containerd {
-                    node: container,
-                    message: message.to_owned(),
-                });
-            }
+        if let Some(message) = containerd::missing_setting(&stdout) {
+            return Err(ClusterError::Containerd {
+                node: container,
+                message: message.to_owned(),
+            });
         }
         info!(node = %container, "containerd configuration verified");
     }
