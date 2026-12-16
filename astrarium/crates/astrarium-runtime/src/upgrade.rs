@@ -43,7 +43,7 @@ use astrarium_toolchain::command::CommandRunner;
 use crate::run::{ClusterMode, RunOptions, RunReport, run_suite};
 
 use names::rollout_names;
-use rollout::perform_upgrade;
+use rollout::{Rollout, perform_upgrade};
 
 /// Deploys the planned apps, then runs the upgrade test for `target`.
 ///
@@ -118,16 +118,16 @@ pub async fn upgrade_suite(
     let kubeconfig = manifest.resolve_output_path(&manifest.cluster.kubeconfig)?;
     let kube = KubeClient::from_kubeconfig(&kubeconfig).await?;
     let started = std::time::Instant::now();
-    let outcome = perform_upgrade(
+    let outcome = perform_upgrade(Rollout {
         manifest,
         app,
         upgrade,
-        &kube,
-        &kubeconfig,
-        Arc::clone(&runner),
-        clock.as_ref(),
-        &run_id,
-    )
+        kube: &kube,
+        kubeconfig: &kubeconfig,
+        runner: Arc::clone(&runner),
+        clock: clock.as_ref(),
+        run_id: &run_id,
+    })
     .await?;
     let duration = started.elapsed();
 
