@@ -1,74 +1,49 @@
 //! `astrarium run`.
 
-use std::sync::Arc;
-
-use astrarium_observability::telemetry::{RunResult, RunSpan, new_run_id};
-use astrarium_runtime::run::{ClusterMode, RunOptions, run_suite};
+use astrarium_runtime::run::{RunOptions, run_suite};
 use astrarium_selection::select;
-use astrarium_suite::AppName;
 use astrarium_suite::Manifest;
-use astrarium_suite::clock::{Clock, SystemClock};
-use astrarium_suite::plan::SelectionRequest;
-use astrarium_toolchain::command::{CommandRunner, RealCommandRunner};
 use miette::{IntoDiagnostic, Result};
 use tracing::Instrument as _;
 
 use crate::cli::RunArgs;
 
-use super::telemetry::run_error_type;
+use super::suite::{self, SuiteRun};
+use super::{app_names, require_manifest};
 
 /// Runs the selected apps.
 pub(crate) async fn run(manifest: Option<&Manifest>, args: &RunArgs) -> Result<()> {
-    let manifest = manifest.ok_or_else(|| miette::miette!("a manifest is required for `run`"))?;
+    let manifest = require_manifest(manifest, "run")?;
     if !args.all && args.apps.is_empty() {
         return Err(miette::miette!("select apps with --all or --app"));
     }
 
-    let apps = args
-        .apps
-        .iter()
-        .map(|name| AppName::new(name.clone()).into_diagnostic())
-        .collect::<Result<Vec<_>>>()?;
-    let request = SelectionRequest {
-        base: None,
-        head: None,
-        previous_results: None,
-        apps,
-        all: args.all,
-    };
+    let apps = app_names(&args.apps)?;
+    let request = suite::explicit_selection(apps, args.all);
     let plan = select(manifest, &request).await.into_diagnostic()?;
     if plan.apps.is_empty() {
         println!("No apps selected.");
         return Ok(());
     }
 
-    let run_id = new_run_id();
-    let span = RunSpan::start(&manifest.project.name, &run_id);
-    let runner: Arc<dyn CommandRunner> = Arc::new(RealCommandRunner);
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let session = SuiteRun::start(manifest);
+    let (runner, clock) = suite::dependencies();
     let options = RunOptions {
-        cluster: ClusterMode::new(
-            args.keep_cluster || manifest.cluster.keep,
-            args.reuse_cluster || manifest.cluster.reuse,
-        ),
+        cluster: suite::cluster_mode(manifest, &args.cluster),
         fast_fail: args.fast_fail,
-        run_id: run_id.clone(),
+        run_id: session.run_id().to_owned(),
     };
 
     let result = run_suite(manifest, &plan, options, runner, clock)
-        .instrument(span.span().clone())
+        .instrument(session.span().clone())
         .await;
 
     match result {
         Ok(report) => {
-            span.record_result(RunResult::Success);
+            session.record_success();
             print!("{}", report.summary());
             Ok(())
         }
-        Err(error) => {
-            span.record_error(run_error_type(&error));
-            span.record_result(RunResult::Error);
-            Err(miette::miette!("{error}"))
-        }
+        Err(error) => Err(session.record_run_error(&error)),
     }
 }

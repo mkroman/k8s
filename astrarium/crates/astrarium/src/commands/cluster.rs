@@ -10,6 +10,8 @@ use miette::{IntoDiagnostic, Result, miette};
 
 use crate::cli::{ClusterArgs, ClusterCommand};
 
+use super::require_manifest;
+
 /// Runs a cluster subcommand.
 pub(crate) async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Result<()> {
     let cluster = KindCluster::new(RealCommandRunner);
@@ -21,8 +23,7 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Resu
             reuse,
             node_image,
         } => {
-            let manifest =
-                manifest.ok_or_else(|| miette!("a manifest is required for `cluster create`"))?;
+            let manifest = require_manifest(manifest, "cluster create")?;
             if manifest.cluster.provider == ClusterProvider::Existing {
                 return Err(miette!(
                     "cluster.provider is \"existing\"; there is no kind cluster to create"

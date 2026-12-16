@@ -1,28 +1,21 @@
 //! `astrarium upgrade`.
 
-use std::sync::Arc;
-
-use astrarium_observability::telemetry::{RunResult, RunSpan, new_run_id};
-use astrarium_runtime::run::ClusterMode;
 use astrarium_runtime::upgrade::{UpgradeOptions, upgrade_suite};
 use astrarium_selection::select;
 use astrarium_suite::AppName;
 use astrarium_suite::Manifest;
-use astrarium_suite::clock::{Clock, SystemClock};
-use astrarium_suite::plan::SelectionRequest;
-use astrarium_toolchain::command::{CommandRunner, RealCommandRunner};
 use miette::{IntoDiagnostic, Result};
 use tracing::Instrument as _;
 
 use crate::cli::UpgradeArgs;
 
-use super::telemetry::upgrade_error_type;
+use super::require_manifest;
+use super::suite::{self, SuiteRun};
 
 /// Deploys the app and its prerequisites, then runs the in-cluster upgrade
 /// test.
 pub(crate) async fn run(manifest: Option<&Manifest>, args: &UpgradeArgs) -> Result<()> {
-    let manifest =
-        manifest.ok_or_else(|| miette::miette!("a manifest is required for `upgrade`"))?;
+    let manifest = require_manifest(manifest, "upgrade")?;
     let app = AppName::new(args.app.clone()).into_diagnostic()?;
     let Some(app_spec) = manifest.app(app.as_str()) else {
         return Err(miette::miette!("app {app} is not declared in the manifest"));
@@ -38,45 +31,30 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &UpgradeArgs) -> Resu
         }
         Some(_) => {}
     }
-    let request = SelectionRequest {
-        base: None,
-        head: None,
-        previous_results: None,
-        apps: vec![app.clone()],
-        all: false,
-    };
+    let request = suite::explicit_selection(vec![app.clone()], false);
     let plan = select(manifest, &request).await.into_diagnostic()?;
     if plan.apps.is_empty() {
         return Err(miette::miette!("app {app} is not declared in the manifest"));
     }
 
-    let run_id = new_run_id();
-    let span = RunSpan::start(&manifest.project.name, &run_id);
-    let runner: Arc<dyn CommandRunner> = Arc::new(RealCommandRunner);
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let session = SuiteRun::start(manifest);
+    let (runner, clock) = suite::dependencies();
     let options = UpgradeOptions {
-        cluster: ClusterMode::new(
-            args.keep_cluster || manifest.cluster.keep,
-            args.reuse_cluster || manifest.cluster.reuse,
-        ),
+        cluster: suite::cluster_mode(manifest, &args.cluster),
         skip_run: args.no_deploy,
-        run_id: run_id.clone(),
+        run_id: session.run_id().to_owned(),
     };
 
     let result = upgrade_suite(manifest, &plan, &app, options, runner, clock)
-        .instrument(span.span().clone())
+        .instrument(session.span().clone())
         .await;
 
     match result {
         Ok(report) => {
-            span.record_result(RunResult::Success);
+            session.record_success();
             print!("{}", report.summary());
             Ok(())
         }
-        Err(error) => {
-            span.record_error(upgrade_error_type(&error));
-            span.record_result(RunResult::Error);
-            Err(miette::miette!("{error}"))
-        }
+        Err(error) => Err(session.record_upgrade_error(&error)),
     }
 }

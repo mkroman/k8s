@@ -115,6 +115,17 @@ pub(crate) struct PlanArgs {
     pub step_summary: Option<PathBuf>,
 }
 
+/// Cluster lifecycle flags shared by suite commands.
+#[derive(Debug, Args)]
+pub(crate) struct ClusterFlags {
+    /// Keep the cluster after a successful run.
+    #[arg(long)]
+    pub keep_cluster: bool,
+    /// Reuse an existing cluster instead of creating one.
+    #[arg(long)]
+    pub reuse_cluster: bool,
+}
+
 /// Arguments for `astrarium run`.
 #[derive(Debug, Args)]
 #[allow(clippy::struct_excessive_bools)]
@@ -125,12 +136,9 @@ pub(crate) struct RunArgs {
     /// Deploy every app in the suite.
     #[arg(long)]
     pub all: bool,
-    /// Keep the cluster after a successful run.
-    #[arg(long)]
-    pub keep_cluster: bool,
-    /// Reuse an existing cluster instead of creating one.
-    #[arg(long)]
-    pub reuse_cluster: bool,
+    /// Cluster lifecycle flags.
+    #[command(flatten)]
+    pub cluster: ClusterFlags,
     /// Fail as soon as a container is in a fatal crash loop.
     #[arg(long)]
     pub fast_fail: bool,
@@ -142,12 +150,9 @@ pub(crate) struct UpgradeArgs {
     /// The app to deploy and upgrade.
     #[arg(long = "app", value_name = "NAME")]
     pub app: String,
-    /// Keep the cluster after a successful run.
-    #[arg(long)]
-    pub keep_cluster: bool,
-    /// Reuse an existing cluster instead of creating one.
-    #[arg(long)]
-    pub reuse_cluster: bool,
+    /// Cluster lifecycle flags.
+    #[command(flatten)]
+    pub cluster: ClusterFlags,
     /// Skip the normal suite run and test an already deployed app.
     #[arg(long)]
     pub no_deploy: bool,
@@ -237,4 +242,70 @@ pub(crate) enum ManifestCommand {
     Validate,
     /// Print the JSON schema for `astrarium.toml`.
     Schema,
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser as _;
+
+    use super::{Cli, Command};
+
+    fn parse(args: &[&str]) -> Cli {
+        Cli::try_parse_from(args).expect("valid CLI arguments")
+    }
+
+    #[test]
+    fn run_cluster_flags_default_to_false() {
+        let cli = parse(&["astrarium", "run", "--app", "demo"]);
+        let Command::Run(args) = cli.command else {
+            panic!("expected run command");
+        };
+        assert!(!args.cluster.keep_cluster);
+        assert!(!args.cluster.reuse_cluster);
+    }
+
+    #[test]
+    fn run_parses_cluster_flags() {
+        let cli = parse(&[
+            "astrarium",
+            "run",
+            "--all",
+            "--keep-cluster",
+            "--reuse-cluster",
+        ]);
+        let Command::Run(args) = cli.command else {
+            panic!("expected run command");
+        };
+        assert!(args.all);
+        assert!(args.cluster.keep_cluster);
+        assert!(args.cluster.reuse_cluster);
+    }
+
+    #[test]
+    fn upgrade_cluster_flags_default_to_false() {
+        let cli = parse(&["astrarium", "upgrade", "--app", "demo"]);
+        let Command::Upgrade(args) = cli.command else {
+            panic!("expected upgrade command");
+        };
+        assert_eq!(args.app, "demo");
+        assert!(!args.cluster.keep_cluster);
+        assert!(!args.cluster.reuse_cluster);
+    }
+
+    #[test]
+    fn upgrade_parses_cluster_flags() {
+        let cli = parse(&[
+            "astrarium",
+            "upgrade",
+            "--app",
+            "demo",
+            "--keep-cluster",
+            "--reuse-cluster",
+        ]);
+        let Command::Upgrade(args) = cli.command else {
+            panic!("expected upgrade command");
+        };
+        assert!(args.cluster.keep_cluster);
+        assert!(args.cluster.reuse_cluster);
+    }
 }
