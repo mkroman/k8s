@@ -16,7 +16,10 @@ mod error;
 mod http;
 mod issues;
 mod publish;
+mod pulls;
+mod quay;
 mod releases;
+mod repository;
 mod source;
 
 pub use client::{Client, discover_token};
