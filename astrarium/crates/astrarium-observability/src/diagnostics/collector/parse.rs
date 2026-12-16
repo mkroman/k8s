@@ -1,12 +1,23 @@
-//! Parsers for pods and events returned by the dynamic Kubernetes API.
+//! Parsers for pods, events and Application status returned by the dynamic
+//! Kubernetes API.
 
 use jiff::Timestamp;
 use k8s_openapi::api::core::v1::{Event, Pod};
 use kube::core::DynamicObject;
 
+use astrarium_kube::argocd::ApplicationStatus;
 use astrarium_toolchain::redact;
 
 use crate::diagnostics::report::{ContainerDiagnostic, EventDiagnostic, PodDiagnostic};
+
+/// Extracts the Argo CD status from a dynamic Application object.
+///
+/// Returns `None` when the object has no `status` field or the status cannot
+/// be deserialized as an [`ApplicationStatus`].
+pub(super) fn parse_application_status(object: &DynamicObject) -> Option<ApplicationStatus> {
+    let status = object.data.get("status")?;
+    serde_json::from_value::<ApplicationStatus>(status.clone()).ok()
+}
 
 /// Parses a dynamic Pod object into a [`PodDiagnostic`].
 ///
