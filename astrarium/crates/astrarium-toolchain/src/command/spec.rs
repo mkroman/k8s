@@ -134,7 +134,8 @@ impl CommandSpec {
     /// Returns a redacted, human-readable command line for logs.
     ///
     /// Helm and kind accept credentials or kubeconfig paths on the command
-    /// line. Values that look like secrets are replaced.
+    /// line, both as separate arguments and as inline `--flag=value` forms.
+    /// Values that look like secrets are replaced.
     #[must_use]
     pub fn display_command(&self) -> String {
         let mut rendered = self.program.clone();
@@ -147,11 +148,23 @@ impl CommandSpec {
             }
 
             if argument.starts_with('-') {
-                rendered.push_str(argument);
-                if redact::is_kubeconfig(argument) {
-                    next_redaction = Some("<kubeconfig>");
-                } else if redact::key_is_sensitive(argument) {
-                    next_redaction = Some("<redacted>");
+                if let Some((flag, value)) = argument.split_once('=') {
+                    rendered.push_str(flag);
+                    rendered.push('=');
+                    if redact::is_kubeconfig(argument) {
+                        rendered.push_str("<kubeconfig>");
+                    } else if redact::key_is_sensitive(argument) {
+                        rendered.push_str("<redacted>");
+                    } else {
+                        rendered.push_str(value);
+                    }
+                } else {
+                    rendered.push_str(argument);
+                    if redact::is_kubeconfig(argument) {
+                        next_redaction = Some("<kubeconfig>");
+                    } else if redact::key_is_sensitive(argument) {
+                        next_redaction = Some("<redacted>");
+                    }
                 }
             } else {
                 rendered.push_str(&redact::argument(argument));
@@ -228,5 +241,43 @@ mod tests {
         assert!(display.contains("<kubeconfig>"));
         assert!(!display.contains("hunter2"));
         assert!(!display.contains("abc"));
+    }
+
+    #[test]
+    fn display_command_redacts_inline_kubeconfig() {
+        let spec = CommandSpec::new(Tool::Helm).arg("--kubeconfig=/tmp/secret");
+        let display = spec.display_command();
+        assert_eq!(display, "helm --kubeconfig=<kubeconfig>");
+        assert!(!display.contains("/tmp/secret"));
+    }
+
+    #[test]
+    fn display_command_redacts_inline_password() {
+        let spec = CommandSpec::new(Tool::Helm).arg("--password=hunter2");
+        let display = spec.display_command();
+        assert_eq!(display, "helm --password=<redacted>");
+        assert!(!display.contains("hunter2"));
+    }
+
+    #[test]
+    fn display_command_redacts_inline_repeated_equals_secret() {
+        let spec = CommandSpec::new(Tool::Helm).arg("--set=apiToken=abc");
+        let display = spec.display_command();
+        assert_eq!(display, "helm --set=<redacted>");
+        assert!(!display.contains("abc"));
+    }
+
+    #[test]
+    fn display_command_inline_flag_does_not_redact_following_argument() {
+        let spec = CommandSpec::new(Tool::Helm).args(["--password=hunter2", "following"]);
+        let display = spec.display_command();
+        assert_eq!(display, "helm --password=<redacted> following");
+        assert!(!display.contains("hunter2"));
+    }
+
+    #[test]
+    fn display_command_keeps_non_sensitive_inline_argument() {
+        let spec = CommandSpec::new(Tool::Helm).arg("--values=foo=bar");
+        assert_eq!(spec.display_command(), "helm --values=foo=bar");
     }
 }
