@@ -6,6 +6,7 @@
 //! configuration and containerd `hosts.toml` files are the only integration
 //! points with the container runtime.
 
+mod containerd;
 mod docker;
 mod error;
 mod kind;

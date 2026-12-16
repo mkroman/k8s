@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use yaml_serde::{Mapping, Value};
 
 use super::ClusterError;
+use super::containerd;
 use super::registry::MirrorMount;
 
 const KIND: &str = "kind";
@@ -18,19 +19,6 @@ const NODES: &str = "nodes";
 const EXTRA_MOUNTS: &str = "extraMounts";
 const CONTAINERD_CONFIG_PATCHES: &str = "containerdConfigPatches";
 const KUBEADM_CONFIG_PATCHES: &str = "kubeadmConfigPatches";
-
-const CONFIG_PATH_SETTING: &str = "config_path = \"/etc/containerd/certs.d\"";
-const DISCARD_SETTING: &str = "discard_unpacked_layers = false";
-const CONTENT_SHARING_SETTING: &str = "content_sharing_policy = \"isolated\"";
-
-/// The containerd settings Spegel and the registry mirrors rely on.
-const CONTAINERD_PATCH: &str = "\
-[plugins.\"io.containerd.grpc.v1.cri\".registry]
-  config_path = \"/etc/containerd/certs.d\"
-[plugins.\"io.containerd.grpc.v1.cri\".containerd]
-  discard_unpacked_layers = false
-[plugins.\"io.containerd.metadata.v1.bolt\"]
-  content_sharing_policy = \"isolated\"";
 
 /// Generates a kind configuration from an optional base document.
 ///
@@ -146,18 +134,10 @@ fn ensure_containerd_patch(mapping: &mut Mapping) -> Result<(), ClusterError> {
         combined.push('\n');
     }
 
-    let required = [
-        CONFIG_PATH_SETTING,
-        DISCARD_SETTING,
-        CONTENT_SHARING_SETTING,
-    ];
-    let complete = required
-        .iter()
-        .all(|setting| combined.lines().any(|line| line.trim() == *setting));
-    if !complete {
+    if !containerd::has_all_settings(&combined) {
         // The patch is appended, so it wins over a base configuration that
         // disables one of the required settings.
-        patches.push(Value::String(CONTAINERD_PATCH.to_owned()));
+        patches.push(Value::String(containerd::PATCH.to_owned()));
     }
 
     // Keep a base configuration's kubeadm patches untouched. Reading the key
