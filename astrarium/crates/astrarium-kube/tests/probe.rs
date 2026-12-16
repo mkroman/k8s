@@ -2,10 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use astrarium_kube::kube::ProxyRequest;
+use astrarium_kube::kube::{ObjectReference, ProxyRequest};
 use astrarium_kube::probe::{
-    ProbeError, PrometheusExpectation, ResourceExpectation, check_app, check_prometheus,
-    check_resources, check_targets_payload,
+    ProbeError, check_app, check_prometheus, check_resources, check_targets_payload,
 };
 use astrarium_suite::manifest::{
     AppSpec, HelmOptions, KustomizeOptions, PrometheusTargets, RendererKind, ResourceRef,
@@ -14,8 +13,8 @@ use astrarium_suite::manifest::{
 use astrarium_suite::{AppName, NamespaceName};
 use astrarium_test_support::FakeKubeApi;
 
-fn expectation(namespace: Option<&str>) -> ResourceExpectation {
-    ResourceExpectation {
+fn resource(namespace: Option<&str>) -> ResourceRef {
+    ResourceRef {
         api_version: "apps/v1".to_owned(),
         kind: "Deployment".to_owned(),
         namespace: namespace.map(|name| NamespaceName::new(name).expect("namespace")),
@@ -23,11 +22,31 @@ fn expectation(namespace: Option<&str>) -> ResourceExpectation {
     }
 }
 
+fn object_reference(resource: &ResourceRef) -> ObjectReference {
+    resource.namespace.as_ref().map_or_else(
+        || {
+            ObjectReference::cluster(
+                resource.api_version.clone(),
+                resource.kind.clone(),
+                resource.name.clone(),
+            )
+        },
+        |namespace| {
+            ObjectReference::namespaced(
+                resource.api_version.clone(),
+                resource.kind.clone(),
+                namespace.as_str(),
+                resource.name.clone(),
+            )
+        },
+    )
+}
+
 #[tokio::test]
 async fn resources_must_exist() {
-    let existing = expectation(Some("demo")).as_reference();
+    let existing = object_reference(&resource(Some("demo")));
     let api = FakeKubeApi::new().with_object(existing);
-    let checked = [expectation(Some("demo"))];
+    let checked = [resource(Some("demo"))];
     check_resources(&api, &checked)
         .await
         .expect("resource exists");
@@ -56,15 +75,13 @@ async fn prometheus_is_queried_through_the_service_proxy() {
             }
         }"#,
     );
-    let expectation = PrometheusExpectation {
+    let targets = PrometheusTargets {
         namespace: NamespaceName::new("monitoring").expect("namespace"),
         service: "prometheus".to_owned(),
         port: 9090,
         jobs: vec!["kubelet".to_owned(), "apiserver".to_owned()],
     };
-    check_prometheus(&api, &expectation)
-        .await
-        .expect("targets up");
+    check_prometheus(&api, &targets).await.expect("targets up");
     assert_eq!(
         api.proxy_requests(),
         vec![ProxyRequest::new(
@@ -121,7 +138,7 @@ fn invalid_responses_fail() {
 #[tokio::test]
 async fn check_app_reports_counts() {
     let api = FakeKubeApi::new()
-        .with_object(expectation(Some("demo")).as_reference())
+        .with_object(object_reference(&resource(Some("demo"))))
         .with_proxy_response(
             r#"{"status":"success","data":{"activeTargets":[{"labels":{"job":"demo"},"health":"up"}]}}"#,
         );
