@@ -1,17 +1,27 @@
 //! Helm chart rendering.
+//!
+//! The root module owns [`HelmRenderer`] and its render pipeline. The isolated
+//! repository home lives in `home`, retry policy in `retry`, and chart tree
+//! filesystem helpers in `tree`.
+
+mod home;
+mod retry;
+mod tree;
+
+pub use home::HelmHome;
+pub use retry::RetryPolicy;
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tempfile::TempDir;
 use tracing::{debug, warn};
 
 use astrarium_suite::BoxFuture;
 use astrarium_suite::ContentHash;
 use astrarium_suite::manifest::RendererKind;
-use astrarium_toolchain::command::{CommandError, CommandOutput, CommandRunner, CommandSpec, Tool};
+use astrarium_toolchain::command::{CommandOutput, CommandRunner, CommandSpec, Tool};
 
 use crate::chart::{ChartMetadata, repositories_for_chart, resolve_version};
 use crate::error::RenderError;
@@ -22,138 +32,8 @@ use crate::renderer::ChartRenderer;
 use crate::request::RenderRequest;
 use crate::values::merged_values;
 
-/// The default number of `helm dependency build` attempts.
-pub(crate) const DEFAULT_DEPENDENCY_ATTEMPTS: u32 = 5;
-
-/// Bounded exponential retry settings for `helm dependency build`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RetryPolicy {
-    /// The total number of attempts, including the first one.
-    pub attempts: u32,
-    /// The delay before the second attempt.
-    pub initial_backoff: Duration,
-    /// The upper bound for a single delay.
-    pub max_backoff: Duration,
-}
-
-impl Default for RetryPolicy {
-    fn default() -> Self {
-        Self {
-            attempts: DEFAULT_DEPENDENCY_ATTEMPTS,
-            initial_backoff: Duration::from_millis(500),
-            max_backoff: Duration::from_secs(8),
-        }
-    }
-}
-
-impl RetryPolicy {
-    /// Creates a retry policy.
-    #[must_use]
-    pub const fn new(attempts: u32, initial_backoff: Duration, max_backoff: Duration) -> Self {
-        Self {
-            attempts,
-            initial_backoff,
-            max_backoff,
-        }
-    }
-
-    /// Returns the delay before attempt `attempt` (1 is the first attempt).
-    #[must_use]
-    pub fn backoff(&self, attempt: u32) -> Duration {
-        let exponent = attempt.saturating_sub(1).min(16);
-        let multiplier = 1_u32 << exponent;
-        self.initial_backoff
-            .saturating_mul(multiplier)
-            .min(self.max_backoff)
-    }
-}
-
-/// An isolated Helm repository configuration and cache.
-///
-/// Astrarium registers chart dependency repositories in this home instead of
-/// the user's `~/.config/helm`, so a test run does not mutate the ambient Helm
-/// configuration. Sharing one home across renders keeps dependency downloads
-/// warm within a run.
-#[derive(Debug)]
-pub struct HelmHome {
-    root: PathBuf,
-    _temporary: Option<TempDir>,
-}
-
-impl HelmHome {
-    /// Creates a temporary Helm home that is removed on drop.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RenderError::Io`] when the temporary directory cannot be
-    /// created.
-    pub fn temporary() -> Result<Self, RenderError> {
-        let temporary = tempfile::Builder::new()
-            .prefix("astrarium-helm-")
-            .tempdir()
-            .map_err(|source| RenderError::io(std::env::temp_dir(), source))?;
-        Ok(Self::from_temporary(temporary))
-    }
-
-    /// Creates a temporary Helm home inside `root` that is removed on drop.
-    ///
-    /// Use this when the caller already owns a temporary working directory, so
-    /// the Helm home is cleaned up with that directory.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RenderError::Io`] when the temporary directory cannot be
-    /// created.
-    pub fn temporary_in(root: impl AsRef<Path>) -> Result<Self, RenderError> {
-        let root = root.as_ref();
-        let temporary =
-            tempfile::tempdir_in(root).map_err(|source| RenderError::io(root, source))?;
-        Ok(Self::from_temporary(temporary))
-    }
-
-    fn from_temporary(temporary: TempDir) -> Self {
-        let root = temporary.path().to_path_buf();
-        Self {
-            root,
-            _temporary: Some(temporary),
-        }
-    }
-
-    /// Uses `root` as a persistent Helm home.
-    #[must_use]
-    pub fn at(root: impl Into<PathBuf>) -> Self {
-        Self {
-            root: root.into(),
-            _temporary: None,
-        }
-    }
-
-    /// Returns the home's root directory.
-    #[must_use]
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
-    fn environment(&self) -> Result<Vec<(String, String)>, RenderError> {
-        let repository = self.root.join("repository");
-        let cache = self.root.join("cache");
-        for path in [&self.root, &repository, &cache] {
-            std::fs::create_dir_all(path)
-                .map_err(|source| RenderError::io(path.clone(), source))?;
-        }
-        Ok(vec![
-            (
-                "HELM_REPOSITORY_CONFIG".to_owned(),
-                self.root.join("repositories.yaml").display().to_string(),
-            ),
-            (
-                "HELM_REPOSITORY_CACHE".to_owned(),
-                repository.display().to_string(),
-            ),
-            ("HELM_CACHE_HOME".to_owned(), cache.display().to_string()),
-        ])
-    }
-}
+use retry::is_retryable;
+use tree::{copy_directory, read_tree};
 
 /// Renders Helm charts by copying them to a temporary directory, building
 /// dependencies and packaging them.
@@ -399,13 +279,6 @@ impl ChartRenderer for HelmRenderer {
     }
 }
 
-const fn is_retryable(error: &CommandError) -> bool {
-    matches!(
-        error,
-        CommandError::Failed { .. } | CommandError::Timeout { .. }
-    )
-}
-
 fn render_hash(parts: &[(String, Vec<u8>)]) -> Result<ContentHash, RenderError> {
     content_hash(
         parts
@@ -414,99 +287,12 @@ fn render_hash(parts: &[(String, Vec<u8>)]) -> Result<ContentHash, RenderError> 
     )
 }
 
-fn copy_directory(source: &Path, destination: &Path) -> Result<(), RenderError> {
-    std::fs::create_dir_all(destination).map_err(|error| RenderError::io(destination, error))?;
-    let mut entries = std::fs::read_dir(source)
-        .map_err(|error| RenderError::io(source, error))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| RenderError::io(source, error))?;
-    entries.sort_by_key(std::fs::DirEntry::file_name);
-
-    for entry in entries {
-        let source_path = entry.path();
-        let destination_path = destination.join(entry.file_name());
-        let file_type = entry
-            .file_type()
-            .map_err(|error| RenderError::io(&source_path, error))?;
-        if file_type.is_dir() {
-            copy_directory(&source_path, &destination_path)?;
-        } else {
-            // `fs::copy` follows symlinks. Chart templates use regular files
-            // in practice; a symlinked directory fails with a clear I/O error.
-            std::fs::copy(&source_path, &destination_path)
-                .map_err(|error| RenderError::io(&source_path, error))?;
-        }
-    }
-    Ok(())
-}
-
-fn read_tree(root: &Path) -> Result<Vec<(String, Vec<u8>)>, RenderError> {
-    fn walk(
-        root: &Path,
-        directory: &Path,
-        files: &mut Vec<(String, Vec<u8>)>,
-    ) -> Result<(), RenderError> {
-        let mut entries = std::fs::read_dir(directory)
-            .map_err(|error| RenderError::io(directory, error))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| RenderError::io(directory, error))?;
-        entries.sort_by_key(std::fs::DirEntry::file_name);
-
-        for entry in entries {
-            let path = entry.path();
-            let file_type = entry
-                .file_type()
-                .map_err(|error| RenderError::io(&path, error))?;
-            if file_type.is_dir() {
-                walk(root, &path, files)?;
-            } else if file_type.is_file() {
-                let relative = path
-                    .strip_prefix(root)
-                    .unwrap_or(&path)
-                    .display()
-                    .to_string();
-                let contents =
-                    std::fs::read(&path).map_err(|error| RenderError::io(&path, error))?;
-                files.push((relative, contents));
-            }
-        }
-        Ok(())
-    }
-
-    let mut files = Vec::new();
-    walk(root, root, &mut files)?;
-    Ok(files)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::path::Path;
+
+    use crate::chart::{ChartMetadata, resolve_version};
     use crate::testing::version;
-
-    #[test]
-    fn temporary_home_in_parent_is_cleaned_up_on_drop() {
-        let parent = tempfile::tempdir().expect("parent tempdir");
-        let home = HelmHome::temporary_in(parent.path()).expect("temporary Helm home");
-        assert_eq!(home.root().parent(), Some(parent.path()));
-        assert!(home.root().is_dir());
-        let root = home.root().to_path_buf();
-        drop(home);
-        assert!(
-            !root.exists(),
-            "the temporary Helm home must be removed on drop"
-        );
-    }
-
-    #[test]
-    fn retry_backoff_is_bounded() {
-        let policy = RetryPolicy::new(5, Duration::from_millis(500), Duration::from_secs(8));
-        assert_eq!(policy.backoff(1), Duration::from_millis(500));
-        assert_eq!(policy.backoff(2), Duration::from_secs(1));
-        assert_eq!(policy.backoff(3), Duration::from_secs(2));
-        assert_eq!(policy.backoff(4), Duration::from_secs(4));
-        assert_eq!(policy.backoff(5), Duration::from_secs(8));
-        assert_eq!(policy.backoff(6), Duration::from_secs(8));
-    }
 
     #[test]
     fn explicit_versions_override_the_chart_version() {
