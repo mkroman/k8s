@@ -33,9 +33,9 @@ pub trait KubeApi: Send + Sync {
         _options: ApplyOptions,
     ) -> BoxFuture<'_, Result<DynamicObject, KubeError>> {
         Box::pin(async {
-            Err(KubeError::Request {
-                message: "dynamic apply is not implemented by this KubeApi".to_owned(),
-            })
+            Err(KubeError::request(
+                "dynamic apply is not implemented by this KubeApi",
+            ))
         })
     }
 
@@ -78,9 +78,9 @@ pub trait KubeApi: Send + Sync {
     /// fakes that do not exercise it need no extra code.
     fn exec(&self, _request: ExecRequest) -> BoxFuture<'_, Result<ExecOutput, KubeError>> {
         Box::pin(async {
-            Err(KubeError::Request {
-                message: "exec is not implemented by this KubeApi".to_owned(),
-            })
+            Err(KubeError::request(
+                "exec is not implemented by this KubeApi",
+            ))
         })
     }
 }
