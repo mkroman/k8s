@@ -47,5 +47,5 @@ pub use config::{
 };
 pub use document::Manifest;
 pub use error::ManifestError;
-pub use paths::normalize_lexically;
+pub use paths::{is_kustomization_dir, kind_overlay, normalize_lexically};
 pub use project::{NamespaceSpec, ProjectDestination, ProjectSpec, ResourceKind};

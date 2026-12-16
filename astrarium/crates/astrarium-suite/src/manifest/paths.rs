@@ -1,6 +1,21 @@
-//! Lexical path normalization for manifest paths.
+//! Lexical path normalization and manifest source path conventions.
 
 use std::path::{Component, Path, PathBuf};
+
+/// Returns `true` when `path` contains a Kustomize configuration file.
+#[must_use]
+pub fn is_kustomization_dir(path: &Path) -> bool {
+    ["kustomization.yaml", "kustomization.yml", "Kustomization"]
+        .iter()
+        .any(|name| path.join(name).is_file())
+}
+
+/// Returns the `overlays/kind` overlay when `source` has a kind Kustomization.
+#[must_use]
+pub fn kind_overlay(source: &Path) -> Option<PathBuf> {
+    let overlay = source.join("overlays/kind");
+    is_kustomization_dir(&overlay).then_some(overlay)
+}
 
 /// Normalizes a path without touching the filesystem.
 ///
@@ -72,5 +87,31 @@ mod tests {
     #[test]
     fn drops_trailing_separators() {
         assert_eq!(normalize_lexically(Path::new("a/b/")), PathBuf::from("a/b"));
+    }
+
+    #[test]
+    fn detects_kustomization_directories() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        assert!(!is_kustomization_dir(directory.path()));
+        for name in ["kustomization.yaml", "kustomization.yml", "Kustomization"] {
+            let path = directory.path().join(name);
+            std::fs::write(&path, "").expect("kustomization");
+            assert!(is_kustomization_dir(directory.path()));
+            std::fs::remove_file(&path).expect("remove");
+        }
+    }
+
+    #[test]
+    fn finds_kind_overlays() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let source = directory.path().join("app");
+        assert_eq!(kind_overlay(&source), None);
+
+        let overlay = source.join("overlays/kind");
+        std::fs::create_dir_all(&overlay).expect("overlay");
+        assert_eq!(kind_overlay(&source), None);
+
+        std::fs::write(overlay.join("kustomization.yaml"), "").expect("kustomization");
+        assert_eq!(kind_overlay(&source), Some(overlay));
     }
 }

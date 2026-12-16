@@ -35,6 +35,19 @@ use crate::values::merged_values;
 use retry::is_retryable;
 use tree::{copy_directory, read_tree};
 
+/// Builds a Helm command with a timeout and ordered environment overrides.
+pub(crate) fn helm_spec(
+    program: &str,
+    timeout: Duration,
+    environment: &[(String, String)],
+) -> CommandSpec {
+    let mut command = CommandSpec::with_program(Tool::Helm, program).timeout(timeout);
+    for (key, value) in environment {
+        command = command.env(key.clone(), value.clone());
+    }
+    command
+}
+
 /// Renders Helm charts by copying them to a temporary directory, building
 /// dependencies and packaging them.
 pub struct HelmRenderer {
@@ -174,21 +187,20 @@ impl HelmRenderer {
                 url = %repository.url,
                 "registering Helm repository"
             );
-            let mut command =
-                CommandSpec::with_program(Tool::Helm, &request.toolchain.helm_program)
-                    .args([
-                        "repo",
-                        "add",
-                        &repository.name,
-                        &repository.url,
-                        "--force-update",
-                    ])
-                    // Repository index downloads are small; do not let a black-holed
-                    // endpoint consume the full render timeout on every retry.
-                    .timeout(request.toolchain.timeout.min(Duration::from_secs(30)));
-            for (key, value) in environment {
-                command = command.env(key.clone(), value.clone());
-            }
+            let command = helm_spec(
+                &request.toolchain.helm_program,
+                // Repository index downloads are small; do not let a black-holed
+                // endpoint consume the full render timeout on every retry.
+                request.toolchain.timeout.min(Duration::from_secs(30)),
+                environment,
+            )
+            .args([
+                "repo",
+                "add",
+                &repository.name,
+                &repository.url,
+                "--force-update",
+            ]);
             match self.run_with_retries(command).await {
                 Ok(_) => {}
                 Err(error) if is_declared => return Err(error),
@@ -213,16 +225,16 @@ impl HelmRenderer {
         chart_directory: &Path,
         environment: &[(String, String)],
     ) -> Result<(), RenderError> {
-        let mut command = CommandSpec::with_program(Tool::Helm, &request.toolchain.helm_program)
-            .args([
-                "dependency",
-                "build",
-                &chart_directory.display().to_string(),
-            ])
-            .timeout(request.toolchain.timeout);
-        for (key, value) in environment {
-            command = command.env(key.clone(), value.clone());
-        }
+        let command = helm_spec(
+            &request.toolchain.helm_program,
+            request.toolchain.timeout,
+            environment,
+        )
+        .args([
+            "dependency",
+            "build",
+            &chart_directory.display().to_string(),
+        ]);
         self.run_with_retries(command).await.map(|_| ())
     }
 
@@ -233,18 +245,18 @@ impl HelmRenderer {
         values_path: &Path,
         environment: &[(String, String)],
     ) -> Result<String, RenderError> {
-        let mut command = CommandSpec::with_program(Tool::Helm, &request.toolchain.helm_program)
-            .args(["template", &request.release_name])
-            .arg(chart_directory.display().to_string())
-            .arg("--namespace")
-            .arg(request.namespace.as_str())
-            .arg("--values")
-            .arg(values_path.display().to_string())
-            .arg("--include-crds")
-            .timeout(request.toolchain.timeout);
-        for (key, value) in environment {
-            command = command.env(key.clone(), value.clone());
-        }
+        let command = helm_spec(
+            &request.toolchain.helm_program,
+            request.toolchain.timeout,
+            environment,
+        )
+        .args(["template", &request.release_name])
+        .arg(chart_directory.display().to_string())
+        .arg("--namespace")
+        .arg(request.namespace.as_str())
+        .arg("--values")
+        .arg(values_path.display().to_string())
+        .arg("--include-crds");
         let output = self.runner.run(command).await?;
         Ok(output.stdout)
     }
