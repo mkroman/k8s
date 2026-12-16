@@ -1,16 +1,22 @@
 //! The production Kubernetes API client.
+//!
+//! Construction and the [`KubeApi`] implementation live here. Dynamic API
+//! discovery and object identity live in `dynamic`, and pod exec stream
+//! handling lives in `exec`.
+
+mod dynamic;
+mod exec;
 
 use std::fmt;
 
 use k8s_openapi::api::core::v1::Pod;
 use kube::Client;
 use kube::api::{Api, DeleteParams, ListParams, LogParams, Patch, PatchParams};
-use kube::core::{DynamicObject, GroupVersionKind};
-use kube::discovery::{Scope, pinned_kind};
-use tokio::io::AsyncReadExt;
+use kube::core::DynamicObject;
 
 use astrarium_suite::BoxFuture;
 
+use self::dynamic::DynamicTarget;
 use super::api::KubeApi;
 use super::error::{KubeError, is_not_found};
 use super::resources::POD;
@@ -82,81 +88,6 @@ impl KubeClient {
             (false, _) => Ok(Api::all_with(self.client.clone(), &api_resource)),
         }
     }
-
-    async fn dynamic_api(
-        &self,
-        api_version: &str,
-        kind: &str,
-        namespace: Option<&str>,
-    ) -> Result<Api<DynamicObject>, KubeError> {
-        let (group, version) = split_api_version(api_version)?;
-        let gvk = GroupVersionKind::gvk(group, version, kind);
-        let (api_resource, capabilities) =
-            pinned_kind(&self.client, &gvk)
-                .await
-                .map_err(|source| KubeError::Discovery {
-                    api_version: api_version.to_owned(),
-                    kind: kind.to_owned(),
-                    source: Box::new(source),
-                })?;
-        match capabilities.scope {
-            Scope::Namespaced => {
-                let namespace = namespace.ok_or_else(|| KubeError::MissingObjectNamespace {
-                    api_version: api_version.to_owned(),
-                    kind: kind.to_owned(),
-                })?;
-                Ok(Api::namespaced_with(
-                    self.client.clone(),
-                    namespace,
-                    &api_resource,
-                ))
-            }
-            Scope::Cluster => Ok(Api::all_with(self.client.clone(), &api_resource)),
-        }
-    }
-
-    async fn exec_command(&self, request: ExecRequest) -> Result<ExecOutput, KubeError> {
-        let api: Api<Pod> = Api::namespaced(self.client.clone(), &request.namespace);
-        let mut params = kube::api::AttachParams::default().stdout(true).stderr(true);
-        if let Some(container) = &request.container {
-            params = params.container(container.clone());
-        }
-        let mut process = api
-            .exec(&request.pod, request.command.clone(), &params)
-            .await
-            .map_err(|source| KubeError::api(POD.kind, request.pod.clone(), source))?;
-
-        // Read streams to EOF before joining, then inspect the status
-        // object. A non-zero exit is reported through the status, not as
-        // a transport error.
-        let status = process.take_status();
-        let stdout = read_exec_stream(process.stdout(), &request.pod).await?;
-        let mut stderr = read_exec_stream(process.stderr(), &request.pod).await?;
-        // The remote-command protocol sends a Status object on success as
-        // well as on failure, so inspect it instead of treating every
-        // status as an error.
-        let success = match status {
-            Some(status) => match status.await {
-                Some(status) if status.status.as_deref() == Some("Failure") => {
-                    if stderr.is_empty() {
-                        stderr = status.message.unwrap_or_default();
-                    }
-                    false
-                }
-                _ => true,
-            },
-            None => true,
-        };
-        process.join().await.map_err(|source| KubeError::Exec {
-            pod: request.pod.clone(),
-            message: source.to_string(),
-        })?;
-        Ok(ExecOutput {
-            stdout,
-            stderr,
-            success,
-        })
-    }
 }
 
 impl KubeApi for KubeClient {
@@ -181,32 +112,12 @@ impl KubeApi for KubeClient {
         options: ApplyOptions,
     ) -> BoxFuture<'_, Result<DynamicObject, KubeError>> {
         Box::pin(async move {
-            let (api_version, kind) = object
-                .types
-                .as_ref()
-                .map(|types| (types.api_version.clone(), types.kind.clone()))
-                .ok_or_else(|| KubeError::Request {
-                    message: "dynamic apply object has no apiVersion/kind".to_owned(),
-                })?;
-            let name = object
-                .metadata
-                .name
-                .clone()
-                .ok_or_else(|| KubeError::Request {
-                    message: format!("{api_version} {kind} has no metadata.name"),
-                })?;
-            let api = self
-                .dynamic_api(&api_version, &kind, object.metadata.namespace.as_deref())
-                .await?;
+            let target = DynamicTarget::from_object(&object)?;
+            let api = target.api(&self.client).await?;
             let params = apply_patch_params(&options);
-            api.patch(&name, &params, &Patch::Apply(&object))
+            api.patch(target.name(), &params, &Patch::Apply(&object))
                 .await
-                .map_err(|source| KubeError::ApiObject {
-                    api_version,
-                    kind,
-                    name,
-                    source: Box::new(source),
-                })
+                .map_err(|source| target.api_object(source))
         })
     }
 
@@ -224,21 +135,11 @@ impl KubeApi for KubeClient {
         reference: ObjectReference,
     ) -> BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
         Box::pin(async move {
-            let api = self
-                .dynamic_api(
-                    &reference.api_version,
-                    &reference.kind,
-                    reference.namespace.as_deref(),
-                )
-                .await?;
-            api.get_opt(&reference.name)
+            let target = DynamicTarget::from_reference(&reference);
+            let api = target.api(&self.client).await?;
+            api.get_opt(target.name())
                 .await
-                .map_err(|source| KubeError::ApiObject {
-                    api_version: reference.api_version,
-                    kind: reference.kind,
-                    name: reference.name,
-                    source: Box::new(source),
-                })
+                .map_err(|source| target.api_object(source))
         })
     }
 
@@ -253,15 +154,15 @@ impl KubeApi for KubeClient {
                     || value.contains('?')
                     || value.contains('#')
                 {
-                    return Err(KubeError::Request {
-                        message: format!("the {field} path segment {value:?} is invalid"),
-                    });
+                    return Err(KubeError::request(format!(
+                        "the {field} path segment {value:?} is invalid"
+                    )));
                 }
             }
             if request.path.contains(char::is_whitespace) {
-                return Err(KubeError::Request {
-                    message: "the proxy path must not contain whitespace".to_owned(),
-                });
+                return Err(KubeError::request(
+                    "the proxy path must not contain whitespace",
+                ));
             }
             let proxy_path = if request.path.starts_with('/') {
                 request.path.clone()
@@ -275,17 +176,17 @@ impl KubeApi for KubeClient {
             let http_request = http::Request::get(&path)
                 .header(http::header::ACCEPT, "application/json")
                 .body(Vec::new())
-                .map_err(|error| KubeError::Request {
-                    message: error.to_string(),
-                })?;
+                .map_err(|error| KubeError::request(error.to_string()))?;
             self.client
                 .request_text(http_request)
                 .await
-                .map_err(|source| KubeError::ApiObject {
-                    api_version: "v1".to_owned(),
-                    kind: "Service".to_owned(),
-                    name: format!("{}/{}:{}", request.namespace, request.service, request.port),
-                    source: Box::new(source),
+                .map_err(|source| {
+                    KubeError::api_object(
+                        "v1",
+                        "Service",
+                        format!("{}/{}:{}", request.namespace, request.service, request.port),
+                        source,
+                    )
                 })
         })
     }
@@ -346,16 +247,7 @@ impl KubeApi for KubeClient {
     }
 
     fn exec(&self, request: ExecRequest) -> BoxFuture<'_, Result<ExecOutput, KubeError>> {
-        Box::pin(async move {
-            let pod = request.pod.clone();
-            let timeout = request.timeout;
-            tokio::time::timeout(timeout, self.exec_command(request))
-                .await
-                .map_err(|_| KubeError::Exec {
-                    pod,
-                    message: format!("command timed out after {timeout:?}"),
-                })?
-        })
+        Box::pin(async move { exec::run(&self.client, request).await })
     }
 }
 
@@ -373,56 +265,9 @@ fn apply_patch_params(options: &ApplyOptions) -> PatchParams {
     params
 }
 
-async fn read_exec_stream<R>(reader: Option<R>, pod: &str) -> Result<String, KubeError>
-where
-    R: tokio::io::AsyncRead + Unpin,
-{
-    let Some(mut reader) = reader else {
-        return Ok(String::new());
-    };
-    let mut output = String::new();
-    reader
-        .read_to_string(&mut output)
-        .await
-        .map_err(|source| KubeError::Exec {
-            pod: pod.to_owned(),
-            message: source.to_string(),
-        })?;
-    Ok(output)
-}
-
-fn split_api_version(api_version: &str) -> Result<(&str, &str), KubeError> {
-    if api_version.starts_with('/') {
-        return Err(KubeError::Request {
-            message: format!("apiVersion {api_version:?} has no group"),
-        });
-    }
-    let (group, version) = api_version
-        .split_once('/')
-        .map_or(("", api_version), |(group, version)| (group, version));
-    if version.is_empty() {
-        return Err(KubeError::Request {
-            message: format!("apiVersion {api_version:?} has no version"),
-        });
-    }
-    Ok((group, version))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn splits_grouped_and_core_api_versions() {
-        assert_eq!(split_api_version("v1").expect("core"), ("", "v1"));
-        assert_eq!(
-            split_api_version("argoproj.io/v1alpha1").expect("grouped"),
-            ("argoproj.io", "v1alpha1")
-        );
-        assert!(split_api_version("/v1").is_err());
-        assert!(split_api_version("").is_err());
-        assert!(split_api_version("argoproj.io/").is_err());
-    }
 
     #[test]
     fn builds_apply_patch_params_from_options() {

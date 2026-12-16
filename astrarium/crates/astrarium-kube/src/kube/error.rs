@@ -85,6 +85,33 @@ impl KubeError {
             source,
         }
     }
+
+    pub(super) fn api_object(
+        api_version: impl Into<String>,
+        kind: impl Into<String>,
+        name: impl Into<String>,
+        source: kube::Error,
+    ) -> Self {
+        Self::ApiObject {
+            api_version: api_version.into(),
+            kind: kind.into(),
+            name: name.into(),
+            source: Box::new(source),
+        }
+    }
+
+    pub(super) fn request(message: impl Into<String>) -> Self {
+        Self::Request {
+            message: message.into(),
+        }
+    }
+
+    pub(super) fn exec(pod: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::Exec {
+            pod: pod.into(),
+            message: message.into(),
+        }
+    }
 }
 
 pub(super) fn is_not_found(error: &kube::Error) -> bool {
