@@ -19,45 +19,6 @@ impl DiagnosticsReport {
         write_argocd_logs(&mut output, &self.argocd);
         output
     }
-
-    /// Returns a copy with every redactable field passed through the redactor.
-    pub(super) fn redacted(&self) -> Self {
-        let mut report = self.clone();
-        report.summary = redact::text(&report.summary);
-        for app in &mut report.apps {
-            app.message = app.message.as_deref().map(redact::text);
-            app.health_message = app.health_message.as_deref().map(redact::text);
-            app.operation_message = app.operation_message.as_deref().map(redact::text);
-            for resource in &mut app.resources {
-                resource.message = redact::text(&resource.message);
-            }
-            for container in app
-                .pods
-                .iter_mut()
-                .flat_map(|pod| pod.containers.iter_mut())
-            {
-                container.message = container.message.as_deref().map(redact::text);
-            }
-            for event in &mut app.events {
-                event.message = event.message.as_deref().map(redact::text);
-            }
-            for log in app.logs.values_mut() {
-                *log = redact::text(log);
-            }
-            for log in app.previous_logs.values_mut() {
-                *log = redact::text(log);
-            }
-        }
-        for line in report
-            .argocd
-            .application_controller
-            .iter_mut()
-            .chain(report.argocd.repo_server.iter_mut())
-        {
-            *line = redact::text(line);
-        }
-        report
-    }
 }
 
 fn write_header(output: &mut String, report: &DiagnosticsReport) {
