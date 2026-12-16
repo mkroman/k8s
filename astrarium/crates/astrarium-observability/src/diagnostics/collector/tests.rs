@@ -14,6 +14,7 @@ use astrarium_suite::{AppName, NamespaceName};
 
 use super::DiagnosticsCollector;
 use super::app::ApplicationSummary;
+use super::parse::{parse_event, parse_pod, parse_pod_object};
 use crate::diagnostics::report::{AppRequest, DiagnosticsRequest, ResourceDiagnostic};
 use crate::telemetry::RunResult;
 
@@ -271,6 +272,41 @@ fn request() -> DiagnosticsRequest {
             message: "token=shhh".to_owned(),
         }]),
     )
+}
+
+#[test]
+fn parse_pod_object_decodes_pods_and_rejects_malformed_objects() {
+    let valid = argo_pod("alpha-pod", "app");
+    let pod = parse_pod_object(&valid).expect("decoded pod");
+    assert_eq!(pod.metadata.name.as_deref(), Some("alpha-pod"));
+
+    let malformed_pod: DynamicObject = serde_json::from_value(json!({
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {"name": "alpha-pod"},
+        "spec": "not-a-spec"
+    }))
+    .expect("malformed pod object");
+    assert!(parse_pod_object(&malformed_pod).is_none());
+    assert!(parse_pod(&malformed_pod).is_none());
+
+    let malformed_event: DynamicObject = serde_json::from_value(json!({
+        "apiVersion": "v1",
+        "kind": "Event",
+        "metadata": {"name": "event-a"},
+        "involvedObject": "not-an-object"
+    }))
+    .expect("malformed event object");
+    assert!(parse_event(&malformed_event).is_none());
+
+    let unnamed: DynamicObject = serde_json::from_value(json!({
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {}
+    }))
+    .expect("unnamed pod object");
+    assert!(parse_pod_object(&unnamed).is_some());
+    assert!(parse_pod(&unnamed).is_none());
 }
 
 #[test]

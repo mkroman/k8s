@@ -4,11 +4,26 @@
 use jiff::Timestamp;
 use k8s_openapi::api::core::v1::{Event, Pod};
 use kube::core::DynamicObject;
+use serde::de::DeserializeOwned;
 
 use astrarium_kube::argocd::ApplicationStatus;
 use astrarium_toolchain::redact;
 
 use crate::diagnostics::report::{ContainerDiagnostic, EventDiagnostic, PodDiagnostic};
+
+/// Decodes a dynamic Kubernetes object through the same serde round-trip used
+/// for typed objects.
+fn decode_dynamic<T: DeserializeOwned>(object: &DynamicObject) -> Option<T> {
+    let value = serde_json::to_value(object).ok()?;
+    serde_json::from_value(value).ok()
+}
+
+/// Decodes a dynamic Pod object into a typed [`Pod`].
+///
+/// Returns `None` when the object cannot be decoded as a Pod.
+pub(super) fn parse_pod_object(object: &DynamicObject) -> Option<Pod> {
+    decode_dynamic(object)
+}
 
 /// Extracts the Argo CD status from a dynamic Application object.
 ///
@@ -23,7 +38,7 @@ pub(super) fn parse_application_status(object: &DynamicObject) -> Option<Applica
 ///
 /// Returns `None` when the object is not a Pod or has no name.
 pub(super) fn parse_pod(object: &DynamicObject) -> Option<PodDiagnostic> {
-    let pod: Pod = serde_json::from_value(serde_json::to_value(object).ok()?).ok()?;
+    let pod = parse_pod_object(object)?;
     let name = pod.metadata.name.clone()?;
     let namespace = pod.metadata.namespace.clone().unwrap_or_default();
     let phase = pod.status.as_ref().and_then(|status| status.phase.clone());
@@ -94,7 +109,7 @@ fn describe_state(
 ///
 /// Returns `None` when the object is not an Event or has no name.
 pub(super) fn parse_event(object: &DynamicObject) -> Option<EventDiagnostic> {
-    let event: Event = serde_json::from_value(serde_json::to_value(object).ok()?).ok()?;
+    let event: Event = decode_dynamic(object)?;
     let timestamp = event
         .last_timestamp
         .map(|time| time.0)
