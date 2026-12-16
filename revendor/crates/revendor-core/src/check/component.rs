@@ -6,7 +6,6 @@ use super::CheckIssue;
 use super::edit::check_edit;
 use super::files::list_pattern;
 use crate::catalog::Component;
-use crate::digest::{git_blob_sha1, sha256_hex};
 use crate::lock::{DigestKind, Lock};
 use crate::path::{basename, glob_match, read_bytes, read_text};
 
@@ -68,38 +67,8 @@ fn check_identity(name: &str, component: &Component, lock: &Lock, issues: &mut V
 fn check_file(root: &Path, name: &str, lock: &Lock, issues: &mut Vec<CheckIssue>) {
     match read_bytes(root, &lock.file) {
         Ok(bytes) => {
-            let digest = format!("sha256:{}", sha256_hex(&bytes));
-            if digest != lock.digest {
-                issues.push(CheckIssue::new(
-                    Some(name),
-                    format!(
-                        "{} hashes to {digest}, lock records {}",
-                        lock.file, lock.digest
-                    ),
-                ));
-            }
-            if bytes.len() as u64 != lock.size {
-                issues.push(CheckIssue::new(
-                    Some(name),
-                    format!(
-                        "{} is {} bytes, lock records {}",
-                        lock.file,
-                        bytes.len(),
-                        lock.size
-                    ),
-                ));
-            }
-            if lock.digest_kind == DigestKind::GitBlob {
-                let actual = git_blob_sha1(&bytes);
-                if lock.source_ref.strip_prefix("git-blob:") != Some(actual.as_str()) {
-                    issues.push(CheckIssue::new(
-                        Some(name),
-                        format!(
-                            "{} has git blob {actual}, lock records {}",
-                            lock.file, lock.source_ref
-                        ),
-                    ));
-                }
+            for issue in lock.file_issues(&bytes) {
+                issues.push(CheckIssue::new(Some(name), issue.to_string()));
             }
         }
         Err(error) => issues.push(CheckIssue::new(Some(name), error.to_string())),

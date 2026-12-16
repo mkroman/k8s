@@ -24,7 +24,7 @@ pub use catalog::{
 pub use changeset::{ChangeSet, ChangeSetError, FileChange};
 pub use check::CheckIssue;
 pub use error::{CoreError, Result};
-pub use lock::{DigestKind, Lock, LockError};
+pub use lock::{DigestKind, Lock, LockError, LockFileIssue};
 pub use release::{AssetInfo, CommitInfo, PullInfo, ReleaseInfo, ReleaseNote};
 pub use summary::Summary;
 pub use version::DurationError;
