@@ -6,8 +6,8 @@
 //!
 //! The root module owns [`DiagnosticsError`] and re-exports the report model
 //! and collector. Collection lives in `collector`, the report model in
-//! `report`, Markdown rendering in `render`, GitHub Actions output in `ci` and
-//! file IO in `write`.
+//! `report`, redaction in `redact`, Markdown rendering in `render`, GitHub
+//! Actions output in `ci` and file IO in `write`.
 
 use std::io;
 use std::path::PathBuf;
@@ -16,6 +16,7 @@ use thiserror::Error;
 
 mod ci;
 mod collector;
+mod redact;
 mod render;
 mod report;
 mod write;

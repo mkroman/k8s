@@ -11,8 +11,9 @@
 //! The implementation is split into submodules: `init` owns subscriber and
 //! exporter setup, `options` owns options, errors and run identifiers,
 //! `outcome` owns the result and error values, `span` owns the span helpers and
-//! `trace_file` owns the OTLP JSON exporter. Everything public is re-exported
-//! here, so callers keep using the `astrarium_observability::telemetry` paths.
+//! `trace_file` owns the OTLP JSON exporter, with pure OTLP JSON encoding in
+//! `trace_file::encode`. Everything public is re-exported here, so callers keep
+//! using the `astrarium_observability::telemetry` paths.
 //!
 //! Subscriber setup, the OTLP exporter and the trace file are behind the
 //! default `otel` feature. Without it, the outcome and span helpers still
