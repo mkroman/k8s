@@ -9,7 +9,15 @@ use astrarium_suite::poll::Poll;
 
 use super::error::UpgradeError;
 
+/// The interval between pod readiness polls.
+const POD_POLL_INTERVAL: Duration = Duration::from_secs(2);
+
 /// Waits for a Ready pod matching `selector` in `namespace`.
+///
+/// # Errors
+///
+/// Returns [`UpgradeError::Kube`] when listing pods fails, or
+/// [`UpgradeError::Check`] when no Ready pod appears before `timeout`.
 pub(super) async fn wait_for_ready_pod(
     kube: &dyn KubeApi,
     namespace: &str,
@@ -17,25 +25,22 @@ pub(super) async fn wait_for_ready_pod(
     timeout: Duration,
     clock: &dyn Clock,
 ) -> Result<kube::core::DynamicObject, UpgradeError> {
-    let poll = Poll::new(clock, timeout);
-    loop {
-        let pods = kube
-            .list(POD, Some(namespace.to_owned()), Some(selector.to_owned()))
-            .await?;
-        if let Some(pod) = pods.iter().find(|pod| pod_ready(pod)) {
-            return Ok(pod.clone());
-        }
-        if poll.expired() {
-            return Err(UpgradeError::Check(format!(
-                "no Ready pod appeared for {selector} in {namespace} within {}s",
-                timeout.as_secs()
-            )));
-        }
-        poll.sleep(Duration::from_secs(2)).await;
-    }
+    wait_for_pod(kube, namespace, selector, timeout, clock, pod_ready, || {
+        format!(
+            "no Ready pod appeared for {selector} in {namespace} within {}s",
+            timeout.as_secs()
+        )
+    })
+    .await
 }
 
 /// Waits for a Ready pod that is not the pod identified by `old_uid`.
+///
+/// # Errors
+///
+/// Returns [`UpgradeError::Kube`] when listing pods fails, or
+/// [`UpgradeError::Check`] when no replacement pod becomes Ready before
+/// `timeout`.
 pub(super) async fn wait_for_replacement_pod(
     kube: &dyn KubeApi,
     namespace: &str,
@@ -44,30 +49,58 @@ pub(super) async fn wait_for_replacement_pod(
     timeout: Duration,
     clock: &dyn Clock,
 ) -> Result<kube::core::DynamicObject, UpgradeError> {
+    wait_for_pod(
+        kube,
+        namespace,
+        selector,
+        timeout,
+        clock,
+        |pod| replacement_pod_ready(pod, old_uid),
+        || {
+            format!(
+                "no replacement pod became Ready for {selector} in {namespace} within {}s",
+                timeout.as_secs()
+            )
+        },
+    )
+    .await
+}
+
+/// Lists pods until one satisfies `matches`, or builds `timeout_message` at the
+/// deadline.
+///
+/// Kubernetes API errors propagate immediately; only an absent matching pod is
+/// retried. This is why the loop cannot use `Poll::until`, which retries errors.
+async fn wait_for_pod(
+    kube: &dyn KubeApi,
+    namespace: &str,
+    selector: &str,
+    timeout: Duration,
+    clock: &dyn Clock,
+    matches: impl Fn(&kube::core::DynamicObject) -> bool,
+    timeout_message: impl FnOnce() -> String,
+) -> Result<kube::core::DynamicObject, UpgradeError> {
     let poll = Poll::new(clock, timeout);
     loop {
         let pods = kube
             .list(POD, Some(namespace.to_owned()), Some(selector.to_owned()))
             .await?;
-        if let Some(pod) = pods.iter().find(|pod| {
-            pod.metadata.uid.as_deref() != Some(old_uid)
-                && pod.metadata.uid.is_some()
-                && pod_ready(pod)
-        }) {
+        if let Some(pod) = pods.iter().find(|pod| matches(pod)) {
             return Ok(pod.clone());
         }
         if poll.expired() {
-            return Err(UpgradeError::Check(format!(
-                "no replacement pod became Ready for {selector} in {namespace} within {}s",
-                timeout.as_secs()
-            )));
+            return Err(UpgradeError::Check(timeout_message()));
         }
-        poll.sleep(Duration::from_secs(2)).await;
+        poll.sleep(POD_POLL_INTERVAL).await;
     }
 }
 
 fn pod_ready(pod: &kube::core::DynamicObject) -> bool {
     pod.data["status"]["phase"].as_str() == Some("Running") && condition_is_true(pod, "Ready")
+}
+
+fn replacement_pod_ready(pod: &kube::core::DynamicObject, old_uid: &str) -> bool {
+    pod.metadata.uid.is_some() && pod.metadata.uid.as_deref() != Some(old_uid) && pod_ready(pod)
 }
 
 /// Returns the configured container name, or the pod's first container.
@@ -177,8 +210,12 @@ pub(super) async fn pvc_snapshot(
 
 #[cfg(test)]
 mod tests {
-    use super::pod_ready;
+    use std::time::Duration;
+
     use astrarium_kube::kube::{POD, object};
+    use astrarium_test_support::{FakeClock, FakeKubeApi};
+
+    use super::{pod_ready, replacement_pod_ready, wait_for_ready_pod, wait_for_replacement_pod};
 
     fn pod(phase: &str, ready: &str) -> kube::core::DynamicObject {
         let mut pod = object(POD, Some("demo-rollout"), "demo-rollout-0");
@@ -204,5 +241,71 @@ mod tests {
     #[test]
     fn pod_ready_rejects_a_non_running_phase() {
         assert!(!pod_ready(&pod("Pending", "True")));
+    }
+
+    #[test]
+    fn replacement_pod_ready_requires_a_new_ready_pod_with_a_uid() {
+        let mut old = pod("Running", "True");
+        old.metadata.uid = Some("old".to_owned());
+        assert!(!replacement_pod_ready(&old, "old"));
+
+        let mut replacement = pod("Running", "True");
+        replacement.metadata.uid = Some("new".to_owned());
+        assert!(replacement_pod_ready(&replacement, "old"));
+
+        let mut missing_uid = pod("Running", "True");
+        missing_uid.metadata.uid = None;
+        assert!(!replacement_pod_ready(&missing_uid, "old"));
+
+        let mut not_ready = pod("Running", "False");
+        not_ready.metadata.uid = Some("new".to_owned());
+        assert!(!replacement_pod_ready(&not_ready, "old"));
+    }
+
+    #[tokio::test]
+    async fn ready_pod_wait_times_out_with_the_selector_and_namespace() {
+        let kube = FakeKubeApi::new();
+        let clock = FakeClock::default();
+
+        let error = wait_for_ready_pod(
+            &kube,
+            "demo-rollout",
+            "app=demo",
+            Duration::from_secs(5),
+            &clock,
+        )
+        .await
+        .expect_err("timeout");
+
+        assert_eq!(
+            error.to_string(),
+            "no Ready pod appeared for app=demo in demo-rollout within 5s"
+        );
+        assert_eq!(clock.sleeps(), vec![Duration::from_secs(2); 3]);
+    }
+
+    #[tokio::test]
+    async fn replacement_pod_wait_ignores_the_old_pod() {
+        let mut old = pod("Running", "True");
+        old.metadata.uid = Some("old".to_owned());
+        let kube = FakeKubeApi::new().push_pod_batch(vec![old]);
+        let clock = FakeClock::default();
+
+        let error = wait_for_replacement_pod(
+            &kube,
+            "demo-rollout",
+            "app=demo",
+            "old",
+            Duration::from_secs(5),
+            &clock,
+        )
+        .await
+        .expect_err("timeout");
+
+        assert_eq!(
+            error.to_string(),
+            "no replacement pod became Ready for app=demo in demo-rollout within 5s"
+        );
+        assert_eq!(clock.sleeps(), vec![Duration::from_secs(2); 3]);
     }
 }

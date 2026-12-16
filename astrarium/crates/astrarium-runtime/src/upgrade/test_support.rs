@@ -9,7 +9,7 @@ use astrarium_test_support::{FakeClock, FakeCommandRunner, FakeKubeApi};
 use astrarium_toolchain::command::CommandRunner;
 
 use super::error::UpgradeError;
-use super::rollout::{UpgradeOutcome, perform_upgrade};
+use super::rollout::{Rollout, UpgradeOutcome, perform_upgrade};
 
 const MANIFEST: &str = r#"
 [project]
@@ -117,14 +117,14 @@ pub(super) fn run_upgrade(
     let upgrade = app.upgrade.as_ref().expect("upgrade");
     let runner: Arc<dyn CommandRunner> = Arc::new(FakeCommandRunner::new());
     let clock = FakeClock::default();
-    futures::executor::block_on(perform_upgrade(
+    futures::executor::block_on(perform_upgrade(Rollout {
         manifest,
         app,
         upgrade,
         kube,
-        Path::new("/tmp/kubeconfig"),
+        kubeconfig: Path::new("/tmp/kubeconfig"),
         runner,
-        &clock,
-        "run-1",
-    ))
+        clock: &clock,
+        run_id: "run-1",
+    }))
 }

@@ -31,6 +31,8 @@ pub(super) async fn wait_for_application(
     let poll = Poll::new(clock, timeout);
     let mut revision_poll: Option<Poll<'_>> = None;
 
+    // The loop keeps a separate revision window and propagates Kubernetes API
+    // errors immediately; `Poll::until` would retry those errors.
     loop {
         if poll.expired() {
             return Err(format!(
@@ -164,6 +166,8 @@ pub(super) async fn wait_for_cluster_crds(
     clock: &dyn Clock,
 ) -> Result<(), String> {
     let poll = Poll::new(clock, Duration::from_secs(60));
+    // Kubernetes API errors propagate immediately; `Poll::until` would retry
+    // them until the deadline.
     loop {
         let crds = kube
             .list(CUSTOM_RESOURCE_DEFINITION, None, None)
