@@ -29,7 +29,7 @@ mod model;
 #[cfg(test)]
 mod test_support;
 
-use self::convert::{app_spec, application_set_applications, namespace_spec, project_spec};
+use self::convert::{AppConversion, application_set_applications, namespace_spec, project_spec};
 use self::index::{
     CatalogSuite, destination_namespace, index_applications, index_namespaces, index_projects,
 };
@@ -187,23 +187,19 @@ pub(super) fn load(
     catalog_applications.extend(application_set_applications(values.application_sets)?);
     let applications = index_applications(catalog_applications)?;
 
+    let conversion = AppConversion {
+        root,
+        apps_path,
+        upgrade_defaults: &e2e.defaults.upgrade,
+        common_values,
+        applications: &applications,
+        projects: &projects,
+    };
+
     let mut selected_projects = BTreeSet::new();
     let mut selected_namespaces = BTreeSet::new();
     for (name, app) in &e2e.apps {
-        let catalog_app =
-            applications
-                .get(name)
-                .ok_or_else(|| CatalogError::MissingApplication {
-                    app: name.clone(),
-                    catalog: apps_path.to_path_buf(),
-                })?;
-        let project =
-            projects
-                .get(&catalog_app.project)
-                .ok_or_else(|| CatalogError::MissingProject {
-                    app: name.clone(),
-                    project: catalog_app.project.clone(),
-                })?;
+        let (catalog_app, project) = conversion.resolve(name)?;
         for required in &app.requires {
             if !e2e.apps.contains_key(required) {
                 return Err(CatalogError::MissingE2eApp {
@@ -242,18 +238,7 @@ pub(super) fn load(
     let converted_apps = e2e
         .apps
         .iter()
-        .map(|(name, app)| {
-            app_spec(
-                root,
-                apps_path,
-                name,
-                app,
-                &e2e.defaults.upgrade,
-                common_values,
-                &applications,
-                &projects,
-            )
-        })
+        .map(|(name, app)| conversion.app_spec(name, app))
         .collect::<Result<Vec<_>, _>>()?;
 
     Ok(CatalogSuite {
