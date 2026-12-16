@@ -245,29 +245,31 @@ pub(super) async fn wait_for_cluster_crds(
     clock: &dyn Clock,
 ) -> Result<(), String> {
     let poll = Poll::new(clock, Duration::from_secs(60));
-    // Kubernetes API errors propagate immediately; `Poll::until` would retry
-    // them until the deadline.
-    loop {
-        let crds = kube
-            .list(CUSTOM_RESOURCE_DEFINITION, None, None)
-            .await
-            .map_err(|error| error.to_string())?;
-        let pending: Vec<String> = crds
-            .iter()
-            .filter(|crd| !crd_established(crd))
-            .filter_map(|crd| crd.metadata.name.clone())
-            .collect();
-        if pending.is_empty() {
-            return Ok(());
-        }
-        if poll.expired() {
-            return Err(format!(
-                "CustomResourceDefinitions did not become Established: {}",
-                pending.join(", ")
-            ));
-        }
-        poll.sleep(Duration::from_millis(250)).await;
+    let mut pending = Vec::new();
+    let established = poll
+        .until_some(
+            Duration::from_millis(250),
+            async || -> Result<Option<()>, String> {
+                let crds = kube
+                    .list(CUSTOM_RESOURCE_DEFINITION, None, None)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                pending = crds
+                    .iter()
+                    .filter(|crd| !crd_established(crd))
+                    .filter_map(|crd| crd.metadata.name.clone())
+                    .collect();
+                Ok((!pending.is_empty()).then_some(()))
+            },
+        )
+        .await?;
+    if established.is_none() {
+        return Err(format!(
+            "CustomResourceDefinitions did not become Established: {}",
+            pending.join(", ")
+        ));
     }
+    Ok(())
 }
 
 /// Retries the generic post-sync checks until they pass or the two-minute

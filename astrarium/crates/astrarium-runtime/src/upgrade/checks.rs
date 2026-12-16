@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use astrarium_kube::kube::{KubeApi, PERSISTENT_VOLUME_CLAIM, POD, condition_is_true};
+use astrarium_kube::kube::{KubeApi, KubeError, PERSISTENT_VOLUME_CLAIM, POD, condition_is_true};
 use astrarium_suite::clock::Clock;
 use astrarium_suite::poll::Poll;
 
@@ -70,29 +70,29 @@ pub(super) async fn wait_for_replacement_pod(
 /// deadline.
 ///
 /// Kubernetes API errors propagate immediately; only an absent matching pod is
-/// retried. This is why the loop cannot use `Poll::until`, which retries errors.
+/// retried.
 async fn wait_for_pod(
     kube: &dyn KubeApi,
     namespace: &str,
     selector: &str,
     timeout: Duration,
     clock: &dyn Clock,
-    matches: impl Fn(&kube::core::DynamicObject) -> bool,
-    timeout_message: impl FnOnce() -> String,
+    matches: impl Fn(&kube::core::DynamicObject) -> bool + Send + Sync,
+    timeout_message: impl FnOnce() -> String + Send,
 ) -> Result<kube::core::DynamicObject, UpgradeError> {
     let poll = Poll::new(clock, timeout);
-    loop {
-        let pods = kube
-            .list(POD, Some(namespace.to_owned()), Some(selector.to_owned()))
-            .await?;
-        if let Some(pod) = pods.iter().find(|pod| matches(pod)) {
-            return Ok(pod.clone());
-        }
-        if poll.expired() {
-            return Err(UpgradeError::Check(timeout_message()));
-        }
-        poll.sleep(POD_POLL_INTERVAL).await;
-    }
+    let pod = poll
+        .until_some(
+            POD_POLL_INTERVAL,
+            async || -> Result<Option<kube::core::DynamicObject>, KubeError> {
+                let pods = kube
+                    .list(POD, Some(namespace.to_owned()), Some(selector.to_owned()))
+                    .await?;
+                Ok(pods.iter().find(|pod| matches(pod)).cloned())
+            },
+        )
+        .await?;
+    pod.ok_or_else(|| UpgradeError::Check(timeout_message()))
 }
 
 fn pod_ready(pod: &kube::core::DynamicObject) -> bool {

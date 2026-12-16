@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use astrarium_kube::cluster::{ClusterHandle, remove_image_from_nodes, verify_containerd_config};
 use astrarium_kube::kube::{
-    DAEMON_SET, DEPLOYMENT, DeleteOptions, JOB, KubeApi, NAMESPACE, POD, ResourceKey, ResourceType,
-    STATEFUL_SET,
+    DAEMON_SET, DEPLOYMENT, DeleteOptions, JOB, KubeApi, KubeError, NAMESPACE, POD, ResourceKey,
+    ResourceType, STATEFUL_SET,
 };
 use astrarium_suite::clock::Clock;
 use astrarium_suite::manifest::{AppSpec, Manifest};
@@ -117,25 +117,33 @@ async fn clear_stale_probe_resources(
             .await?;
         }
         let poll = Poll::new(clock, Duration::from_secs(60));
-        loop {
-            let remaining = kube
-                .list(POD, Some(namespace.to_owned()), Some(selector.clone()))
-                .await?;
-            if remaining.is_empty() {
-                break;
-            }
-            if poll.expired() {
-                return Err(RunError::Config(format!(
-                    "stale probe pods for {} did not terminate: {}",
-                    app.name,
-                    remaining
-                        .iter()
-                        .filter_map(|pod| pod.metadata.name.as_deref())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )));
-            }
-            poll.sleep(Duration::from_secs(1)).await;
+        let mut remaining_names = Vec::new();
+        let finished = poll
+            .until_some(
+                Duration::from_secs(1),
+                async || -> Result<Option<()>, KubeError> {
+                    let remaining = kube
+                        .list(POD, Some(namespace.to_owned()), Some(selector.clone()))
+                        .await?;
+                    if remaining.is_empty() {
+                        Ok(Some(()))
+                    } else {
+                        remaining_names = remaining
+                            .iter()
+                            .filter_map(|pod| pod.metadata.name.as_deref())
+                            .map(ToOwned::to_owned)
+                            .collect();
+                        Ok(None)
+                    }
+                },
+            )
+            .await?;
+        if finished.is_none() {
+            return Err(RunError::Config(format!(
+                "stale probe pods for {} did not terminate: {}",
+                app.name,
+                remaining_names.join(", ")
+            )));
         }
     }
     Ok(())

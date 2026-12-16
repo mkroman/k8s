@@ -2,8 +2,9 @@
 //!
 //! [`Poll`] derives a deadline from the injected [`Clock`] and exposes the two
 //! pieces a loop with bespoke state needs: [`Poll::expired`] and [`Poll::sleep`].
-//! [`Poll::until`] covers the simpler loops that retry one fallible operation
-//! until it succeeds or the deadline passes.
+//! [`Poll::until`] covers loops that retry one fallible operation until it
+//! succeeds or the deadline passes, while [`Poll::until_some`] covers wait
+//! loops where `Ok(None)` means not ready yet and errors propagate immediately.
 
 use std::fmt;
 use std::time::Duration;
@@ -75,6 +76,35 @@ impl<'a> Poll<'a> {
             };
             if self.expired() {
                 return Err(error);
+            }
+            self.sleep(interval).await;
+        }
+    }
+
+    /// Retries `attempt` every `interval` until it reports ready with
+    /// `Ok(Some(value))` or the deadline passes.
+    ///
+    /// `Ok(None)` means the condition is not ready yet and is retried after
+    /// sleeping `interval`. Unlike [`Poll::until`], errors propagate
+    /// immediately without sleeping or retrying. The deadline is checked after
+    /// each `Ok(None)` attempt, matching hand-written wait loops.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first error produced by `attempt`.
+    pub async fn until_some<T, E>(
+        &self,
+        interval: Duration,
+        mut attempt: impl AsyncFnMut() -> Result<Option<T>, E>,
+    ) -> Result<Option<T>, E> {
+        loop {
+            match attempt().await {
+                Ok(Some(value)) => return Ok(Some(value)),
+                Err(error) => return Err(error),
+                Ok(None) => {}
+            }
+            if self.expired() {
+                return Ok(None);
             }
             self.sleep(interval).await;
         }
@@ -196,6 +226,64 @@ mod tests {
         assert_eq!(attempts, 6);
         assert_eq!(clock.sleep_count(), 5);
         assert_eq!(clock.total_slept(), Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn until_some_returns_the_first_ready_value_without_sleeping() {
+        let clock = FakeClock::default();
+        let poll = Poll::new(&clock, Duration::from_secs(10));
+        let mut attempts = 0;
+
+        let result = poll
+            .until_some(Duration::from_secs(1), async || {
+                attempts += 1;
+                Ok::<_, String>(Some(attempts))
+            })
+            .await
+            .expect("ready");
+
+        assert_eq!(result, Some(1));
+        assert_eq!(attempts, 1);
+        assert_eq!(clock.sleeps(), Vec::<Duration>::new());
+    }
+
+    #[tokio::test]
+    async fn until_some_returns_none_at_the_deadline() {
+        let clock = FakeClock::default();
+        let poll = Poll::new(&clock, Duration::from_secs(5));
+        let mut attempts = 0;
+
+        let result = poll
+            .until_some::<(), String>(Duration::from_secs(2), async || {
+                attempts += 1;
+                Ok(None)
+            })
+            .await
+            .expect("timeout");
+
+        assert_eq!(result, None);
+        assert_eq!(attempts, 4);
+        assert_eq!(clock.sleeps(), vec![Duration::from_secs(2); 3]);
+        assert_eq!(clock.total_slept(), Duration::from_secs(6));
+    }
+
+    #[tokio::test]
+    async fn until_some_propagates_errors_immediately() {
+        let clock = FakeClock::default();
+        let poll = Poll::new(&clock, Duration::from_secs(10));
+        let mut attempts = 0;
+
+        let error = poll
+            .until_some::<(), String>(Duration::from_secs(1), async || {
+                attempts += 1;
+                Err(format!("attempt {attempts}"))
+            })
+            .await
+            .expect_err("error propagates");
+
+        assert_eq!(error, "attempt 1");
+        assert_eq!(attempts, 1);
+        assert_eq!(clock.sleeps(), Vec::<Duration>::new());
     }
 
     #[test]
