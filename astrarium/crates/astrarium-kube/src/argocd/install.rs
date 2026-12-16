@@ -188,14 +188,14 @@ async fn wait_until_ready(
     what: String,
     mut ready: impl AsyncFnMut() -> Result<bool, KubeError>,
 ) -> Result<(), InstallError> {
-    loop {
-        if ready().await? {
-            return Ok(());
-        }
-        if poll.expired() {
-            return Err(InstallError::Timeout { what, timeout });
-        }
-        poll.sleep(interval).await;
+    match poll
+        .until_some(interval, async || {
+            ready().await.map(|ready| ready.then_some(()))
+        })
+        .await?
+    {
+        Some(()) => Ok(()),
+        None => Err(InstallError::Timeout { what, timeout }),
     }
 }
 

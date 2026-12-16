@@ -14,7 +14,7 @@ use tracing::{info, warn};
 
 mod marker;
 
-use astrarium_kube::kube::{DeleteOptions, KubeApi, NAMESPACE, ResourceKey};
+use astrarium_kube::kube::{DeleteOptions, KubeApi, KubeError, NAMESPACE, ResourceKey};
 use astrarium_render::{ChartRenderer, HelmHome, HelmRenderer, RenderRequest};
 use astrarium_suite::NamespaceName;
 use astrarium_suite::clock::Clock;
@@ -342,19 +342,20 @@ async fn delete_namespace(
     let key = ResourceKey::cluster(NAMESPACE, namespace.to_owned());
     kube.delete(key.clone(), DeleteOptions::default()).await?;
     let poll = Poll::new(clock, timeout);
-    // Kubernetes API errors propagate immediately; `Poll::until` would retry
-    // them until the deadline.
-    loop {
-        if kube.get(key.clone()).await?.is_none() {
-            return Ok(());
-        }
-        if poll.expired() {
-            return Err(UpgradeError::Check(format!(
-                "namespace {namespace} did not disappear within {}s",
-                timeout.as_secs()
-            )));
-        }
-        poll.sleep(Duration::from_secs(2)).await;
+    match poll
+        .until_some(
+            Duration::from_secs(2),
+            async || -> Result<Option<()>, KubeError> {
+                Ok(kube.get(key.clone()).await?.is_none().then_some(()))
+            },
+        )
+        .await?
+    {
+        Some(()) => Ok(()),
+        None => Err(UpgradeError::Check(format!(
+            "namespace {namespace} did not disappear within {}s",
+            timeout.as_secs()
+        ))),
     }
 }
 
