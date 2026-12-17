@@ -73,12 +73,12 @@ fn fixture() -> TempDir {
     directory
 }
 
-fn matching_lock() -> String {
+fn lock_with_recipe_hash(recipe_hash: &str) -> String {
     format!(
         r#"format = 1
 tool_version = "0.2.7"
 name = "demo"
-recipe_hash = "sha256:{zeros}"
+recipe_hash = "{recipe_hash}"
 version = "1.2.3"
 tag = "v1.2.3"
 source_ref = "github.release:1"
@@ -109,9 +109,65 @@ kind = "helm.render"
 basis = "chart"
 result = "ok"
 "#,
-        zeros = "a".repeat(64),
         ones = "b".repeat(64),
     )
+}
+
+fn matching_lock(root: &Path) -> String {
+    let catalog = revendor_core::Catalog::load(root, "catalog.toml").expect("catalog loads");
+    let discovery = revendor_live::discover(root, &catalog).expect("discovery succeeds");
+    let dependency = discovery
+        .dependencies
+        .iter()
+        .find(|dependency| dependency.name == "demo")
+        .expect("demo dependency discovered");
+    lock_with_recipe_hash(
+        &revendor_live::recipe_hash(dependency, &catalog.settings.dependencies)
+            .expect("recipe hash"),
+    )
+}
+
+fn orphan_dependency_lock(root: &Path) -> String {
+    let catalog = revendor_core::Catalog::load(root, "catalog.toml").expect("catalog loads");
+    let dependency = revendor_live::DiscoveredDependency {
+        name: "ghost".to_owned(),
+        description: None,
+        source: revendor_live::DependencySourceSpec::GitHubRelease {
+            repository: "owner/ghost".to_owned(),
+            tag: "v{version}".to_owned(),
+        },
+        max_bump: None,
+        min_age: None,
+        ready_after: None,
+        requires_images: Vec::new(),
+        proofs: Vec::new(),
+        declarations: Vec::new(),
+        occurrences: Vec::new(),
+    };
+    let recipe_hash = revendor_live::recipe_hash(&dependency, &catalog.settings.dependencies)
+        .expect("recipe hash");
+    format!(
+        "format = 1\ntool_version = \"0.2.7\"\nname = \"ghost\"\nrecipe_hash = \"{recipe_hash}\"\nversion = \"1.0.0\"\ntag = \"v1.0.0\"\n"
+    )
+}
+
+fn orphan_component_lock(name: &str) -> String {
+    let lock = Lock {
+        format: LOCK_FORMAT,
+        tool_version: "0.2.7".to_owned(),
+        name: name.to_owned(),
+        version: "1.0.0".to_owned(),
+        tag: "v1.0.0".to_owned(),
+        commit: "a".repeat(40),
+        verified: true,
+        digest: format!("sha256:{}", "b".repeat(64)),
+        digest_kind: DigestKind::Asset,
+        source_ref: "release-asset:1".to_owned(),
+        file: format!("{name}/manifests/{name}-v1.0.0.yaml"),
+        size: 1,
+        hold: false,
+    };
+    lock.to_toml().expect("serialize lock")
 }
 
 fn write_lock(root: &Path, name: &str, content: &str) {
@@ -212,7 +268,7 @@ source = { kind = "github.release", repository = "owner/demo", tag = "v{version}
 #[test]
 fn explain_prints_json_wrapper_human_policy_and_lock_details() {
     let directory = fixture();
-    write_lock(directory.path(), "demo", &matching_lock());
+    write_lock(directory.path(), "demo", &matching_lock(directory.path()));
 
     for arguments in [["explain", "demo", "--json"], ["--json", "explain", "demo"]] {
         let output = run_revendor(directory.path(), &arguments);
@@ -393,7 +449,7 @@ fn check_rejects_dependency_lock_dir_equal_to_component_lock_dir() {
     write(
         directory.path(),
         "revendor/locks/demo.toml",
-        &matching_lock(),
+        &matching_lock(directory.path()),
     );
 
     let output = run_revendor(directory.path(), &["check"]);
@@ -415,7 +471,7 @@ fn check_declaration_only_catalog_without_component_lock_dir_succeeds() {
         "apps/demo/values.yaml",
         "image:\n  tag: \"1.2.3\"\n",
     );
-    write_lock(directory.path(), "demo", &matching_lock());
+    write_lock(directory.path(), "demo", &matching_lock(directory.path()));
     assert!(
         !directory.path().join("revendor/locks").exists(),
         "fixture must not create the component lock directory"
@@ -434,9 +490,51 @@ fn check_declaration_only_catalog_without_component_lock_dir_succeeds() {
 }
 
 #[test]
+fn check_declaration_only_catalog_rejects_orphan_and_malformed_component_locks() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    write(directory.path(), "catalog.toml", CATALOG);
+    write(
+        directory.path(),
+        "apps/demo/values.yaml",
+        "image:\n  tag: \"1.2.3\"\n",
+    );
+    write_lock(directory.path(), "demo", &matching_lock(directory.path()));
+    fs::create_dir_all(directory.path().join("revendor/locks"))
+        .expect("create component lock directory");
+
+    write(
+        directory.path(),
+        "revendor/locks/orphan.toml",
+        &orphan_component_lock("orphan"),
+    );
+    let output = run_revendor(directory.path(), &["check"]);
+    assert!(!output.status.success());
+    let error = stderr(&output);
+    assert!(error.contains("component=orphan"), "{error}");
+    assert!(
+        error.contains("lock has no matching catalog component"),
+        "{error}"
+    );
+
+    fs::remove_file(directory.path().join("revendor/locks/orphan.toml"))
+        .expect("remove orphan lock");
+    write(
+        directory.path(),
+        "revendor/locks/malformed.toml",
+        "not valid toml [[[",
+    );
+    let output = run_revendor(directory.path(), &["check"]);
+    assert!(!output.status.success());
+    let error = stderr(&output);
+    assert!(error.contains("component=malformed"), "{error}");
+    assert!(error.contains("invalid TOML"), "{error}");
+    assert!(error.contains("malformed.toml"), "{error}");
+}
+
+#[test]
 fn check_accepts_matching_lock_and_ignores_unaccepted_discovered_occurrences() {
     let directory = fixture();
-    write_lock(directory.path(), "demo", &matching_lock());
+    write_lock(directory.path(), "demo", &matching_lock(directory.path()));
     let output = run_revendor(directory.path(), &["check"]);
     assert_success(&output);
     assert!(
@@ -460,6 +558,7 @@ fn check_accepts_matching_lock_and_ignores_unaccepted_discovered_occurrences() {
         "apps/other/values.yaml",
         "image:\n  tag: \"1.2.3\"\n",
     );
+    write_lock(directory.path(), "demo", &matching_lock(directory.path()));
     let output = run_revendor(directory.path(), &["check"]);
     assert_success(&output);
     assert!(stdout(&output).contains("1 live dependencies, 1 dependency lock(s)"));
@@ -469,7 +568,7 @@ fn check_accepts_matching_lock_and_ignores_unaccepted_discovered_occurrences() {
 #[test]
 fn check_reports_lock_drift_and_missing_locked_occurrences() {
     let directory = fixture();
-    write_lock(directory.path(), "demo", &matching_lock());
+    write_lock(directory.path(), "demo", &matching_lock(directory.path()));
     write(
         directory.path(),
         "apps/demo/values.yaml",
@@ -491,7 +590,8 @@ fn check_reports_lock_drift_and_missing_locked_occurrences() {
     write_lock(
         directory.path(),
         "demo",
-        &matching_lock().replace("apps/demo/values.yaml", "apps/missing/values.yaml"),
+        &matching_lock(directory.path())
+            .replace("apps/demo/values.yaml", "apps/missing/values.yaml"),
     );
     let output = run_revendor(directory.path(), &["check"]);
     assert!(!output.status.success());
@@ -505,7 +605,7 @@ fn check_reports_lock_drift_and_missing_locked_occurrences() {
 #[test]
 fn check_reports_adapter_version_artifact_and_observed_version_drift() {
     let directory = fixture();
-    let base = matching_lock();
+    let base = matching_lock(directory.path());
     let cases = [
         (
             "adapter_version",
@@ -565,16 +665,21 @@ fn check_reports_missing_declaration_lock_orphan_and_invalid_lock() {
     assert!(!output.status.success());
     let error = stderr(&output);
     assert!(error.contains("no dependency lock"), "{error}");
-    assert!(error.contains("revendor adopt demo"), "{error}");
+    assert!(
+        error.contains("no dependency lock at revendor/dependency-locks/demo.toml"),
+        "{error}"
+    );
+    assert!(
+        error.contains("live dependency adoption is not implemented yet"),
+        "{error}"
+    );
+    assert!(!error.contains("revendor adopt demo"), "{error}");
 
-    write_lock(directory.path(), "demo", &matching_lock());
+    write_lock(directory.path(), "demo", &matching_lock(directory.path()));
     write_lock(
         directory.path(),
         "ghost",
-        &format!(
-            "format = 1\ntool_version = \"0.2.7\"\nname = \"ghost\"\nrecipe_hash = \"sha256:{}\"\nversion = \"1.0.0\"\ntag = \"v1.0.0\"\n",
-            "a".repeat(64)
-        ),
+        &orphan_dependency_lock(directory.path()),
     );
     let output = run_revendor(directory.path(), &["check"]);
     assert!(!output.status.success());
@@ -599,6 +704,58 @@ fn check_reports_missing_declaration_lock_orphan_and_invalid_lock() {
     assert!(error.contains("dependency lock \"demo\""), "{error}");
 }
 
+#[test]
+fn check_reports_recipe_drift_when_declaration_source_policy_or_proof_changes() {
+    let directory = fixture();
+    write_lock(directory.path(), "demo", &matching_lock(directory.path()));
+    let variants = [
+        (
+            "source",
+            CATALOG.replace(
+                "repository = \"owner/demo\"",
+                "repository = \"owner/other\"",
+            ),
+        ),
+        (
+            "policy",
+            CATALOG.replace("max_bump = \"patch\"", "max_bump = \"major\""),
+        ),
+        (
+            "proof",
+            CATALOG.replace("release = \"demo\"", "release = \"other\""),
+        ),
+    ];
+    for (field, catalog) in variants {
+        write(directory.path(), "catalog.toml", &catalog);
+        let output = run_revendor(directory.path(), &["check"]);
+        assert!(!output.status.success(), "{field}: check should fail");
+        let error = stderr(&output);
+        assert!(error.contains("dependency=demo"), "{field}: {error}");
+        assert!(error.contains("recipe"), "{field}: {error}");
+        assert!(error.contains("expected recipe_hash"), "{field}: {error}");
+    }
+}
+
+#[test]
+fn check_rejects_malformed_recipe_hash() {
+    let directory = fixture();
+    write_lock(
+        directory.path(),
+        "demo",
+        &lock_with_recipe_hash("sha256:xyz"),
+    );
+    let output = run_revendor(directory.path(), &["check"]);
+    assert!(!output.status.success());
+    let error = stderr(&output);
+    assert!(error.contains("dependency=demo"), "{error}");
+    assert!(error.contains("recipe_hash"), "{error}");
+    assert!(
+        error.contains("is not sha256:<64 lowercase hex>"),
+        "{error}"
+    );
+    assert!(!error.contains("recipe drifted"), "{error}");
+}
+
 #[cfg(unix)]
 #[test]
 fn check_and_explain_reject_symlinked_dependency_lock_file_outside_root() {
@@ -607,7 +764,7 @@ fn check_and_explain_reject_symlinked_dependency_lock_file_outside_root() {
     let directory = fixture();
     let outside = tempfile::tempdir().expect("outside tempdir");
     let external_lock = outside.path().join("demo.toml");
-    let external = matching_lock().replace(
+    let external = matching_lock(directory.path()).replace(
         "tool_version = \"0.2.7\"",
         "tool_version = \"EXTERNAL_MARKER\"",
     );
@@ -647,7 +804,7 @@ fn check_and_explain_reject_symlinked_dependency_lock_directory_outside_root() {
 
     let directory = fixture();
     let outside = tempfile::tempdir().expect("outside tempdir");
-    let external = matching_lock().replace(
+    let external = matching_lock(directory.path()).replace(
         "tool_version = \"0.2.7\"",
         "tool_version = \"EXTERNAL_MARKER\"",
     );

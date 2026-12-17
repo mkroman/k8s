@@ -257,9 +257,16 @@ impl OciReference {
     }
 
     /// Returns the canonical Docker Hub registry name.
+    ///
+    /// The default HTTPS port `:443` is dropped before lowercasing and Docker
+    /// Hub alias normalization, so `docker.io:443/nginx`,
+    /// `index.docker.io:443/library/nginx`, and `registry-1.docker.io/nginx` all
+    /// canonicalize to `docker.io`. A non-Docker-Hub registry keeps its
+    /// canonical lowercase host without a default `:443` port.
     #[must_use]
     pub fn canonical_registry(&self) -> String {
         let spelling = self.registry.as_deref().unwrap_or("docker.io");
+        let spelling = strip_default_https_port(spelling);
         let lower = spelling.to_ascii_lowercase();
         match lower.as_str() {
             "index.docker.io" | "registry-1.docker.io" => "docker.io".to_owned(),
@@ -624,6 +631,17 @@ pub enum ImageUpdateError {
     },
 }
 
+fn strip_default_https_port(registry: &str) -> &str {
+    let Some((host, port)) = registry.rsplit_once(':') else {
+        return registry;
+    };
+    if !host.is_empty() && port.parse::<u16>() == Ok(443) {
+        host
+    } else {
+        registry
+    }
+}
+
 fn validate_registry(registry: &str) -> Result<(), &'static str> {
     if registry.is_empty() {
         return Err("registry is empty");
@@ -717,6 +735,7 @@ mod tests {
     use super::{ImageTag, ImageUpdate, OciReference};
     use crate::digest::Digest;
 
+    const DIGEST_HEX: &str = "66a6306db78bf2dbf3487f293aa8d6990d8e506fdffab9cc43fe422becf886e4";
     const DIGEST: &str = "sha256:66a6306db78bf2dbf3487f293aa8d6990d8e506fdffab9cc43fe422becf886e4";
 
     #[test]
@@ -766,6 +785,101 @@ mod tests {
         assert_eq!(
             index.render_full(),
             "index.docker.io/library/busybox:1.37.0"
+        );
+    }
+
+    #[test]
+    fn canonicalizes_registry_aliases_with_and_without_default_https_port() {
+        let digest = format!("sha256:{DIGEST_HEX}");
+        let cases = [
+            ("nginx", "docker.io", "docker.io/library/nginx", "nginx"),
+            (
+                "library/nginx",
+                "docker.io",
+                "docker.io/library/nginx",
+                "library/nginx",
+            ),
+            (
+                "docker.io/nginx",
+                "docker.io",
+                "docker.io/library/nginx",
+                "docker.io/nginx",
+            ),
+            (
+                "docker.io:443/nginx",
+                "docker.io",
+                "docker.io/library/nginx",
+                "docker.io:443/nginx",
+            ),
+            (
+                "index.docker.io/library/nginx",
+                "docker.io",
+                "docker.io/library/nginx",
+                "index.docker.io/library/nginx",
+            ),
+            (
+                "index.docker.io:443/library/nginx",
+                "docker.io",
+                "docker.io/library/nginx",
+                "index.docker.io:443/library/nginx",
+            ),
+            (
+                "registry-1.docker.io/library/nginx",
+                "docker.io",
+                "docker.io/library/nginx",
+                "registry-1.docker.io/library/nginx",
+            ),
+            (
+                "registry-1.docker.io:443/library/nginx",
+                "docker.io",
+                "docker.io/library/nginx",
+                "registry-1.docker.io:443/library/nginx",
+            ),
+            (
+                "ghcr.io/org/app",
+                "ghcr.io",
+                "ghcr.io/org/app",
+                "ghcr.io/org/app",
+            ),
+            (
+                "GHCR.IO:443/org/app",
+                "ghcr.io",
+                "ghcr.io/org/app",
+                "GHCR.IO:443/org/app",
+            ),
+            (
+                "registry.example.com:443/org/app",
+                "registry.example.com",
+                "registry.example.com/org/app",
+                "registry.example.com:443/org/app",
+            ),
+            (
+                "localhost:443/org/app",
+                "localhost",
+                "localhost/org/app",
+                "localhost:443/org/app",
+            ),
+        ];
+        for (input, registry, repository, rendered) in cases {
+            let reference =
+                OciReference::parse(input).unwrap_or_else(|error| panic!("{input}: {error}"));
+            assert_eq!(reference.canonical_registry(), registry, "{input}");
+            assert_eq!(reference.canonical_repository(), repository, "{input}");
+            assert_eq!(reference.render_repository(), rendered, "{input}");
+        }
+
+        let pinned = OciReference::parse(&format!("docker.io:443/nginx:1.37.0@{digest}"))
+            .expect("tag and digest with default port");
+        assert_eq!(pinned.registry_spelling(), Some("docker.io:443"));
+        assert_eq!(pinned.tag().map(ImageTag::as_str), Some("1.37.0"));
+        assert_eq!(pinned.digest().map(Digest::as_str), Some(digest.as_str()));
+        assert_eq!(
+            pinned.render_full(),
+            format!("docker.io:443/nginx:1.37.0@{digest}")
+        );
+        assert_eq!(
+            pinned.canonical_identity(),
+            format!("docker.io/library/nginx:1.37.0@{digest}")
         );
     }
 

@@ -12,6 +12,7 @@ pub mod discovery;
 pub mod edit;
 pub mod error;
 pub mod oci;
+pub mod recipe;
 pub mod validation;
 pub mod version;
 pub mod yaml;
@@ -35,6 +36,7 @@ pub use error::{LiveError, Result};
 pub use oci::{
     ImageTag, ImageTagError, ImageUpdate, ImageUpdateError, OciReference, OciReferenceError,
 };
+pub use recipe::{RecipeError, recipe_hash};
 pub use version::{VersionFormat, VersionFormatError, compare_semver, parse_semver};
 pub use yaml::{
     BlockScalarNode, BlockScalarStyle, Chomping, MappingNode, ResolvedNode, ScalarNode,

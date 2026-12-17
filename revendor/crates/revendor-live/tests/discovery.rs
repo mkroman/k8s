@@ -10,7 +10,9 @@ use revendor_core::{
     PinPolicy, ProofConfig, Representation, Settings, WorkflowEnvLayout, WorkflowScope,
 };
 use revendor_live::{
-    DependencySourceSpec, DiscoveredDependency, Discovery, DiscoveryError, discover,
+    DependencySourceSpec, DiscoveredDependency, Discovery, DiscoveryError, ImageTag, ImageUpdate,
+    WorkflowEnvLayout as EditWorkflowEnvLayout, WorkflowEnvScope, WorkflowImageEnvRequest,
+    discover, workflow_image_env,
 };
 use tempfile::tempdir;
 
@@ -1350,14 +1352,15 @@ fn walk_skips_symlinks_and_non_utf8_files() {
 }
 
 #[test]
-fn workflow_shadowing_suppresses_wider_scope_occurrences() {
+#[allow(clippy::too_many_lines)]
+fn workflow_discovers_workflow_job_and_step_occurrences_independently() {
     let directory = tempdir().expect("tempdir");
     let root = directory.path();
     write(
         root,
         ".github/workflows/ci.yaml",
         "\
-name: Shadow
+name: Overrides
 env:
   IMAGE: ghcr.io/org/workflow:v1.0.0
   KEEP_IMAGE: ghcr.io/org/keep:v1.1.0
@@ -1393,7 +1396,7 @@ jobs:
 ",
     );
     let catalog = make_catalog(Managers::default(), Vec::new());
-    let discovery = discover(root, &catalog).expect("discover shadowed workflow");
+    let discovery = discover(root, &catalog).expect("discover overridden workflow");
     assert_eq!(
         discovery
             .dependencies
@@ -1402,17 +1405,22 @@ jobs:
             .collect::<Vec<_>>(),
         [
             "ghcr-io-org-job",
+            "ghcr-io-org-job-shadowed",
             "ghcr-io-org-keep",
+            "ghcr-io-org-split",
+            "ghcr-io-org-split-job",
             "ghcr-io-org-step",
             "ghcr-io-org-step-override",
             "ghcr-io-org-step-shadow-only",
+            "ghcr-io-org-workflow",
+            "ghcr-io-org-workflow-step-only",
         ]
     );
     let keep = discovery
         .dependencies
         .iter()
         .find(|dependency| dependency.name == "ghcr-io-org-keep")
-        .expect("unshadowed workflow env");
+        .expect("workflow env");
     assert_eq!(
         keep.occurrences[0].locator,
         OccurrenceLocator::WorkflowEnv {
@@ -1422,6 +1430,170 @@ jobs:
             },
         }
     );
+    let workflow = discovery
+        .dependencies
+        .iter()
+        .find(|dependency| dependency.name == "ghcr-io-org-workflow")
+        .expect("shadowed workflow env");
+    assert_eq!(workflow.occurrences.len(), 1);
+    assert_eq!(
+        workflow.occurrences[0].locator,
+        OccurrenceLocator::WorkflowEnv {
+            scope: WorkflowScope::Workflow {},
+            layout: WorkflowEnvLayout::Inline {
+                env: "IMAGE".to_owned(),
+            },
+        }
+    );
+    let workflow_step_only = discovery
+        .dependencies
+        .iter()
+        .find(|dependency| dependency.name == "ghcr-io-org-workflow-step-only")
+        .expect("workflow env shadowed by a step");
+    assert_eq!(workflow_step_only.occurrences.len(), 1);
+    assert_eq!(
+        workflow_step_only.occurrences[0].locator,
+        OccurrenceLocator::WorkflowEnv {
+            scope: WorkflowScope::Workflow {},
+            layout: WorkflowEnvLayout::Inline {
+                env: "STEP_ONLY_IMAGE".to_owned(),
+            },
+        }
+    );
+    let step_only = discovery
+        .dependencies
+        .iter()
+        .find(|dependency| dependency.name == "ghcr-io-org-step-shadow-only")
+        .expect("step env override");
+    assert_eq!(step_only.occurrences.len(), 1);
+    assert_eq!(
+        step_only.occurrences[0].locator,
+        OccurrenceLocator::WorkflowEnv {
+            scope: WorkflowScope::Step {
+                job: "step-shadow".to_owned(),
+                step: "one".to_owned(),
+            },
+            layout: WorkflowEnvLayout::Inline {
+                env: "STEP_ONLY_IMAGE".to_owned(),
+            },
+        }
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn workflow_scope_overrides_are_discovered_and_editable_without_rewriting_narrower_scope() {
+    let directory = tempdir().expect("tempdir");
+    let root = directory.path();
+    let source = "\
+name: Overrides
+env:
+  IMAGE: ghcr.io/org/app:1.0.0
+jobs:
+  override:
+    env:
+      IMAGE: ghcr.io/org/app:2.0.0
+    steps:
+      - run: echo override
+  inherit:
+    steps:
+      - run: echo $IMAGE
+  job:
+    env:
+      JOB_IMAGE: ghcr.io/org/job:1.0.0
+    steps:
+      - id: override
+        env:
+          JOB_IMAGE: ghcr.io/org/job:2.0.0
+        run: echo override
+      - id: inherit
+        run: echo $JOB_IMAGE
+";
+    write(root, ".github/workflows/ci.yaml", source);
+    let catalog = make_catalog(Managers::default(), Vec::new());
+    let discovery = discover(root, &catalog).expect("discover workflow overrides");
+
+    let app = discovery
+        .dependencies
+        .iter()
+        .find(|dependency| dependency.name == "ghcr-io-org-app")
+        .expect("workflow image dependency");
+    let app_scopes: Vec<WorkflowScope> = app
+        .occurrences
+        .iter()
+        .filter_map(|occurrence| match &occurrence.locator {
+            OccurrenceLocator::WorkflowEnv { scope, .. } => Some(scope.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(app_scopes.len(), 2);
+    assert!(app_scopes.contains(&WorkflowScope::Workflow {}));
+    assert!(app_scopes.contains(&WorkflowScope::Job {
+        job: "override".to_owned(),
+    }));
+
+    let job = discovery
+        .dependencies
+        .iter()
+        .find(|dependency| dependency.name == "ghcr-io-org-job")
+        .expect("job image dependency");
+    let job_scopes: Vec<WorkflowScope> = job
+        .occurrences
+        .iter()
+        .filter_map(|occurrence| match &occurrence.locator {
+            OccurrenceLocator::WorkflowEnv { scope, .. } => Some(scope.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(job_scopes.len(), 2);
+    assert!(job_scopes.contains(&WorkflowScope::Job {
+        job: "job".to_owned(),
+    }));
+    assert!(job_scopes.contains(&WorkflowScope::Step {
+        job: "job".to_owned(),
+        step: "override".to_owned(),
+    }));
+
+    let tag = |value| ImageTag::parse(value).expect("tag");
+    let workflow_edit = workflow_image_env(
+        source,
+        &WorkflowImageEnvRequest {
+            file: ".github/workflows/ci.yaml".to_owned(),
+            scope: WorkflowEnvScope::Workflow,
+            layout: EditWorkflowEnvLayout::Single {
+                image_env: "IMAGE".to_owned(),
+            },
+            update: ImageUpdate::tag_only(tag("1.1.0")),
+        },
+    )
+    .expect("edit workflow scope");
+    let edited = workflow_edit.apply().expect("apply workflow edit");
+    assert_eq!(
+        edited,
+        source.replace("ghcr.io/org/app:1.0.0", "ghcr.io/org/app:1.1.0")
+    );
+    assert!(edited.contains("IMAGE: ghcr.io/org/app:2.0.0"));
+
+    let job_edit = workflow_image_env(
+        source,
+        &WorkflowImageEnvRequest {
+            file: ".github/workflows/ci.yaml".to_owned(),
+            scope: WorkflowEnvScope::Job {
+                job: "job".to_owned(),
+            },
+            layout: EditWorkflowEnvLayout::Single {
+                image_env: "JOB_IMAGE".to_owned(),
+            },
+            update: ImageUpdate::tag_only(tag("1.1.0")),
+        },
+    )
+    .expect("edit job scope");
+    let edited = job_edit.apply().expect("apply job edit");
+    assert_eq!(
+        edited,
+        source.replace("ghcr.io/org/job:1.0.0", "ghcr.io/org/job:1.1.0")
+    );
+    assert!(edited.contains("JOB_IMAGE: ghcr.io/org/job:2.0.0"));
 }
 
 #[test]

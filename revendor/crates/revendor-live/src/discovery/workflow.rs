@@ -1,4 +1,10 @@
 //! GitHub Actions manager discovery for image `env` variables.
+//!
+//! Workflow, job, and step `env` scopes are discovered independently. A
+//! narrower scope that redefines an environment variable does not suppress a
+//! wider scope occurrence, because other jobs or steps can still inherit the
+//! wider value. Ambiguous or unnamed step scopes, invalid environment variable
+//! names, and template expressions are skipped.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -59,14 +65,9 @@ struct PendingOccurrence {
     occurrence: DiscoveredOccurrence,
 }
 
-struct EnvScope {
-    candidates: Vec<PendingOccurrence>,
-}
-
 struct JobScopes {
-    scope: Option<EnvScope>,
-    steps: Vec<EnvScope>,
-    step_shadow_keys: BTreeSet<String>,
+    scope: Vec<PendingOccurrence>,
+    steps: Vec<Vec<PendingOccurrence>>,
 }
 
 fn discover_workflow(
@@ -78,34 +79,22 @@ fn discover_workflow(
     let Some(root_mapping) = tree::mapping(root) else {
         return Ok(());
     };
-    let workflow_scope = tree::mapping_entry(root_mapping, "env").map(|env| {
+    let mut pending = Vec::new();
+    if let Some(env) = tree::mapping_entry(root_mapping, "env") {
         let parsed = parse_env(env);
-        EnvScope {
-            candidates: discover_scope_candidates(file, &WorkflowScope::Workflow {}, &parsed.vars),
-        }
-    });
-    let mut workflow_shadow_keys = BTreeSet::new();
+        pending.extend(discover_scope_candidates(
+            file,
+            &WorkflowScope::Workflow {},
+            &parsed.vars,
+        ));
+    }
     let jobs_data = tree::mapping_entry(root_mapping, "jobs")
         .and_then(tree::mapping)
-        .map_or_default(|all_jobs| collect_job_scopes(file, all_jobs, &mut workflow_shadow_keys));
-    let mut pending = Vec::new();
-    if let Some(workflow_scope) = workflow_scope {
-        for candidate in workflow_scope.candidates {
-            if !is_shadowed(&candidate.occurrence, &workflow_shadow_keys) {
-                pending.push(candidate);
-            }
-        }
-    }
+        .map_or_default(|all_jobs| collect_job_scopes(file, all_jobs));
     for job in jobs_data {
-        if let Some(scope) = job.scope {
-            for candidate in scope.candidates {
-                if !is_shadowed(&candidate.occurrence, &job.step_shadow_keys) {
-                    pending.push(candidate);
-                }
-            }
-        }
+        pending.extend(job.scope);
         for step in job.steps {
-            pending.extend(step.candidates);
+            pending.extend(step);
         }
     }
     for candidate in pending {
@@ -114,11 +103,7 @@ fn discover_workflow(
     Ok(())
 }
 
-fn collect_job_scopes(
-    file: &str,
-    all_jobs: &crate::yaml::Mapping,
-    workflow_shadow_keys: &mut BTreeSet<String>,
-) -> Vec<JobScopes> {
+fn collect_job_scopes(file: &str, all_jobs: &crate::yaml::Mapping) -> Vec<JobScopes> {
     let mut jobs_data = Vec::new();
     for job_entry in &all_jobs.entries {
         if job_entry.merge {
@@ -129,22 +114,18 @@ fn collect_job_scopes(
         };
         let job = &job_entry.key;
         let job_valid = valid_scope_name(job);
-        let mut scope = None;
+        let mut scope = Vec::new();
         if let Some(env) = tree::mapping_entry(current_job, "env") {
             let parsed = parse_env(env);
-            workflow_shadow_keys.extend(parsed.keys.iter().cloned());
             if job_valid {
-                scope = Some(EnvScope {
-                    candidates: discover_scope_candidates(
-                        file,
-                        &WorkflowScope::Job { job: job.clone() },
-                        &parsed.vars,
-                    ),
-                });
+                scope = discover_scope_candidates(
+                    file,
+                    &WorkflowScope::Job { job: job.clone() },
+                    &parsed.vars,
+                );
             }
         }
         let mut steps = Vec::new();
-        let mut step_shadow_keys = BTreeSet::new();
         if let Some(steps_node) = tree::mapping_entry(current_job, "steps")
             && let Some(step_items) = tree::sequence(steps_node)
         {
@@ -158,8 +139,6 @@ fn collect_job_scopes(
                     continue;
                 };
                 let parsed = parse_env(env);
-                step_shadow_keys.extend(parsed.keys.iter().cloned());
-                workflow_shadow_keys.extend(parsed.keys.iter().cloned());
                 let Some(step_identifier) = identifiers.get(index).and_then(Option::as_deref)
                 else {
                     continue;
@@ -167,47 +146,19 @@ fn collect_job_scopes(
                 if !job_valid {
                     continue;
                 }
-                steps.push(EnvScope {
-                    candidates: discover_scope_candidates(
-                        file,
-                        &WorkflowScope::Step {
-                            job: job.clone(),
-                            step: step_identifier.to_owned(),
-                        },
-                        &parsed.vars,
-                    ),
-                });
+                steps.push(discover_scope_candidates(
+                    file,
+                    &WorkflowScope::Step {
+                        job: job.clone(),
+                        step: step_identifier.to_owned(),
+                    },
+                    &parsed.vars,
+                ));
             }
         }
-        jobs_data.push(JobScopes {
-            scope,
-            steps,
-            step_shadow_keys,
-        });
+        jobs_data.push(JobScopes { scope, steps });
     }
     jobs_data
-}
-
-fn is_shadowed(occurrence: &DiscoveredOccurrence, narrower_keys: &BTreeSet<String>) -> bool {
-    let OccurrenceLocator::WorkflowEnv { layout, .. } = &occurrence.locator else {
-        return false;
-    };
-    match layout {
-        WorkflowEnvLayout::Inline { env } => narrower_keys.contains(env),
-        WorkflowEnvLayout::SplitImageDigest {
-            image_env,
-            digest_env,
-        } => narrower_keys.contains(image_env) || narrower_keys.contains(digest_env),
-        WorkflowEnvLayout::SplitRepositoryTagDigest {
-            repository_env,
-            tag_env,
-            digest_env,
-        } => {
-            narrower_keys.contains(repository_env)
-                || narrower_keys.contains(tag_env)
-                || narrower_keys.contains(digest_env)
-        }
-    }
 }
 
 struct StepNames {
@@ -280,21 +231,18 @@ struct EnvVar<'a> {
 }
 
 struct ParsedEnv<'a> {
-    keys: BTreeSet<String>,
     vars: Vec<EnvVar<'a>>,
 }
 
 fn parse_env(env_node: &Node) -> ParsedEnv<'_> {
-    let mut keys = BTreeSet::new();
     let mut vars = Vec::new();
     let Some(mapping) = tree::mapping(env_node) else {
-        return ParsedEnv { keys, vars };
+        return ParsedEnv { vars };
     };
     for entry in &mapping.entries {
         if entry.merge {
             continue;
         }
-        keys.insert(entry.key.clone());
         if !valid_env_name(&entry.key) {
             continue;
         }
@@ -306,7 +254,7 @@ fn parse_env(env_node: &Node) -> ParsedEnv<'_> {
             value,
         });
     }
-    ParsedEnv { keys, vars }
+    ParsedEnv { vars }
 }
 
 fn discover_scope_candidates(

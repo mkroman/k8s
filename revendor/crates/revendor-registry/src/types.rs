@@ -17,11 +17,13 @@ const DOCKER_HUB_ALIASES: &[&str] = &["docker.io", "index.docker.io", "registry-
 ///
 /// Input mirrors OCI image references without a tag or digest:
 /// `registry/repository`, with Docker Hub implied when the first path
-/// component is not a registry host (no `.`, `:` or `localhost`). Docker Hub
-/// aliases `docker.io`, `index.docker.io` and `registry-1.docker.io`
-/// canonicalize to `registry-1.docker.io`, and a single-component Docker Hub
-/// repository gains the `library/` namespace (`nginx` and
-/// `docker.io/library/nginx` both become `registry-1.docker.io/library/nginx`).
+/// component is not a registry host (no `.`, `:` or `localhost`). The default
+/// HTTPS port `:443` is dropped from every registry host before normalization.
+/// Docker Hub aliases `docker.io`, `index.docker.io` and
+/// `registry-1.docker.io` (with or without `:443`) canonicalize to
+/// `registry-1.docker.io`, and a single-component Docker Hub repository gains
+/// the `library/` namespace (`nginx`, `docker.io:443/nginx`, and
+/// `docker.io/library/nginx` all become `registry-1.docker.io/library/nginx`).
 ///
 /// Inputs with a URL scheme such as `http://` are rejected because registry
 /// endpoints are always constructed over HTTPS; tests can point a
@@ -198,8 +200,8 @@ fn canonical_registry(registry: &str) -> Result<(String, bool)> {
         return Ok((DOCKER_HUB_REGISTRY.to_owned(), true));
     }
     let canonical = match port {
+        None | Some(443) => host,
         Some(port) => format!("{host}:{port}"),
-        None => host,
     };
     Ok((canonical, false))
 }
@@ -459,12 +461,27 @@ mod tests {
             ("library/nginx", "registry-1.docker.io", "library/nginx"),
             ("docker.io/nginx", "registry-1.docker.io", "library/nginx"),
             (
+                "docker.io:443/nginx",
+                "registry-1.docker.io",
+                "library/nginx",
+            ),
+            (
                 "index.docker.io/library/nginx",
                 "registry-1.docker.io",
                 "library/nginx",
             ),
             (
+                "index.docker.io:443/library/nginx",
+                "registry-1.docker.io",
+                "library/nginx",
+            ),
+            (
                 "registry-1.docker.io/library/nginx",
+                "registry-1.docker.io",
+                "library/nginx",
+            ),
+            (
+                "registry-1.docker.io:443/library/nginx",
                 "registry-1.docker.io",
                 "library/nginx",
             ),
@@ -475,6 +492,36 @@ mod tests {
                 "library/nginx",
             ),
             ("owner/app", "registry-1.docker.io", "owner/app"),
+        ];
+        for (input, registry, repository) in cases {
+            let parsed = RegistryRepository::parse(input)?;
+            assert_eq!(parsed.registry(), registry, "registry for {input}");
+            assert_eq!(parsed.repository(), repository, "repository for {input}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn strips_default_https_port_for_non_hub_registries() -> Result<(), RegistryError> {
+        let cases = [
+            ("ghcr.io/argoproj/argo-cd", "ghcr.io", "argoproj/argo-cd"),
+            (
+                "ghcr.io:443/argoproj/argo-cd",
+                "ghcr.io",
+                "argoproj/argo-cd",
+            ),
+            (
+                "GHCR.IO:443/argoproj/argo-cd",
+                "ghcr.io",
+                "argoproj/argo-cd",
+            ),
+            (
+                "registry.example.com:443/owner/app",
+                "registry.example.com",
+                "owner/app",
+            ),
+            ("localhost:443/owner/app", "localhost", "owner/app"),
+            ("localhost:5000/owner/app", "localhost:5000", "owner/app"),
         ];
         for (input, registry, repository) in cases {
             let parsed = RegistryRepository::parse(input)?;

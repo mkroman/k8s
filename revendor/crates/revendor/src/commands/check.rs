@@ -15,11 +15,8 @@ use crate::context::{Context, resolve_repo_path_without_symlinks};
 pub(super) fn run(context: &Context) -> Result<i32> {
     use miette::IntoDiagnostic as _;
 
-    let core_issues: Vec<CheckIssue> = if context.catalog.components.is_empty() {
-        Vec::new()
-    } else {
-        check::check(&context.root, &context.catalog).into_diagnostic()?
-    };
+    let core_issues: Vec<CheckIssue> =
+        check::check(&context.root, &context.catalog).into_diagnostic()?;
     let (live_issues, live_summary) = check_live(context)?;
     for issue in &core_issues {
         match &issue.component {
@@ -162,7 +159,13 @@ fn check_live(context: &Context) -> Result<(Vec<LiveIssue>, Option<LiveSummary>)
         };
         issues.extend(lock_issues);
         if let Some(discovery) = &discovery {
-            check_discovered_against_locks(discovery, &locks, lock_dir_relative, &mut issues);
+            check_discovered_against_locks(
+                discovery,
+                &locks,
+                lock_dir_relative,
+                &context.catalog.settings.dependencies,
+                &mut issues,
+            );
         }
         locks
     } else {
@@ -311,6 +314,7 @@ fn check_discovered_against_locks(
     discovery: &revendor_live::Discovery,
     dependency_locks: &LoadedLocks,
     lock_dir_relative: &str,
+    dependency_defaults: &revendor_core::DependencySettings,
     issues: &mut Vec<LiveIssue>,
 ) {
     for (name, lock) in &dependency_locks.loaded {
@@ -319,7 +323,7 @@ fn check_discovered_against_locks(
             .iter()
             .find(|dependency| dependency.name.as_str() == name.as_str())
         {
-            check_occurrences(name, lock, dependency, issues);
+            check_occurrences(name, lock, dependency, dependency_defaults, issues);
         } else {
             issues.push(LiveIssue::new(
                 Some(name),
@@ -334,8 +338,7 @@ fn check_discovered_against_locks(
             issues.push(LiveIssue::new(
                 Some(&dependency.name),
                 format!(
-                    "no dependency lock at {path}; run `revendor adopt {}`",
-                    dependency.name
+                    "no dependency lock at {path}; live dependency adoption is not implemented yet"
                 ),
             ));
         }
@@ -346,8 +349,28 @@ fn check_occurrences(
     name: &str,
     lock: &DependencyLock,
     dependency: &DiscoveredDependency,
+    dependency_defaults: &revendor_core::DependencySettings,
     issues: &mut Vec<LiveIssue>,
 ) {
+    let expected_recipe_hash = match revendor_live::recipe_hash(dependency, dependency_defaults) {
+        Ok(hash) => hash,
+        Err(error) => {
+            issues.push(LiveIssue::new(
+                Some(name),
+                format!("cannot compute dependency recipe hash: {error}"),
+            ));
+            return;
+        }
+    };
+    if lock.recipe_hash != expected_recipe_hash {
+        issues.push(LiveIssue::new(
+            Some(name),
+            format!(
+                "dependency recipe drifted: lock recipe_hash {} does not match expected recipe_hash {expected_recipe_hash}",
+                lock.recipe_hash
+            ),
+        ));
+    }
     for locked in &lock.occurrences {
         let label = locator_label(&locked.locator);
         let Some(discovered) = dependency.occurrences.iter().find(|occurrence| {

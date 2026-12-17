@@ -1,4 +1,9 @@
 //! Workflow `env` image-reference adapter.
+//!
+//! Each workflow, job, or step scope is updated independently. A narrower
+//! scope that overrides a managed environment variable is preserved as written
+//! because other jobs or steps can still inherit the wider value and it is the
+//! caller's choice which scope to update.
 
 use crate::digest::Digest;
 use crate::edit::{EditOutcome, SpanEdit};
@@ -8,8 +13,8 @@ use crate::validation::valid_env_name;
 use crate::yaml::{Mapping, Node, ScalarNode, YamlDocument};
 
 use super::{
-    apply_verified, child, expect_mapping, expect_sequence, optional_child, parse_yaml,
-    scalar_edit, scalar_from_node, stage_edits, updated_image, yaml_diagnostic,
+    apply_verified, child, expect_mapping, expect_sequence, parse_yaml, scalar_edit,
+    scalar_from_node, stage_edits, updated_image, yaml_diagnostic,
 };
 
 /// A request to update an image reference in workflow `env` variables.
@@ -112,12 +117,14 @@ pub struct WorkflowImageEnvObserved {
 
 /// Updates a workflow `env` image pin in one scope and layout.
 ///
-/// Narrower scopes that redefine any managed environment variable are rejected
-/// as shadowing; template expressions and non-scalar values are rejected.
+/// Only the selected scope's managed variables are edited. Narrower scopes
+/// that redefine a managed environment variable are left unchanged, so
+/// editing a workflow or job value never rewrites job or step overrides.
+/// Template expressions and non-scalar values are rejected.
 ///
 /// # Errors
 ///
-/// Returns a [`LiveError`] diagnostic for missing/ambiguous scopes, shadowing,
+/// Returns a [`LiveError`] diagnostic for missing/ambiguous scopes,
 /// unsupported YAML shapes, or codec/shape errors.
 pub fn workflow_image_env(
     source: &str,
@@ -127,7 +134,6 @@ pub fn workflow_image_env(
     validate_layout(file, &request.layout)?;
     let document = parse_yaml(file, "workflow env", source)?;
     let target = locate_env(&document, file, &request.scope)?;
-    ensure_not_shadowed(&document, file, &request.scope, &request.layout.names())?;
     let resolved = resolve_scalars(file, &target.env_locator, target.node, &request.layout)?;
     let current = assemble_reference(file, &target.env_locator, &resolved)?;
     let after = updated_image(file, &target.env_locator, &current, &request.update)?;
@@ -317,94 +323,6 @@ fn locate_step<'a>(
             format!("{} matching steps", many.len()),
         )),
     }
-}
-
-fn ensure_not_shadowed(
-    document: &YamlDocument<'_>,
-    file: &str,
-    scope: &WorkflowEnvScope,
-    managed: &[String],
-) -> Result<(), LiveError> {
-    let root = workflow_root(document);
-    match scope {
-        WorkflowEnvScope::Workflow => {
-            let Some(jobs) = optional_child(root, file, "workflow", "jobs")? else {
-                return Ok(());
-            };
-            let jobs_entry_map = expect_mapping(jobs, file, "jobs")?;
-            for entry in &jobs_entry_map.entries {
-                let job_locator = format!("jobs.{}", entry.key);
-                check_env_override(
-                    &entry.value,
-                    file,
-                    &job_locator,
-                    &format!("{job_locator}.env"),
-                    managed,
-                )?;
-                let job_section = expect_mapping(&entry.value, file, &job_locator)?;
-                if let Some(steps_node) = job_section.entry("steps").map(|entry| &entry.value) {
-                    let steps_locator = format!("{job_locator}.steps");
-                    let steps = expect_sequence(steps_node, file, &steps_locator)?;
-                    for (index, step) in steps.items.iter().enumerate() {
-                        let step_index_locator = format!("{steps_locator}[{index}]");
-                        check_env_override(
-                            step,
-                            file,
-                            &step_index_locator,
-                            &format!("{step_index_locator}.env"),
-                            managed,
-                        )?;
-                    }
-                }
-            }
-            Ok(())
-        }
-        WorkflowEnvScope::Job { job } => {
-            let (job, job_locator) = locate_job(document, file, job)?;
-            let job_section = expect_mapping(job, file, &job_locator)?;
-            if let Some(steps_node) = job_section.entry("steps").map(|entry| &entry.value) {
-                let steps_locator = format!("{job_locator}.steps");
-                let steps = expect_sequence(steps_node, file, &steps_locator)?;
-                for (index, step) in steps.items.iter().enumerate() {
-                    let step_index_locator = format!("{steps_locator}[{index}]");
-                    check_env_override(
-                        step,
-                        file,
-                        &step_index_locator,
-                        &format!("{step_index_locator}.env"),
-                        managed,
-                    )?;
-                }
-            }
-            Ok(())
-        }
-        WorkflowEnvScope::Step { .. } => Ok(()),
-    }
-}
-
-fn check_env_override(
-    node: &Node,
-    file: &str,
-    node_locator: &str,
-    env_locator: &str,
-    managed: &[String],
-) -> Result<(), LiveError> {
-    let mapping = expect_mapping(node, file, node_locator)?;
-    let Some(env_node) = mapping.entry("env").map(|entry| &entry.value) else {
-        return Ok(());
-    };
-    let env_mapping = expect_mapping(env_node, file, env_locator)?;
-    for name in managed {
-        if env_mapping.entry(name).is_some() {
-            return Err(LiveError::new(
-                file,
-                format!("{env_locator}.{name}"),
-                "no narrower env override shadowing the edited scope",
-                format!("managed env var {name:?} is redefined here"),
-            ));
-        }
-    }
-    Ok(())
 }
 
 struct ResolvedScalars {
@@ -1086,53 +1004,7 @@ env:
 
     #[test]
     #[allow(clippy::too_many_lines)]
-    fn rejects_shadowing_ambiguous_expressions_and_bad_shapes() {
-        let shadowing = "\
-env:
-  IMAGE: ghcr.io/org/app:1.0.0
-jobs:
-  build:
-    env:
-      IMAGE: ghcr.io/org/app:1.0.0
-    steps:
-      - run: echo hi
-";
-        let error = workflow_image_env(
-            shadowing,
-            &base_request(
-                WorkflowEnvScope::Workflow,
-                WorkflowEnvLayout::Single {
-                    image_env: "IMAGE".to_owned(),
-                },
-            ),
-        )
-        .expect_err("shadowing workflow env rejected");
-        assert_eq!(error.locator, "jobs.build.env.IMAGE");
-
-        let job_shadowing = "\
-jobs:
-  build:
-    env:
-      IMAGE: ghcr.io/org/app:1.0.0
-    steps:
-      - env:
-          IMAGE: ghcr.io/org/app:1.0.0
-        run: echo hi
-";
-        let error = workflow_image_env(
-            job_shadowing,
-            &base_request(
-                WorkflowEnvScope::Job {
-                    job: "build".to_owned(),
-                },
-                WorkflowEnvLayout::Single {
-                    image_env: "IMAGE".to_owned(),
-                },
-            ),
-        )
-        .expect_err("shadowing job env rejected");
-        assert_eq!(error.locator, "jobs.build.steps[0].env.IMAGE");
-
+    fn rejects_ambiguous_expressions_and_bad_shapes() {
         let duplicate_ids_in_job = "\
 jobs:
   a:
@@ -1264,6 +1136,75 @@ env:
         )
         .expect_err("invalid digest rejected");
         assert!(error.expected.contains("sha256"));
+    }
+
+    #[test]
+    fn updates_workflow_env_while_preserving_job_override() {
+        let source = "\
+env:
+  IMAGE: ghcr.io/org/app:1.0.0
+jobs:
+  override:
+    env:
+      IMAGE: ghcr.io/org/app:2.0.0
+    steps:
+      - run: echo override
+  inherit:
+    steps:
+      - run: echo $IMAGE
+";
+        let expected = source.replace("ghcr.io/org/app:1.0.0", "ghcr.io/org/app:1.1.0");
+        let outcome = workflow_image_env(
+            source,
+            &WorkflowImageEnvRequest {
+                file: ".github/workflows/ci.yaml".to_owned(),
+                scope: WorkflowEnvScope::Workflow,
+                layout: WorkflowEnvLayout::Single {
+                    image_env: "IMAGE".to_owned(),
+                },
+                update: ImageUpdate::tag_only(tag("1.1.0")),
+            },
+        )
+        .expect("workflow edit with narrower override");
+        let edited = outcome.apply().expect("apply");
+        assert_eq!(edited, expected);
+        assert!(edited.contains("IMAGE: ghcr.io/org/app:2.0.0"));
+    }
+
+    #[test]
+    fn updates_job_env_while_preserving_step_override() {
+        let source = "\
+jobs:
+  build:
+    env:
+      IMAGE: ghcr.io/org/app:1.0.0
+    steps:
+      - id: override
+        env:
+          IMAGE: ghcr.io/org/app:2.0.0
+        run: echo override
+      - id: inherit
+        run: echo $IMAGE
+";
+        let expected = source.replace("ghcr.io/org/app:1.0.0", "ghcr.io/org/app:1.1.0");
+        let outcome = workflow_image_env(
+            source,
+            &WorkflowImageEnvRequest {
+                file: ".github/workflows/ci.yaml".to_owned(),
+                scope: WorkflowEnvScope::Job {
+                    job: "build".to_owned(),
+                },
+                layout: WorkflowEnvLayout::Single {
+                    image_env: "IMAGE".to_owned(),
+                },
+                update: ImageUpdate::tag_only(tag("1.1.0")),
+            },
+        )
+        .expect("job edit with step override");
+        let edited = outcome.apply().expect("apply");
+        assert_eq!(edited, expected);
+        assert!(edited.contains("IMAGE: ghcr.io/org/app:2.0.0"));
+        assert_eq!(outcome.observed.scope_locator, "jobs.build");
     }
 
     #[test]

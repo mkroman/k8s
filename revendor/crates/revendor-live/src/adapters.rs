@@ -137,35 +137,6 @@ pub(crate) fn child<'a>(
     Ok(&entry.value)
 }
 
-pub(crate) fn optional_child<'a>(
-    node: &'a Node,
-    file: &str,
-    parent_locator: &str,
-    key: &str,
-) -> Result<Option<&'a Node>, LiveError> {
-    let mapping = expect_mapping(node, file, parent_locator)?;
-    if mapping.has_merge {
-        return Err(LiveError::new(
-            file,
-            parent_locator,
-            "mapping without merge keys",
-            "mapping contains merge key <<",
-        ));
-    }
-    let Some(entry) = mapping.entry(key) else {
-        return Ok(None);
-    };
-    if entry.merge {
-        return Err(LiveError::new(
-            file,
-            parent_locator,
-            "ordinary mapping key",
-            "merge key <<",
-        ));
-    }
-    Ok(Some(&entry.value))
-}
-
 pub(crate) fn scalar_from_node(
     node: &Node,
     file: &str,
@@ -289,31 +260,4 @@ pub(crate) fn scalar_edit(
         .replace_scalar_edit(&path, scalar, new_value)
         .map(Some)
         .map_err(|error| yaml_diagnostic(file, locator, "replaceable scalar value", error))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::optional_child;
-    use crate::yaml::YamlDocument;
-
-    #[test]
-    fn optional_child_rejects_merge_and_anchored_mappings() {
-        let merge = YamlDocument::parse("base: &b\n  x: 1\n<<: *b\ny: 2\n").expect("parse");
-        let error = optional_child(merge.root_node(), "file.yaml", "<root>", "y")
-            .expect_err("merge mapping rejected");
-        assert!(error.actual.contains("merge key"), "{error}");
-
-        let anchored = YamlDocument::parse("&root\nx: 1\n").expect("parse");
-        let error = optional_child(anchored.root_node(), "file.yaml", "<root>", "x")
-            .expect_err("anchored mapping rejected");
-        assert!(error.actual.contains("anchored node &root"), "{error}");
-
-        let plain = YamlDocument::parse("x: 1\n").expect("parse");
-        assert!(optional_child(plain.root_node(), "file.yaml", "<root>", "x").is_ok());
-        assert!(
-            optional_child(plain.root_node(), "file.yaml", "<root>", "missing")
-                .expect("missing optional child")
-                .is_none()
-        );
-    }
 }
