@@ -7,6 +7,7 @@ use crate::digest;
 
 /// A local vendored file that does not match the invariants recorded in a lock.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[must_use]
 pub enum LockFileIssue {
     /// The file's SHA-256 digest differs from the locked digest.
     #[error("{file} hashes to {actual}, lock records {expected}")]
