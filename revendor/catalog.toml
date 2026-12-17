@@ -66,6 +66,13 @@ assertions = [
 ]
 source = { kind = "git-file", path = "notifications_catalog/install.yaml" }
 
+# Components in a group still select versions and keep locks independently, but
+# eligible updates are composed, validated and published as one pull request.
+[[groups]]
+name = "argo-cd-release"
+description = "Argo CD install manifest and notifications catalog"
+components = ["argo-cd", "argo-cd-notifications"]
+
 [[components]]
 name = "prometheus-operator"
 description = "Prometheus Operator bundle and admission webhook"
