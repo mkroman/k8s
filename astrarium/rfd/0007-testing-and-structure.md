@@ -123,7 +123,7 @@ workflow, not in `cargo test`.
 | Crate | Published | Responsibility |
 | --- | --- | --- |
 | `astrarium` | binary | `clap` CLI, telemetry initialization, `miette` rendering, exit codes. |
-| `astrarium-suite` | library | Manifest, semantic types, plan model, `Clock`/`Poll`/`BoxFuture`, Kubernetes document splitting. |
+| `astrarium-suite` | library | Manifest, semantic types, plan model, `Clock`/`Poll`, Kubernetes document splitting. |
 | `astrarium-selection` | library | Git-backed change selection over the suite plan model. |
 | `astrarium-toolchain` | library | External command execution, credential redaction, host discovery. |
 | `astrarium-render` | library | Helm and Kustomize rendering, the local chart repository. |

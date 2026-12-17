@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use astrarium_suite::BoxFuture;
+use async_trait::async_trait;
+
 use astrarium_suite::manifest::RendererKind;
 use astrarium_toolchain::command::CommandRunner;
 
@@ -13,9 +14,10 @@ use crate::rendered::RenderedApp;
 use crate::request::RenderRequest;
 
 /// Renders one app into a packaged chart.
+#[async_trait]
 pub trait ChartRenderer: Send + Sync {
     /// Renders and packages an app.
-    fn render(&self, request: RenderRequest) -> BoxFuture<'_, Result<RenderedApp, RenderError>>;
+    async fn render(&self, request: RenderRequest) -> Result<RenderedApp, RenderError>;
 }
 
 /// The production renderer set: Helm charts and Kustomize wrapper charts.
@@ -51,13 +53,12 @@ impl Renderers {
     }
 }
 
+#[async_trait]
 impl ChartRenderer for Renderers {
-    fn render(&self, request: RenderRequest) -> BoxFuture<'_, Result<RenderedApp, RenderError>> {
-        Box::pin(async move {
-            match request.renderer {
-                RendererKind::Helm => self.helm.render(request).await,
-                RendererKind::Kustomize => self.kustomize.render(request).await,
-            }
-        })
+    async fn render(&self, request: RenderRequest) -> Result<RenderedApp, RenderError> {
+        match request.renderer {
+            RendererKind::Helm => self.helm.render(request).await,
+            RendererKind::Kustomize => self.kustomize.render(request).await,
+        }
     }
 }

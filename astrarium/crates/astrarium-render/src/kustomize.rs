@@ -4,10 +4,10 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use serde_json::{Map, Value};
 use tempfile::Builder;
 
-use astrarium_suite::BoxFuture;
 use astrarium_suite::manifest::RendererKind;
 use astrarium_suite::{AppName, ChartVersion};
 use astrarium_toolchain::command::{CommandRunner, CommandSpec, Tool};
@@ -173,8 +173,9 @@ impl KustomizeRenderer {
     }
 }
 
+#[async_trait]
 impl ChartRenderer for KustomizeRenderer {
-    fn render(&self, request: RenderRequest) -> BoxFuture<'_, Result<RenderedApp, RenderError>> {
-        Box::pin(async move { self.render_inner(&request).await })
+    async fn render(&self, request: RenderRequest) -> Result<RenderedApp, RenderError> {
+        self.render_inner(&request).await
     }
 }

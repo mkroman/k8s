@@ -3,6 +3,7 @@
 use std::fmt;
 use std::path::Path;
 
+use async_trait::async_trait;
 use http::Request;
 use http::header::ACCEPT;
 use k8s_openapi::api::core::v1::Pod;
@@ -12,8 +13,6 @@ use kube::Error as KubeClientError;
 use kube::api::{Api, DeleteParams, ListParams, LogParams, Patch, PatchParams};
 use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::core::DynamicObject;
-
-use astrarium_suite::BoxFuture;
 
 use super::dynamic::DynamicTarget;
 use super::exec;
@@ -87,137 +86,118 @@ impl KubeClient {
     }
 }
 
+#[async_trait]
 impl KubeApi for KubeClient {
-    fn apply(
+    async fn apply(
         &self,
         key: ResourceKey,
         object: DynamicObject,
         options: ApplyOptions,
-    ) -> BoxFuture<'_, Result<DynamicObject, KubeError>> {
-        Box::pin(async move {
-            let api = self.api(key.resource, key.namespace.as_deref())?;
-            let params = apply_patch_params(&options);
-            api.patch(&key.name, &params, &Patch::Apply(&object))
-                .await
-                .map_err(|source| KubeError::api(key.resource.kind, key.name, source))
-        })
+    ) -> Result<DynamicObject, KubeError> {
+        let api = self.api(key.resource, key.namespace.as_deref())?;
+        let params = apply_patch_params(&options);
+        api.patch(&key.name, &params, &Patch::Apply(&object))
+            .await
+            .map_err(|source| KubeError::api(key.resource.kind, key.name, source))
     }
 
-    fn apply_dynamic(
+    async fn apply_dynamic(
         &self,
         object: DynamicObject,
         options: ApplyOptions,
-    ) -> BoxFuture<'_, Result<DynamicObject, KubeError>> {
-        Box::pin(async move {
-            let target = DynamicTarget::from_object(&object)?;
-            let api = target.api(&self.client).await?;
-            let params = apply_patch_params(&options);
-            api.patch(target.name(), &params, &Patch::Apply(&object))
-                .await
-                .map_err(|source| target.api_object(source))
-        })
+    ) -> Result<DynamicObject, KubeError> {
+        let target = DynamicTarget::from_object(&object)?;
+        let api = target.api(&self.client).await?;
+        let params = apply_patch_params(&options);
+        api.patch(target.name(), &params, &Patch::Apply(&object))
+            .await
+            .map_err(|source| target.api_object(source))
     }
 
-    fn get(&self, key: ResourceKey) -> BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
-        Box::pin(async move {
-            let api = self.api(key.resource, key.namespace.as_deref())?;
-            api.get_opt(&key.name)
-                .await
-                .map_err(|source| KubeError::api(key.resource.kind, key.name, source))
-        })
+    async fn get(&self, key: ResourceKey) -> Result<Option<DynamicObject>, KubeError> {
+        let api = self.api(key.resource, key.namespace.as_deref())?;
+        api.get_opt(&key.name)
+            .await
+            .map_err(|source| KubeError::api(key.resource.kind, key.name, source))
     }
 
-    fn get_object(
+    async fn get_object(
         &self,
         reference: ObjectReference,
-    ) -> BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
-        Box::pin(async move {
-            let target = DynamicTarget::from_reference(&reference);
-            let api = target.api(&self.client).await?;
-            api.get_opt(target.name())
-                .await
-                .map_err(|source| target.api_object(source))
-        })
+    ) -> Result<Option<DynamicObject>, KubeError> {
+        let target = DynamicTarget::from_reference(&reference);
+        let api = target.api(&self.client).await?;
+        api.get_opt(target.name())
+            .await
+            .map_err(|source| target.api_object(source))
     }
 
-    fn service_proxy(&self, request: ProxyRequest) -> BoxFuture<'_, Result<String, KubeError>> {
-        Box::pin(async move {
-            let path = request.api_path().map_err(KubeError::request)?;
-            let http_request = Request::get(&path)
-                .header(ACCEPT, "application/json")
-                .body(Vec::new())
-                .map_err(|error| KubeError::request(error.to_string()))?;
-            self.client
-                .request_text(http_request)
-                .await
-                .map_err(|source| {
-                    KubeError::api_object(
-                        "v1",
-                        "Service",
-                        format!("{}/{}:{}", request.namespace, request.service, request.port),
-                        source,
-                    )
-                })
-        })
+    async fn service_proxy(&self, request: ProxyRequest) -> Result<String, KubeError> {
+        let path = request.api_path().map_err(KubeError::request)?;
+        let http_request = Request::get(&path)
+            .header(ACCEPT, "application/json")
+            .body(Vec::new())
+            .map_err(|error| KubeError::request(error.to_string()))?;
+        self.client
+            .request_text(http_request)
+            .await
+            .map_err(|source| {
+                KubeError::api_object(
+                    "v1",
+                    "Service",
+                    format!("{}/{}:{}", request.namespace, request.service, request.port),
+                    source,
+                )
+            })
     }
 
-    fn list(
+    async fn list(
         &self,
         resource: ResourceType,
         namespace: Option<String>,
         label_selector: Option<String>,
-    ) -> BoxFuture<'_, Result<Vec<DynamicObject>, KubeError>> {
-        Box::pin(async move {
-            let api = self.api(resource, namespace.as_deref())?;
-            let mut params = ListParams::default();
-            if let Some(selector) = &label_selector {
-                params = params.labels(selector);
-            }
-            let list = api
-                .list(&params)
-                .await
-                .map_err(|source| KubeError::api(resource.kind, "list", source))?;
-            Ok(list.items)
-        })
+    ) -> Result<Vec<DynamicObject>, KubeError> {
+        let api = self.api(resource, namespace.as_deref())?;
+        let mut params = ListParams::default();
+        if let Some(selector) = &label_selector {
+            params = params.labels(selector);
+        }
+        let list = api
+            .list(&params)
+            .await
+            .map_err(|source| KubeError::api(resource.kind, "list", source))?;
+        Ok(list.items)
     }
 
-    fn delete(
-        &self,
-        key: ResourceKey,
-        options: DeleteOptions,
-    ) -> BoxFuture<'_, Result<(), KubeError>> {
-        Box::pin(async move {
-            let api = self.api(key.resource, key.namespace.as_deref())?;
-            let params = DeleteParams {
-                propagation_policy: options.propagation,
-                grace_period_seconds: options.grace_period,
-                ..DeleteParams::default()
-            };
-            match api.delete(&key.name, &params).await {
-                Ok(_) => Ok(()),
-                Err(error) if error::is_not_found(&error) => Ok(()),
-                Err(source) => Err(KubeError::api(key.resource.kind, key.name, source)),
-            }
-        })
+    async fn delete(&self, key: ResourceKey, options: DeleteOptions) -> Result<(), KubeError> {
+        let api = self.api(key.resource, key.namespace.as_deref())?;
+        let params = DeleteParams {
+            propagation_policy: options.propagation,
+            grace_period_seconds: options.grace_period,
+            ..DeleteParams::default()
+        };
+        match api.delete(&key.name, &params).await {
+            Ok(_) => Ok(()),
+            Err(error) if error::is_not_found(&error) => Ok(()),
+            Err(source) => Err(KubeError::api(key.resource.kind, key.name, source)),
+        }
     }
 
-    fn logs(&self, request: LogRequest) -> BoxFuture<'_, Result<String, KubeError>> {
-        Box::pin(async move {
-            let api: Api<Pod> = Api::namespaced(self.client.clone(), &request.namespace);
-            let params = LogParams {
-                container: request.container,
-                previous: request.previous,
-                tail_lines: Some(i64::from(request.tail_lines)),
-                ..LogParams::default()
-            };
-            api.logs(&request.pod, &params)
-                .await
-                .map_err(|source| KubeError::api(POD.kind, request.pod, source))
-        })
+    async fn logs(&self, request: LogRequest) -> Result<String, KubeError> {
+        let api: Api<Pod> = Api::namespaced(self.client.clone(), &request.namespace);
+        let params = LogParams {
+            container: request.container,
+            previous: request.previous,
+            tail_lines: Some(i64::from(request.tail_lines)),
+            ..LogParams::default()
+        };
+        api.logs(&request.pod, &params)
+            .await
+            .map_err(|source| KubeError::api(POD.kind, request.pod, source))
     }
 
-    fn exec(&self, request: ExecRequest) -> BoxFuture<'_, Result<ExecOutput, KubeError>> {
-        Box::pin(async move { exec::run(&self.client, request).await })
+    async fn exec(&self, request: ExecRequest) -> Result<ExecOutput, KubeError> {
+        exec::run(&self.client, request).await
     }
 }
 

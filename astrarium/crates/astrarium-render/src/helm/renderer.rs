@@ -5,11 +5,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use tempfile::Builder;
 
 use tracing::{debug, warn};
 
-use astrarium_suite::BoxFuture;
 use astrarium_suite::ContentHash;
 use astrarium_suite::manifest::RendererKind;
 use astrarium_toolchain::command::{CommandRunner, CommandSpec, Tool};
@@ -263,9 +263,10 @@ impl HelmRenderer {
     }
 }
 
+#[async_trait]
 impl ChartRenderer for HelmRenderer {
-    fn render(&self, request: RenderRequest) -> BoxFuture<'_, Result<RenderedApp, RenderError>> {
-        Box::pin(async move { self.render_inner(&request).await })
+    async fn render(&self, request: RenderRequest) -> Result<RenderedApp, RenderError> {
+        self.render_inner(&request).await
     }
 }
 

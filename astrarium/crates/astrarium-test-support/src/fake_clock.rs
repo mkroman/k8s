@@ -3,7 +3,8 @@
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use astrarium_suite::BoxFuture;
+use async_trait::async_trait;
+
 use astrarium_suite::clock::Clock;
 use jiff::Timestamp;
 
@@ -87,18 +88,16 @@ impl FakeClock {
     }
 }
 
+#[async_trait]
 impl Clock for FakeClock {
     fn now(&self) -> Timestamp {
         self.current()
     }
 
-    fn sleep(&self, duration: Duration) -> BoxFuture<'_, ()> {
-        {
-            let mut state = self.lock();
-            state.sleeps.push(duration);
-            state.now = state.now.saturating_add(duration).unwrap_or(Timestamp::MAX);
-        }
-        Box::pin(async {})
+    async fn sleep(&self, duration: Duration) {
+        let mut state = self.lock();
+        state.sleeps.push(duration);
+        state.now = state.now.saturating_add(duration).unwrap_or(Timestamp::MAX);
     }
 }
 

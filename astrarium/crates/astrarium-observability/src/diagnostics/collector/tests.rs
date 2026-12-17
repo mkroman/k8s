@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use async_trait::async_trait;
 use kube::core::DynamicObject;
 use serde_json::json;
 
@@ -11,7 +12,7 @@ use astrarium_kube::kube::{
     ApplyOptions, DeleteOptions, KubeApi, KubeError, LogRequest, ObjectReference, ProxyRequest,
     ResourceKey, ResourceType,
 };
-use astrarium_suite::{AppName, BoxFuture, NamespaceName};
+use astrarium_suite::{AppName, NamespaceName};
 
 use super::DiagnosticsCollector;
 use super::app::ApplicationSummary;
@@ -45,78 +46,69 @@ fn log_key(namespace: &str, pod: &str, container: &str, previous: bool) -> Strin
     )
 }
 
+#[async_trait]
 impl KubeApi for FakeKube {
-    fn apply(
+    async fn apply(
         &self,
         _key: ResourceKey,
         _object: DynamicObject,
         _options: ApplyOptions,
-    ) -> BoxFuture<'_, Result<DynamicObject, KubeError>> {
-        Box::pin(async { panic!("apply is not used by diagnostics tests") })
+    ) -> Result<DynamicObject, KubeError> {
+        panic!("apply is not used by diagnostics tests")
     }
 
-    fn get(&self, key: ResourceKey) -> BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
-        Box::pin(async move {
-            Ok(self
-                .applications
-                .iter()
-                .find(|object| {
-                    object.metadata.name.as_deref() == Some(key.name.as_str())
-                        && object.metadata.namespace.as_deref() == key.namespace.as_deref()
-                })
-                .cloned())
-        })
+    async fn get(&self, key: ResourceKey) -> Result<Option<DynamicObject>, KubeError> {
+        Ok(self
+            .applications
+            .iter()
+            .find(|object| {
+                object.metadata.name.as_deref() == Some(key.name.as_str())
+                    && object.metadata.namespace.as_deref() == key.namespace.as_deref()
+            })
+            .cloned())
     }
 
-    fn get_object(
+    async fn get_object(
         &self,
         _reference: ObjectReference,
-    ) -> BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
-        Box::pin(async { Ok(None) })
+    ) -> Result<Option<DynamicObject>, KubeError> {
+        Ok(None)
     }
 
-    fn service_proxy(&self, _request: ProxyRequest) -> BoxFuture<'_, Result<String, KubeError>> {
-        Box::pin(async { Ok(String::new()) })
+    async fn service_proxy(&self, _request: ProxyRequest) -> Result<String, KubeError> {
+        Ok(String::new())
     }
 
-    fn list(
+    async fn list(
         &self,
         resource: ResourceType,
         namespace: Option<String>,
         _label_selector: Option<String>,
-    ) -> BoxFuture<'_, Result<Vec<DynamicObject>, KubeError>> {
-        Box::pin(async move {
-            let namespace = namespace.unwrap_or_default();
-            let objects = match resource.kind {
-                "Pod" => self.pods.get(&namespace),
-                "Event" => self.events.get(&namespace),
-                _ => None,
-            };
-            Ok(objects.cloned().unwrap_or_default())
-        })
+    ) -> Result<Vec<DynamicObject>, KubeError> {
+        let namespace = namespace.unwrap_or_default();
+        let objects = match resource.kind {
+            "Pod" => self.pods.get(&namespace),
+            "Event" => self.events.get(&namespace),
+            _ => None,
+        };
+        Ok(objects.cloned().unwrap_or_default())
     }
 
-    fn delete(
-        &self,
-        _key: ResourceKey,
-        _options: DeleteOptions,
-    ) -> BoxFuture<'_, Result<(), KubeError>> {
-        Box::pin(async { Ok(()) })
+    async fn delete(&self, _key: ResourceKey, _options: DeleteOptions) -> Result<(), KubeError> {
+        Ok(())
     }
 
-    fn logs(&self, request: LogRequest) -> BoxFuture<'_, Result<String, KubeError>> {
-        Box::pin(async move {
-            let key = log_key(
-                &request.namespace,
-                &request.pod,
-                request.container.as_deref().unwrap_or("-"),
-                request.previous,
-            );
-            self.logs.lock().expect("logs lock").get(&key).map_or_else(
-                || Err(KubeError::MissingNamespace { kind: "Pod" }),
-                |log| Ok(log.clone()),
-            )
-        })
+    async fn logs(&self, request: LogRequest) -> Result<String, KubeError> {
+        let key = log_key(
+            &request.namespace,
+            &request.pod,
+            request.container.as_deref().unwrap_or("-"),
+            request.previous,
+        );
+        self.logs.lock().expect("logs lock").get(&key).map_or_else(
+            || Err(KubeError::MissingNamespace { kind: "Pod" }),
+            |log| Ok(log.clone()),
+        )
     }
 }
 

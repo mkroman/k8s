@@ -24,6 +24,7 @@ astrarium-suite = { path = "crates/astrarium-suite" }
 astrarium-test-support = { path = "crates/astrarium-test-support" }
 astrarium-toolchain = { path = "crates/astrarium-toolchain" }
 
+async-trait = "0.1.92"
 axum = "0.8.9"
 base64 = "0.23.0"
 bollard = "0.22.0"

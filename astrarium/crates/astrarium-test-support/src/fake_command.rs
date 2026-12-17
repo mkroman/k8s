@@ -5,8 +5,8 @@ use std::process::ExitStatus;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use astrarium_suite::BoxFuture;
 use astrarium_toolchain::command::{CommandError, CommandOutput, CommandRunner, CommandSpec};
+use async_trait::async_trait;
 
 /// A scripted, in-memory command runner that records every [`CommandSpec`].
 ///
@@ -113,27 +113,26 @@ impl FakeCommandRunner {
     }
 }
 
+#[async_trait]
 impl CommandRunner for FakeCommandRunner {
-    fn run(&self, spec: CommandSpec) -> BoxFuture<'_, Result<CommandOutput, CommandError>> {
-        Box::pin(async move {
-            let response = {
-                let mut state = self.lock();
-                let position = state.responses.iter().position(|queued| {
-                    queued.matcher.as_ref().is_none_or(|matcher| {
-                        spec.args.iter().any(|argument| argument.contains(matcher))
-                    })
-                });
-                let response = position.and_then(|position| state.responses.remove(position));
-                state.calls.push(spec);
-                drop(state);
-                response.map(|queued| queued.response)
-            };
-            match response {
-                Some(FakeResponse::Output(stdout)) => Ok(fake_success(stdout)),
-                Some(FakeResponse::Error(error)) => Err(error),
-                None => Ok(fake_success(String::new())),
-            }
-        })
+    async fn run(&self, spec: CommandSpec) -> Result<CommandOutput, CommandError> {
+        let response = {
+            let mut state = self.lock();
+            let position = state.responses.iter().position(|queued| {
+                queued.matcher.as_ref().is_none_or(|matcher| {
+                    spec.args.iter().any(|argument| argument.contains(matcher))
+                })
+            });
+            let response = position.and_then(|position| state.responses.remove(position));
+            state.calls.push(spec);
+            drop(state);
+            response.map(|queued| queued.response)
+        };
+        match response {
+            Some(FakeResponse::Output(stdout)) => Ok(fake_success(stdout)),
+            Some(FakeResponse::Error(error)) => Err(error),
+            None => Ok(fake_success(String::new())),
+        }
     }
 }
 

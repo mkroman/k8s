@@ -3,23 +3,24 @@
 use std::process::Stdio;
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use tokio::process::Command;
 use tracing::{debug, warn};
-
-use crate::BoxFuture;
 
 use super::error::CommandError;
 use super::spec::{CommandOutput, CommandSpec};
 
 /// An abstraction over process execution, permitting deterministic tests.
+#[async_trait]
 pub trait CommandRunner: Send + Sync {
     /// Runs a command.
-    fn run(&self, spec: CommandSpec) -> BoxFuture<'_, Result<CommandOutput, CommandError>>;
+    async fn run(&self, spec: CommandSpec) -> Result<CommandOutput, CommandError>;
 }
 
+#[async_trait]
 impl<T: CommandRunner + ?Sized> CommandRunner for Arc<T> {
-    fn run(&self, spec: CommandSpec) -> BoxFuture<'_, Result<CommandOutput, CommandError>> {
-        (**self).run(spec)
+    async fn run(&self, spec: CommandSpec) -> Result<CommandOutput, CommandError> {
+        (**self).run(spec).await
     }
 }
 
@@ -27,9 +28,10 @@ impl<T: CommandRunner + ?Sized> CommandRunner for Arc<T> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RealCommandRunner;
 
+#[async_trait]
 impl CommandRunner for RealCommandRunner {
-    fn run(&self, spec: CommandSpec) -> BoxFuture<'_, Result<CommandOutput, CommandError>> {
-        Box::pin(run_real(spec))
+    async fn run(&self, spec: CommandSpec) -> Result<CommandOutput, CommandError> {
+        run_real(spec).await
     }
 }
 
