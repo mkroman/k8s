@@ -4,11 +4,13 @@ use std::io;
 use std::path::PathBuf;
 
 use thiserror::Error;
+use yaml_serde::Error as YamlError;
 
 use crate::ValueError;
 
 /// An error while reading or converting a YAML catalogue.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum CatalogError {
     /// A catalogue could not be read.
     #[error("failed to read catalog {path}: {source}")]
@@ -26,7 +28,7 @@ pub enum CatalogError {
         path: PathBuf,
         /// The YAML parser error.
         #[source]
-        source: yaml_serde::Error,
+        source: YamlError,
     },
     /// A catalogue path escapes the project root.
     #[error("catalog path {path:?} escapes the project root")]

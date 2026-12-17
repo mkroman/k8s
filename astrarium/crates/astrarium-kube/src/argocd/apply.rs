@@ -2,6 +2,7 @@
 
 use kube::core::DynamicObject;
 use serde::Serialize;
+use serde_json::Value;
 
 use astrarium_suite::manifest::NamespaceSpec;
 
@@ -10,7 +11,7 @@ use crate::kube::{
 };
 
 use super::error::ArgoError;
-use super::namespace::namespace;
+use super::namespace as namespace_builder;
 use super::resources::{AppProject, Application};
 
 /// Applies a Namespace with server-side apply.
@@ -23,7 +24,14 @@ pub async fn apply_namespace(
     spec: &NamespaceSpec,
     options: ApplyOptions,
 ) -> Result<DynamicObject, ArgoError> {
-    apply_object(api, &namespace(spec), NAMESPACE, "Namespace", options).await
+    apply_object(
+        api,
+        &namespace_builder::namespace(spec),
+        NAMESPACE,
+        "Namespace",
+        options,
+    )
+    .await
 }
 
 /// Applies an `AppProject` with server-side apply.
@@ -63,12 +71,12 @@ async fn apply_object<T: Serialize + Sync>(
         serde_json::to_value(resource).map_err(|source| ArgoError::Encode { kind, source })?;
     let name = value
         .pointer("/metadata/name")
-        .and_then(serde_json::Value::as_str)
+        .and_then(Value::as_str)
         .ok_or(ArgoError::MissingName { kind })?
         .to_owned();
     let namespace = value
         .pointer("/metadata/namespace")
-        .and_then(serde_json::Value::as_str)
+        .and_then(Value::as_str)
         .map(ToOwned::to_owned);
     if resource_type.namespaced && namespace.is_none() {
         return Err(ArgoError::MissingNamespace { kind });

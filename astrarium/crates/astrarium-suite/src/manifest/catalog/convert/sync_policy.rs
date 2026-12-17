@@ -3,6 +3,7 @@
 use super::super::model::CatalogApplication;
 use crate::manifest::SyncPolicySpec;
 
+#[must_use]
 pub(super) fn sync_policy(
     application: &CatalogApplication,
     retry_limit: Option<u32>,

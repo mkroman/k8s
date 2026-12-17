@@ -5,8 +5,9 @@ use thiserror::Error;
 /// An error produced while constructing a semantic name or value.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("invalid {kind} {value:?}: {reason}")]
+#[must_use]
 pub struct ValueError {
-    /// The kind of value that was rejected, for example `app`.
+    /// The kind of value that was rejected, for example `app name`.
     pub kind: &'static str,
     /// The rejected value.
     pub value: String,

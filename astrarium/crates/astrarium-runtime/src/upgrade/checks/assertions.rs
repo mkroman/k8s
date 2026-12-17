@@ -2,13 +2,15 @@
 
 use std::collections::BTreeMap;
 
+use kube::core::DynamicObject;
+
 use astrarium_kube::kube::{KubeApi, PERSISTENT_VOLUME_CLAIM};
 
 use crate::upgrade::error::UpgradeError;
 
 /// Returns the configured container name, or the pod's first container.
 pub(in crate::upgrade) fn container_name(
-    pod: &kube::core::DynamicObject,
+    pod: &DynamicObject,
     configured: Option<&str>,
 ) -> Result<String, UpgradeError> {
     let containers = pod.data["spec"]["containers"]
@@ -34,7 +36,7 @@ pub(in crate::upgrade) fn container_name(
 
 /// Verifies the pod satisfies the restricted security profile.
 pub(in crate::upgrade) fn check_restricted(
-    pod: &kube::core::DynamicObject,
+    pod: &DynamicObject,
     container: &str,
 ) -> Result<(), UpgradeError> {
     let pod_spec = &pod.data["spec"];

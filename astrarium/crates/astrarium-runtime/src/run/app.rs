@@ -2,20 +2,22 @@
 
 use std::time::{Duration, Instant};
 
-use tracing::{Instrument as _, warn};
+use tracing::warn;
 
-use astrarium_kube::argocd::{PublishedChart, application_for_manifest, apply_application};
+use astrarium_kube::argocd;
+use astrarium_kube::argocd::PublishedChart;
 use astrarium_kube::kube::ApplyOptions;
 use astrarium_render::RenderedApp;
 use astrarium_suite::clock::Clock;
 use astrarium_suite::manifest::AppSpec;
 
-use astrarium_observability::telemetry::{RunResult, record_task_result, task_span};
+use astrarium_observability::telemetry;
+use astrarium_observability::telemetry::RunResult;
 
 use super::error::RunError;
 use super::failure::{AppFailureKind, FailureContext};
 use super::report::AppRunResult;
-use super::wait::{wait_for_application, wait_for_cluster_crds, wait_for_probe};
+use super::wait;
 
 /// Applies one app and waits for its Application and post-sync checks.
 pub(super) async fn run_app(
@@ -27,6 +29,8 @@ pub(super) async fn run_app(
     fast_fail: bool,
     clock: &dyn Clock,
 ) -> Result<AppRunResult, RunError> {
+    use tracing::Instrument as _;
+
     let manifest = failure.manifest;
     let chart = PublishedChart::new(
         failure.repository.url.clone(),
@@ -34,14 +38,16 @@ pub(super) async fn run_app(
         rendered.chart_version.clone(),
         rendered.values.clone(),
     );
-    let resource = application_for_manifest(
+    let resource = argocd::application_for_manifest(
         manifest,
         app,
         &chart,
         manifest.argocd.namespace.as_str(),
         &manifest.argocd.server,
     )?;
-    if let Err(error) = apply_application(failure.kube, &resource, ApplyOptions::default()).await {
+    if let Err(error) =
+        argocd::apply_application(failure.kube, &resource, ApplyOptions::default()).await
+    {
         failure.repository.shutdown();
         warn!(cluster = %failure.cluster.name, kubeconfig = %failure.cluster.kubeconfig.display(), %error, "applying the Application failed; keeping the cluster");
         return Err(error.into());
@@ -49,14 +55,14 @@ pub(super) async fn run_app(
     let timeout = app
         .timeout_seconds
         .map_or_else(|| manifest.render.timeout.get(), Duration::from_secs);
-    let span = task_span(
+    let span = telemetry::task_span(
         "wait application",
         &format!("{run_id}/{}", app.name),
         Some(app.name.as_str()),
         "app.wait",
     );
     let started = Instant::now();
-    let wait = match wait_for_application(
+    let wait = match wait::wait_for_application(
         failure.kube,
         manifest.argocd.namespace.as_str(),
         app,
@@ -72,7 +78,7 @@ pub(super) async fn run_app(
             // A dependency's CRDs may become Established just after its
             // Application reports Healthy. Wait before applying a dependent
             // that may need those CRDs.
-            wait_for_cluster_crds(failure.kube, clock).await
+            wait::wait_for_cluster_crds(failure.kube, clock).await
         }
         Err(message) => Err(message),
     };
@@ -82,15 +88,15 @@ pub(super) async fn run_app(
             .report(AppFailureKind::Wait, &span, results, app, message)
             .await);
     }
-    record_task_result(&span, RunResult::Success);
+    telemetry::record_task_result(&span, RunResult::Success);
 
-    let probe_span = task_span(
+    let probe_span = telemetry::task_span(
         "run probe",
         &format!("{run_id}/{}", app.name),
         Some(app.name.as_str()),
         "app.probe",
     );
-    let probe = wait_for_probe(failure.kube, app, clock)
+    let probe = wait::wait_for_probe(failure.kube, app, clock)
         .instrument(probe_span.clone())
         .await;
     let probe = match probe {
@@ -101,7 +107,7 @@ pub(super) async fn run_app(
                 .await);
         }
     };
-    record_task_result(&probe_span, RunResult::Success);
+    telemetry::record_task_result(&probe_span, RunResult::Success);
 
     Ok(AppRunResult {
         app: app.name.clone(),

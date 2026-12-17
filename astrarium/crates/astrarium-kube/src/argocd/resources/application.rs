@@ -2,6 +2,7 @@
 
 use kube::CustomResource;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// An Argo CD Application.
 #[derive(CustomResource, Clone, Debug, Deserialize, Serialize)]
@@ -54,7 +55,7 @@ pub struct ApplicationSourceHelm {
     pub release_name: Option<String>,
     /// Inline values, passed as `valuesObject` to preserve JSON types.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub values_object: Option<serde_json::Value>,
+    pub values_object: Option<Value>,
 }
 
 /// An Argo CD Application destination.

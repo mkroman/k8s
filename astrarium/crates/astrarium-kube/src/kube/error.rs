@@ -1,16 +1,18 @@
 //! Errors from the Kubernetes API boundary.
 
+use kube::Error as KubeClientError;
 use thiserror::Error;
 
 /// An error from the Kubernetes API boundary.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum KubeError {
     /// The client could not be constructed.
     #[error("failed to construct Kubernetes client: {source}")]
     Client {
         /// The underlying kube error.
         #[source]
-        source: kube::Error,
+        source: KubeClientError,
     },
     /// A Kubernetes API request failed.
     #[error("Kubernetes API request failed for {kind} {name}: {source}")]
@@ -21,7 +23,7 @@ pub enum KubeError {
         name: String,
         /// The underlying kube error.
         #[source]
-        source: kube::Error,
+        source: KubeClientError,
     },
     /// A namespaced resource was requested without a namespace.
     #[error("{kind} is namespaced; a namespace is required")]
@@ -38,7 +40,7 @@ pub enum KubeError {
         kind: String,
         /// The underlying kube error.
         #[source]
-        source: Box<kube::Error>,
+        source: Box<KubeClientError>,
     },
     /// A request for an object identified by API version and kind failed.
     #[error("Kubernetes API request failed for {api_version} {kind} {name}: {source}")]
@@ -51,7 +53,7 @@ pub enum KubeError {
         name: String,
         /// The underlying kube error.
         #[source]
-        source: Box<kube::Error>,
+        source: Box<KubeClientError>,
     },
     /// A namespaced object reference has no namespace.
     #[error("{api_version} {kind} is namespaced; a namespace is required")]
@@ -78,42 +80,45 @@ pub enum KubeError {
 }
 
 impl KubeError {
-    pub(super) fn api(kind: &'static str, name: impl Into<String>, source: kube::Error) -> Self {
-        Self::Api {
-            kind,
-            name: name.into(),
-            source,
-        }
+    pub(super) fn api(
+        kind: &'static str,
+        name: impl Into<String>,
+        source: KubeClientError,
+    ) -> Self {
+        let name: String = name.into();
+        Self::Api { kind, name, source }
     }
 
     pub(super) fn api_object(
         api_version: impl Into<String>,
         kind: impl Into<String>,
         name: impl Into<String>,
-        source: kube::Error,
+        source: KubeClientError,
     ) -> Self {
+        let api_version: String = api_version.into();
+        let kind: String = kind.into();
+        let name: String = name.into();
         Self::ApiObject {
-            api_version: api_version.into(),
-            kind: kind.into(),
-            name: name.into(),
+            api_version,
+            kind,
+            name,
             source: Box::new(source),
         }
     }
 
     pub(super) fn request(message: impl Into<String>) -> Self {
-        Self::Request {
-            message: message.into(),
-        }
+        let message: String = message.into();
+        Self::Request { message }
     }
 
     pub(super) fn exec(pod: impl Into<String>, message: impl Into<String>) -> Self {
-        Self::Exec {
-            pod: pod.into(),
-            message: message.into(),
-        }
+        let pod: String = pod.into();
+        let message: String = message.into();
+        Self::Exec { pod, message }
     }
 }
 
-pub(super) fn is_not_found(error: &kube::Error) -> bool {
-    matches!(error, kube::Error::Api(response) if response.code == 404)
+#[must_use]
+pub(super) fn is_not_found(error: &KubeClientError) -> bool {
+    matches!(error, KubeClientError::Api(response) if response.code == 404)
 }

@@ -8,9 +8,8 @@ use serde_json::Value;
 use astrarium_suite::clock::Clock;
 use astrarium_suite::poll::Poll;
 
-use crate::kube::{
-    KubeApi, KubeError, ObjectReference, ResourceKey, ResourceType, STATEFUL_SET, condition_is_true,
-};
+use crate::kube as kube_api;
+use crate::kube::{KubeApi, KubeError, ObjectReference, ResourceKey, ResourceType, STATEFUL_SET};
 
 use super::InstallError;
 
@@ -59,7 +58,7 @@ pub(super) async fn wait_for_crds(
                 Ok(api
                     .get_object(reference.clone())
                     .await?
-                    .is_some_and(|current| condition_is_true(&current, "Established")))
+                    .is_some_and(|current| kube_api::condition_is_true(&current, "Established")))
             },
         )
         .await?;

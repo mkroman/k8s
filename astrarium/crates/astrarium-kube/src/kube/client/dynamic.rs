@@ -1,23 +1,25 @@
 //! Dynamic API discovery and object identity resolution.
 
 use kube::Client;
+use kube::Error as KubeClientError;
 use kube::api::Api;
 use kube::core::{DynamicObject, GroupVersionKind};
-use kube::discovery::{Scope, pinned_kind};
+use kube::discovery;
+use kube::discovery::Scope;
 
 use crate::kube::{KubeError, ObjectReference};
 
 /// A Kubernetes object identity resolved from a manifest or reference.
-pub(super) struct DynamicTarget<'a> {
-    api_version: &'a str,
-    kind: &'a str,
-    namespace: Option<&'a str>,
-    name: &'a str,
+pub(super) struct DynamicTarget<'object> {
+    api_version: &'object str,
+    kind: &'object str,
+    namespace: Option<&'object str>,
+    name: &'object str,
 }
 
-impl<'a> DynamicTarget<'a> {
+impl<'object> DynamicTarget<'object> {
     /// Extracts the target identity from an object being applied.
-    pub(super) fn from_object(object: &'a DynamicObject) -> Result<Self, KubeError> {
+    pub(super) fn from_object(object: &'object DynamicObject) -> Result<Self, KubeError> {
         let (api_version, kind) = object
             .types
             .as_ref()
@@ -35,7 +37,7 @@ impl<'a> DynamicTarget<'a> {
     }
 
     /// Builds a target from an explicit object reference.
-    pub(super) fn from_reference(reference: &'a ObjectReference) -> Self {
+    pub(super) fn from_reference(reference: &'object ObjectReference) -> Self {
         Self {
             api_version: &reference.api_version,
             kind: &reference.kind,
@@ -45,12 +47,13 @@ impl<'a> DynamicTarget<'a> {
     }
 
     /// Returns the target's object name.
-    pub(super) const fn name(&self) -> &'a str {
+    #[must_use]
+    pub(super) const fn name(&self) -> &'object str {
         self.name
     }
 
     /// Builds the error for a failed request to this target.
-    pub(super) fn api_object(&self, source: kube::Error) -> KubeError {
+    pub(super) fn api_object(&self, source: KubeClientError) -> KubeError {
         KubeError::api_object(self.api_version, self.kind, self.name, source)
     }
 
@@ -59,7 +62,7 @@ impl<'a> DynamicTarget<'a> {
         let (group, version) = split_api_version(self.api_version)?;
         let gvk = GroupVersionKind::gvk(group, version, self.kind);
         let (api_resource, capabilities) =
-            pinned_kind(client, &gvk)
+            discovery::pinned_kind(client, &gvk)
                 .await
                 .map_err(|source| KubeError::Discovery {
                     api_version: self.api_version.to_owned(),
@@ -104,9 +107,11 @@ fn split_api_version(api_version: &str) -> Result<(&str, &str), KubeError> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
+
     use super::*;
 
-    fn dynamic_object(value: serde_json::Value) -> DynamicObject {
+    fn dynamic_object(value: Value) -> DynamicObject {
         serde_json::from_value(value).expect("dynamic object")
     }
 

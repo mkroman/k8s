@@ -6,7 +6,7 @@ use astrarium_suite::ChartVersion;
 use astrarium_toolchain::command::CommandRunner;
 
 use crate::error::RenderError;
-use crate::helm::helm_spec;
+use crate::helm;
 use crate::request::RenderRequest;
 
 /// Packages `chart_directory` into the request's output directory.
@@ -31,7 +31,7 @@ pub(crate) async fn package_chart(
     let output_dir = std::fs::canonicalize(&request.output_dir)
         .map_err(|source| RenderError::io(request.output_dir.clone(), source))?;
 
-    let command = helm_spec(
+    let command = helm::helm_spec(
         &request.toolchain.helm_program,
         request.toolchain.timeout,
         environment,

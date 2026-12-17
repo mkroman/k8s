@@ -5,6 +5,7 @@ use astrarium_runtime::run::RunError;
 use astrarium_runtime::upgrade::UpgradeError;
 
 /// Maps a suite run failure onto its telemetry error type.
+#[must_use]
 pub(super) const fn run_error_type(error: &RunError) -> ErrorType {
     match error {
         RunError::Cluster(_) => ErrorType::Cluster,
@@ -25,6 +26,7 @@ pub(super) const fn run_error_type(error: &RunError) -> ErrorType {
 }
 
 /// Maps an upgrade failure onto its telemetry error type.
+#[must_use]
 pub(super) const fn upgrade_error_type(error: &UpgradeError) -> ErrorType {
     match error {
         UpgradeError::Run(error) => run_error_type(error),

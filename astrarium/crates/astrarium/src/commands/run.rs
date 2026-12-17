@@ -1,26 +1,30 @@
 //! `astrarium run`.
 
-use astrarium_runtime::run::{RunOptions, run_suite};
-use astrarium_selection::select;
+use astrarium_runtime::run;
+use astrarium_runtime::run::RunOptions;
 use astrarium_suite::Manifest;
 use miette::{IntoDiagnostic, Result};
-use tracing::Instrument as _;
 
 use crate::cli::RunArgs;
 
-use super::suite::{self, SuiteRun};
-use super::{app_names, require_manifest};
+use super::suite;
+use super::suite::SuiteRun;
+use crate::commands;
 
 /// Runs the selected apps.
 pub(crate) async fn run(manifest: Option<&Manifest>, args: &RunArgs) -> Result<()> {
-    let manifest = require_manifest(manifest, "run")?;
+    use tracing::Instrument as _;
+
+    let manifest = commands::require_manifest(manifest, "run")?;
     if !args.all && args.apps.is_empty() {
         return Err(miette::miette!("select apps with --all or --app"));
     }
 
-    let apps = app_names(&args.apps)?;
+    let apps = commands::app_names(&args.apps)?;
     let request = suite::explicit_selection(apps, args.all);
-    let plan = select(manifest, &request).await.into_diagnostic()?;
+    let plan = astrarium_selection::select(manifest, &request)
+        .await
+        .into_diagnostic()?;
     if plan.apps.is_empty() {
         println!("No apps selected.");
         return Ok(());
@@ -34,7 +38,7 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &RunArgs) -> Result<(
         run_id: session.run_id().to_owned(),
     };
 
-    let result = run_suite(manifest, &plan, options, runner, clock)
+    let result = run::run_suite(manifest, &plan, options, runner, clock)
         .instrument(session.span().clone())
         .await;
 

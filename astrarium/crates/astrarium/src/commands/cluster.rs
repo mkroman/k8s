@@ -1,10 +1,10 @@
 //! `astrarium cluster`.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use astrarium_kube::cluster::{
-    ClusterOptions, ClusterOverrides, KindCluster, is_owned_cluster_name,
-};
+use astrarium_kube::cluster;
+use astrarium_kube::cluster::{ClusterOptions, ClusterOverrides, KindCluster};
 use astrarium_suite::ClusterName;
 use astrarium_suite::manifest::{ClusterProvider, Manifest};
 use astrarium_toolchain::command::RealCommandRunner;
@@ -12,7 +12,7 @@ use miette::{IntoDiagnostic, Result, miette};
 
 use crate::cli::{ClusterArgs, ClusterCommand};
 
-use super::require_manifest;
+use crate::commands;
 
 /// Runs a cluster subcommand.
 pub(crate) async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Result<()> {
@@ -25,7 +25,7 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Resu
             reuse,
             node_image,
         } => {
-            let manifest = require_manifest(manifest, "cluster create")?;
+            let manifest = commands::require_manifest(manifest, "cluster create")?;
             if manifest.cluster.provider == ClusterProvider::Existing {
                 return Err(miette!(
                     "cluster.provider is \"existing\"; there is no kind cluster to create"
@@ -65,7 +65,7 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Resu
         }
         ClusterCommand::Delete { name } => {
             let name = ClusterName::new(name.clone()).into_diagnostic()?;
-            if !is_owned_cluster_name(&name) {
+            if !cluster::is_owned_cluster_name(&name) {
                 return Err(miette!(
                     "refusing to delete cluster {:?}: Astrarium only deletes clusters named \"astrarium\" or prefixed with \"astrarium-\"",
                     name.as_str()
@@ -80,7 +80,7 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Resu
                 println!("No kind clusters");
             } else {
                 for cluster in clusters {
-                    if is_owned_cluster_name(&cluster) {
+                    if cluster::is_owned_cluster_name(&cluster) {
                         println!("{cluster} (owned by Astrarium)");
                     } else {
                         println!("{cluster}");
@@ -97,10 +97,7 @@ fn kubeconfig_override(explicit: Option<&Path>) -> Option<PathBuf> {
     choose_kubeconfig(explicit, environment.as_deref())
 }
 
-fn choose_kubeconfig(
-    explicit: Option<&Path>,
-    environment: Option<&std::ffi::OsStr>,
-) -> Option<PathBuf> {
+fn choose_kubeconfig(explicit: Option<&Path>, environment: Option<&OsStr>) -> Option<PathBuf> {
     if let Some(path) = explicit {
         return Some(path.to_path_buf());
     }

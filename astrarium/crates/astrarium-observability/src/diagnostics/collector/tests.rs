@@ -3,18 +3,20 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use async_trait::async_trait;
 use kube::core::DynamicObject;
 use serde_json::json;
 
 use astrarium_kube::argocd::{ApplicationStatus, HealthStatus, OperationState, SyncStatus};
 use astrarium_kube::kube::{
-    ApplyOptions, DeleteOptions, KubeApi, KubeError, LogRequest, ResourceKey, ResourceType,
+    ApplyOptions, DeleteOptions, KubeApi, KubeError, LogRequest, ObjectReference, ProxyRequest,
+    ResourceKey, ResourceType,
 };
 use astrarium_suite::{AppName, NamespaceName};
 
 use super::DiagnosticsCollector;
 use super::app::ApplicationSummary;
-use super::parse::{parse_event, parse_pod, parse_pod_object};
+use super::parse;
 use crate::diagnostics::report::{AppRequest, DiagnosticsRequest, ResourceDiagnostic};
 use crate::telemetry::RunResult;
 
@@ -44,87 +46,69 @@ fn log_key(namespace: &str, pod: &str, container: &str, previous: bool) -> Strin
     )
 }
 
+#[async_trait]
 impl KubeApi for FakeKube {
-    fn apply(
+    async fn apply(
         &self,
         _key: ResourceKey,
         _object: DynamicObject,
         _options: ApplyOptions,
-    ) -> astrarium_suite::BoxFuture<'_, Result<DynamicObject, KubeError>> {
-        Box::pin(async { panic!("apply is not used by diagnostics tests") })
+    ) -> Result<DynamicObject, KubeError> {
+        panic!("apply is not used by diagnostics tests")
     }
 
-    fn get(
+    async fn get(&self, key: ResourceKey) -> Result<Option<DynamicObject>, KubeError> {
+        Ok(self
+            .applications
+            .iter()
+            .find(|object| {
+                object.metadata.name.as_deref() == Some(key.name.as_str())
+                    && object.metadata.namespace.as_deref() == key.namespace.as_deref()
+            })
+            .cloned())
+    }
+
+    async fn get_object(
         &self,
-        key: ResourceKey,
-    ) -> astrarium_suite::BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
-        Box::pin(async move {
-            Ok(self
-                .applications
-                .iter()
-                .find(|object| {
-                    object.metadata.name.as_deref() == Some(key.name.as_str())
-                        && object.metadata.namespace.as_deref() == key.namespace.as_deref()
-                })
-                .cloned())
-        })
+        _reference: ObjectReference,
+    ) -> Result<Option<DynamicObject>, KubeError> {
+        Ok(None)
     }
 
-    fn get_object(
-        &self,
-        _reference: astrarium_kube::kube::ObjectReference,
-    ) -> astrarium_suite::BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
-        Box::pin(async { Ok(None) })
+    async fn service_proxy(&self, _request: ProxyRequest) -> Result<String, KubeError> {
+        Ok(String::new())
     }
 
-    fn service_proxy(
-        &self,
-        _request: astrarium_kube::kube::ProxyRequest,
-    ) -> astrarium_suite::BoxFuture<'_, Result<String, KubeError>> {
-        Box::pin(async { Ok(String::new()) })
-    }
-
-    fn list(
+    async fn list(
         &self,
         resource: ResourceType,
         namespace: Option<String>,
         _label_selector: Option<String>,
-    ) -> astrarium_suite::BoxFuture<'_, Result<Vec<DynamicObject>, KubeError>> {
-        Box::pin(async move {
-            let namespace = namespace.unwrap_or_default();
-            let objects = match resource.kind {
-                "Pod" => self.pods.get(&namespace),
-                "Event" => self.events.get(&namespace),
-                _ => None,
-            };
-            Ok(objects.cloned().unwrap_or_default())
-        })
+    ) -> Result<Vec<DynamicObject>, KubeError> {
+        let namespace = namespace.unwrap_or_default();
+        let objects = match resource.kind {
+            "Pod" => self.pods.get(&namespace),
+            "Event" => self.events.get(&namespace),
+            _ => None,
+        };
+        Ok(objects.cloned().unwrap_or_default())
     }
 
-    fn delete(
-        &self,
-        _key: ResourceKey,
-        _options: DeleteOptions,
-    ) -> astrarium_suite::BoxFuture<'_, Result<(), KubeError>> {
-        Box::pin(async { Ok(()) })
+    async fn delete(&self, _key: ResourceKey, _options: DeleteOptions) -> Result<(), KubeError> {
+        Ok(())
     }
 
-    fn logs(
-        &self,
-        request: LogRequest,
-    ) -> astrarium_suite::BoxFuture<'_, Result<String, KubeError>> {
-        Box::pin(async move {
-            let key = log_key(
-                &request.namespace,
-                &request.pod,
-                request.container.as_deref().unwrap_or("-"),
-                request.previous,
-            );
-            self.logs.lock().expect("logs lock").get(&key).map_or_else(
-                || Err(KubeError::MissingNamespace { kind: "Pod" }),
-                |log| Ok(log.clone()),
-            )
-        })
+    async fn logs(&self, request: LogRequest) -> Result<String, KubeError> {
+        let key = log_key(
+            &request.namespace,
+            &request.pod,
+            request.container.as_deref().unwrap_or("-"),
+            request.previous,
+        );
+        self.logs.lock().expect("logs lock").get(&key).map_or_else(
+            || Err(KubeError::MissingNamespace { kind: "Pod" }),
+            |log| Ok(log.clone()),
+        )
     }
 }
 
@@ -277,7 +261,7 @@ fn request() -> DiagnosticsRequest {
 #[test]
 fn parse_pod_object_decodes_pods_and_rejects_malformed_objects() {
     let valid = argo_pod("alpha-pod", "app");
-    let pod = parse_pod_object(&valid).expect("decoded pod");
+    let pod = parse::parse_pod_object(&valid).expect("decoded pod");
     assert_eq!(pod.metadata.name.as_deref(), Some("alpha-pod"));
 
     let malformed_pod: DynamicObject = serde_json::from_value(json!({
@@ -287,8 +271,8 @@ fn parse_pod_object_decodes_pods_and_rejects_malformed_objects() {
         "spec": "not-a-spec"
     }))
     .expect("malformed pod object");
-    assert!(parse_pod_object(&malformed_pod).is_none());
-    assert!(parse_pod(&malformed_pod).is_none());
+    assert!(parse::parse_pod_object(&malformed_pod).is_none());
+    assert!(parse::parse_pod(&malformed_pod).is_none());
 
     let malformed_event: DynamicObject = serde_json::from_value(json!({
         "apiVersion": "v1",
@@ -297,7 +281,7 @@ fn parse_pod_object_decodes_pods_and_rejects_malformed_objects() {
         "involvedObject": "not-an-object"
     }))
     .expect("malformed event object");
-    assert!(parse_event(&malformed_event).is_none());
+    assert!(parse::parse_event(&malformed_event).is_none());
 
     let unnamed: DynamicObject = serde_json::from_value(json!({
         "apiVersion": "v1",
@@ -305,8 +289,8 @@ fn parse_pod_object_decodes_pods_and_rejects_malformed_objects() {
         "metadata": {}
     }))
     .expect("unnamed pod object");
-    assert!(parse_pod_object(&unnamed).is_some());
-    assert!(parse_pod(&unnamed).is_none());
+    assert!(parse::parse_pod_object(&unnamed).is_some());
+    assert!(parse::parse_pod(&unnamed).is_none());
 }
 
 #[test]

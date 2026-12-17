@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use tracing::{info, warn};
 
-use astrarium_kube::argocd::install_argo_cd;
+use astrarium_kube::argocd;
 use astrarium_kube::cluster::{ClusterHandle, ClusterOptions, ClusterOverrides, KindCluster};
 use astrarium_kube::kube::KubeClient;
 use astrarium_suite::clock::Clock;
@@ -14,7 +14,7 @@ use astrarium_suite::manifest::Manifest;
 use astrarium_suite::plan::Plan;
 use astrarium_toolchain::command::CommandRunner;
 
-use super::cold_start::prepare_cold_start_apps;
+use super::cold_start;
 use super::error::RunError;
 use super::options::RunOptions;
 
@@ -57,12 +57,14 @@ pub(super) async fn create_environment(
 
     let kube = KubeClient::from_kubeconfig(&handle.kubeconfig).await?;
 
-    if let Err(error) = install_argo_cd(runner.as_ref(), &kube, manifest, clock).await {
+    if let Err(error) = argocd::install_argo_cd(runner.as_ref(), &kube, manifest, clock).await {
         warn!(%error, "Argo CD installation failed; keeping the cluster");
         return Err(error.into());
     }
 
-    if let Err(error) = prepare_cold_start_apps(manifest, plan, &handle, &kube, clock).await {
+    if let Err(error) =
+        cold_start::prepare_cold_start_apps(manifest, plan, &handle, &kube, clock).await
+    {
         warn!(%error, "cold-start preparation failed; keeping the cluster");
         return Err(error);
     }

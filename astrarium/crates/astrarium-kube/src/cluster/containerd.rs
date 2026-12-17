@@ -43,6 +43,7 @@ pub(super) fn missing_setting(config: &str) -> Option<&'static str> {
 }
 
 /// Returns whether every required containerd setting is present.
+#[must_use]
 pub(super) fn has_all_settings(config: &str) -> bool {
     missing_setting(config).is_none()
 }

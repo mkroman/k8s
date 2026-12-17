@@ -10,11 +10,7 @@
 //! The adapter is read-only. It never deploys the production `apps` chart and
 //! never writes the catalogues.
 
-use std::path::PathBuf;
-
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
-
+mod config;
 mod convert;
 mod error;
 mod index;
@@ -26,20 +22,6 @@ mod test_support;
 #[cfg(test)]
 mod tests;
 
+pub use self::config::CatalogConfig;
 pub use self::error::CatalogError;
 pub(super) use self::load::load;
-
-/// The optional `[catalog]` table in `astrarium.toml`.
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CatalogConfig {
-    /// Repository-relative path to the production app-of-apps values file.
-    pub apps: PathBuf,
-    /// Repository-relative path to the e2e application metadata file.
-    pub e2e: PathBuf,
-    /// A Helm values file shared by every imported app, merged before the
-    /// app's own value files. The e2e suite uses it for `global.e2e` probe
-    /// defaults.
-    #[serde(default)]
-    pub common_values: Option<PathBuf>,
-}

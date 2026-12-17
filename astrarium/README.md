@@ -129,7 +129,7 @@ a lower layer never imports a higher one:
 
 - `astrarium-suite` is the base. It owns the pure suite model: the manifest,
   semantic value types re-exported from the crate root, the plan model, the
-  shared `Clock`, `Poll` and `BoxFuture` primitives, and Kubernetes document
+  shared `Clock` and `Poll` primitives, and Kubernetes document
   splitting. It depends on no other workspace crate and does not depend on
   `gix`.
 - `astrarium-selection` depends on `astrarium-suite` and owns the `gix`-backed

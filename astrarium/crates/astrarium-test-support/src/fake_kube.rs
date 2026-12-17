@@ -1,16 +1,19 @@
 //! A scriptable in-memory Kubernetes API for orchestration tests.
 
 use std::collections::{HashSet, VecDeque};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
-use kube::core::DynamicObject;
+use async_trait::async_trait;
+use kube::api::ApiResource;
+use kube::core::{DynamicObject, GroupVersionKind};
+use serde_json::Value;
 
+use astrarium_kube::kube as kube_api;
 use astrarium_kube::kube::{
     APPLICATION, ApplyOptions, DeleteOptions, ExecOutput, ExecRequest, KubeApi, KubeError,
     LogRequest, NAMESPACE, ObjectReference, PERSISTENT_VOLUME_CLAIM, POD, ProxyRequest,
     ResourceKey, ResourceType,
 };
-use astrarium_suite::BoxFuture;
 
 /// One recorded server-side apply.
 #[derive(Clone, Debug)]
@@ -72,7 +75,7 @@ struct FakeState {
     proxies: Vec<ProxyRequest>,
     proxy_response: Option<String>,
     marker: Option<String>,
-    application_statuses: VecDeque<serde_json::Value>,
+    application_statuses: VecDeque<Value>,
     application_gets: usize,
     objects: Vec<ObjectReference>,
     object_data: Vec<DynamicObject>,
@@ -97,7 +100,7 @@ impl FakeKubeApi {
     /// Statuses are consumed in order; the last queued status repeats once the
     /// queue is down to one entry.
     #[must_use]
-    pub fn with_application_status(self, status: serde_json::Value) -> Self {
+    pub fn with_application_status(self, status: Value) -> Self {
         self.lock().application_statuses.push_back(status);
         self
     }
@@ -139,7 +142,8 @@ impl FakeKubeApi {
     /// Marks a namespace as existing for [`KubeApi::get`].
     #[must_use]
     pub fn with_namespace(self, name: impl Into<String>) -> Self {
-        self.lock().namespaces.insert(name.into());
+        let name: String = name.into();
+        self.lock().namespaces.insert(name);
         self
     }
 
@@ -156,9 +160,9 @@ impl FakeKubeApi {
         restarts: i64,
         reason: Option<&str>,
     ) -> Self {
-        let namespace = namespace.into();
-        let name = name.into();
-        let mut pod = astrarium_kube::kube::object(POD, Some(&namespace), &name);
+        let namespace: String = namespace.into();
+        let name: String = name.into();
+        let mut pod = kube_api::object(POD, Some(&namespace), &name);
         pod.data = serde_json::json!({
             "status": {
                 "containerStatuses": [{
@@ -192,7 +196,8 @@ impl FakeKubeApi {
     /// Sets the value returned by an exec whose command starts with `cat`.
     #[must_use]
     pub fn with_marker(self, marker: impl Into<String>) -> Self {
-        self.lock().marker = Some(marker.into());
+        let marker: String = marker.into();
+        self.lock().marker = Some(marker);
         self
     }
 
@@ -201,7 +206,8 @@ impl FakeKubeApi {
     /// The default body is `{}`.
     #[must_use]
     pub fn with_proxy_response(self, response: impl Into<String>) -> Self {
-        self.lock().proxy_response = Some(response.into());
+        let response: String = response.into();
+        self.lock().proxy_response = Some(response);
         self
     }
 
@@ -254,191 +260,170 @@ impl FakeKubeApi {
     }
 
     fn lock(&self) -> MutexGuard<'_, FakeState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().expect("fake kube mutex poisoned")
     }
 }
 
+#[async_trait]
 impl KubeApi for FakeKubeApi {
-    fn apply(
+    async fn apply(
         &self,
         key: ResourceKey,
         object: DynamicObject,
         options: ApplyOptions,
-    ) -> BoxFuture<'_, Result<DynamicObject, KubeError>> {
-        Box::pin(async move {
-            self.lock().applied.push(ApplyCall {
-                key,
-                object: object.clone(),
-                options,
-            });
-            Ok(object)
-        })
+    ) -> Result<DynamicObject, KubeError> {
+        self.lock().applied.push(ApplyCall {
+            key,
+            object: object.clone(),
+            options,
+        });
+        Ok(object)
     }
 
-    fn apply_dynamic(
+    async fn apply_dynamic(
         &self,
         object: DynamicObject,
         options: ApplyOptions,
-    ) -> BoxFuture<'_, Result<DynamicObject, KubeError>> {
-        Box::pin(async move {
-            self.lock().dynamic_applied.push(DynamicApplyCall {
-                object: object.clone(),
-                options,
-            });
-            Ok(object)
-        })
+    ) -> Result<DynamicObject, KubeError> {
+        self.lock().dynamic_applied.push(DynamicApplyCall {
+            object: object.clone(),
+            options,
+        });
+        Ok(object)
     }
 
-    fn get(&self, key: ResourceKey) -> BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
-        Box::pin(async move {
-            let mut state = self.lock();
-            if key.resource == APPLICATION {
-                state.application_gets += 1;
-                if let Some(status) = next_scripted(&mut state.application_statuses) {
-                    let mut object = DynamicObject::new(&key.name, &key.resource.api_resource());
-                    object.metadata.namespace.clone_from(&key.namespace);
-                    object.data = serde_json::json!({"status": status});
-                    return Ok(Some(object));
-                }
-            } else if key.resource == NAMESPACE && state.namespaces.contains(&key.name) {
-                let namespace = key.namespace.as_deref();
-                return Ok(Some(astrarium_kube::kube::object(
-                    NAMESPACE, namespace, &key.name,
-                )));
-            } else if let Some(object) = state
-                .object_data
-                .iter()
-                .find(|object| matches_key(object, &key))
-            {
-                return Ok(Some(object.clone()));
+    async fn get(&self, key: ResourceKey) -> Result<Option<DynamicObject>, KubeError> {
+        let mut state = self.lock();
+        if key.resource == APPLICATION {
+            state.application_gets += 1;
+            if let Some(status) = next_scripted(&mut state.application_statuses) {
+                let mut object = DynamicObject::new(&key.name, &key.resource.api_resource());
+                object.metadata.namespace.clone_from(&key.namespace);
+                object.data = serde_json::json!({"status": status});
+                return Ok(Some(object));
             }
-            drop(state);
-            Ok(None)
-        })
+        } else if key.resource == NAMESPACE && state.namespaces.contains(&key.name) {
+            let namespace = key.namespace.as_deref();
+            return Ok(Some(kube_api::object(NAMESPACE, namespace, &key.name)));
+        } else if let Some(object) = state
+            .object_data
+            .iter()
+            .find(|object| matches_key(object, &key))
+        {
+            return Ok(Some(object.clone()));
+        }
+        drop(state);
+        Ok(None)
     }
 
-    fn get_object(
+    async fn get_object(
         &self,
         reference: ObjectReference,
-    ) -> BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
-        Box::pin(async move {
+    ) -> Result<Option<DynamicObject>, KubeError> {
+        let mut state = self.lock();
+        state.object_gets += 1;
+        let exists = if state.resource_exists.is_empty() {
+            state.objects.contains(&reference)
+                || state
+                    .object_data
+                    .iter()
+                    .any(|object| matches_reference(object, &reference))
+        } else {
+            next_scripted(&mut state.resource_exists).unwrap_or(false)
+        };
+        if !exists {
+            return Ok(None);
+        }
+        if let Some(object) = state
+            .object_data
+            .iter()
+            .find(|object| matches_reference(object, &reference))
+        {
+            return Ok(Some(object.clone()));
+        }
+        drop(state);
+        let api_resource = ApiResource::from_gvk_with_plural(
+            &GroupVersionKind::gvk("", "v1", "Object"),
+            "objects",
+        );
+        let mut object = DynamicObject::new(&reference.name, &api_resource);
+        object.metadata.namespace.clone_from(&reference.namespace);
+        Ok(Some(object))
+    }
+
+    async fn service_proxy(&self, request: ProxyRequest) -> Result<String, KubeError> {
+        let response = {
             let mut state = self.lock();
-            state.object_gets += 1;
-            let exists = if state.resource_exists.is_empty() {
-                state.objects.contains(&reference)
-                    || state
-                        .object_data
-                        .iter()
-                        .any(|object| matches_reference(object, &reference))
-            } else {
-                next_scripted(&mut state.resource_exists).unwrap_or(false)
-            };
-            if !exists {
-                return Ok(None);
-            }
-            if let Some(object) = state
-                .object_data
-                .iter()
-                .find(|object| matches_reference(object, &reference))
-            {
-                return Ok(Some(object.clone()));
-            }
-            drop(state);
-            let api_resource = kube::api::ApiResource::from_gvk_with_plural(
-                &kube::core::GroupVersionKind::gvk("", "v1", "Object"),
-                "objects",
-            );
-            let mut object = DynamicObject::new(&reference.name, &api_resource);
-            object.metadata.namespace.clone_from(&reference.namespace);
-            Ok(Some(object))
-        })
+            state.proxies.push(request);
+            state
+                .proxy_response
+                .clone()
+                .unwrap_or_else(|| "{}".to_owned())
+        };
+        Ok(response)
     }
 
-    fn service_proxy(&self, request: ProxyRequest) -> BoxFuture<'_, Result<String, KubeError>> {
-        Box::pin(async move {
-            let response = {
-                let mut state = self.lock();
-                state.proxies.push(request);
-                state
-                    .proxy_response
-                    .clone()
-                    .unwrap_or_else(|| "{}".to_owned())
-            };
-            Ok(response)
-        })
-    }
-
-    fn list(
+    async fn list(
         &self,
         resource: ResourceType,
         namespace: Option<String>,
         _label_selector: Option<String>,
-    ) -> BoxFuture<'_, Result<Vec<DynamicObject>, KubeError>> {
-        Box::pin(async move {
-            let mut state = self.lock();
-            if resource == POD {
-                if let Some(batch) = state.pod_batches.pop_front() {
-                    return Ok(batch);
-                }
-                return Ok(state
-                    .pods
-                    .iter()
-                    .filter(|pod| {
-                        namespace.as_deref().is_none_or(|namespace| {
-                            pod.metadata.namespace.as_deref() == Some(namespace)
-                        })
-                    })
-                    .cloned()
-                    .collect());
+    ) -> Result<Vec<DynamicObject>, KubeError> {
+        let mut state = self.lock();
+        if resource == POD {
+            if let Some(batch) = state.pod_batches.pop_front() {
+                return Ok(batch);
             }
-            if resource == PERSISTENT_VOLUME_CLAIM {
-                return Ok(state.pvc_batches.pop_front().unwrap_or_default());
-            }
-            drop(state);
-            Ok(Vec::new())
-        })
-    }
-
-    fn delete(
-        &self,
-        key: ResourceKey,
-        options: DeleteOptions,
-    ) -> BoxFuture<'_, Result<(), KubeError>> {
-        Box::pin(async move {
-            let mut state = self.lock();
-            state
+            return Ok(state
                 .pods
-                .retain(|pod| pod.metadata.name.as_deref() != Some(key.name.as_str()));
-            if key.resource == NAMESPACE {
-                state.namespaces.remove(&key.name);
-            }
-            state.deletes.push(DeleteCall { key, options });
-            drop(state);
-            Ok(())
-        })
+                .iter()
+                .filter(|pod| {
+                    namespace.as_deref().is_none_or(|namespace| {
+                        pod.metadata.namespace.as_deref() == Some(namespace)
+                    })
+                })
+                .cloned()
+                .collect());
+        }
+        if resource == PERSISTENT_VOLUME_CLAIM {
+            return Ok(state.pvc_batches.pop_front().unwrap_or_default());
+        }
+        drop(state);
+        Ok(Vec::new())
     }
 
-    fn logs(&self, _request: LogRequest) -> BoxFuture<'_, Result<String, KubeError>> {
-        Box::pin(async { Ok(String::new()) })
+    async fn delete(&self, key: ResourceKey, options: DeleteOptions) -> Result<(), KubeError> {
+        let mut state = self.lock();
+        state
+            .pods
+            .retain(|pod| pod.metadata.name.as_deref() != Some(key.name.as_str()));
+        if key.resource == NAMESPACE {
+            state.namespaces.remove(&key.name);
+        }
+        state.deletes.push(DeleteCall { key, options });
+        drop(state);
+        Ok(())
     }
 
-    fn exec(&self, request: ExecRequest) -> BoxFuture<'_, Result<ExecOutput, KubeError>> {
-        Box::pin(async move {
-            let stdout = {
-                let mut state = self.lock();
-                let stdout = if request.command.first().map(String::as_str) == Some("cat") {
-                    state.marker.clone().unwrap_or_default()
-                } else {
-                    String::new()
-                };
-                state.execs.push(request);
-                stdout
+    async fn logs(&self, _request: LogRequest) -> Result<String, KubeError> {
+        Ok(String::new())
+    }
+
+    async fn exec(&self, request: ExecRequest) -> Result<ExecOutput, KubeError> {
+        let stdout = {
+            let mut state = self.lock();
+            let stdout = if request.command.first().map(String::as_str) == Some("cat") {
+                state.marker.clone().unwrap_or_default()
+            } else {
+                String::new()
             };
-            Ok(ExecOutput {
-                stdout,
-                stderr: String::new(),
-                success: true,
-            })
+            state.execs.push(request);
+            stdout
+        };
+        Ok(ExecOutput {
+            stdout,
+            stderr: String::new(),
+            success: true,
         })
     }
 }

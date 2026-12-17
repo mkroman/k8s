@@ -19,7 +19,7 @@ use thiserror::Error;
 
 use astrarium_suite::manifest::{AppSpec, PrometheusTargets, ResourceRef};
 
-use crate::kube::{KubeApi, ObjectReference, ProxyRequest};
+use crate::kube::{KubeApi, KubeError, ObjectReference, ProxyRequest};
 
 const PROMETHEUS_TARGETS_PATH: &str = "/api/v1/targets?state=active";
 
@@ -34,6 +34,7 @@ pub struct ProbeOutcome {
 
 /// An error from a generic post-sync check.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum ProbeError {
     /// A declared resource does not exist.
     #[error("expected {kind} {namespace}/{name} to exist after the app became healthy")]
@@ -68,7 +69,7 @@ pub enum ProbeError {
     TargetsDown(String),
     /// The Kubernetes API request failed.
     #[error(transparent)]
-    Kube(#[from] crate::kube::KubeError),
+    Kube(#[from] KubeError),
 }
 
 /// Runs every generic check declared by an app.

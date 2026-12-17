@@ -1,21 +1,23 @@
 //! `astrarium upgrade`.
 
-use astrarium_runtime::upgrade::{UpgradeOptions, upgrade_suite};
-use astrarium_selection::select;
+use astrarium_runtime::upgrade;
+use astrarium_runtime::upgrade::UpgradeOptions;
 use astrarium_suite::AppName;
 use astrarium_suite::Manifest;
 use miette::{IntoDiagnostic, Result};
-use tracing::Instrument as _;
 
 use crate::cli::UpgradeArgs;
 
-use super::require_manifest;
-use super::suite::{self, SuiteRun};
+use super::suite;
+use super::suite::SuiteRun;
+use crate::commands;
 
 /// Deploys the app and its prerequisites, then runs the in-cluster upgrade
 /// test.
 pub(crate) async fn run(manifest: Option<&Manifest>, args: &UpgradeArgs) -> Result<()> {
-    let manifest = require_manifest(manifest, "upgrade")?;
+    use tracing::Instrument as _;
+
+    let manifest = commands::require_manifest(manifest, "upgrade")?;
     let app = AppName::new(args.app.clone()).into_diagnostic()?;
     let Some(app_spec) = manifest.app(app.as_str()) else {
         return Err(miette::miette!("app {app} is not declared in the manifest"));
@@ -32,7 +34,9 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &UpgradeArgs) -> Resu
         Some(_) => {}
     }
     let request = suite::explicit_selection(vec![app.clone()], false);
-    let plan = select(manifest, &request).await.into_diagnostic()?;
+    let plan = astrarium_selection::select(manifest, &request)
+        .await
+        .into_diagnostic()?;
     if plan.apps.is_empty() {
         return Err(miette::miette!("app {app} is not declared in the manifest"));
     }
@@ -45,7 +49,7 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &UpgradeArgs) -> Resu
         run_id: session.run_id().to_owned(),
     };
 
-    let result = upgrade_suite(manifest, &plan, &app, options, runner, clock)
+    let result = upgrade::upgrade_suite(manifest, &plan, &app, options, runner, clock)
         .instrument(session.span().clone())
         .await;
 

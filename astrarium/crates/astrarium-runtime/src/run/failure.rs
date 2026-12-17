@@ -8,7 +8,8 @@ use tracing::{Span, warn};
 use astrarium_kube::cluster::ClusterHandle;
 use astrarium_kube::kube::KubeApi;
 use astrarium_observability::diagnostics::{AppRequest, DiagnosticsCollector, DiagnosticsRequest};
-use astrarium_observability::telemetry::{ErrorType, RunResult, record_task_error};
+use astrarium_observability::telemetry;
+use astrarium_observability::telemetry::{ErrorType, RunResult};
 use astrarium_render::ServedChartRepository;
 use astrarium_suite::manifest::{AppSpec, Manifest};
 use astrarium_suite::plan::Plan;
@@ -97,19 +98,19 @@ impl AppFailureKind {
 ///
 /// Per-app state, such as the completed results and the failed app, is passed
 /// to [`FailureContext::report`] instead of being stored here.
-pub(super) struct FailureContext<'a> {
+pub(super) struct FailureContext<'run> {
     /// The Kubernetes client.
-    pub(super) kube: &'a dyn KubeApi,
+    pub(super) kube: &'run dyn KubeApi,
     /// The suite manifest.
-    pub(super) manifest: &'a Manifest,
+    pub(super) manifest: &'run Manifest,
     /// The selected plan.
-    pub(super) plan: &'a Plan,
+    pub(super) plan: &'run Plan,
     /// The run identifier used for diagnostics.
-    pub(super) run_id: &'a str,
+    pub(super) run_id: &'run str,
     /// The cluster kept for inspection.
-    pub(super) cluster: &'a ClusterHandle,
+    pub(super) cluster: &'run ClusterHandle,
     /// The chart repository served to Argo CD.
-    pub(super) repository: &'a ServedChartRepository,
+    pub(super) repository: &'run ServedChartRepository,
 }
 
 impl FailureContext<'_> {
@@ -127,7 +128,7 @@ impl FailureContext<'_> {
         app: &AppSpec,
         message: String,
     ) -> RunError {
-        record_task_error(span, kind.error_type());
+        telemetry::record_task_error(span, kind.error_type());
         let diagnostics = collect_diagnostics(
             self.kube,
             self.manifest,

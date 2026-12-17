@@ -6,7 +6,8 @@
 
 use std::net::IpAddr;
 
-use astrarium_toolchain::host::{self, HOST_IP_ENV};
+use astrarium_toolchain::host;
+use astrarium_toolchain::host::HOST_IP_ENV;
 
 use crate::cluster::ClusterError;
 

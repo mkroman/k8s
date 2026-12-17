@@ -3,6 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use serde::de::Error as SerdeError;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::ValueError;
@@ -19,7 +20,7 @@ impl ContentHash {
     ///
     /// Returns [`ValueError`] when the hash is empty or not hexadecimal.
     pub fn new(value: impl Into<String>) -> Result<Self, ValueError> {
-        let value = value.into();
+        let value: String = value.into();
         if value.is_empty() {
             return Err(ValueError::new("content hash", &value, "must not be empty"));
         }
@@ -67,12 +68,14 @@ impl<'de> Deserialize<'de> for ContentHash {
         D: Deserializer<'de>,
     {
         let value = String::deserialize(deserializer)?;
-        value.parse().map_err(serde::de::Error::custom)
+        value.parse::<Self>().map_err(SerdeError::custom)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use serde::de::DeserializeOwned;
+
     use super::*;
 
     /// A one-field TOML table, because a TOML document must be a table.
@@ -84,10 +87,12 @@ mod tests {
     /// Round-trips a value through a TOML document.
     fn round_trip_through_toml<T>(value: T) -> T
     where
-        T: Serialize + serde::de::DeserializeOwned,
+        T: Serialize + DeserializeOwned,
     {
-        let source = toml::to_string(&Named { name: value }).unwrap();
-        toml::from_str::<Named<T>>(&source).unwrap().name
+        let source = toml::to_string(&Named { name: value }).expect("serialize TOML");
+        toml::from_str::<Named<T>>(&source)
+            .expect("deserialize TOML")
+            .name
     }
 
     /// Asserts a value is rejected on deserialize, using the TOML serializer
@@ -95,10 +100,10 @@ mod tests {
     /// [`std::fmt::Debug`].
     fn assert_rejected_on_deserialize<T>(kind: &str, input: &str)
     where
-        T: serde::de::DeserializeOwned + fmt::Debug,
+        T: DeserializeOwned + fmt::Debug,
     {
-        let source = toml::to_string(&Named { name: input }).unwrap();
-        let error = toml::from_str::<Named<T>>(&source).unwrap_err();
+        let source = toml::to_string(&Named { name: input }).expect("serialize TOML");
+        let error = toml::from_str::<Named<T>>(&source).expect_err("invalid content hash rejected");
         let message = error.to_string();
         assert!(
             message.contains(&format!("invalid {kind} {input:?}")),
@@ -121,7 +126,8 @@ mod tests {
             "abc123",
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         ] {
-            let hash = round_trip_through_toml(ContentHash::new(input).unwrap());
+            let hash =
+                round_trip_through_toml(ContentHash::new(input).expect("valid content hash"));
             assert_eq!(hash.as_str(), input);
         }
     }
@@ -133,11 +139,17 @@ mod tests {
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
             "ABCDEF",
         ] {
-            let hash: ContentHash = input.parse().unwrap();
+            let hash: ContentHash = input.parse().expect("parse content hash");
             assert_eq!(hash.as_str(), input);
         }
         let longest = "a".repeat(128);
-        assert_eq!(longest.parse::<ContentHash>().unwrap().as_str(), longest);
+        assert_eq!(
+            longest
+                .parse::<ContentHash>()
+                .expect("parse value")
+                .as_str(),
+            longest
+        );
     }
 
     #[test]

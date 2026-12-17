@@ -1,5 +1,6 @@
 //! Errors from the run orchestrator.
 
+use std::io;
 use std::path::PathBuf;
 
 use thiserror::Error;
@@ -9,19 +10,21 @@ use astrarium_kube::cluster::ClusterError;
 use astrarium_kube::kube::KubeError;
 use astrarium_kube::probe::ProbeError;
 use astrarium_render::RenderError;
+use astrarium_suite::manifest::ManifestError;
 use astrarium_suite::{AppName, ProjectName, ValueError};
 
 use astrarium_observability::diagnostics::DiagnosticsError;
 
 /// An error from the run orchestrator.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum RunError {
     /// The cluster could not be created or deleted.
     #[error(transparent)]
     Cluster(#[from] ClusterError),
     /// A manifest path or reference is invalid.
     #[error(transparent)]
-    Manifest(#[from] astrarium_suite::manifest::ManifestError),
+    Manifest(#[from] ManifestError),
     /// A chart could not be rendered.
     #[error(transparent)]
     Render(#[from] RenderError),
@@ -61,7 +64,7 @@ pub enum RunError {
         path: PathBuf,
         /// The underlying error.
         #[source]
-        source: std::io::Error,
+        source: io::Error,
     },
     /// An app has no rendered chart.
     #[error("app {0} has no rendered chart")]
@@ -78,11 +81,9 @@ pub enum RunError {
 }
 
 impl RunError {
-    pub(super) fn io(path: impl Into<PathBuf>, source: std::io::Error) -> Self {
-        Self::Io {
-            path: path.into(),
-            source,
-        }
+    pub(super) fn io(path: impl Into<PathBuf>, source: io::Error) -> Self {
+        let path: PathBuf = path.into();
+        Self::Io { path, source }
     }
 }
 
@@ -93,7 +94,7 @@ mod tests {
     #[test]
     fn run_error_keeps_app_name() {
         let error = RunError::AppFailed {
-            app: AppName::new("demo").unwrap(),
+            app: AppName::new("demo").expect("valid app name"),
             message: "boom".to_owned(),
         };
         assert!(error.to_string().contains("demo"));

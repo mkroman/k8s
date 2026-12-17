@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use super::super::CatalogError;
 use super::super::model::CatalogApplication;
-use crate::manifest::{RendererKind, is_kustomization_dir, kind_overlay, normalize_lexically};
+use crate::manifest;
+use crate::manifest::RendererKind;
 
 /// The resolved source directory, renderer, value files and watch paths for an
 /// application.
@@ -24,12 +25,12 @@ pub(super) fn resolve_source(
     application: &CatalogApplication,
     app: &str,
 ) -> Result<ResolvedSource, CatalogError> {
-    let relative = normalize_lexically(Path::new(&application.source.path));
+    let relative = manifest::normalize_lexically(Path::new(&application.source.path));
     let source = kind_source(root, &relative, app)?;
     let source_path = root.join(&source);
     let renderer = if source_path.join("Chart.yaml").is_file() {
         RendererKind::Helm
-    } else if is_kustomization_dir(&source_path) {
+    } else if manifest::is_kustomization_dir(&source_path) {
         RendererKind::Kustomize
     } else {
         return Err(CatalogError::UnknownRenderer {
@@ -45,7 +46,7 @@ pub(super) fn resolve_source(
         .map_or_else(Vec::new, |helm| {
             helm.value_files
                 .iter()
-                .map(|path| normalize_lexically(path))
+                .map(|path| manifest::normalize_lexically(path))
                 .collect()
         });
     if renderer == RendererKind::Helm {
@@ -75,7 +76,7 @@ fn kind_source(root: &Path, path: &Path, app: &str) -> Result<PathBuf, CatalogEr
             path: path.to_path_buf(),
         });
     }
-    let absolute = normalize_lexically(&root.join(path));
+    let absolute = manifest::normalize_lexically(&root.join(path));
     if !absolute.starts_with(root) {
         return Err(CatalogError::PathEscape {
             path: path.to_path_buf(),
@@ -88,11 +89,11 @@ fn kind_source(root: &Path, path: &Path, app: &str) -> Result<PathBuf, CatalogEr
         });
     }
 
-    kind_overlay(&root.join(path)).map_or_else(
+    manifest::kind_overlay(&root.join(path)).map_or_else(
         || Ok(path.to_path_buf()),
         |overlay| {
             let relative = overlay.strip_prefix(root).map_or_else(
-                |_| normalize_lexically(&path.join("overlays/kind")),
+                |_| manifest::normalize_lexically(&path.join("overlays/kind")),
                 Path::to_path_buf,
             );
             Ok(relative)

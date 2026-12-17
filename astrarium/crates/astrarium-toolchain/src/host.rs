@@ -19,6 +19,7 @@ pub const HOST_IP_ENV: &str = "ASTRARIUM_HOST_IP";
 
 /// An error from host address or HTTP URL formatting.
 #[derive(Debug, Error, PartialEq, Eq)]
+#[must_use]
 pub enum HostError {
     /// The value is not an IPv4 or IPv6 address.
     #[error("expected an IPv4 or IPv6 address")]
@@ -60,7 +61,7 @@ pub fn format_host(address: IpAddr) -> String {
 ///
 /// Returns [`HostError::NotAnAddress`] when `value` is not an IP address.
 pub fn parse_ip(value: &str) -> Result<IpAddr, HostError> {
-    value.parse().map_err(|_| HostError::NotAnAddress)
+    value.parse::<IpAddr>().map_err(|_| HostError::NotAnAddress)
 }
 
 /// Formats `http://host:port` for an IP address.
@@ -165,7 +166,7 @@ mod tests {
     #[test]
     fn format_host_brackets_ipv6_addresses() {
         assert_eq!(format_host(IpAddr::from([192, 0, 2, 10])), "192.0.2.10");
-        assert_eq!(format_host("::1".parse().expect("ipv6")), "[::1]");
+        assert_eq!(format_host("::1".parse::<IpAddr>().expect("ipv6")), "[::1]");
     }
 
     #[test]
@@ -188,7 +189,7 @@ mod tests {
             "http://192.0.2.10:8080"
         );
         assert_eq!(
-            format_http_url("::1".parse().expect("ipv6"), 8080).expect("ipv6 URL"),
+            format_http_url("::1".parse::<IpAddr>().expect("ipv6"), 8080).expect("ipv6 URL"),
             "http://[::1]:8080"
         );
     }

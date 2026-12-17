@@ -5,6 +5,7 @@
 //! from the native `astrarium.toml` types instead of untyped JSON.
 
 mod application;
+mod constants;
 mod project;
 
 pub use application::{
@@ -12,11 +13,5 @@ pub use application::{
     ApplicationStatus, ApplicationSyncPolicy, AutomatedSync, HealthStatus, OperationState,
     SyncRetry, SyncRetryBackoff, SyncStatus,
 };
+pub use constants::{ARGOCD_GROUP, ARGOCD_VERSION, SYNC_WAVE_ANNOTATION};
 pub use project::{AppProject, AppProjectSpec, ResourceKind};
-
-/// The Argo CD API group.
-pub const ARGOCD_GROUP: &str = "argoproj.io";
-/// The Argo CD API version.
-pub const ARGOCD_VERSION: &str = "v1alpha1";
-/// The annotation that controls the Application sync wave.
-pub const SYNC_WAVE_ANNOTATION: &str = "argocd.argoproj.io/sync-wave";

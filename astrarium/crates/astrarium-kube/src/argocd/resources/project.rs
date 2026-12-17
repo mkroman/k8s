@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::application::ApplicationDestination;
 
 /// An Argo CD `AppProject`.
-#[derive(CustomResource, Clone, Debug, Deserialize, Serialize)]
+#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize)]
 #[kube(
     group = "argoproj.io",
     version = "v1alpha1",

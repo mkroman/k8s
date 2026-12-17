@@ -3,7 +3,7 @@
 use k8s_openapi::api::core::v1::Pod;
 use kube::Client;
 use kube::api::{Api, AttachParams};
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::AsyncRead;
 
 use crate::kube::spec::{ExecOutput, ExecRequest};
 use crate::kube::{KubeError, POD};
@@ -64,6 +64,8 @@ async fn read_exec_stream<R>(reader: Option<R>, pod: &str) -> Result<String, Kub
 where
     R: AsyncRead + Unpin,
 {
+    use tokio::io::AsyncReadExt;
+
     let Some(mut reader) = reader else {
         return Ok(String::new());
     };

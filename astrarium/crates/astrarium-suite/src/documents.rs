@@ -5,15 +5,17 @@
 //! The parsing lives here so that callers share one definition of a valid
 //! document without depending on a renderer.
 
-use serde::Deserialize as _;
+use serde_json::Value;
 use thiserror::Error;
+use yaml_serde::{Deserializer, Error as YamlError};
 
 /// An error while parsing rendered Kubernetes manifests.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum DocumentError {
     /// A document is not valid YAML.
     #[error("invalid rendered YAML: {0}")]
-    Yaml(#[from] yaml_serde::Error),
+    Yaml(#[from] YamlError),
     /// A document is not a Kubernetes object.
     #[error("invalid rendered output: {message}")]
     InvalidObject {
@@ -24,9 +26,8 @@ pub enum DocumentError {
 
 impl DocumentError {
     fn object(message: impl Into<String>) -> Self {
-        Self::InvalidObject {
-            message: message.into(),
-        }
+        let message: String = message.into();
+        Self::InvalidObject { message }
     }
 }
 
@@ -40,31 +41,27 @@ impl DocumentError {
 ///
 /// Returns [`DocumentError::Yaml`] when a document is not valid YAML and
 /// [`DocumentError::InvalidObject`] when a document is not a Kubernetes object.
-pub fn split_kubernetes_documents(source: &str) -> Result<Vec<serde_json::Value>, DocumentError> {
+pub fn split_kubernetes_documents(source: &str) -> Result<Vec<Value>, DocumentError> {
+    use serde::Deserialize;
+
     let mut documents = Vec::new();
-    for document in yaml_serde::Deserializer::from_str(source) {
-        let value = serde_json::Value::deserialize(document)?;
+    for document in Deserializer::from_str(source) {
+        let value = Value::deserialize(document)?;
         collect_documents(value, &mut documents)?;
     }
     Ok(documents)
 }
 
-fn collect_documents(
-    value: serde_json::Value,
-    documents: &mut Vec<serde_json::Value>,
-) -> Result<(), DocumentError> {
+fn collect_documents(value: Value, documents: &mut Vec<Value>) -> Result<(), DocumentError> {
     match value {
-        serde_json::Value::Null => Ok(()),
-        serde_json::Value::Object(object) => {
-            let kind = object
-                .get("kind")
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| {
-                    DocumentError::object("a Kubernetes object needs a string `kind`")
-                })?;
+        Value::Null => Ok(()),
+        Value::Object(object) => {
+            let kind = object.get("kind").and_then(Value::as_str).ok_or_else(|| {
+                DocumentError::object("a Kubernetes object needs a string `kind`")
+            })?;
             let api_version = object
                 .get("apiVersion")
-                .and_then(serde_json::Value::as_str)
+                .and_then(Value::as_str)
                 .ok_or_else(|| {
                     DocumentError::object(format!("{kind} needs a string `apiVersion`"))
                 })?;
@@ -77,7 +74,7 @@ fn collect_documents(
             if kind == "List" {
                 let items = object
                     .get("items")
-                    .and_then(serde_json::Value::as_array)
+                    .and_then(Value::as_array)
                     .ok_or_else(|| {
                         DocumentError::object("a List document needs an array `items`")
                     })?;
@@ -85,7 +82,7 @@ fn collect_documents(
                     collect_documents(item.clone(), documents)?;
                 }
             } else {
-                documents.push(serde_json::Value::Object(object));
+                documents.push(Value::Object(object));
             }
             Ok(())
         }
@@ -98,14 +95,14 @@ fn collect_documents(
 
 /// Returns a human-readable JSON type name.
 #[must_use]
-pub const fn json_type(value: &serde_json::Value) -> &'static str {
+pub const fn json_type(value: &Value) -> &'static str {
     match value {
-        serde_json::Value::Null => "null",
-        serde_json::Value::Bool(_) => "a boolean",
-        serde_json::Value::Number(_) => "a number",
-        serde_json::Value::String(_) => "a string",
-        serde_json::Value::Array(_) => "a sequence",
-        serde_json::Value::Object(_) => "a mapping",
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(_) => "a number",
+        Value::String(_) => "a string",
+        Value::Array(_) => "a sequence",
+        Value::Object(_) => "a mapping",
     }
 }
 

@@ -1,5 +1,6 @@
 //! Helm, Kustomize and chart repository rendering with a scripted runner.
 
+use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,11 +8,11 @@ use std::time::Duration;
 use astrarium_render::{
     ChartRenderer, HelmRenderer, HttpChartRepository, KustomizeRenderer, RenderError,
     RenderRequest, RenderToolchain, RenderValues, RetryPolicy, WRAPPER_CHART_TEMPLATE,
-    write_wrapper_chart,
 };
 use astrarium_suite::manifest::RendererKind;
 use astrarium_suite::{AppName, ChartVersion, NamespaceName};
-use astrarium_test_support::{FakeCommandRunner, transient_error};
+use astrarium_test_support::FakeCommandRunner;
+use serde_json::{Map, Value};
 
 const MANIFESTS: &str = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: one\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: two\n";
 
@@ -23,7 +24,7 @@ fn request(app: &str, source: &Path, output: &Path) -> RenderRequest {
         values: RenderValues {
             common_values: None,
             values_files: Vec::new(),
-            inline_values: serde_json::Value::Object(serde_json::Map::new()),
+            inline_values: Value::Object(Map::new()),
         },
         output_dir: output.to_path_buf(),
         chart_version: None,
@@ -41,7 +42,7 @@ fn request(app: &str, source: &Path, output: &Path) -> RenderRequest {
 }
 
 fn version(value: &str) -> ChartVersion {
-    value.parse().expect("chart version")
+    value.parse::<ChartVersion>().expect("chart version")
 }
 
 fn chart(directory: &Path, extra: &str) {
@@ -66,8 +67,8 @@ async fn dependency_build_is_retried_then_packaged() {
     let output = directory.path().join("out");
 
     let runner = Arc::new(FakeCommandRunner::new());
-    runner.push_error_for("dependency", transient_error());
-    runner.push_error_for("dependency", transient_error());
+    runner.push_error_for("dependency", astrarium_test_support::transient_error());
+    runner.push_error_for("dependency", astrarium_test_support::transient_error());
     let renderer = HelmRenderer::new(runner.clone()).with_retry_policy(RetryPolicy::new(
         5,
         Duration::ZERO,
@@ -84,10 +85,7 @@ async fn dependency_build_is_retried_then_packaged() {
     assert_eq!(chart_output.chart_name, "demo");
     assert_eq!(chart_output.chart_version.to_string(), "0.1.0");
     assert_eq!(
-        chart_output
-            .chart_path
-            .file_name()
-            .and_then(std::ffi::OsStr::to_str),
+        chart_output.chart_path.file_name().and_then(OsStr::to_str),
         Some("demo-0.1.0.tgz")
     );
     let package = runner
@@ -165,7 +163,10 @@ async fn rejects_non_mapping_values() {
     let mut render_request = request("demo", &source, &output);
     render_request.dry_run = false;
     render_request.values.values_files = vec![values];
-    let error = renderer.render(render_request).await.unwrap_err();
+    let error = renderer
+        .render(render_request)
+        .await
+        .expect_err("non-mapping values rejected");
     assert!(matches!(error, RenderError::Values { .. }), "{error}");
 }
 
@@ -174,8 +175,13 @@ fn wrapper_chart_contains_raw_manifests() {
     let directory = tempfile::tempdir().expect("tempdir");
     let app = AppName::new("demo").expect("app");
     let version = version("0.3.0");
-    let wrapper = write_wrapper_chart(&directory.path().join("wrapper"), &app, &version, MANIFESTS)
-        .expect("wrapper");
+    let wrapper = astrarium_render::write_wrapper_chart(
+        &directory.path().join("wrapper"),
+        &app,
+        &version,
+        MANIFESTS,
+    )
+    .expect("wrapper");
 
     assert_eq!(wrapper.name, "astrarium-demo");
     assert_eq!(wrapper.version.to_string(), "0.3.0");
@@ -218,17 +224,9 @@ async fn renders_and_packages_a_wrapper() {
     assert_eq!(chart_output.chart_name, "astrarium-demo");
     assert_eq!(chart_output.chart_version.to_string(), "0.0.0");
     assert_eq!(chart_output.manifest_count, Some(2));
-    assert!(
-        chart_output
-            .values
-            .as_object()
-            .is_some_and(serde_json::Map::is_empty)
-    );
+    assert!(chart_output.values.as_object().is_some_and(Map::is_empty));
     assert_eq!(
-        chart_output
-            .chart_path
-            .file_name()
-            .and_then(std::ffi::OsStr::to_str),
+        chart_output.chart_path.file_name().and_then(OsStr::to_str),
         Some("astrarium-demo-0.0.0.tgz")
     );
 

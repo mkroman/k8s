@@ -1,9 +1,11 @@
 //! Validated DNS-1123 label names for apps, namespaces, projects and clusters.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::de::Error as SerdeError;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::ValueError;
@@ -22,7 +24,7 @@ macro_rules! dns_label {
             ///
             /// Returns [`ValueError`] when the value is not a DNS-1123 label.
             pub fn new(value: impl Into<String>) -> Result<Self, ValueError> {
-                let value = value.into();
+                let value: String = value.into();
                 if value.is_empty() {
                     return Err(ValueError::new($kind, &value, "must not be empty"));
                 }
@@ -75,13 +77,13 @@ macro_rules! dns_label {
                 D: Deserializer<'de>,
             {
                 let value = String::deserialize(deserializer)?;
-                value.parse().map_err(serde::de::Error::custom)
+                value.parse::<Self>().map_err(SerdeError::custom)
             }
         }
 
         impl JsonSchema for $name {
-            fn schema_name() -> std::borrow::Cow<'static, str> {
-                stringify!($name).into()
+            fn schema_name() -> Cow<'static, str> {
+                Cow::Borrowed(stringify!($name))
             }
 
             fn json_schema(_generator: &mut SchemaGenerator) -> Schema {
@@ -115,6 +117,8 @@ dns_label!(
 
 #[cfg(test)]
 mod tests {
+    use serde::de::DeserializeOwned;
+
     use super::*;
 
     /// A one-field TOML table, because a TOML document must be a table.
@@ -125,10 +129,10 @@ mod tests {
 
     fn assert_name_rejected<T>(kind: &str, input: &str)
     where
-        T: serde::de::DeserializeOwned + fmt::Debug,
+        T: DeserializeOwned + fmt::Debug,
     {
         let source = format!("name = {input:?}");
-        let error = toml::from_str::<Named<T>>(&source).unwrap_err();
+        let error = toml::from_str::<Named<T>>(&source).expect_err("invalid name rejected");
         let message = error.to_string();
         assert!(
             message.contains(&format!("invalid {kind} {input:?}")),
@@ -138,10 +142,13 @@ mod tests {
 
     #[test]
     fn dns_names_accept_expected_values() {
-        assert_eq!(AppName::new("mosquitto").unwrap().as_str(), "mosquitto");
+        assert_eq!(
+            AppName::new("mosquitto").expect("valid app name").as_str(),
+            "mosquitto"
+        );
         assert_eq!(
             NamespaceName::new("mqtt2prometheus-mqtt-topic")
-                .unwrap()
+                .expect("valid namespace name")
                 .as_str(),
             "mqtt2prometheus-mqtt-topic"
         );
@@ -174,44 +181,54 @@ mod tests {
     fn dns_names_round_trip_through_serde() {
         fn round_trip<T>(name: T) -> T
         where
-            T: Serialize + serde::de::DeserializeOwned,
+            T: Serialize + DeserializeOwned,
         {
-            let source = toml::to_string(&Named { name }).unwrap();
-            toml::from_str::<Named<T>>(&source).unwrap().name
+            let source = toml::to_string(&Named { name }).expect("serialize TOML");
+            toml::from_str::<Named<T>>(&source)
+                .expect("deserialize TOML")
+                .name
         }
 
         assert_eq!(
-            round_trip(AppName::new("mosquitto").unwrap()).as_str(),
+            round_trip(AppName::new("mosquitto").expect("valid app name")).as_str(),
             "mosquitto"
         );
         assert_eq!(
-            round_trip(NamespaceName::new("mqtt2prometheus").unwrap()).as_str(),
+            round_trip(NamespaceName::new("mqtt2prometheus").expect("valid namespace name"))
+                .as_str(),
             "mqtt2prometheus"
         );
         assert_eq!(
-            round_trip(ProjectName::new("node-feature-discovery").unwrap()).as_str(),
+            round_trip(ProjectName::new("node-feature-discovery").expect("valid project name"))
+                .as_str(),
             "node-feature-discovery"
         );
         assert_eq!(
-            round_trip(ClusterName::new("astrarium-mosquitto").unwrap()).as_str(),
+            round_trip(ClusterName::new("astrarium-mosquitto").expect("valid cluster name"))
+                .as_str(),
             "astrarium-mosquitto"
         );
 
         let source = toml::to_string(&Named {
-            name: AppName::new("mosquitto").unwrap(),
+            name: AppName::new("mosquitto").expect("serialize TOML"),
         })
-        .unwrap();
+        .expect("serialize TOML");
         assert_eq!(source.trim(), "name = \"mosquitto\"");
     }
 
     #[test]
     fn cluster_names_accept_kind_cluster_names() {
-        assert_eq!(ClusterName::new("astrarium").unwrap().as_str(), "astrarium");
+        assert_eq!(
+            ClusterName::new("astrarium")
+                .expect("valid cluster name")
+                .as_str(),
+            "astrarium"
+        );
         assert!(ClusterName::new("astrarium-mosquitto").is_ok());
         assert_eq!(
             "astrarium-spegel"
                 .parse::<ClusterName>()
-                .unwrap()
+                .expect("valid cluster name")
                 .to_string(),
             "astrarium-spegel"
         );

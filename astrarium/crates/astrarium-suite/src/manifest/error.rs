@@ -4,12 +4,14 @@ use std::io;
 use std::path::PathBuf;
 
 use thiserror::Error;
+use toml::de::Error as TomlError;
 
 use super::catalog::CatalogError;
 use crate::ValueError;
 
 /// An error while reading, parsing or validating an Astrarium manifest.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum ManifestError {
     /// The manifest could not be read.
     #[error("failed to read manifest {path}: {source}")]
@@ -27,7 +29,7 @@ pub enum ManifestError {
         path: PathBuf,
         /// The TOML parser error.
         #[source]
-        source: toml::de::Error,
+        source: TomlError,
     },
     /// The manifest parsed but is semantically invalid.
     #[error("invalid manifest: {message}")]
@@ -84,8 +86,7 @@ pub enum ManifestError {
 impl ManifestError {
     /// Builds an [`ManifestError::Invalid`] with a human-readable message.
     pub(super) fn invalid(message: impl Into<String>) -> Self {
-        Self::Invalid {
-            message: message.into(),
-        }
+        let message: String = message.into();
+        Self::Invalid { message }
     }
 }

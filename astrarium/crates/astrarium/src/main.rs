@@ -3,7 +3,8 @@
 mod cli;
 mod commands;
 
-use astrarium_observability::telemetry::{self, TelemetryOptions};
+use astrarium_observability::telemetry;
+use astrarium_observability::telemetry::TelemetryOptions;
 use astrarium_suite::Manifest;
 use astrarium_suite::manifest::TelemetryConfig;
 use clap::Parser;

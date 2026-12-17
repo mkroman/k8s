@@ -189,6 +189,7 @@ dependencies = [
  "astrarium-suite",
  "astrarium-test-support",
  "astrarium-toolchain",
+ "async-trait",
  "base64 0.23.1",
  "bollard",
  "futures",
@@ -214,6 +215,7 @@ dependencies = [
  "astrarium-kube",
  "astrarium-suite",
  "astrarium-toolchain",
+ "async-trait",
  "futures",
  "jiff 1.1.1",
  "k8s-openapi",
@@ -238,6 +240,7 @@ dependencies = [
  "astrarium-suite",
  "astrarium-test-support",
  "astrarium-toolchain",
+ "async-trait",
  "axum",
  "reqwest",
  "semver",
@@ -290,6 +293,7 @@ dependencies = [
 name = "astrarium-suite"
 version = "0.1.4"
 dependencies = [
+ "async-trait",
  "jiff 1.1.1",
  "schemars",
  "semver",
@@ -310,6 +314,7 @@ dependencies = [
  "astrarium-kube",
  "astrarium-suite",
  "astrarium-toolchain",
+ "async-trait",
  "futures",
  "jiff 1.1.1",
  "kube",
@@ -320,7 +325,7 @@ dependencies = [
 name = "astrarium-toolchain"
 version = "0.1.4"
 dependencies = [
- "astrarium-suite",
+ "async-trait",
  "local-ip-address",
  "thiserror",
  "tokio",

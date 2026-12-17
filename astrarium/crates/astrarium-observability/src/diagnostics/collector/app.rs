@@ -5,7 +5,6 @@
 
 use std::fmt;
 
-use futures::StreamExt as _;
 use jiff::Timestamp;
 use tracing::warn;
 
@@ -15,7 +14,7 @@ use astrarium_suite::AppName;
 use astrarium_toolchain::redact;
 
 use super::argocd;
-use super::parse::parse_application_status;
+use super::parse;
 use super::pods;
 use crate::diagnostics::report::{
     AppDiagnostics, AppRequest, DiagnosticsReport, DiagnosticsRequest, ResourceDiagnostic,
@@ -41,8 +40,10 @@ pub(super) struct ApplicationSummary {
     pub(super) operation_message: Option<String>,
 }
 
-impl From<Option<&ApplicationStatus>> for ApplicationSummary {
-    fn from(status: Option<&ApplicationStatus>) -> Self {
+impl ApplicationSummary {
+    /// Extracts the summary from an Argo CD Application status.
+    #[must_use]
+    pub(super) fn from_status(status: Option<&ApplicationStatus>) -> Self {
         let Some(status) = status else {
             return Self::default();
         };
@@ -64,6 +65,12 @@ impl From<Option<&ApplicationStatus>> for ApplicationSummary {
     }
 }
 
+impl From<Option<&ApplicationStatus>> for ApplicationSummary {
+    fn from(status: Option<&ApplicationStatus>) -> Self {
+        Self::from_status(status)
+    }
+}
+
 /// How many apps are collected at once.
 const APP_COLLECTION_CONCURRENCY: usize = 4;
 
@@ -72,8 +79,8 @@ const APP_COLLECTION_CONCURRENCY: usize = 4;
 /// A Kubernetes API failure never fails collection: diagnostics exist to
 /// explain failures, so a missing object or an unreachable log endpoint is
 /// logged and skipped.
-pub struct DiagnosticsCollector<'a> {
-    kube: &'a dyn KubeApi,
+pub struct DiagnosticsCollector<'kube> {
+    kube: &'kube dyn KubeApi,
     argocd_namespace: String,
     log_tail_lines: u32,
     argo_log_tail_lines: u32,
@@ -92,13 +99,14 @@ impl fmt::Debug for DiagnosticsCollector<'_> {
     }
 }
 
-impl<'a> DiagnosticsCollector<'a> {
+impl<'kube> DiagnosticsCollector<'kube> {
     /// Creates a collector for an Argo CD namespace.
     #[must_use]
-    pub fn new(kube: &'a dyn KubeApi, argocd_namespace: impl Into<String>) -> Self {
+    pub fn new(kube: &'kube dyn KubeApi, argocd_namespace: impl Into<String>) -> Self {
+        let argocd_namespace: String = argocd_namespace.into();
         Self {
             kube,
-            argocd_namespace: argocd_namespace.into(),
+            argocd_namespace,
             log_tail_lines: 100,
             argo_log_tail_lines: 500,
             argo_error_limit: 30,
@@ -111,6 +119,8 @@ impl<'a> DiagnosticsCollector<'a> {
     /// in name order. Pods, containers and events are sorted so repeated runs
     /// produce stable reports.
     pub async fn collect(&self, request: DiagnosticsRequest) -> DiagnosticsReport {
+        use futures::StreamExt as _;
+
         let mut requests = request.apps;
         requests.sort_by(|left, right| left.app.as_str().cmp(right.app.as_str()));
 
@@ -174,7 +184,7 @@ impl<'a> DiagnosticsCollector<'a> {
     async fn application_status(&self, app: &AppName) -> Option<ApplicationStatus> {
         let key = ResourceKey::namespaced(APPLICATION, self.argocd_namespace.clone(), app.as_str());
         match self.kube.get(key).await {
-            Ok(Some(object)) => parse_application_status(&object),
+            Ok(Some(object)) => parse::parse_application_status(&object),
             Ok(None) => None,
             Err(error) => {
                 warn!(%app, %error, "failed to read the Application for diagnostics");

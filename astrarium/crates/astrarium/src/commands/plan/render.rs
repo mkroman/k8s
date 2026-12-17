@@ -1,17 +1,21 @@
 //! Plan output rendering for terminals, JSON consumers and GitHub Actions.
 
+use std::error::Error;
 use std::fmt;
 use std::fmt::Write as _;
 use std::fs::OpenOptions;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
+
+use serde_json::Error as JsonError;
+use serde_json::Value;
 
 use astrarium_suite::plan::Plan;
 
 /// Renders the GitHub Actions matrix.
 #[must_use]
-pub(super) fn matrix(plan: &Plan) -> serde_json::Value {
-    let include: Vec<serde_json::Value> = plan
+pub(super) fn matrix(plan: &Plan) -> Value {
+    let include: Vec<Value> = plan
         .apps
         .iter()
         .map(|app| serde_json::json!({"app": app.name.as_str()}))
@@ -24,10 +28,10 @@ pub(super) fn matrix(plan: &Plan) -> serde_json::Value {
 /// # Errors
 ///
 /// Returns an error if the plan cannot be serialized.
-pub(super) fn to_json(plan: &Plan) -> Result<serde_json::Value, serde_json::Error> {
+pub(super) fn to_json(plan: &Plan) -> Result<Value, JsonError> {
     let mut value = serde_json::to_value(plan)?;
     value["matrix"] = matrix(plan);
-    value["has_apps"] = serde_json::Value::Bool(plan.has_apps());
+    value["has_apps"] = Value::Bool(plan.has_apps());
     Ok(value)
 }
 
@@ -119,6 +123,8 @@ pub(super) fn append_step_summary(plan: &Plan, path: impl AsRef<Path>) -> Result
 }
 
 fn append_output(path: &Path, contents: &str, what: &'static str) -> Result<(), OutputError> {
+    use std::io::Write as _;
+
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
@@ -156,8 +162,8 @@ impl fmt::Display for OutputError {
     }
 }
 
-impl std::error::Error for OutputError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+impl Error for OutputError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
         Some(&self.source)
     }
 }
@@ -168,21 +174,19 @@ mod tests {
     use astrarium_suite::Revision;
     use astrarium_suite::plan::{Plan, PlannedApp, SelectionReason};
 
-    use super::{
-        append_step_summary, github_output, matrix, step_summary, to_json, write_github_output,
-    };
+    use std::path::PathBuf;
 
     fn sample_plan(apps: Vec<PlannedApp>) -> Plan {
         Plan {
             base: None,
-            head: Revision::new("abc").unwrap(),
+            head: Revision::new("abc").expect("valid revision"),
             apps,
         }
     }
 
     fn sample_app(name: &str, reason: SelectionReason) -> PlannedApp {
         PlannedApp {
-            name: AppName::new(name).unwrap(),
+            name: AppName::new(name).expect("valid app name"),
             reason,
             wave: 0,
             requires: Vec::new(),
@@ -193,7 +197,7 @@ mod tests {
     fn matrix_shape_is_stable() {
         let plan = sample_plan(vec![sample_app("alpha", SelectionReason::All)]);
         assert_eq!(
-            matrix(&plan),
+            super::matrix(&plan),
             serde_json::json!({"include": [{"app": "alpha"}]})
         );
     }
@@ -201,43 +205,43 @@ mod tests {
     #[test]
     fn empty_matrix_is_empty_include() {
         let plan = sample_plan(Vec::new());
-        assert_eq!(matrix(&plan), serde_json::json!({"include": []}));
+        assert_eq!(super::matrix(&plan), serde_json::json!({"include": []}));
         assert!(!plan.has_apps());
-        assert!(github_output(&plan).contains("has_apps=false"));
-        assert!(github_output(&plan).contains(r#"matrix={"include":[]}"#));
-        assert!(step_summary(&plan).contains("No apps selected."));
+        assert!(super::github_output(&plan).contains("has_apps=false"));
+        assert!(super::github_output(&plan).contains(r#"matrix={"include":[]}"#));
+        assert!(super::step_summary(&plan).contains("No apps selected."));
     }
 
     #[test]
     fn github_output_and_step_summary_include_apps() {
         let plan = sample_plan(vec![sample_app(
             "alpha",
-            SelectionReason::Changed(vec![std::path::PathBuf::from("alpha/Chart.yaml")]),
+            SelectionReason::Changed(vec![PathBuf::from("alpha/Chart.yaml")]),
         )]);
-        let output = github_output(&plan);
+        let output = super::github_output(&plan);
         assert!(output.contains(r#"matrix={"include":[{"app":"alpha"}]}"#));
         assert!(output.contains("has_apps=true"));
-        let summary = step_summary(&plan);
+        let summary = super::step_summary(&plan);
         assert!(summary.contains("| alpha | 0 | changed (alpha/Chart.yaml) |"));
         assert!(summary.contains("1 app(s) selected"));
     }
 
     #[test]
     fn outputs_append_to_existing_files() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("create temporary directory");
         let output = dir.path().join("github-output");
         let summary = dir.path().join("summary.md");
-        std::fs::write(&output, "existing=1\n").unwrap();
-        std::fs::write(&summary, "# previous\n").unwrap();
+        std::fs::write(&output, "existing=1\n").expect("write GitHub output");
+        std::fs::write(&summary, "# previous\n").expect("write step summary");
 
         let plan = sample_plan(vec![sample_app("alpha", SelectionReason::All)]);
-        write_github_output(&plan, &output).unwrap();
-        append_step_summary(&plan, &summary).unwrap();
+        super::write_github_output(&plan, &output).expect("write GitHub output");
+        super::append_step_summary(&plan, &summary).expect("append step summary");
 
-        let output = std::fs::read_to_string(&output).unwrap();
+        let output = std::fs::read_to_string(&output).expect("read GitHub output");
         assert!(output.starts_with("existing=1\n"));
         assert!(output.contains("has_apps=true"));
-        let summary = std::fs::read_to_string(&summary).unwrap();
+        let summary = std::fs::read_to_string(&summary).expect("read step summary");
         assert!(summary.starts_with("# previous\n"));
         assert!(summary.contains("## Astrarium plan"));
     }
@@ -245,7 +249,7 @@ mod tests {
     #[test]
     fn json_envelope_contains_the_matrix() {
         let plan = sample_plan(vec![sample_app("alpha", SelectionReason::All)]);
-        let value = to_json(&plan).unwrap();
+        let value = super::to_json(&plan).expect("serialize plan JSON");
         assert_eq!(
             value["matrix"],
             serde_json::json!({"include": [{"app": "alpha"}]})
@@ -255,10 +259,11 @@ mod tests {
 
     #[test]
     fn output_error_names_what_and_path() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("create temporary directory");
         let missing = dir.path().join("missing").join("github-output");
         let plan = sample_plan(Vec::new());
-        let error = write_github_output(&plan, &missing).unwrap_err();
+        let error = super::write_github_output(&plan, &missing)
+            .expect_err("missing output directory rejected");
         assert!(error.to_string().starts_with(&format!(
             "failed to write GitHub output {}: ",
             missing.display()

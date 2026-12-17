@@ -14,6 +14,7 @@ categories.workspace = true
 [dependencies]
 astrarium-suite.workspace = true
 astrarium-toolchain.workspace = true
+async-trait.workspace = true
 axum.workspace = true
 semver.workspace = true
 serde.workspace = true

@@ -1,11 +1,26 @@
 //! Fixture-backed tests for change selection.
 
-use astrarium_suite::AppName;
-use astrarium_suite::plan::PreviousRunStatus;
-use gix::ObjectId;
-use gix::refs::transaction::{PreviousValue, RefEdit};
+use std::fs;
+use std::path::PathBuf;
 
-use super::*;
+use astrarium_suite::AppName;
+use astrarium_suite::Revision;
+use astrarium_suite::manifest::Manifest;
+use astrarium_suite::plan::{
+    Plan, PlanError, PreviousRunStatus, SelectionReason, SelectionRequest,
+};
+use gix::ObjectId;
+use gix::Repository;
+use gix::actor::SignatureRef;
+use gix::bstr::BStr;
+use gix::objs::Blob;
+use gix::objs::tree::EntryKind;
+use gix::refs::FullName;
+use gix::refs::transaction::{PreviousValue, RefEdit};
+use tempfile::TempDir;
+
+use super::SelectionError;
+use super::select;
 
 const MANIFEST: &str = r#"
 [project]
@@ -67,15 +82,15 @@ values = ["values-b.yaml"]
 "#;
 
 struct Fixture {
-    directory: tempfile::TempDir,
-    repository: gix::Repository,
+    directory: TempDir,
+    repository: Repository,
     commits: Vec<ObjectId>,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let repository = gix::init(directory.path()).unwrap();
+        let directory = tempfile::tempdir().expect("create temporary directory");
+        let repository = gix::init(directory.path()).expect("initialize Git repository");
         Self {
             directory,
             repository,
@@ -98,37 +113,39 @@ impl Fixture {
             Some(parent) => self
                 .repository
                 .find_commit(parent)
-                .unwrap()
+                .expect("find commit")
                 .tree_id()
-                .unwrap()
+                .expect("find commit")
                 .detach(),
             None => self.repository.empty_tree().id,
         };
-        let mut editor = self.repository.edit_tree(tree).unwrap();
+        let mut editor = self.repository.edit_tree(tree).expect("edit tree");
         for path in removals {
-            editor.remove(*path).unwrap();
+            editor.remove(*path).expect("remove path from tree");
         }
         for (path, contents) in files {
             let blob = self
                 .repository
-                .write_object(gix::objs::Blob {
+                .write_object(Blob {
                     data: contents.as_bytes().to_vec(),
                 })
-                .unwrap();
+                .expect("write blob object");
             editor
-                .upsert(*path, gix::objs::tree::EntryKind::Blob, blob.detach())
-                .unwrap();
+                .upsert(*path, EntryKind::Blob, blob.detach())
+                .expect("upsert tree entry");
         }
-        let tree = editor.write().unwrap().detach();
-        let signature = gix::actor::SignatureRef {
-            name: "test".into(),
-            email: "test@example.com".into(),
+        let tree = editor.write().expect("write tree").detach();
+        let name: &BStr = "test".into();
+        let email: &BStr = "test@example.com".into();
+        let signature = SignatureRef {
+            name,
+            email,
             time: "1700000000 +0000",
         };
         let commit = self
             .repository
             .new_commit_as(signature, signature, message, tree, parent)
-            .unwrap();
+            .expect("create commit");
         let id = commit.id;
         self.update_reference("refs/heads/main", id, &format!("commit {message}"));
         self.commits.push(id);
@@ -136,16 +153,18 @@ impl Fixture {
     }
 
     fn update_reference(&self, name: &str, id: ObjectId, message: &str) {
-        let reference = name.try_into().unwrap();
+        let reference: FullName = name.try_into().expect("valid reference name");
         let edit = RefEdit::update(reference, id, PreviousValue::Any, message.to_owned());
-        let signature = gix::actor::SignatureRef {
-            name: "test".into(),
-            email: "test@example.com".into(),
+        let name: &BStr = "test".into();
+        let email: &BStr = "test@example.com".into();
+        let signature = SignatureRef {
+            name,
+            email,
             time: "1700000000 +0000",
         };
         self.repository
             .edit_references_as([edit], Some(signature))
-            .unwrap();
+            .expect("update reference");
     }
 
     fn reference(&self, name: &str, id: ObjectId) {
@@ -153,11 +172,11 @@ impl Fixture {
     }
 
     fn manifest(&self) -> Manifest {
-        Manifest::from_toml_str(MANIFEST, self.directory.path()).unwrap()
+        Manifest::from_toml_str(MANIFEST, self.directory.path()).expect("parse manifest")
     }
 
     fn select(&self, request: &SelectionRequest) -> Plan {
-        select_changes(&self.manifest(), request).unwrap()
+        select::select_changes(&self.manifest(), request).expect("select changes")
     }
 
     fn previous(&self, head_sha: ObjectId, apps: &str) -> PathBuf {
@@ -170,7 +189,7 @@ impl Fixture {
             &path,
             format!(r#"{{"head_sha": "{head_sha}", "apps": {{{apps}}}}}"#),
         )
-        .unwrap();
+        .expect("write previous results");
         path
     }
 }
@@ -196,7 +215,8 @@ fn selects_the_changed_app_and_its_prerequisites() {
     fixture.commit("change gamma", &[("gamma/Chart.yaml", "gamma-v2")]);
 
     let manifest = fixture.manifest();
-    let plan = select_changes(&manifest, &SelectionRequest::default()).unwrap();
+    let plan =
+        select::select_changes(&manifest, &SelectionRequest::default()).expect("select changes");
     assert_eq!(names(&plan), vec!["alpha", "beta", "gamma"]);
     assert!(matches!(
         plan.apps[2].reason,
@@ -204,7 +224,7 @@ fn selects_the_changed_app_and_its_prerequisites() {
     ));
     assert_eq!(
         plan.apps[0].reason,
-        SelectionReason::DependencyOf(AppName::new("beta").unwrap())
+        SelectionReason::DependencyOf(AppName::new("beta").expect("valid app name"))
     );
     assert_eq!(plan.apps[0].wave, 0);
     assert_eq!(plan.apps[1].wave, -10);
@@ -219,13 +239,19 @@ fn explicit_base_uses_the_merge_base() {
     fixture.commit("third", &[("gamma/Chart.yaml", "gamma")]);
 
     let request = SelectionRequest {
-        base: Some(Revision::new(second.to_string()).unwrap()),
+        base: Some(Revision::new(second.to_string()).expect("valid revision")),
         ..SelectionRequest::default()
     };
     let plan = fixture.select(&request);
-    assert_eq!(plan.base, Some(Revision::new(second.to_string()).unwrap()));
+    assert_eq!(
+        plan.base,
+        Some(Revision::new(second.to_string()).expect("valid revision"))
+    );
     assert_eq!(names(&plan), vec!["alpha", "beta", "gamma"]);
-    assert_ne!(plan.base, Some(Revision::new(first.to_string()).unwrap()));
+    assert_ne!(
+        plan.base,
+        Some(Revision::new(first.to_string()).expect("valid revision"))
+    );
 }
 
 #[test]
@@ -240,7 +266,10 @@ fn previous_head_is_used_when_it_is_an_ancestor() {
         ..SelectionRequest::default()
     };
     let plan = fixture.select(&request);
-    assert_eq!(plan.base, Some(Revision::new(first.to_string()).unwrap()));
+    assert_eq!(
+        plan.base,
+        Some(Revision::new(first.to_string()).expect("valid revision"))
+    );
     assert_eq!(names(&plan), vec!["alpha", "beta", "gamma", "delta"]);
     assert_eq!(
         plan.apps[3].reason,
@@ -279,12 +308,15 @@ fn force_push_falls_back_to_the_head_parent() {
     // The previous run was on a force-pushed history that is not an
     // ancestor of the requested head.
     let request = SelectionRequest {
-        head: Some(Revision::new(fixture.commits[1].to_string()).unwrap()),
+        head: Some(Revision::new(fixture.commits[1].to_string()).expect("valid revision")),
         previous_results: Some(fixture.previous(third, r#""alpha": "failure""#)),
         ..SelectionRequest::default()
     };
     let plan = fixture.select(&request);
-    assert_eq!(plan.base, Some(Revision::new(first.to_string()).unwrap()));
+    assert_eq!(
+        plan.base,
+        Some(Revision::new(first.to_string()).expect("valid revision"))
+    );
     assert_eq!(names(&plan), vec!["alpha", "beta"]);
     assert!(matches!(
         plan.apps[1].reason,
@@ -302,8 +334,12 @@ fn base_branch_prefers_the_remote_reference() {
 
     let mut manifest = fixture.manifest();
     manifest.project.base_branch = "main".to_owned();
-    let plan = select_changes(&manifest, &SelectionRequest::default()).unwrap();
-    assert_eq!(plan.base, Some(Revision::new(first.to_string()).unwrap()));
+    let plan =
+        select::select_changes(&manifest, &SelectionRequest::default()).expect("select changes");
+    assert_eq!(
+        plan.base,
+        Some(Revision::new(first.to_string()).expect("valid revision"))
+    );
     assert_eq!(names(&plan), vec!["alpha", "beta", "gamma"]);
 }
 
@@ -352,8 +388,10 @@ fn shared_paths_accept_prefix_notation() {
     fixture.commit("initial", &[("alpha/Chart.yaml", "alpha")]);
     fixture.commit("shared", &[("shared/kind.yaml", "kind")]);
     let source = MANIFEST.replace("\"shared\"", "\"shared/**\"");
-    let manifest = Manifest::from_toml_str(&source, fixture.directory.path()).unwrap();
-    let plan = select_changes(&manifest, &SelectionRequest::default()).unwrap();
+    let manifest =
+        Manifest::from_toml_str(&source, fixture.directory.path()).expect("parse manifest");
+    let plan =
+        select::select_changes(&manifest, &SelectionRequest::default()).expect("select changes");
     assert_eq!(plan.apps.len(), 6);
     assert!(matches!(
         plan.apps[0].reason,
@@ -425,8 +463,10 @@ fn nested_app_paths_do_not_select_the_parent() {
         ],
     );
     fixture.commit("second", &[("parent/nested/Chart.yaml", "nested-v2")]);
-    let manifest = Manifest::from_toml_str(&manifest_source, fixture.directory.path()).unwrap();
-    let plan = select_changes(&manifest, &SelectionRequest::default()).unwrap();
+    let manifest = Manifest::from_toml_str(&manifest_source, fixture.directory.path())
+        .expect("parse manifest");
+    let plan =
+        select::select_changes(&manifest, &SelectionRequest::default()).expect("select changes");
     assert_eq!(names(&plan), vec!["delta"]);
 }
 
@@ -482,7 +522,10 @@ fn previous_short_sha_resolves() {
         ..SelectionRequest::default()
     };
     let plan = fixture.select(&request);
-    assert_eq!(plan.base, Some(Revision::new(first.to_string()).unwrap()));
+    assert_eq!(
+        plan.base,
+        Some(Revision::new(first.to_string()).expect("valid revision"))
+    );
     assert!(names(&plan).contains(&"gamma"));
 }
 
@@ -495,7 +538,8 @@ fn unknown_previous_apps_fail_the_plan() {
         previous_results: Some(fixture.previous(first, r#""removed-app": "failure""#)),
         ..SelectionRequest::default()
     };
-    let error = select_changes(&fixture.manifest(), &request).unwrap_err();
+    let error = select::select_changes(&fixture.manifest(), &request)
+        .expect_err("unknown previous app rejected");
     assert!(matches!(
         error,
         SelectionError::Plan(PlanError::UnknownApp(ref name)) if name == "removed-app"

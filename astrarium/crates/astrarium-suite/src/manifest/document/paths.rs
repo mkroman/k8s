@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::super::error::ManifestError;
-use super::super::paths::normalize_lexically;
+use super::super::paths;
 use super::Manifest;
 
 impl Manifest {
@@ -19,7 +19,7 @@ impl Manifest {
                 path: path.to_path_buf(),
             });
         }
-        let joined = normalize_lexically(&self.project.root.join(path));
+        let joined = paths::normalize_lexically(&self.project.root.join(path));
         if !joined.starts_with(&self.project.root) {
             return Err(ManifestError::PathEscape {
                 path: path.to_path_buf(),
@@ -47,34 +47,36 @@ impl Manifest {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::super::super::error::ManifestError;
-    use super::super::super::test_support;
+    use crate::manifest::{ManifestError, test_support};
+
     use super::*;
 
     #[test]
     fn rejects_path_escape() {
-        let dir = tempfile::tempdir().unwrap();
-        let manifest =
-            Manifest::from_toml_str(&test_support::base_manifest(""), dir.path()).unwrap();
-        let error = manifest.resolve_path(Path::new("../outside")).unwrap_err();
+        let dir = tempfile::tempdir().expect("create temporary directory");
+        let manifest = Manifest::from_toml_str(&test_support::base_manifest(""), dir.path())
+            .expect("parse manifest");
+        let error = manifest
+            .resolve_path(Path::new("../outside"))
+            .expect_err("path escape rejected");
         assert!(matches!(error, ManifestError::PathEscape { .. }));
     }
 
     #[test]
     fn resolves_output_paths_with_and_without_a_root() {
-        let dir = tempfile::tempdir().unwrap();
-        let manifest =
-            Manifest::from_toml_str(&test_support::base_manifest(""), dir.path()).unwrap();
+        let dir = tempfile::tempdir().expect("create temporary directory");
+        let manifest = Manifest::from_toml_str(&test_support::base_manifest(""), dir.path())
+            .expect("parse manifest");
         assert_eq!(
             manifest
                 .resolve_output_path(Path::new(".astrarium/kubeconfig"))
-                .unwrap(),
+                .expect("resolve output path"),
             manifest.project.root.join(".astrarium/kubeconfig")
         );
         assert_eq!(
             manifest
                 .resolve_output_path(Path::new("/tmp/kubeconfig"))
-                .unwrap(),
+                .expect("resolve output path"),
             PathBuf::from("/tmp/kubeconfig")
         );
     }

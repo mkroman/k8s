@@ -79,27 +79,27 @@ fn default_source_repositories() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::super::Manifest;
-    use super::super::test_support::base_manifest;
+    use super::super::test_support;
 
     #[test]
     fn projects_default_to_every_source_and_no_cluster_blacklist() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = base_manifest("").replace("source_repositories = [\"*\"]\n", "");
-        let manifest = Manifest::from_toml_str(&source, dir.path()).unwrap();
+        let dir = tempfile::tempdir().expect("create temporary directory");
+        let source = test_support::base_manifest("").replace("source_repositories = [\"*\"]\n", "");
+        let manifest = Manifest::from_toml_str(&source, dir.path()).expect("parse manifest");
         assert_eq!(manifest.projects[0].source_repositories, vec!["*"]);
         assert!(manifest.projects[0].cluster_resource_blacklist.is_empty());
     }
 
     #[test]
     fn project_cluster_blacklist_round_trips() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = base_manifest("").replace(
+        let dir = tempfile::tempdir().expect("create temporary directory");
+        let source = test_support::base_manifest("").replace(
             "source_repositories = [\"*\"]\n",
             "cluster_resource_blacklist = [{ group = \"\", kind = \"Namespace\" }]\n",
         );
-        let manifest = Manifest::from_toml_str(&source, dir.path()).unwrap();
+        let manifest = Manifest::from_toml_str(&source, dir.path()).expect("parse manifest");
         assert_eq!(manifest.projects[0].cluster_resource_blacklist.len(), 1);
-        let serialized = toml::to_string(&manifest.projects[0]).unwrap();
+        let serialized = toml::to_string(&manifest.projects[0]).expect("serialize TOML");
         assert!(serialized.contains("cluster_resource_blacklist"));
         assert!(serialized.contains("Namespace"));
     }

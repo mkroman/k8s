@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use astrarium_observability::telemetry::{ErrorType, RunResult, RunSpan, new_run_id};
+use astrarium_observability::telemetry::{self as observability, ErrorType, RunResult, RunSpan};
 use astrarium_runtime::run::{ClusterMode, RunError};
 use astrarium_runtime::upgrade::UpgradeError;
 use astrarium_suite::AppName;
@@ -15,7 +15,7 @@ use tracing::Span;
 
 use crate::cli::ClusterFlags;
 
-use super::telemetry::{run_error_type, upgrade_error_type};
+use super::telemetry;
 
 /// Resolves the cluster lifecycle mode from command-line flags and manifest
 /// defaults.
@@ -55,7 +55,7 @@ impl SuiteRun {
     /// Starts a root span for one suite run.
     #[must_use]
     pub(super) fn start(manifest: &Manifest) -> Self {
-        let run_id = new_run_id();
+        let run_id = observability::new_run_id();
         let span = RunSpan::start(&manifest.project.name, &run_id);
         Self { run_id, span }
     }
@@ -80,14 +80,14 @@ impl SuiteRun {
     /// Records a failed suite run and maps it into a diagnostic.
     #[must_use]
     pub(super) fn record_run_error(&self, error: &RunError) -> Report {
-        self.record_failure(run_error_type(error));
+        self.record_failure(telemetry::run_error_type(error));
         miette::miette!("{error}")
     }
 
     /// Records a failed upgrade run and maps it into a diagnostic.
     #[must_use]
     pub(super) fn record_upgrade_error(&self, error: &UpgradeError) -> Report {
-        self.record_failure(upgrade_error_type(error));
+        self.record_failure(telemetry::upgrade_error_type(error));
         miette::miette!("{error}")
     }
 
@@ -105,8 +105,6 @@ mod tests {
     use astrarium_suite::Manifest;
 
     use crate::cli::ClusterFlags;
-
-    use super::cluster_mode;
 
     fn manifest_with_cluster(cluster: &str) -> Manifest {
         let source = format!(
@@ -140,7 +138,7 @@ mirrors = []
     fn defaults_to_ephemeral_cluster() {
         let manifest = manifest_with_cluster("");
         assert_eq!(
-            cluster_mode(&manifest, &flags(false, false)),
+            super::cluster_mode(&manifest, &flags(false, false)),
             ClusterMode::Ephemeral
         );
     }
@@ -149,23 +147,23 @@ mirrors = []
     fn command_flags_override_manifest_defaults() {
         let manifest = manifest_with_cluster("keep = true\nreuse = true");
         assert_eq!(
-            cluster_mode(&manifest, &flags(false, false)),
+            super::cluster_mode(&manifest, &flags(false, false)),
             ClusterMode::Reuse
         );
         assert_eq!(
-            cluster_mode(&manifest_with_cluster("keep = true"), &flags(false, false)),
+            super::cluster_mode(&manifest_with_cluster("keep = true"), &flags(false, false)),
             ClusterMode::Keep
         );
         assert_eq!(
-            cluster_mode(&manifest_with_cluster(""), &flags(true, false)),
+            super::cluster_mode(&manifest_with_cluster(""), &flags(true, false)),
             ClusterMode::Keep
         );
         assert_eq!(
-            cluster_mode(&manifest_with_cluster(""), &flags(false, true)),
+            super::cluster_mode(&manifest_with_cluster(""), &flags(false, true)),
             ClusterMode::Reuse
         );
         assert_eq!(
-            cluster_mode(&manifest_with_cluster(""), &flags(true, true)),
+            super::cluster_mode(&manifest_with_cluster(""), &flags(true, true)),
             ClusterMode::Reuse
         );
     }

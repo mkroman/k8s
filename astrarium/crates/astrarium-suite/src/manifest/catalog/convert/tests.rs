@@ -4,14 +4,14 @@ use std::path::PathBuf;
 
 use super::super::CatalogError;
 use super::super::model::{CatalogUpgrade, CatalogUpgradeDefaults};
-use super::super::test_support::{kinds, repository_root};
-use super::upgrade::upgrade_spec;
+use super::super::test_support;
+use super::upgrade;
 use crate::manifest::{Manifest, RendererKind, UpgradeSecurityProfile};
 
 #[test]
 fn converts_sources_renderers_and_values() {
-    let manifest =
-        Manifest::load(repository_root().join("astrarium.toml")).expect("repository manifest");
+    let manifest = Manifest::load(test_support::repository_root().join("astrarium.toml"))
+        .expect("repository manifest");
 
     let mosquitto = manifest.app("mosquitto").expect("mosquitto");
     assert_eq!(mosquitto.namespace.as_str(), "mosquitto");
@@ -58,8 +58,8 @@ fn converts_sources_renderers_and_values() {
 
 #[test]
 fn converts_project_defaults_and_lists() {
-    let manifest =
-        Manifest::load(repository_root().join("astrarium.toml")).expect("repository manifest");
+    let manifest = Manifest::load(test_support::repository_root().join("astrarium.toml"))
+        .expect("repository manifest");
 
     let agentgateway = manifest.project("agentgateway").expect("agentgateway");
     assert_eq!(
@@ -67,7 +67,7 @@ fn converts_project_defaults_and_lists() {
         vec!["https://github.com/mkroman/k8s"]
     );
     assert_eq!(
-        kinds(
+        test_support::kinds(
             agentgateway
                 .namespace_resource_blacklist
                 .as_deref()
@@ -83,7 +83,7 @@ fn converts_project_defaults_and_lists() {
 
     let monitoring = manifest.project("monitoring").expect("monitoring");
     assert_eq!(
-        kinds(
+        test_support::kinds(
             monitoring
                 .namespace_resource_blacklist
                 .as_deref()
@@ -97,7 +97,10 @@ fn converts_project_defaults_and_lists() {
     assert!(mosquitto.namespace_resource_blacklist.is_none());
 
     let cloudnative_pg = manifest.project("cloudnative-pg").expect("cloudnative-pg");
-    assert!(kinds(&cloudnative_pg.cluster_resource_whitelist).contains(&("", "Namespace")));
+    assert!(
+        test_support::kinds(&cloudnative_pg.cluster_resource_whitelist)
+            .contains(&("", "Namespace"))
+    );
 
     let spegel_namespace = manifest.namespace("spegel").expect("spegel namespace");
     assert_eq!(
@@ -128,7 +131,7 @@ fn upgrade_defaults_fill_missing_app_values() {
         verify_pvc_retention: Some(false),
     };
 
-    let spec = upgrade_spec("demo", &upgrade, &defaults).expect("upgrade spec");
+    let spec = upgrade::upgrade_spec("demo", &upgrade, &defaults).expect("upgrade spec");
     assert_eq!(spec.timeout_seconds, 42);
     assert_eq!(spec.security_profile, UpgradeSecurityProfile::None);
     assert!(!spec.verify_pvc_retention);
@@ -145,7 +148,7 @@ fn unknown_upgrade_security_profile_is_rejected() {
         security_profile: Some("permissive".to_owned()),
         verify_pvc_retention: None,
     };
-    let error = upgrade_spec("demo", &upgrade, &CatalogUpgradeDefaults::default())
+    let error = upgrade::upgrade_spec("demo", &upgrade, &CatalogUpgradeDefaults::default())
         .expect_err("unknown profile");
     assert!(
         matches!(error, CatalogError::InvalidUpgradeProfile { ref app, ref value }

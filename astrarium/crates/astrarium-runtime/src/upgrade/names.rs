@@ -1,9 +1,11 @@
 //! Rollout namespace, release and marker names plus rendered values files.
 
 use std::fs;
+use std::io;
 use std::path::Path;
 
-use sha2::{Digest as _, Sha256};
+use serde_json::Value;
+use sha2::Sha256;
 
 use astrarium_suite::NamespaceName;
 use astrarium_suite::manifest::AppSpec;
@@ -15,10 +17,12 @@ pub(super) fn rollout_names(
     app: &AppSpec,
     run_id: &str,
 ) -> Result<(NamespaceName, String), UpgradeError> {
+    use sha2::Digest as _;
+    use std::fmt::Write as _;
+
     let digest = Sha256::digest(run_id.as_bytes());
     let mut suffix = String::with_capacity(8);
     for byte in &digest[..4] {
-        use std::fmt::Write as _;
         let _ = write!(suffix, "{byte:02x}");
     }
     let namespace = format!("{}-rollout-{}", app.namespace.as_str(), suffix);
@@ -31,18 +35,20 @@ pub(super) fn rollout_names(
 }
 
 /// Returns the marker path below `data_path`, ignoring a trailing slash.
+#[must_use]
 pub(super) fn marker_path(data_path: &str) -> String {
     format!("{}/.e2e-rollout", data_path.trim_end_matches('/'))
 }
 
 /// Turns the `e2e` probe off in the given values without touching the rest.
-pub(super) fn disable_e2e(mut values: serde_json::Value) -> serde_json::Value {
+#[must_use]
+pub(super) fn disable_e2e(mut values: Value) -> Value {
     let Some(object) = values.as_object_mut() else {
         return serde_json::json!({"e2e": {"enabled": false}});
     };
     match object.get_mut("e2e") {
-        Some(serde_json::Value::Object(e2e)) => {
-            e2e.insert("enabled".to_owned(), serde_json::Value::Bool(false));
+        Some(Value::Object(e2e)) => {
+            e2e.insert("enabled".to_owned(), Value::Bool(false));
         }
         _ => {
             object.insert("e2e".to_owned(), serde_json::json!({"enabled": false}));
@@ -52,12 +58,9 @@ pub(super) fn disable_e2e(mut values: serde_json::Value) -> serde_json::Value {
 }
 
 /// Writes rendered values as pretty JSON for `helm --values`.
-pub(super) fn write_values(path: &Path, values: &serde_json::Value) -> Result<(), UpgradeError> {
+pub(super) fn write_values(path: &Path, values: &Value) -> Result<(), UpgradeError> {
     let encoded = serde_json::to_vec_pretty(values).map_err(|source| {
-        UpgradeError::io(
-            path,
-            std::io::Error::new(std::io::ErrorKind::InvalidData, source),
-        )
+        UpgradeError::io(path, io::Error::new(io::ErrorKind::InvalidData, source))
     })?;
     fs::write(path, encoded).map_err(|source| UpgradeError::io(path, source))
 }
@@ -73,7 +76,7 @@ mod tests {
             "e2e": {"enabled": true, "probeImage": "busybox"},
             "replicaCount": 1,
         }));
-        assert_eq!(values["e2e"]["enabled"], serde_json::Value::Bool(false));
+        assert_eq!(values["e2e"]["enabled"], Value::Bool(false));
         assert_eq!(values["e2e"]["probeImage"], "busybox");
         assert_eq!(values["replicaCount"], 1);
     }

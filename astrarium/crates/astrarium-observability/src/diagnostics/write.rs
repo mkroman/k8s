@@ -1,7 +1,7 @@
 //! Diagnostics file IO.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
+use std::fs;
+use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
 use super::DiagnosticsError;
@@ -46,6 +46,8 @@ impl DiagnosticsReport {
 
 /// Appends `contents` to `path`, creating the file when needed.
 pub(super) fn append_to(path: &Path, contents: &str) -> Result<(), DiagnosticsError> {
+    use std::io::Write as _;
+
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)

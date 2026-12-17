@@ -12,7 +12,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-astrarium-suite.workspace = true
+async-trait.workspace = true
 local-ip-address.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

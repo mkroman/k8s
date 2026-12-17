@@ -6,7 +6,6 @@ use bollard::Docker;
 use bollard::container::LogOutput;
 use bollard::exec::{CreateExecOptions, StartExecOptions, StartExecResults};
 use bollard::query_parameters::ListContainersOptions;
-use futures::StreamExt as _;
 use tracing::info;
 
 use astrarium_suite::ClusterName;
@@ -147,6 +146,8 @@ async fn docker_exec(
     container: &str,
     command: Vec<String>,
 ) -> Result<(i64, String, String), ClusterError> {
+    use futures::StreamExt as _;
+
     let exec = docker
         .create_exec(
             container,

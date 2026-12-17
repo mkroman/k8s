@@ -2,9 +2,9 @@
 //!
 //! This crate owns the pure suite model: the native `astrarium.toml` manifest,
 //! the semantic value types, the plan model that selects apps from an explicit
-//! request or the whole suite, the shared time primitives ([`Clock`], [`Poll`]
-//! and [`BoxFuture`]) that the runtime crates build their bounded waits on,
-//! and Kubernetes document splitting. It has no dependency on `gix`, the
+//! request or the whole suite, the shared time primitives ([`Clock`] and
+//! [`Poll`]) that the runtime crates build their bounded waits on, and
+//! Kubernetes document splitting. It has no dependency on `gix`, the
 //! Kubernetes, Docker or telemetry stacks, so the model can be tested and
 //! versioned on its own. Git-backed change selection lives in
 //! `astrarium-selection`; runtime orchestration lives in `astrarium-runtime`.
@@ -42,6 +42,3 @@ pub use plan::{
 pub use poll::Poll;
 pub use revision::Revision;
 pub use value_error::ValueError;
-
-/// A boxed, sendable future used by object-safe async traits.
-pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;

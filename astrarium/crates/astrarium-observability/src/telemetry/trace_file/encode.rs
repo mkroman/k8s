@@ -15,6 +15,7 @@ use opentelemetry_sdk::trace::SpanData;
 use serde_json::{Value as JsonValue, json};
 
 /// Encodes `spans` and `resource` as one OTLP JSON `resourceSpans` document.
+#[must_use]
 pub(super) fn to_json(resource: &Resource, spans: &[SpanData]) -> JsonValue {
     let mut scopes: BTreeMap<(String, Option<String>), Vec<JsonValue>> = BTreeMap::new();
     for span in spans {
@@ -149,8 +150,6 @@ mod tests {
     use opentelemetry_sdk::Resource;
     use opentelemetry_sdk::trace::{SpanData, SpanEvents, SpanLinks};
 
-    use super::to_json;
-
     fn span() -> SpanData {
         let trace_id = TraceId::from_bytes([1; 16]);
         let span_id = SpanId::from_bytes([2; 8]);
@@ -180,7 +179,7 @@ mod tests {
     #[test]
     fn writes_otlp_json_with_hex_ids_and_integer_strings() {
         let resource = Resource::builder().with_service_name("astrarium").build();
-        let document = to_json(&resource, &[span()]);
+        let document = super::to_json(&resource, &[span()]);
         let spans = &document["resourceSpans"][0]["scopeSpans"][0]["spans"];
         assert_eq!(spans[0]["traceId"], "01010101010101010101010101010101");
         assert_eq!(spans[0]["spanId"], "0202020202020202");
@@ -222,7 +221,7 @@ mod tests {
             .with_version("1.2.3")
             .build();
 
-        let document = to_json(&resource, &[error, other]);
+        let document = super::to_json(&resource, &[error, other]);
         let scopes = document["resourceSpans"][0]["scopeSpans"]
             .as_array()
             .expect("scope spans");

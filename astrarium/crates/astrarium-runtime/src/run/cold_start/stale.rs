@@ -118,13 +118,13 @@ mod tests {
 
     use astrarium_test_support::{FakeClock, FakeKubeApi};
 
-    use crate::run::testing::test_manifest;
+    use crate::run::testing;
 
     use super::*;
 
     #[tokio::test]
     async fn stale_probe_resources_are_deleted_before_a_cold_start() {
-        let manifest = test_manifest(
+        let manifest = testing::test_manifest(
             r#"stale_probe_resources = { namespace = "demo", resource_names = ["deployment/demo"], pod_label_selectors = ["app=demo"] }"#,
         );
         let app = manifest.app("demo").expect("app");
@@ -155,7 +155,7 @@ mod tests {
 
     #[tokio::test]
     async fn stale_probe_cleanup_is_a_noop_without_the_namespace() {
-        let manifest = test_manifest(
+        let manifest = testing::test_manifest(
             r#"stale_probe_resources = { namespace = "demo", resource_names = ["deployment/demo"] }"#,
         );
         let app = manifest.app("demo").expect("app");
@@ -172,7 +172,7 @@ mod tests {
 
     #[tokio::test]
     async fn stale_probe_cleanup_rejects_unknown_kinds() {
-        let manifest = test_manifest(
+        let manifest = testing::test_manifest(
             r#"stale_probe_resources = { namespace = "demo", resource_names = ["cronjob/demo"] }"#,
         );
         let app = manifest.app("demo").expect("app");
@@ -190,7 +190,7 @@ mod tests {
 
     #[tokio::test]
     async fn stale_probe_cleanup_sleeps_on_the_injected_clock() {
-        let manifest = test_manifest(
+        let manifest = testing::test_manifest(
             r#"stale_probe_resources = { namespace = "demo", pod_label_selectors = ["app=demo"] }"#,
         );
         let app = manifest.app("demo").expect("app");
@@ -214,7 +214,7 @@ mod tests {
 
     #[tokio::test]
     async fn stale_probe_cleanup_times_out_on_the_injected_clock() {
-        let manifest = test_manifest(
+        let manifest = testing::test_manifest(
             r#"stale_probe_resources = { namespace = "demo", pod_label_selectors = ["app=demo"] }"#,
         );
         let app = manifest.app("demo").expect("app");

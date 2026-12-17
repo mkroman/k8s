@@ -1,12 +1,13 @@
 //! GitHub Actions output for diagnostics.
 
+use std::ffi::OsString;
 use std::path::Path;
 
 use astrarium_toolchain::redact;
 
 use super::DiagnosticsError;
 use super::report::DiagnosticsReport;
-use super::write::append_to;
+use super::write;
 use crate::telemetry::RunResult;
 use astrarium_suite::AppName;
 
@@ -27,7 +28,7 @@ impl DiagnosticsReport {
         if path.is_empty() {
             return Ok(false);
         }
-        append_to(Path::new(&path), &self.summary_markdown())?;
+        write::append_to(Path::new(&path), &self.summary_markdown())?;
         Ok(true)
     }
 
@@ -72,7 +73,7 @@ impl DiagnosticsReport {
 }
 
 /// Returns a non-empty GitHub Actions environment variable.
-fn github_env(name: &str) -> Option<std::ffi::OsString> {
+fn github_env(name: &str) -> Option<OsString> {
     std::env::var_os(name).filter(|value| !value.is_empty())
 }
 

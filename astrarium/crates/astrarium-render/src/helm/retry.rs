@@ -83,6 +83,7 @@ impl RetryPolicy {
 }
 
 /// Returns whether a command failure may succeed when retried.
+#[must_use]
 pub(super) const fn is_retryable(error: &CommandError) -> bool {
     matches!(
         error,
@@ -92,9 +93,10 @@ pub(super) const fn is_retryable(error: &CommandError) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
     use std::time::Duration;
 
-    use astrarium_test_support::{FakeCommandRunner, transient_error};
+    use astrarium_test_support::FakeCommandRunner;
     use astrarium_toolchain::command::{CommandError, CommandSpec, Tool};
 
     use crate::error::RenderError;
@@ -115,7 +117,7 @@ mod tests {
     #[tokio::test]
     async fn retries_transient_errors_then_succeeds() {
         let runner = FakeCommandRunner::new();
-        runner.push_error_for("dependency", transient_error());
+        runner.push_error_for("dependency", astrarium_test_support::transient_error());
         runner.push_output_for("dependency", "built");
         let policy = RetryPolicy::new(3, Duration::ZERO, Duration::ZERO);
 
@@ -172,7 +174,7 @@ mod tests {
             "dependency",
             CommandError::Spawn {
                 command: "helm dependency build".to_owned(),
-                source: std::io::Error::new(std::io::ErrorKind::NotFound, "helm missing"),
+                source: io::Error::new(io::ErrorKind::NotFound, "helm missing"),
             },
         );
         let policy = RetryPolicy::new(5, Duration::ZERO, Duration::ZERO);
@@ -185,7 +187,7 @@ mod tests {
             panic!("expected spawn error");
         };
         assert_eq!(command, "helm dependency build");
-        assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(source.kind(), io::ErrorKind::NotFound);
         assert_eq!(runner.call_count(), 1);
     }
 }

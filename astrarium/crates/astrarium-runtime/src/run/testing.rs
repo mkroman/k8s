@@ -2,12 +2,15 @@
 
 use std::path::Path;
 
+use serde_json::Value;
+
 use astrarium_suite::manifest::Manifest;
 
 /// Builds a one-app manifest.
 ///
 /// `extra` is appended to the `[[apps]]` table, so tests can set resources,
 /// sync policies and stale probe settings.
+#[must_use]
 pub(crate) fn test_manifest(extra: &str) -> Manifest {
     let source = format!(
         r#"
@@ -42,7 +45,8 @@ renderer = "kustomize"
 }
 
 /// Returns a healthy Application status at `revision`.
-pub(crate) fn healthy(revision: &str) -> serde_json::Value {
+#[must_use]
+pub(crate) fn healthy(revision: &str) -> Value {
     serde_json::json!({
         "health": {"status": "Healthy"},
         "sync": {"status": "Synced", "revision": revision},
@@ -50,7 +54,8 @@ pub(crate) fn healthy(revision: &str) -> serde_json::Value {
 }
 
 /// Returns a failed Application sync operation status.
-pub(crate) fn failed(retry_count: i64, message: &str) -> serde_json::Value {
+#[must_use]
+pub(crate) fn failed(retry_count: i64, message: &str) -> Value {
     serde_json::json!({
         "health": {"status": "Degraded"},
         "sync": {"status": "OutOfSync"},

@@ -6,6 +6,8 @@
 
 use std::time::Duration;
 
+use kube::core::DynamicObject;
+use serde_json::Value;
 use tracing::warn;
 
 use astrarium_kube::argocd::ApplicationStatus;
@@ -215,25 +217,25 @@ async fn fatal_pod(kube: &dyn KubeApi, app: &AppSpec) -> Result<Option<String>, 
 
 /// Returns a fatal crash-loop message when a pod container is in
 /// `CrashLoopBackOff` after at least three restarts.
-fn crash_loop_message(pod: &kube::core::DynamicObject, namespace: &str) -> Option<String> {
+fn crash_loop_message(pod: &DynamicObject, namespace: &str) -> Option<String> {
     let containers = pod
         .data
         .pointer("/status/containerStatuses")
-        .and_then(serde_json::Value::as_array)?;
+        .and_then(Value::as_array)?;
     let name = pod.metadata.name.as_deref().unwrap_or("<unknown>");
     containers.iter().find_map(|container| {
         let restarts = container
             .get("restartCount")
-            .and_then(serde_json::Value::as_i64)
+            .and_then(Value::as_i64)
             .unwrap_or(0);
         let reason = container
             .pointer("/state/waiting/reason")
-            .and_then(serde_json::Value::as_str)
+            .and_then(Value::as_str)
             .unwrap_or("");
         if restarts >= 3 && reason == "CrashLoopBackOff" {
             let container_name = container
                 .get("name")
-                .and_then(serde_json::Value::as_str)
+                .and_then(Value::as_str)
                 .unwrap_or("<unknown>");
             Some(format!(
                 "pod {namespace}/{name} container {container_name} is in CrashLoopBackOff after {restarts} restarts",
@@ -248,25 +250,25 @@ fn crash_loop_message(pod: &kube::core::DynamicObject, namespace: &str) -> Optio
 mod tests {
     use std::time::Duration;
 
-    use super::{
-        ApplicationProgress, application_progress, crash_loop_message, fatal_pod,
-        wait_for_application,
-    };
-    use crate::run::testing::{failed, healthy, test_manifest};
+    use kube::core::DynamicObject;
+    use serde_json::Value;
+
+    use super::ApplicationProgress;
+    use crate::run::testing;
     use astrarium_kube::argocd::ApplicationStatus;
     use astrarium_test_support::{FakeClock, FakeKubeApi};
 
-    fn status(value: serde_json::Value) -> ApplicationStatus {
+    fn status(value: Value) -> ApplicationStatus {
         serde_json::from_value(value).expect("application status")
     }
 
     #[test]
     fn application_progress_accepts_healthy_synced_expected_revision() {
-        let manifest = test_manifest("");
+        let manifest = testing::test_manifest("");
         let app = manifest.app("demo").expect("app");
 
         assert_eq!(
-            application_progress(&status(healthy("1.2.3")), app, "1.2.3"),
+            super::application_progress(&status(testing::healthy("1.2.3")), app, "1.2.3"),
             ApplicationProgress::Ready
         );
 
@@ -276,18 +278,22 @@ mod tests {
             "operationState": {"phase": "Succeeded"},
         }));
         assert_eq!(
-            application_progress(&succeeded, app, "1.2.3"),
+            super::application_progress(&succeeded, app, "1.2.3"),
             ApplicationProgress::Ready
         );
     }
 
     #[test]
     fn application_progress_reports_revision_mismatch() {
-        let manifest = test_manifest("");
+        let manifest = testing::test_manifest("");
         let app = manifest.app("demo").expect("app");
 
         assert_eq!(
-            application_progress(&status(healthy("old-revision")), app, "new-revision"),
+            super::application_progress(
+                &status(testing::healthy("old-revision")),
+                app,
+                "new-revision"
+            ),
             ApplicationProgress::RevisionMismatch {
                 revision: "old-revision".to_owned(),
             }
@@ -296,11 +302,11 @@ mod tests {
 
     #[test]
     fn application_progress_retries_failed_and_error_operations_within_budget() {
-        let manifest = test_manifest("sync_policy = { retry_limit = 2 }");
+        let manifest = testing::test_manifest("sync_policy = { retry_limit = 2 }");
         let app = manifest.app("demo").expect("app");
 
         assert_eq!(
-            application_progress(&status(failed(1, "still trying")), app, "1.2.3"),
+            super::application_progress(&status(testing::failed(1, "still trying")), app, "1.2.3"),
             ApplicationProgress::RetryableSyncFailure {
                 retry_count: 1,
                 retry_limit: 2,
@@ -311,7 +317,7 @@ mod tests {
             "operationState": {"phase": "Error", "retryCount": 1, "message": "transient"},
         }));
         assert_eq!(
-            application_progress(&error, app, "1.2.3"),
+            super::application_progress(&error, app, "1.2.3"),
             ApplicationProgress::RetryableSyncFailure {
                 retry_count: 1,
                 retry_limit: 2,
@@ -321,11 +327,11 @@ mod tests {
 
     #[test]
     fn application_progress_reports_exhausted_failed_and_error_operations() {
-        let manifest = test_manifest("sync_policy = { retry_limit = 0 }");
+        let manifest = testing::test_manifest("sync_policy = { retry_limit = 0 }");
         let app = manifest.app("demo").expect("app");
 
         assert_eq!(
-            application_progress(&status(failed(0, "boom")), app, "1.2.3"),
+            super::application_progress(&status(testing::failed(0, "boom")), app, "1.2.3"),
             ApplicationProgress::TerminalSyncFailure {
                 phase: "Failed".to_owned(),
                 message: "boom".to_owned(),
@@ -336,7 +342,7 @@ mod tests {
             "operationState": {"phase": "Error", "retryCount": 0},
         }));
         assert_eq!(
-            application_progress(&error, app, "1.2.3"),
+            super::application_progress(&error, app, "1.2.3"),
             ApplicationProgress::TerminalSyncFailure {
                 phase: "Error".to_owned(),
                 message: "no message".to_owned(),
@@ -346,7 +352,7 @@ mod tests {
 
     #[test]
     fn application_progress_waits_on_running_and_terminating_operations() {
-        let manifest = test_manifest("");
+        let manifest = testing::test_manifest("");
         let app = manifest.app("demo").expect("app");
 
         for phase in ["Running", "Terminating"] {
@@ -356,7 +362,7 @@ mod tests {
                 "operationState": {"phase": phase},
             }));
             assert_eq!(
-                application_progress(&status, app, "1.2.3"),
+                super::application_progress(&status, app, "1.2.3"),
                 ApplicationProgress::Waiting,
                 "{phase}"
             );
@@ -365,11 +371,11 @@ mod tests {
 
     #[test]
     fn application_progress_waits_on_default_and_incomplete_status() {
-        let manifest = test_manifest("");
+        let manifest = testing::test_manifest("");
         let app = manifest.app("demo").expect("app");
 
         assert_eq!(
-            application_progress(&ApplicationStatus::default(), app, "1.2.3"),
+            super::application_progress(&ApplicationStatus::default(), app, "1.2.3"),
             ApplicationProgress::Waiting
         );
 
@@ -378,14 +384,14 @@ mod tests {
             "sync": {"status": "OutOfSync", "revision": "1.2.3"},
         }));
         assert_eq!(
-            application_progress(&degraded, app, "1.2.3"),
+            super::application_progress(&degraded, app, "1.2.3"),
             ApplicationProgress::Waiting
         );
     }
 
     #[test]
     fn crash_loop_message_reports_the_container_and_restart_count() {
-        let pod: kube::core::DynamicObject = serde_json::from_value(serde_json::json!({
+        let pod: DynamicObject = serde_json::from_value(serde_json::json!({
             "apiVersion": "v1",
             "kind": "Pod",
             "metadata": {"name": "demo-abc"},
@@ -400,19 +406,19 @@ mod tests {
         .expect("pod");
 
         assert_eq!(
-            crash_loop_message(&pod, "demo").as_deref(),
+            super::crash_loop_message(&pod, "demo").as_deref(),
             Some("pod demo/demo-abc container app is in CrashLoopBackOff after 3 restarts")
         );
     }
 
     #[tokio::test]
     async fn application_wait_succeeds_on_healthy_synced_revision() {
-        let manifest = test_manifest("");
+        let manifest = testing::test_manifest("");
         let app = manifest.app("demo").expect("app");
-        let kube = FakeKubeApi::new().with_application_status(healthy("1.2.3"));
+        let kube = FakeKubeApi::new().with_application_status(testing::healthy("1.2.3"));
         let clock = FakeClock::default();
 
-        let result = wait_for_application(
+        let result = super::wait_for_application(
             &kube,
             "argocd",
             app,
@@ -430,15 +436,15 @@ mod tests {
 
     #[tokio::test]
     async fn application_wait_retries_while_the_budget_lasts() {
-        let manifest = test_manifest("sync_policy = { retry_limit = 2 }");
+        let manifest = testing::test_manifest("sync_policy = { retry_limit = 2 }");
         let app = manifest.app("demo").expect("app");
         let kube = FakeKubeApi::new()
-            .with_application_status(failed(0, "first attempt"))
-            .with_application_status(failed(1, "second attempt"))
-            .with_application_status(healthy("1.2.3"));
+            .with_application_status(testing::failed(0, "first attempt"))
+            .with_application_status(testing::failed(1, "second attempt"))
+            .with_application_status(testing::healthy("1.2.3"));
         let clock = FakeClock::default();
 
-        let result = wait_for_application(
+        let result = super::wait_for_application(
             &kube,
             "argocd",
             app,
@@ -459,12 +465,12 @@ mod tests {
 
     #[tokio::test]
     async fn application_wait_reports_the_final_failed_sync() {
-        let manifest = test_manifest("sync_policy = { retry_limit = 0 }");
+        let manifest = testing::test_manifest("sync_policy = { retry_limit = 0 }");
         let app = manifest.app("demo").expect("app");
-        let kube = FakeKubeApi::new().with_application_status(failed(0, "boom"));
+        let kube = FakeKubeApi::new().with_application_status(testing::failed(0, "boom"));
         let clock = FakeClock::default();
 
-        let error = wait_for_application(
+        let error = super::wait_for_application(
             &kube,
             "argocd",
             app,
@@ -482,12 +488,12 @@ mod tests {
 
     #[tokio::test]
     async fn application_wait_times_out_on_a_revision_mismatch() {
-        let manifest = test_manifest("");
+        let manifest = testing::test_manifest("");
         let app = manifest.app("demo").expect("app");
-        let kube = FakeKubeApi::new().with_application_status(healthy("old-revision"));
+        let kube = FakeKubeApi::new().with_application_status(testing::healthy("old-revision"));
         let clock = FakeClock::default();
 
-        let error = wait_for_application(
+        let error = super::wait_for_application(
             &kube,
             "argocd",
             app,
@@ -507,12 +513,12 @@ mod tests {
 
     #[tokio::test]
     async fn application_wait_fails_fast_on_crash_loop_back_off() {
-        let manifest = test_manifest("");
+        let manifest = testing::test_manifest("");
         let app = manifest.app("demo").expect("app");
         let kube = FakeKubeApi::new().with_pod("demo", "demo-abc", 3, Some("CrashLoopBackOff"));
         let clock = FakeClock::default();
 
-        let error = wait_for_application(
+        let error = super::wait_for_application(
             &kube,
             "argocd",
             app,
@@ -533,12 +539,12 @@ mod tests {
 
     #[tokio::test]
     async fn fatal_pod_requires_three_restarts_and_crash_loop_back_off() {
-        let manifest = test_manifest("");
+        let manifest = testing::test_manifest("");
         let app = manifest.app("demo").expect("app");
         let kube = FakeKubeApi::new()
             .with_pod("demo", "two-restarts", 2, Some("CrashLoopBackOff"))
             .with_pod("demo", "other-reason", 3, Some("ImagePullBackOff"));
 
-        assert_eq!(fatal_pod(&kube, app).await.expect("fatal pod"), None);
+        assert_eq!(super::fatal_pod(&kube, app).await.expect("fatal pod"), None);
     }
 }

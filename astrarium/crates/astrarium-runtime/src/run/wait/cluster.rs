@@ -2,7 +2,8 @@
 
 use std::time::Duration;
 
-use astrarium_kube::kube::{CUSTOM_RESOURCE_DEFINITION, KubeApi, crd_established};
+use astrarium_kube::kube;
+use astrarium_kube::kube::{CUSTOM_RESOURCE_DEFINITION, KubeApi};
 use astrarium_suite::clock::Clock;
 use astrarium_suite::poll::Poll;
 
@@ -23,7 +24,7 @@ pub(in crate::run) async fn wait_for_cluster_crds(
                     .map_err(|error| error.to_string())?;
                 pending = crds
                     .iter()
-                    .filter(|crd| !crd_established(crd))
+                    .filter(|crd| !kube::crd_established(crd))
                     .filter_map(|crd| crd.metadata.name.clone())
                     .collect();
                 Ok(pending.is_empty().then_some(()))
@@ -41,7 +42,6 @@ pub(in crate::run) async fn wait_for_cluster_crds(
 
 #[cfg(test)]
 mod tests {
-    use super::wait_for_cluster_crds;
     use astrarium_test_support::{FakeClock, FakeKubeApi};
 
     #[tokio::test]
@@ -49,7 +49,7 @@ mod tests {
         let kube = FakeKubeApi::new();
         let clock = FakeClock::default();
 
-        wait_for_cluster_crds(&kube, &clock)
+        super::wait_for_cluster_crds(&kube, &clock)
             .await
             .expect("no pending CRDs");
 

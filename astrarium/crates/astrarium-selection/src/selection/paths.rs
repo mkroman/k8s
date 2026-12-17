@@ -8,11 +8,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use astrarium_suite::AppName;
-use astrarium_suite::manifest::{AppSpec, Manifest, normalize_lexically};
+use astrarium_suite::manifest as suite_manifest;
+use astrarium_suite::manifest::{AppSpec, Manifest};
 use astrarium_suite::plan::{PreviousResults, SelectionReason};
 
 /// Returns the shared input paths touched by `changed`, keeping only the
 /// top-most changed shared path.
+#[must_use]
 pub(super) fn shared_changes(
     manifest: &Manifest,
     work_dir: &Path,
@@ -37,6 +39,7 @@ pub(super) fn shared_changes(
 }
 
 /// Selects apps from changed paths and previous-run statuses.
+#[must_use]
 pub(super) fn select_from_changes(
     manifest: &Manifest,
     work_dir: &Path,
@@ -174,7 +177,7 @@ fn manifest_repo_path(path: &Path, work_dir: &Path) -> Option<PathBuf> {
     absolute
         .strip_prefix(work_dir)
         .ok()
-        .map(normalize_lexically)
+        .map(suite_manifest::normalize_lexically)
 }
 
 fn repo_path(manifest: &Manifest, work_dir: &Path, path: &Path) -> PathBuf {
@@ -183,7 +186,7 @@ fn repo_path(manifest: &Manifest, work_dir: &Path, path: &Path) -> PathBuf {
         .root
         .strip_prefix(work_dir)
         .unwrap_or_else(|_| Path::new(""));
-    normalize_lexically(&root.join(path))
+    suite_manifest::normalize_lexically(&root.join(path))
 }
 
 fn path_matches(path: &Path, candidate: &Path) -> bool {

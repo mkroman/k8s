@@ -58,20 +58,23 @@ impl ResourceKey {
         namespace: impl Into<String>,
         name: impl Into<String>,
     ) -> Self {
+        let namespace: String = namespace.into();
+        let name: String = name.into();
         Self {
             resource,
-            namespace: Some(namespace.into()),
-            name: name.into(),
+            namespace: Some(namespace),
+            name,
         }
     }
 
     /// Creates a cluster-scoped object reference.
     #[must_use]
     pub fn cluster(resource: ResourceType, name: impl Into<String>) -> Self {
+        let name: String = name.into();
         Self {
             resource,
             namespace: None,
-            name: name.into(),
+            name,
         }
     }
 }
@@ -189,11 +192,15 @@ impl ObjectReference {
         namespace: impl Into<String>,
         name: impl Into<String>,
     ) -> Self {
+        let api_version: String = api_version.into();
+        let kind: String = kind.into();
+        let namespace: String = namespace.into();
+        let name: String = name.into();
         Self {
-            api_version: api_version.into(),
-            kind: kind.into(),
-            namespace: Some(namespace.into()),
-            name: name.into(),
+            api_version,
+            kind,
+            namespace: Some(namespace),
+            name,
         }
     }
 
@@ -204,11 +211,14 @@ impl ObjectReference {
         kind: impl Into<String>,
         name: impl Into<String>,
     ) -> Self {
+        let api_version: String = api_version.into();
+        let kind: String = kind.into();
+        let name: String = name.into();
         Self {
-            api_version: api_version.into(),
-            kind: kind.into(),
+            api_version,
+            kind,
             namespace: None,
-            name: name.into(),
+            name,
         }
     }
 }
@@ -238,15 +248,17 @@ impl ProxyRequest {
         port: u16,
         path: impl Into<String>,
     ) -> Self {
-        let path = path.into();
+        let path: String = path.into();
         let path = if path.starts_with('/') {
             path
         } else {
             format!("/{path}")
         };
+        let namespace: String = namespace.into();
+        let service: String = service.into();
         Self {
-            namespace: namespace.into(),
-            service: service.into(),
+            namespace,
+            service,
             port,
             path,
         }

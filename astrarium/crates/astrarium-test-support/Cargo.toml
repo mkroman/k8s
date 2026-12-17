@@ -13,6 +13,7 @@ description.workspace = true
 astrarium-kube.workspace = true
 astrarium-suite.workspace = true
 astrarium-toolchain.workspace = true
+async-trait.workspace = true
 jiff.workspace = true
 kube.workspace = true
 serde_json.workspace = true

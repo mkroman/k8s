@@ -1,19 +1,24 @@
 //! Rendering errors.
 
+use std::io;
 use std::path::PathBuf;
 
+use serde_json::Error as JsonError;
 use thiserror::Error;
+use yaml_serde::Error as YamlError;
 
 use astrarium_suite::ValueError;
 use astrarium_suite::documents::DocumentError;
 use astrarium_suite::manifest::ManifestError;
+use astrarium_toolchain::command::CommandError;
 
 /// An error while rendering or packaging a chart.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum RenderError {
     /// An external command failed.
     #[error(transparent)]
-    Command(#[from] astrarium_toolchain::command::CommandError),
+    Command(#[from] CommandError),
     /// The manifest could not be resolved.
     #[error(transparent)]
     Manifest(#[from] ManifestError),
@@ -24,17 +29,17 @@ pub enum RenderError {
         path: PathBuf,
         /// The underlying error.
         #[source]
-        source: std::io::Error,
+        source: io::Error,
     },
     /// YAML output could not be parsed.
     #[error("invalid rendered YAML: {0}")]
-    Yaml(#[from] yaml_serde::Error),
+    Yaml(#[from] YamlError),
     /// Rendered YAML is not a sequence of Kubernetes objects.
     #[error(transparent)]
     Document(#[from] DocumentError),
     /// JSON values could not be serialized.
     #[error("invalid values JSON: {0}")]
-    Json(#[from] serde_json::Error),
+    Json(#[from] JsonError),
     /// A Helm chart is malformed.
     #[error("invalid Helm chart at {path}: {message}")]
     Chart {
@@ -75,7 +80,7 @@ pub enum RenderError {
         address: String,
         /// The underlying I/O error.
         #[source]
-        source: std::io::Error,
+        source: io::Error,
     },
     /// A generated value is invalid.
     #[error(transparent)]
@@ -83,10 +88,8 @@ pub enum RenderError {
 }
 
 impl RenderError {
-    pub(crate) fn io(path: impl Into<PathBuf>, source: std::io::Error) -> Self {
-        Self::Io {
-            path: path.into(),
-            source,
-        }
+    pub(crate) fn io(path: impl Into<PathBuf>, source: io::Error) -> Self {
+        let path: PathBuf = path.into();
+        Self::Io { path, source }
     }
 }

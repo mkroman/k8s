@@ -2,7 +2,10 @@
 
 use std::time::Duration;
 
-use astrarium_kube::kube::{KubeApi, KubeError, POD, condition_is_true};
+use kube::core::DynamicObject;
+
+use astrarium_kube::kube as kube_api;
+use astrarium_kube::kube::{KubeApi, KubeError, POD};
 use astrarium_suite::clock::Clock;
 use astrarium_suite::poll::Poll;
 
@@ -23,7 +26,7 @@ pub(in crate::upgrade) async fn wait_for_ready_pod(
     selector: &str,
     timeout: Duration,
     clock: &dyn Clock,
-) -> Result<kube::core::DynamicObject, UpgradeError> {
+) -> Result<DynamicObject, UpgradeError> {
     wait_for_pod(kube, namespace, selector, timeout, clock, pod_ready, || {
         format!(
             "no Ready pod appeared for {selector} in {namespace} within {}s",
@@ -47,7 +50,7 @@ pub(in crate::upgrade) async fn wait_for_replacement_pod(
     old_uid: &str,
     timeout: Duration,
     clock: &dyn Clock,
-) -> Result<kube::core::DynamicObject, UpgradeError> {
+) -> Result<DynamicObject, UpgradeError> {
     wait_for_pod(
         kube,
         namespace,
@@ -76,14 +79,14 @@ async fn wait_for_pod(
     selector: &str,
     timeout: Duration,
     clock: &dyn Clock,
-    matches: impl Fn(&kube::core::DynamicObject) -> bool + Send + Sync,
+    matches: impl Fn(&DynamicObject) -> bool + Send + Sync,
     timeout_message: impl FnOnce() -> String + Send,
-) -> Result<kube::core::DynamicObject, UpgradeError> {
+) -> Result<DynamicObject, UpgradeError> {
     let poll = Poll::new(clock, timeout);
     let pod = poll
         .until_some(
             POD_POLL_INTERVAL,
-            async || -> Result<Option<kube::core::DynamicObject>, KubeError> {
+            async || -> Result<Option<DynamicObject>, KubeError> {
                 let pods = kube
                     .list(POD, Some(namespace.to_owned()), Some(selector.to_owned()))
                     .await?;
@@ -94,11 +97,12 @@ async fn wait_for_pod(
     pod.ok_or_else(|| UpgradeError::Check(timeout_message()))
 }
 
-fn pod_ready(pod: &kube::core::DynamicObject) -> bool {
-    pod.data["status"]["phase"].as_str() == Some("Running") && condition_is_true(pod, "Ready")
+fn pod_ready(pod: &DynamicObject) -> bool {
+    pod.data["status"]["phase"].as_str() == Some("Running")
+        && kube_api::condition_is_true(pod, "Ready")
 }
 
-fn replacement_pod_ready(pod: &kube::core::DynamicObject, old_uid: &str) -> bool {
+fn replacement_pod_ready(pod: &DynamicObject, old_uid: &str) -> bool {
     pod.metadata.uid.is_some() && pod.metadata.uid.as_deref() != Some(old_uid) && pod_ready(pod)
 }
 
@@ -106,13 +110,14 @@ fn replacement_pod_ready(pod: &kube::core::DynamicObject, old_uid: &str) -> bool
 mod tests {
     use std::time::Duration;
 
-    use astrarium_kube::kube::{POD, object};
+    use kube::core::DynamicObject;
+
+    use astrarium_kube::kube as kube_api;
+    use astrarium_kube::kube::POD;
     use astrarium_test_support::{FakeClock, FakeKubeApi};
 
-    use super::{pod_ready, replacement_pod_ready, wait_for_ready_pod, wait_for_replacement_pod};
-
-    fn pod(phase: &str, ready: &str) -> kube::core::DynamicObject {
-        let mut pod = object(POD, Some("demo-rollout"), "demo-rollout-0");
+    fn pod(phase: &str, ready: &str) -> DynamicObject {
+        let mut pod = kube_api::object(POD, Some("demo-rollout"), "demo-rollout-0");
         pod.data = serde_json::json!({
             "status": {
                 "phase": phase,
@@ -124,36 +129,36 @@ mod tests {
 
     #[test]
     fn pod_ready_accepts_a_running_pod_with_ready_true() {
-        assert!(pod_ready(&pod("Running", "True")));
+        assert!(super::pod_ready(&pod("Running", "True")));
     }
 
     #[test]
     fn pod_ready_rejects_a_false_ready_condition() {
-        assert!(!pod_ready(&pod("Running", "False")));
+        assert!(!super::pod_ready(&pod("Running", "False")));
     }
 
     #[test]
     fn pod_ready_rejects_a_non_running_phase() {
-        assert!(!pod_ready(&pod("Pending", "True")));
+        assert!(!super::pod_ready(&pod("Pending", "True")));
     }
 
     #[test]
     fn replacement_pod_ready_requires_a_new_ready_pod_with_a_uid() {
         let mut old = pod("Running", "True");
         old.metadata.uid = Some("old".to_owned());
-        assert!(!replacement_pod_ready(&old, "old"));
+        assert!(!super::replacement_pod_ready(&old, "old"));
 
         let mut replacement = pod("Running", "True");
         replacement.metadata.uid = Some("new".to_owned());
-        assert!(replacement_pod_ready(&replacement, "old"));
+        assert!(super::replacement_pod_ready(&replacement, "old"));
 
         let mut missing_uid = pod("Running", "True");
         missing_uid.metadata.uid = None;
-        assert!(!replacement_pod_ready(&missing_uid, "old"));
+        assert!(!super::replacement_pod_ready(&missing_uid, "old"));
 
         let mut not_ready = pod("Running", "False");
         not_ready.metadata.uid = Some("new".to_owned());
-        assert!(!replacement_pod_ready(&not_ready, "old"));
+        assert!(!super::replacement_pod_ready(&not_ready, "old"));
     }
 
     #[tokio::test]
@@ -161,7 +166,7 @@ mod tests {
         let kube = FakeKubeApi::new();
         let clock = FakeClock::default();
 
-        let error = wait_for_ready_pod(
+        let error = super::wait_for_ready_pod(
             &kube,
             "demo-rollout",
             "app=demo",
@@ -185,7 +190,7 @@ mod tests {
         let kube = FakeKubeApi::new().push_pod_batch(vec![old]);
         let clock = FakeClock::default();
 
-        let error = wait_for_replacement_pod(
+        let error = super::wait_for_replacement_pod(
             &kube,
             "demo-rollout",
             "app=demo",

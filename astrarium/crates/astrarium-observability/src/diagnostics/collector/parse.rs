@@ -1,8 +1,10 @@
 //! Parsers for pods, events and Application status returned by the dynamic
 //! Kubernetes API.
 
+use std::cmp::Ordering;
+
 use jiff::Timestamp;
-use k8s_openapi::api::core::v1::{Event, Pod};
+use k8s_openapi::api::core::v1::{ContainerState, Event, Pod};
 use kube::core::DynamicObject;
 use serde::de::DeserializeOwned;
 
@@ -79,7 +81,7 @@ pub(super) fn parse_pod(object: &DynamicObject) -> Option<PodDiagnostic> {
 }
 
 fn describe_state(
-    state: Option<&k8s_openapi::api::core::v1::ContainerState>,
+    state: Option<&ContainerState>,
 ) -> (Option<String>, Option<String>, Option<String>, Option<i32>) {
     match state {
         Some(state) if state.running.is_some() => (Some("running".to_owned()), None, None, None),
@@ -127,10 +129,8 @@ pub(super) fn parse_event(object: &DynamicObject) -> Option<EventDiagnostic> {
 }
 
 /// Orders events oldest first, then by namespace and name.
-pub(super) fn compare_events(
-    left: &EventDiagnostic,
-    right: &EventDiagnostic,
-) -> std::cmp::Ordering {
+#[must_use]
+pub(super) fn compare_events(left: &EventDiagnostic, right: &EventDiagnostic) -> Ordering {
     left.last_timestamp
         .cmp(&right.last_timestamp)
         .then_with(|| left.namespace.cmp(&right.namespace))

@@ -11,7 +11,7 @@ use astrarium_kube::kube::{EVENT, KubeApi, LogRequest, POD};
 use astrarium_suite::{AppName, NamespaceName};
 use astrarium_toolchain::redact;
 
-use super::parse::{compare_events, parse_event, parse_pod};
+use super::parse;
 use crate::diagnostics::report::{EventDiagnostic, PodDiagnostic};
 
 /// Lists the namespace's pods sorted by name, with each pod's containers
@@ -28,7 +28,7 @@ pub(super) async fn collect_pods(
             return Vec::new();
         }
     };
-    let mut pods: Vec<PodDiagnostic> = objects.iter().filter_map(parse_pod).collect();
+    let mut pods: Vec<PodDiagnostic> = objects.iter().filter_map(parse::parse_pod).collect();
     pods.sort_by(|left, right| left.name.cmp(&right.name));
     for pod in &mut pods {
         pod.containers
@@ -51,8 +51,8 @@ pub(super) async fn collect_events(
             return Vec::new();
         }
     };
-    let mut events: Vec<EventDiagnostic> = objects.iter().filter_map(parse_event).collect();
-    events.sort_by(compare_events);
+    let mut events: Vec<EventDiagnostic> = objects.iter().filter_map(parse::parse_event).collect();
+    events.sort_by(parse::compare_events);
     events
 }
 
@@ -71,6 +71,7 @@ pub(super) async fn collect_pod_logs(
     for pod in pods {
         for container in &pod.containers {
             let key = format!("{namespace}/{}/{}", pod.name, container.name);
+            // Current logs.
             if let Some(log) = pod_logs(
                 kube,
                 namespace,
@@ -83,6 +84,7 @@ pub(super) async fn collect_pod_logs(
             {
                 logs.insert(key.clone(), log);
             }
+            // Previous logs for restarted containers.
             if container.restart_count > 0
                 && let Some(log) = pod_logs(
                     kube,

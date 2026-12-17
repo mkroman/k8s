@@ -18,7 +18,7 @@ pub enum ClusterProvider {
     Existing,
 }
 
-/// kind cluster configuration.
+/// Kind cluster configuration.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ClusterConfig {
@@ -46,8 +46,7 @@ pub struct ClusterConfig {
 }
 
 fn default_cluster_name() -> ClusterName {
-    ClusterName::new("astrarium")
-        .unwrap_or_else(|_| unreachable!("astrarium is a static cluster name"))
+    ClusterName::new("astrarium").expect("astrarium is a static cluster name")
 }
 
 fn default_kubeconfig() -> PathBuf {

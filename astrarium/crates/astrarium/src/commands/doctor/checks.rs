@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use astrarium_kube::cluster::resolve_registry_host;
+use astrarium_kube::cluster;
 use astrarium_suite::Manifest;
 use astrarium_suite::manifest::HOST_PLACEHOLDER;
 use astrarium_toolchain::command::{CommandRunner, CommandSpec, Tool};
@@ -77,7 +77,7 @@ pub(super) async fn check_services(
     }
 
     if manifest.registry.enabled && !manifest.registry.mirrors.is_empty() {
-        match resolve_registry_host(&manifest.registry.host) {
+        match cluster::resolve_registry_host(&manifest.registry.host) {
             Ok(host) => {
                 for mirror in &manifest.registry.mirrors {
                     let endpoint = mirror.endpoint.replace(HOST_PLACEHOLDER, &host);

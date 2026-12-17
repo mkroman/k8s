@@ -2,10 +2,11 @@
 
 use std::collections::BTreeMap;
 
+use std::path::PathBuf;
+
 use astrarium_kube::kube::{ObjectReference, ProxyRequest};
-use astrarium_kube::probe::{
-    ProbeError, check_app, check_prometheus, check_resources, check_targets_payload,
-};
+use astrarium_kube::probe;
+use astrarium_kube::probe::ProbeError;
 use astrarium_suite::manifest::{
     AppSpec, HelmOptions, KustomizeOptions, PrometheusTargets, RendererKind, ResourceRef,
     SyncPolicySpec,
@@ -47,12 +48,14 @@ async fn resources_must_exist() {
     let existing = object_reference(&resource(Some("demo")));
     let api = FakeKubeApi::new().with_object(existing);
     let checked = [resource(Some("demo"))];
-    check_resources(&api, &checked)
+    probe::check_resources(&api, &checked)
         .await
         .expect("resource exists");
 
     let api = FakeKubeApi::new();
-    let error = check_resources(&api, &checked[..]).await.unwrap_err();
+    let error = probe::check_resources(&api, &checked[..])
+        .await
+        .expect_err("missing resource rejected");
     assert!(matches!(
         error,
         ProbeError::MissingResource {
@@ -81,7 +84,9 @@ async fn prometheus_is_queried_through_the_service_proxy() {
         port: 9090,
         jobs: vec!["kubelet".to_owned(), "apiserver".to_owned()],
     };
-    check_prometheus(&api, &targets).await.expect("targets up");
+    probe::check_prometheus(&api, &targets)
+        .await
+        .expect("targets up");
     assert_eq!(
         api.proxy_requests(),
         vec![ProxyRequest::new(
@@ -104,7 +109,7 @@ fn missing_or_down_targets_fail() {
             ]
         }
     }"#;
-    let error = check_targets_payload(
+    let error = probe::check_targets_payload(
         payload,
         &[
             "kubelet".to_owned(),
@@ -112,7 +117,7 @@ fn missing_or_down_targets_fail() {
             "kube-dns".to_owned(),
         ],
     )
-    .unwrap_err();
+    .expect_err("missing or down targets rejected");
     match error {
         ProbeError::TargetsDown(summary) => {
             assert!(summary.contains("apiserver=down"));
@@ -120,18 +125,19 @@ fn missing_or_down_targets_fail() {
         }
         other => panic!("unexpected error: {other:?}"),
     }
-    check_targets_payload(payload, &["kubelet".to_owned()]).expect("kubelet up");
+    probe::check_targets_payload(payload, &["kubelet".to_owned()]).expect("kubelet up");
 }
 
 #[test]
 fn invalid_responses_fail() {
-    let error = check_targets_payload("not json", &["kubelet".to_owned()]).unwrap_err();
+    let error = probe::check_targets_payload("not json", &["kubelet".to_owned()])
+        .expect_err("invalid JSON rejected");
     assert!(matches!(error, ProbeError::InvalidTargets { .. }));
-    let error = check_targets_payload(
+    let error = probe::check_targets_payload(
         r#"{"status": "error", "error": "bad"}"#,
         &["kubelet".to_owned()],
     )
-    .unwrap_err();
+    .expect_err("error status rejected");
     assert!(matches!(error, ProbeError::InvalidTargets { .. }));
 }
 
@@ -146,7 +152,7 @@ async fn check_app_reports_counts() {
         name: AppName::new("demo").expect("app"),
         namespace: NamespaceName::new("demo").expect("namespace"),
         project: None,
-        source: std::path::PathBuf::from("demo"),
+        source: PathBuf::from("demo"),
         renderer: RendererKind::Helm,
         values: Vec::new(),
         common_values: None,
@@ -175,7 +181,7 @@ async fn check_app_reports_counts() {
         helm: HelmOptions::default(),
         kustomize: KustomizeOptions::default(),
     };
-    let outcome = check_app(&api, &app).await.expect("probe passes");
+    let outcome = probe::check_app(&api, &app).await.expect("probe passes");
     assert_eq!(outcome.resources_checked, 1);
     assert_eq!(outcome.jobs_checked, 1);
 }

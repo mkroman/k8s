@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use tracing::debug;
 
-use astrarium_toolchain::host;
+use astrarium_toolchain::host::{self, HostError};
 
 use crate::error::RenderError;
 
@@ -40,7 +40,7 @@ fn parse_host(value: &str) -> Result<IpAddr, RenderError> {
     host::parse_ip(value).map_err(|error| render_host_error(value, &error))
 }
 
-fn render_host_error(value: &str, error: &host::HostError) -> RenderError {
+fn render_host_error(value: &str, error: &HostError) -> RenderError {
     RenderError::Host {
         value: value.to_owned(),
         message: error.to_string(),
@@ -62,16 +62,14 @@ pub(super) fn format_url(address: IpAddr, port: u16) -> Result<String, RenderErr
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
-    use super::{format_url, resolve_host};
-
     #[test]
     fn formats_ipv4_and_ipv6_urls() {
         assert_eq!(
-            format_url(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10)), 8080).expect("ipv4 URL"),
+            super::format_url(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10)), 8080).expect("ipv4 URL"),
             "http://192.0.2.10:8080"
         );
         assert_eq!(
-            format_url("::1".parse().expect("ipv6"), 8080).expect("ipv6 URL"),
+            super::format_url("::1".parse::<IpAddr>().expect("ipv6"), 8080).expect("ipv6 URL"),
             "http://[::1]:8080"
         );
     }
@@ -79,10 +77,10 @@ mod tests {
     #[test]
     fn explicit_hosts_must_be_ip_addresses() {
         assert_eq!(
-            resolve_host(Some("127.0.0.1")).expect("host"),
+            super::resolve_host(Some("127.0.0.1")).expect("host"),
             IpAddr::V4(Ipv4Addr::LOCALHOST)
         );
-        let error = resolve_host(Some("example.test")).expect_err("hostname rejected");
+        let error = super::resolve_host(Some("example.test")).expect_err("hostname rejected");
         assert!(
             error
                 .to_string()
@@ -90,8 +88,8 @@ mod tests {
             "{error}"
         );
         assert_eq!(
-            resolve_host(Some("auto")).expect("auto"),
-            resolve_host(None).expect("auto")
+            super::resolve_host(Some("auto")).expect("auto"),
+            super::resolve_host(None).expect("auto")
         );
     }
 }

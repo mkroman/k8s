@@ -22,12 +22,10 @@ impl DiagnosticsReport {
             for resource in &mut app.resources {
                 resource.message = redact::text(&resource.message);
             }
-            for container in app
-                .pods
-                .iter_mut()
-                .flat_map(|pod| pod.containers.iter_mut())
-            {
-                container.message = container.message.as_deref().map(redact::text);
+            for pod in &mut app.pods {
+                for container in &mut pod.containers {
+                    container.message = container.message.as_deref().map(redact::text);
+                }
             }
             for event in &mut app.events {
                 event.message = event.message.as_deref().map(redact::text);
@@ -39,12 +37,10 @@ impl DiagnosticsReport {
                 *log = redact::text(log);
             }
         }
-        for line in report
-            .argocd
-            .application_controller
-            .iter_mut()
-            .chain(report.argocd.repo_server.iter_mut())
-        {
+        for line in &mut report.argocd.application_controller {
+            *line = redact::text(line);
+        }
+        for line in &mut report.argocd.repo_server {
             *line = redact::text(line);
         }
         report

@@ -155,7 +155,7 @@ mod tests {
     use super::super::model::{
         CatalogApplication, CatalogDestination, CatalogProject, CatalogSource,
     };
-    use super::{Indexed, destination_namespace, index_projects};
+    use super::Indexed;
 
     fn catalog_project(name: &str, namespaces: &[&str]) -> CatalogProject {
         CatalogProject {
@@ -219,7 +219,7 @@ mod tests {
 
     #[test]
     fn project_index_preserves_declaration_order_and_rejects_duplicates() {
-        let index = index_projects(vec![
+        let index = super::index_projects(vec![
             catalog_project("zeta", &[]),
             catalog_project("alpha", &[]),
         ])
@@ -237,7 +237,7 @@ mod tests {
         );
         assert!(index.get("missing").is_none());
 
-        let Err(error) = index_projects(vec![
+        let Err(error) = super::index_projects(vec![
             catalog_project("alpha", &[]),
             catalog_project("alpha", &[]),
         ]) else {
@@ -257,50 +257,50 @@ mod tests {
         let app = catalog_application("alpha", Some("*"));
         let project = catalog_project("alpha", &["fallback"]);
         assert!(matches!(
-            destination_namespace(&app, &project),
+            super::destination_namespace(&app, &project),
             Err(CatalogError::WildcardNamespace { .. })
         ));
 
         let app = catalog_application("alpha", Some("  "));
         assert!(matches!(
-            destination_namespace(&app, &project),
+            super::destination_namespace(&app, &project),
             Err(CatalogError::MissingNamespace { .. })
         ));
 
         let app = catalog_application("alpha", Some(" * "));
         assert_eq!(
-            destination_namespace(&app, &project).expect("padded namespace"),
+            super::destination_namespace(&app, &project).expect("padded namespace"),
             " * "
         );
 
         let app = catalog_application("alpha", Some("custom"));
         assert_eq!(
-            destination_namespace(&app, &project).expect("app namespace"),
+            super::destination_namespace(&app, &project).expect("app namespace"),
             "custom"
         );
 
         let app = catalog_application("alpha", None);
         let empty_project = catalog_project("alpha", &[]);
         assert!(matches!(
-            destination_namespace(&app, &empty_project),
+            super::destination_namespace(&app, &empty_project),
             Err(CatalogError::MissingNamespace { .. })
         ));
 
         let wildcard_project = catalog_project("alpha", &["*"]);
         assert!(matches!(
-            destination_namespace(&app, &wildcard_project),
+            super::destination_namespace(&app, &wildcard_project),
             Err(CatalogError::WildcardNamespace { .. })
         ));
 
         let blank_project = catalog_project("alpha", &[" "]);
         assert!(matches!(
-            destination_namespace(&app, &blank_project),
+            super::destination_namespace(&app, &blank_project),
             Err(CatalogError::MissingNamespace { .. })
         ));
 
         let fallback_project = catalog_project("alpha", &["fallback"]);
         assert_eq!(
-            destination_namespace(&app, &fallback_project).expect("fallback namespace"),
+            super::destination_namespace(&app, &fallback_project).expect("fallback namespace"),
             "fallback"
         );
     }
