@@ -12,7 +12,8 @@
 //!
 //! The root re-exports the public types; each leaf owns one concern:
 //!
-//! - `document` holds the top-level document and its path resolution.
+//! - `document` holds the top-level document; its `paths` leaf resolves manifest
+//!   paths.
 //! - `error` holds the manifest error type.
 //! - `app` holds application specs, renderer options, upgrade tests and probe
 //!   expectations.
