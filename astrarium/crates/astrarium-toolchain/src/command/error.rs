@@ -8,6 +8,7 @@ use thiserror::Error;
 
 /// An error while spawning, timing out or running an external command.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum CommandError {
     /// The executable could not be spawned.
     #[error("could not start {command}: {source}")]

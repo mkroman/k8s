@@ -7,7 +7,7 @@ use super::super::{Manifest, ManifestError};
 fn registry_defaults_have_mirrors() {
     let dir = tempfile::tempdir().expect("create temporary directory");
     let manifest = Manifest::from_toml_str(&test_support::base_manifest(""), dir.path())
-        .expect("create temporary directory");
+        .expect("parse manifest");
     assert_eq!(manifest.registry.mirrors.len(), 4);
     assert_eq!(manifest.registry.mirrors[0].endpoint, "http://{host}:5000");
 }
@@ -16,7 +16,7 @@ fn registry_defaults_have_mirrors() {
 fn the_cluster_name_defaults_to_astrarium() {
     let dir = tempfile::tempdir().expect("create temporary directory");
     let manifest = Manifest::from_toml_str(&test_support::base_manifest(""), dir.path())
-        .expect("create temporary directory");
+        .expect("parse manifest");
     assert_eq!(manifest.cluster.name.as_str(), "astrarium");
 }
 

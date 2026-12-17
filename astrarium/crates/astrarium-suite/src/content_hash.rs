@@ -3,6 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use serde::de::Error as SerdeError;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::ValueError;
@@ -67,12 +68,14 @@ impl<'de> Deserialize<'de> for ContentHash {
         D: Deserializer<'de>,
     {
         let value = String::deserialize(deserializer)?;
-        value.parse::<Self>().map_err(serde::de::Error::custom)
+        value.parse::<Self>().map_err(SerdeError::custom)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use serde::de::DeserializeOwned;
+
     use super::*;
 
     /// A one-field TOML table, because a TOML document must be a table.
@@ -84,7 +87,7 @@ mod tests {
     /// Round-trips a value through a TOML document.
     fn round_trip_through_toml<T>(value: T) -> T
     where
-        T: Serialize + serde::de::DeserializeOwned,
+        T: Serialize + DeserializeOwned,
     {
         let source = toml::to_string(&Named { name: value }).expect("serialize TOML");
         toml::from_str::<Named<T>>(&source)
@@ -97,7 +100,7 @@ mod tests {
     /// [`std::fmt::Debug`].
     fn assert_rejected_on_deserialize<T>(kind: &str, input: &str)
     where
-        T: serde::de::DeserializeOwned + fmt::Debug,
+        T: DeserializeOwned + fmt::Debug,
     {
         let source = toml::to_string(&Named { name: input }).expect("serialize TOML");
         let error = toml::from_str::<Named<T>>(&source).expect_err("invalid content hash rejected");

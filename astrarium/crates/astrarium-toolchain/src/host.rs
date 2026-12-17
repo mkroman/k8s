@@ -19,6 +19,7 @@ pub const HOST_IP_ENV: &str = "ASTRARIUM_HOST_IP";
 
 /// An error from host address or HTTP URL formatting.
 #[derive(Debug, Error, PartialEq, Eq)]
+#[must_use]
 pub enum HostError {
     /// The value is not an IPv4 or IPv6 address.
     #[error("expected an IPv4 or IPv6 address")]

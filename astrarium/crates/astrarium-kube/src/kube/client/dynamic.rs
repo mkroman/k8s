@@ -53,7 +53,6 @@ impl<'object> DynamicTarget<'object> {
     }
 
     /// Builds the error for a failed request to this target.
-    #[must_use]
     pub(super) fn api_object(&self, source: KubeClientError) -> KubeError {
         KubeError::api_object(self.api_version, self.kind, self.name, source)
     }

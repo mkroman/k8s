@@ -7,13 +7,15 @@
 
 use serde_json::Value;
 use thiserror::Error;
+use yaml_serde::{Deserializer, Error as YamlError};
 
 /// An error while parsing rendered Kubernetes manifests.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum DocumentError {
     /// A document is not valid YAML.
     #[error("invalid rendered YAML: {0}")]
-    Yaml(#[from] yaml_serde::Error),
+    Yaml(#[from] YamlError),
     /// A document is not a Kubernetes object.
     #[error("invalid rendered output: {message}")]
     InvalidObject {
@@ -43,7 +45,7 @@ pub fn split_kubernetes_documents(source: &str) -> Result<Vec<Value>, DocumentEr
     use serde::Deserialize;
 
     let mut documents = Vec::new();
-    for document in yaml_serde::Deserializer::from_str(source) {
+    for document in Deserializer::from_str(source) {
         let value = Value::deserialize(document)?;
         collect_documents(value, &mut documents)?;
     }

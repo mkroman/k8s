@@ -9,6 +9,7 @@ use crate::kube::KubeError;
 
 /// An error while building or applying an Argo CD resource.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum ArgoError {
     /// A Kubernetes API request failed.
     #[error(transparent)]

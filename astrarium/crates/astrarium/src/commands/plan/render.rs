@@ -92,14 +92,11 @@ pub(super) fn step_summary(plan: &Plan) -> String {
     output.push_str("| App | Wave | Reason |\n");
     output.push_str("| --- | ---: | --- |\n");
     for app in &plan.apps {
-        let mut reason = String::new();
-        for character in app.reason.to_string().chars() {
-            match character {
-                '|' => reason.push_str("\\|"),
-                '\n' => reason.push(' '),
-                other => reason.push(other),
-            }
-        }
+        let reason = app
+            .reason
+            .to_string()
+            .replace('|', "\\|")
+            .replace('\n', " ");
         let _ = writeln!(output, "| {} | {} | {} |", app.name, app.wave, reason);
     }
     output
@@ -234,17 +231,17 @@ mod tests {
         let dir = tempfile::tempdir().expect("create temporary directory");
         let output = dir.path().join("github-output");
         let summary = dir.path().join("summary.md");
-        std::fs::write(&output, "existing=1\n").expect("create temporary directory");
-        std::fs::write(&summary, "# previous\n").expect("write file");
+        std::fs::write(&output, "existing=1\n").expect("write GitHub output");
+        std::fs::write(&summary, "# previous\n").expect("write step summary");
 
         let plan = sample_plan(vec![sample_app("alpha", SelectionReason::All)]);
         super::write_github_output(&plan, &output).expect("write GitHub output");
-        super::append_step_summary(&plan, &summary).expect("write GitHub output");
+        super::append_step_summary(&plan, &summary).expect("append step summary");
 
-        let output = std::fs::read_to_string(&output).expect("write GitHub output");
+        let output = std::fs::read_to_string(&output).expect("read GitHub output");
         assert!(output.starts_with("existing=1\n"));
         assert!(output.contains("has_apps=true"));
-        let summary = std::fs::read_to_string(&summary).expect("read file");
+        let summary = std::fs::read_to_string(&summary).expect("read step summary");
         assert!(summary.starts_with("# previous\n"));
         assert!(summary.contains("## Astrarium plan"));
     }

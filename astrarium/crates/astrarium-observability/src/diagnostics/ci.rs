@@ -79,16 +79,10 @@ fn github_env(name: &str) -> Option<OsString> {
 
 /// Escapes a GitHub Actions command's message payload.
 fn escape_github_data(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '%' => escaped.push_str("%25"),
-            '\r' => escaped.push_str("%0D"),
-            '\n' => escaped.push_str("%0A"),
-            other => escaped.push(other),
-        }
-    }
-    escaped
+    value
+        .replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
 }
 
 /// Escapes a GitHub Actions command's property value.
@@ -96,15 +90,9 @@ fn escape_github_data(value: &str) -> String {
 /// Property values additionally escape `:` and `,`, which separate the
 /// command's properties.
 fn escape_github_property(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len());
-    for character in escape_github_data(value).chars() {
-        match character {
-            ':' => escaped.push_str("%3A"),
-            ',' => escaped.push_str("%2C"),
-            other => escaped.push(other),
-        }
-    }
-    escaped
+    escape_github_data(value)
+        .replace(':', "%3A")
+        .replace(',', "%2C")
 }
 
 #[cfg(test)]

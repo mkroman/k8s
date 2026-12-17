@@ -153,9 +153,10 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// Returns an iterator over app names in dependency order.
-    pub fn names(&self) -> impl Iterator<Item = &str> + '_ {
-        self.apps.iter().map(|app| app.name.as_str())
+    /// Returns the app names in dependency order.
+    #[must_use]
+    pub fn names(&self) -> Vec<&str> {
+        self.apps.iter().map(|app| app.name.as_str()).collect()
     }
 
     /// Returns true when at least one app is selected.
@@ -167,6 +168,7 @@ impl Plan {
 
 /// An error while building a plan.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum PlanError {
     /// The manifest is invalid.
     #[error(transparent)]

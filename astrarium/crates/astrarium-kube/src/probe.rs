@@ -34,6 +34,7 @@ pub struct ProbeOutcome {
 
 /// An error from a generic post-sync check.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum ProbeError {
     /// A declared resource does not exist.
     #[error("expected {kind} {namespace}/{name} to exist after the app became healthy")]

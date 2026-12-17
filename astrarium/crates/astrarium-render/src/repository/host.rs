@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use tracing::debug;
 
-use astrarium_toolchain::host;
+use astrarium_toolchain::host::{self, HostError};
 
 use crate::error::RenderError;
 
@@ -40,7 +40,7 @@ fn parse_host(value: &str) -> Result<IpAddr, RenderError> {
     host::parse_ip(value).map_err(|error| render_host_error(value, &error))
 }
 
-fn render_host_error(value: &str, error: &host::HostError) -> RenderError {
+fn render_host_error(value: &str, error: &HostError) -> RenderError {
     RenderError::Host {
         value: value.to_owned(),
         message: error.to_string(),

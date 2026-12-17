@@ -48,7 +48,7 @@ impl Default for RenderToolchain {
 /// the shared file first, then the listed files in order, then the inline
 /// values. They travel together so a request carries the whole values input as
 /// one replaceable unit instead of three unrelated fields.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct RenderValues {
     /// A values file shared by several apps, merged before `values_files`.
     pub common_values: Option<PathBuf>,
@@ -56,16 +56,6 @@ pub struct RenderValues {
     pub values_files: Vec<PathBuf>,
     /// Inline values, merged last.
     pub inline_values: Value,
-}
-
-impl Default for RenderValues {
-    fn default() -> Self {
-        Self {
-            common_values: None,
-            values_files: Vec::new(),
-            inline_values: Value::Null,
-        }
-    }
 }
 
 /// A request to render one app into a Helm chart.

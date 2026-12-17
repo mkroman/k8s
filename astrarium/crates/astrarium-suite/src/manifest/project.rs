@@ -85,8 +85,7 @@ mod tests {
     fn projects_default_to_every_source_and_no_cluster_blacklist() {
         let dir = tempfile::tempdir().expect("create temporary directory");
         let source = test_support::base_manifest("").replace("source_repositories = [\"*\"]\n", "");
-        let manifest =
-            Manifest::from_toml_str(&source, dir.path()).expect("create temporary directory");
+        let manifest = Manifest::from_toml_str(&source, dir.path()).expect("parse manifest");
         assert_eq!(manifest.projects[0].source_repositories, vec!["*"]);
         assert!(manifest.projects[0].cluster_resource_blacklist.is_empty());
     }

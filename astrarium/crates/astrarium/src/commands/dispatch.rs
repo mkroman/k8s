@@ -2,6 +2,7 @@
 
 use astrarium_suite::AppName;
 use astrarium_suite::Manifest;
+use clap::CommandFactory;
 use miette::{IntoDiagnostic, Result};
 
 use crate::cli::{Cli, Command, ManifestCommand};
@@ -16,7 +17,7 @@ pub(crate) async fn dispatch(cli: Cli, manifest: Option<&Manifest>) -> Result<()
             Ok(())
         }
         Command::Completions { shell } => {
-            let mut command = <Cli as clap::CommandFactory>::command();
+            let mut command = <Cli as CommandFactory>::command();
             clap_complete::generate(shell, &mut command, "astrarium", &mut std::io::stdout());
             Ok(())
         }

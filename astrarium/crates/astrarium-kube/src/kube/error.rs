@@ -5,6 +5,7 @@ use thiserror::Error;
 
 /// An error from the Kubernetes API boundary.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum KubeError {
     /// The client could not be constructed.
     #[error("failed to construct Kubernetes client: {source}")]

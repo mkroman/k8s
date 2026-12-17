@@ -5,6 +5,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::de::Error as SerdeError;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::ValueError;
@@ -76,7 +77,7 @@ macro_rules! dns_label {
                 D: Deserializer<'de>,
             {
                 let value = String::deserialize(deserializer)?;
-                value.parse::<Self>().map_err(serde::de::Error::custom)
+                value.parse::<Self>().map_err(SerdeError::custom)
             }
         }
 
@@ -116,6 +117,8 @@ dns_label!(
 
 #[cfg(test)]
 mod tests {
+    use serde::de::DeserializeOwned;
+
     use super::*;
 
     /// A one-field TOML table, because a TOML document must be a table.
@@ -126,7 +129,7 @@ mod tests {
 
     fn assert_name_rejected<T>(kind: &str, input: &str)
     where
-        T: serde::de::DeserializeOwned + fmt::Debug,
+        T: DeserializeOwned + fmt::Debug,
     {
         let source = format!("name = {input:?}");
         let error = toml::from_str::<Named<T>>(&source).expect_err("invalid name rejected");
@@ -178,7 +181,7 @@ mod tests {
     fn dns_names_round_trip_through_serde() {
         fn round_trip<T>(name: T) -> T
         where
-            T: Serialize + serde::de::DeserializeOwned,
+            T: Serialize + DeserializeOwned,
         {
             let source = toml::to_string(&Named { name }).expect("serialize TOML");
             toml::from_str::<Named<T>>(&source)

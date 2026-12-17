@@ -6,6 +6,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::de::Error as SerdeError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::ValueError;
@@ -161,7 +162,7 @@ impl<'de> Deserialize<'de> for HumanDuration {
         D: Deserializer<'de>,
     {
         let value = String::deserialize(deserializer)?;
-        value.parse::<Self>().map_err(serde::de::Error::custom)
+        value.parse::<Self>().map_err(SerdeError::custom)
     }
 }
 

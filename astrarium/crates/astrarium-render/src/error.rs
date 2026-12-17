@@ -14,6 +14,7 @@ use astrarium_toolchain::command::CommandError;
 
 /// An error while rendering or packaging a chart.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum RenderError {
     /// An external command failed.
     #[error(transparent)]

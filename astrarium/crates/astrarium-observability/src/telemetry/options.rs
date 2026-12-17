@@ -41,6 +41,7 @@ impl Default for TelemetryOptions {
 
 /// An error while initialising or shutting down telemetry.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum TelemetryError {
     /// The OTLP exporter could not be built.
     #[cfg(feature = "otel")]

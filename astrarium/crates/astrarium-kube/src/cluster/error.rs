@@ -9,6 +9,7 @@ use astrarium_toolchain::command::CommandError;
 
 /// An error from cluster lifecycle management.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum ClusterError {
     /// A required executable is missing.
     #[error("required executable {program:?} is not available")]

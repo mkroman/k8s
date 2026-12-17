@@ -16,6 +16,7 @@ use super::paths;
 
 /// An error while selecting apps from the repository change set.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum SelectionError {
     /// Building the plan from the selected apps failed.
     #[error(transparent)]

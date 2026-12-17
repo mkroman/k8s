@@ -4,6 +4,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
+use serde::de::DeserializeOwned;
+
 use super::CatalogError;
 use super::convert;
 use super::convert::AppConversion;
@@ -100,7 +102,7 @@ pub(in crate::manifest) fn load(
 }
 
 /// Reads a YAML catalogue file.
-pub(super) fn read_yaml<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, CatalogError> {
+pub(super) fn read_yaml<T: DeserializeOwned>(path: &Path) -> Result<T, CatalogError> {
     let source = fs::read_to_string(path).map_err(|source| CatalogError::Read {
         path: path.to_path_buf(),
         source,

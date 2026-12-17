@@ -23,6 +23,7 @@ use crate::kube::{
 
 /// An error while installing Argo CD.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum InstallError {
     /// The kustomize command failed.
     #[error(transparent)]

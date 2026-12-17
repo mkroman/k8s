@@ -104,11 +104,9 @@ impl SpanExporter for TraceFileExporter {
     }
 
     fn set_resource(&mut self, resource: &Resource) {
-        let mut current = self
-            .resource
-            .lock()
-            .expect("trace file resource lock poisoned");
-        *current = resource.clone();
+        if let Ok(mut current) = self.resource.lock() {
+            *current = resource.clone();
+        }
     }
 }
 
@@ -168,19 +166,16 @@ mod tests {
             .build()
             .expect("build Tokio runtime");
         runtime.block_on(async {
-            exporter
-                .export(vec![span()])
-                .await
-                .expect("build Tokio runtime");
-            exporter.shutdown().expect("export span");
+            exporter.export(vec![span()]).await.expect("export span");
+            exporter.shutdown().expect("shut down exporter");
         });
         let value: JsonValue =
-            serde_json::from_str(&fs::read_to_string(path).expect("export span"))
-                .expect("shut down exporter");
+            serde_json::from_str(&fs::read_to_string(path).expect("read trace file"))
+                .expect("parse trace JSON");
         assert_eq!(
             value["resourceSpans"]
                 .as_array()
-                .expect("read trace file")
+                .expect("resourceSpans array")
                 .len(),
             1
         );
@@ -199,17 +194,14 @@ mod tests {
             .build()
             .expect("build Tokio runtime");
         runtime.block_on(async {
-            exporter
-                .export(vec![span()])
-                .await
-                .expect("build Tokio runtime");
-            exporter.force_flush().expect("export span");
+            exporter.export(vec![span()]).await.expect("export span");
+            exporter.force_flush().expect("force flush exporter");
             assert!(!path.exists(), "force_flush must not write the trace file");
             exporter.shutdown().expect("shut down exporter");
         });
         let value: JsonValue =
-            serde_json::from_str(&fs::read_to_string(&path).expect("shut down exporter"))
-                .expect("shut down exporter");
+            serde_json::from_str(&fs::read_to_string(&path).expect("read trace file"))
+                .expect("parse trace JSON");
         let spans = &value["resourceSpans"][0]["scopeSpans"][0]["spans"];
         assert_eq!(spans[0]["name"], "RUN astrarium");
     }

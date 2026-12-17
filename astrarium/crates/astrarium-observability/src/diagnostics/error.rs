@@ -8,6 +8,7 @@ use thiserror::Error;
 
 /// An error writing diagnostics.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum DiagnosticsError {
     /// The output directory could not be created.
     #[error("failed to create diagnostics directory {path}: {source}")]

@@ -138,7 +138,6 @@ impl CommandRunner for FakeCommandRunner {
 }
 
 /// Returns a retryable command error suitable for retry tests.
-#[must_use]
 pub fn transient_error() -> CommandError {
     CommandError::Timeout {
         command: "fake command".to_owned(),

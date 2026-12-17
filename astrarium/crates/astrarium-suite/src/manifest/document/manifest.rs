@@ -210,7 +210,7 @@ mod tests {
     fn parses_minimal_manifest() {
         let dir = tempfile::tempdir().expect("create temporary directory");
         let manifest = Manifest::from_toml_str(&test_support::base_manifest(""), dir.path())
-            .expect("create temporary directory");
+            .expect("parse manifest");
         assert_eq!(manifest.project.name, "test");
         assert_eq!(manifest.apps.len(), 1);
         assert_eq!(manifest.apps[0].renderer, RendererKind::Helm);

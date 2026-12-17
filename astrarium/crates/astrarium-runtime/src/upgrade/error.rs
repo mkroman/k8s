@@ -16,6 +16,7 @@ use crate::run::RunError;
 
 /// An error from the upgrade command.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum UpgradeError {
     /// The prerequisite suite run failed.
     #[error(transparent)]

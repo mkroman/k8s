@@ -55,7 +55,7 @@ mod tests {
     fn rejects_path_escape() {
         let dir = tempfile::tempdir().expect("create temporary directory");
         let manifest = Manifest::from_toml_str(&test_support::base_manifest(""), dir.path())
-            .expect("create temporary directory");
+            .expect("parse manifest");
         let error = manifest
             .resolve_path(Path::new("../outside"))
             .expect_err("path escape rejected");
@@ -66,7 +66,7 @@ mod tests {
     fn resolves_output_paths_with_and_without_a_root() {
         let dir = tempfile::tempdir().expect("create temporary directory");
         let manifest = Manifest::from_toml_str(&test_support::base_manifest(""), dir.path())
-            .expect("create temporary directory");
+            .expect("parse manifest");
         assert_eq!(
             manifest
                 .resolve_output_path(Path::new(".astrarium/kubeconfig"))

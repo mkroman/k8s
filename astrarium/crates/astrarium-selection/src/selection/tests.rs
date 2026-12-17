@@ -195,7 +195,7 @@ impl Fixture {
 }
 
 fn names(plan: &Plan) -> Vec<&str> {
-    plan.names().collect()
+    plan.names()
 }
 
 #[test]

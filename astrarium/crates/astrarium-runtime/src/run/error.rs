@@ -17,6 +17,7 @@ use astrarium_observability::diagnostics::DiagnosticsError;
 
 /// An error from the run orchestrator.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum RunError {
     /// The cluster could not be created or deleted.
     #[error(transparent)]
