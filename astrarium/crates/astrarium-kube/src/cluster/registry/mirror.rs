@@ -2,20 +2,23 @@
 //!
 //! Every registry mirror becomes a `hosts.toml` file under the run's working
 //! directory and is bind-mounted into each node. Docker Hub additionally gets
-//! a `registry-1.docker.io` alias directory. Node authentication lives in
-//! `auth`.
+//! a `registry-1.docker.io` alias directory. Endpoint validation and rendering
+//! of the per-mirror directories and `hosts.toml` contents live in `hosts`.
+//! Node authentication lives in `auth`.
+
+mod hosts;
 
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use url::Url;
-
-use astrarium_suite::manifest::{HOST_PLACEHOLDER, RegistryMirror};
+use astrarium_suite::manifest::RegistryMirror;
 
 use super::auth::{AUTH_FILE_ENV, AUTH_PASSWORD_ENV, AUTH_USER_ENV, auth_mount, write_auth_file};
 use crate::cluster::ClusterError;
+
+pub(super) use hosts::endpoint_host;
 
 /// The directory containerd reads per-registry host configuration from.
 const CERTIFICATE_DIRECTORY: &str = "/etc/containerd/certs.d";
@@ -40,44 +43,20 @@ pub(crate) fn prepare(
 
     let mut files = BTreeMap::<String, (PathBuf, String)>::new();
     for mirror in mirrors {
-        let upstream = mirror.upstream.trim();
-        validate_upstream(upstream)?;
-        let endpoint = mirror.endpoint.replace(HOST_PLACEHOLDER, host);
-        let endpoint_url = Url::parse(&endpoint).map_err(|error| {
-            ClusterError::Registry(format!(
-                "mirror endpoint {endpoint:?} for {upstream} is not a URL: {error}"
-            ))
-        })?;
-        if !matches!(endpoint_url.scheme(), "http" | "https") || endpoint_url.host_str().is_none() {
-            return Err(ClusterError::Registry(format!(
-                "mirror endpoint {endpoint:?} for {upstream} must be an http(s) URL with a host"
-            )));
-        }
-        let contents = hosts_toml(
-            &upstream_server(upstream),
-            &endpoint,
-            mirror.override_path,
-            mirror.fallback,
-        );
-
-        let directories: Vec<&str> = if upstream == "docker.io" {
-            vec!["docker.io", "registry-1.docker.io"]
-        } else {
-            vec![upstream]
-        };
+        let (directories, contents) = hosts::render(mirror, host)?;
 
         for name in directories {
-            if files.contains_key(name) {
+            if files.contains_key(&name) {
                 return Err(ClusterError::Registry(format!(
                     "duplicate registry mirror for {name}"
                 )));
             }
-            let path = directory.join(name).join("hosts.toml");
+            let path = directory.join(&name).join("hosts.toml");
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).map_err(|source| ClusterError::io(parent, source))?;
             }
             fs::write(&path, &contents).map_err(|source| ClusterError::io(&path, source))?;
-            files.insert(name.to_owned(), (path, contents.clone()));
+            files.insert(name, (path, contents.clone()));
         }
     }
 
@@ -114,54 +93,6 @@ pub(crate) fn prepare(
     }
 
     Ok(mounts)
-}
-
-pub(super) fn endpoint_host(endpoint: &str) -> Option<String> {
-    let endpoint = Url::parse(endpoint).ok()?;
-    endpoint.host_str().map(str::to_owned)
-}
-
-fn validate_upstream(upstream: &str) -> Result<(), ClusterError> {
-    if upstream.is_empty() {
-        return Err(ClusterError::Registry(
-            "registry mirror upstream must not be empty".to_owned(),
-        ));
-    }
-    if upstream.contains('/')
-        || upstream.contains("..")
-        || upstream
-            .chars()
-            .any(|character| character.is_whitespace() || character == '"' || character == '\'')
-    {
-        return Err(ClusterError::Registry(format!(
-            "registry mirror upstream {upstream:?} is not a registry host"
-        )));
-    }
-    Ok(())
-}
-
-fn upstream_server(upstream: &str) -> String {
-    if upstream == "docker.io" {
-        "https://registry-1.docker.io".to_owned()
-    } else {
-        format!("https://{upstream}")
-    }
-}
-
-fn hosts_toml(server: &str, endpoint: &str, override_path: bool, fallback: bool) -> String {
-    let server_line = if fallback {
-        format!("server = \"{server}\"\n\n")
-    } else {
-        String::new()
-    };
-    let override_line = if override_path {
-        "\n  override_path = true"
-    } else {
-        ""
-    };
-    format!(
-        "{server_line}[host.\"{endpoint}\"]\n  capabilities = [\"pull\", \"resolve\"]{override_line}\n"
-    )
 }
 
 #[cfg(test)]
