@@ -6,9 +6,9 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use crate::catalog::{Assertion, Edit, Preflight, Settings, Source, SourcePlatform};
-use crate::duration::parse_duration;
+use crate::duration;
 use crate::error::Result;
-use crate::path::safe_join;
+use crate::path;
 use crate::version::Breaking;
 
 /// The version placeholder in [`Component::file`].
@@ -89,15 +89,18 @@ impl Component {
             }
             .into());
         }
-        if !self.file.contains("{version}") {
+        if !self.file.contains(VERSION_PLACEHOLDER) {
             return Err(ComponentError::MissingVersionPlaceholder {
                 component: self.name.clone(),
             }
             .into());
         }
-        safe_join(Path::new("/"), &self.file.replace("{version}", "0.0.0"))?;
+        path::safe_join(
+            Path::new("/"),
+            &self.file.replace(VERSION_PLACEHOLDER, "0.0.0"),
+        )?;
         for reference in &self.references {
-            safe_join(Path::new("/"), reference)?;
+            path::safe_join(Path::new("/"), reference)?;
         }
         for edit in &self.edits {
             edit.validate()?;
@@ -116,7 +119,7 @@ impl Component {
             }
         }
         if let Some(min_age) = &self.min_age {
-            parse_duration(min_age)?;
+            duration::parse_duration(min_age)?;
         }
         match &self.source {
             Source::ReleaseAsset { asset } => {
@@ -128,7 +131,7 @@ impl Component {
                 }
             }
             Source::GitFile { path } => {
-                safe_join(Path::new("/"), path)?;
+                path::safe_join(Path::new("/"), path)?;
             }
         }
         Ok(())
@@ -149,7 +152,7 @@ impl Component {
     /// `1h30m`.
     pub fn min_age_secs(&self, defaults: &Settings) -> Result<i64> {
         let value = self.min_age.as_deref().unwrap_or(&defaults.min_age);
-        Ok(parse_duration(value)?)
+        Ok(duration::parse_duration(value)?)
     }
 
     /// Renders the commit and pull request title for `version`.
@@ -164,6 +167,7 @@ impl Component {
 /// Errors raised while validating a component or applying its configured
 /// edits and references.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum ComponentError {
     /// The component name contains characters other than ASCII letters,
     /// digits, and hyphens.
@@ -264,7 +268,7 @@ fn default_commit_template() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::catalog::{Component, Settings, SourcePlatform};
 
     const MINIMAL: &str = r#"
 name = "demo"
@@ -289,37 +293,54 @@ source = { kind = "release-asset", asset = "demo.yaml" }
         let text = format!("{MINIMAL}\nplatform = \"gitlab\"\n");
         let component = parse(&text);
         assert_eq!(component.platform, SourcePlatform::GitLab);
-        assert!(component.validate().is_ok());
+        component
+            .validate()
+            .expect("GitLab component should validate");
     }
 
     #[test]
     fn rejects_an_empty_repository() {
         let text = MINIMAL.replace("repository = \"example/demo\"", "repository = \"\"");
-        assert!(parse(&text).validate().is_err());
+        assert!(
+            parse(&text).validate().is_err(),
+            "an empty repository locator must be rejected: {text}"
+        );
     }
 
     #[test]
     fn rejects_a_malformed_github_repository() {
         let text = MINIMAL.replace("repository = \"example/demo\"", "repository = \"example\"");
-        assert!(parse(&text).validate().is_err());
+        assert!(
+            parse(&text).validate().is_err(),
+            "a GitHub repository without owner/name must be rejected: {text}"
+        );
     }
 
     #[test]
     fn rejects_an_unknown_platform() {
         let text = format!("{MINIMAL}\nplatform = \"git-hub\"\n");
-        assert!(toml::from_str::<Component>(&text).is_err());
+        assert!(
+            toml::from_str::<Component>(&text).is_err(),
+            "an unknown platform name must fail to parse: {text}"
+        );
     }
 
     #[test]
     fn rejects_invalid_names() {
         let text = MINIMAL.replace("name = \"demo\"", "name = \"Demo_1\"");
-        assert!(parse(&text).validate().is_err());
+        assert!(
+            parse(&text).validate().is_err(),
+            "a component name with uppercase letters and underscores must be rejected: {text}"
+        );
     }
 
     #[test]
     fn requires_a_version_placeholder() {
         let text = MINIMAL.replace("demo-v{version}.yaml", "demo.yaml");
-        assert!(parse(&text).validate().is_err());
+        assert!(
+            parse(&text).validate().is_err(),
+            "a file template without `{{version}}` must be rejected: {text}"
+        );
     }
 
     #[test]

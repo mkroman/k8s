@@ -3,7 +3,7 @@
 use serde::Deserialize;
 
 /// Catalog defaults.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     /// Minimum age before an update is proposed. `0s` disables the cooldown.
@@ -55,10 +55,11 @@ const fn default_release_pages() -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::Settings;
+    use toml::de::Error;
 
     #[test]
-    fn fills_missing_settings_from_defaults() -> Result<(), toml::de::Error> {
+    fn fills_missing_settings_from_defaults() -> Result<(), Error> {
         let settings: Settings = toml::from_str("default_branch = \"trunk\"\n")?;
         assert_eq!(settings.default_branch, "trunk");
         assert_eq!(settings.min_age, "0s");

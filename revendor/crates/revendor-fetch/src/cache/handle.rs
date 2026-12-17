@@ -1,5 +1,6 @@
 //! The enabled/disabled cache handle.
 
+use std::error::Error;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -52,7 +53,7 @@ impl CacheHandle {
     where
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<Vec<u8>, E>> + Send,
-        E: std::error::Error + Send + Sync + 'static,
+        E: Error + Send + Sync + 'static,
     {
         match self {
             Self::Enabled(cache) => cache.get_or_fetch(key, policy, fetch).await,

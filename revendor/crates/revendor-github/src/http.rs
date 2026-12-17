@@ -2,12 +2,14 @@
 
 use std::time::Duration;
 
+use reqwest::header::{ACCEPT, CONTENT_TYPE, RETRY_AFTER};
 use reqwest::{Method, Response};
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use url::Url;
 
 use crate::client::Client;
-use crate::error::{GithubError, Result, sanitize_url};
+use crate::error::{self, GithubError, Result};
 
 /// Base URL of the GitHub API.
 pub(crate) const API: &str = "https://api.github.com";
@@ -101,13 +103,13 @@ impl Client {
             let mut request = self
                 .http
                 .request(method.clone(), url)
-                .header(reqwest::header::ACCEPT, accept);
+                .header(ACCEPT, accept);
             if auth == Auth::Token {
                 request = self.authenticated(request);
             }
             if let Some(bytes) = body {
                 request = request
-                    .header(reqwest::header::CONTENT_TYPE, "application/json")
+                    .header(CONTENT_TYPE, "application/json")
                     .body(bytes.to_vec());
             }
             let response = request.send().await?;
@@ -144,7 +146,7 @@ impl Client {
         } else {
             Err(GithubError::Http {
                 status: status.as_u16(),
-                url: sanitize_url(url),
+                url: error::sanitize_url(url),
             })
         }
     }
@@ -154,7 +156,7 @@ impl Client {
         &self,
         method: Method,
         url: &str,
-        body: Option<&serde_json::Value>,
+        body: Option<&Value>,
     ) -> Result<T> {
         let encoded = body.map(serde_json::to_vec).transpose()?;
         let response = self.send_api(method, url, encoded.as_deref()).await?;
@@ -180,38 +182,36 @@ fn retry_delay(response: &Response) -> Option<Duration> {
     if status.as_u16() != 403 && status.as_u16() != 429 && !status.is_server_error() {
         return None;
     }
-    let value = response
-        .headers()
-        .get(reqwest::header::RETRY_AFTER)?
-        .to_str()
-        .ok()?;
-    let seconds = value.trim().parse::<u64>().ok()?;
+    let value = response.headers().get(RETRY_AFTER)?.to_str().ok()?;
+    let seconds: u64 = value.trim().parse().ok()?;
     Some(Duration::from_secs(seconds.min(MAX_RETRY_SECONDS)))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::error::Error;
+
+    use crate::error::GithubError;
 
     #[test]
-    fn builds_encoded_api_urls() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn builds_encoded_api_urls() -> Result<(), Box<dyn Error>> {
         assert_eq!(
-            repo_endpoint("owner/name", &["releases"])?,
+            super::repo_endpoint("owner/name", &["releases"])?,
             "https://api.github.com/repos/owner/name/releases"
         );
         assert_eq!(
-            with_query(
-                &repo_endpoint("owner/name", &["releases"])?,
+            super::with_query(
+                &super::repo_endpoint("owner/name", &["releases"])?,
                 &[("per_page", "100"), ("page", "2")],
             )?,
             "https://api.github.com/repos/owner/name/releases?per_page=100&page=2"
         );
         assert_eq!(
-            git_ref_endpoint("owner/name", &["git", "ref", "heads"], "vendor/demo")?,
+            super::git_ref_endpoint("owner/name", &["git", "ref", "heads"], "vendor/demo")?,
             "https://api.github.com/repos/owner/name/git/ref/heads/vendor/demo"
         );
         assert_eq!(
-            endpoint(
+            super::endpoint(
                 "https://quay.io",
                 &["api", "v1", "repository", "owner", "name", "tag", ""],
             )?,
@@ -222,18 +222,30 @@ mod tests {
 
     #[test]
     fn rejects_malformed_repository_names() {
-        assert!(matches!(
-            repo_parts("owner"),
-            Err(GithubError::InvalidRepo { .. })
-        ));
-        assert!(matches!(
-            repo_parts("owner/name/extra"),
-            Err(GithubError::InvalidRepo { .. })
-        ));
-        assert!(matches!(
-            repo_parts("/name"),
-            Err(GithubError::InvalidRepo { .. })
-        ));
-        assert!(repo_parts("owner/name").is_ok());
+        assert!(
+            matches!(
+                super::repo_parts("owner"),
+                Err(GithubError::InvalidRepo { .. })
+            ),
+            "a repository without a name must be rejected"
+        );
+        assert!(
+            matches!(
+                super::repo_parts("owner/name/extra"),
+                Err(GithubError::InvalidRepo { .. })
+            ),
+            "a repository with extra path segments must be rejected"
+        );
+        assert!(
+            matches!(
+                super::repo_parts("/name"),
+                Err(GithubError::InvalidRepo { .. })
+            ),
+            "a repository with an empty owner must be rejected"
+        );
+        assert!(
+            super::repo_parts("owner/name").is_ok(),
+            "a valid owner/name repository must be accepted"
+        );
     }
 }

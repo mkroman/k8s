@@ -1,12 +1,15 @@
 //! The offline `check` command.
 
-use miette::IntoDiagnostic as _;
+use miette::Result;
+use revendor_core::check;
 
 use crate::context::Context;
 
 /// Checks the catalog, locks, files, references and owned globs offline.
-pub(super) fn run(context: &Context) -> miette::Result<i32> {
-    let issues = revendor_core::check::check(&context.root, &context.catalog).into_diagnostic()?;
+pub(super) fn run(context: &Context) -> Result<i32> {
+    use miette::IntoDiagnostic as _;
+
+    let issues = check::check(&context.root, &context.catalog).into_diagnostic()?;
     for issue in &issues {
         match &issue.component {
             Some(component) => eprintln!("::error component={component}::{}", issue.message),

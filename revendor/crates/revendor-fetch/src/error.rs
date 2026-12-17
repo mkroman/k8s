@@ -1,12 +1,17 @@
 //! Errors raised by the upstream cache and source clients.
 
+use std::error::Error;
+use std::io::Error as IoError;
 use std::path::PathBuf;
 
 use revendor_core::SourcePlatform;
+use serde_json::Error as JsonError;
 use thiserror::Error;
+use tokio::task::JoinError;
 
 /// Errors raised by a cache backend.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum CacheStoreError {
     /// Reading or writing a cache file failed.
     #[error("cache I/O error at {path}: {source}")]
@@ -15,7 +20,7 @@ pub enum CacheStoreError {
         path: PathBuf,
         /// The underlying I/O error.
         #[source]
-        source: std::io::Error,
+        source: IoError,
     },
     /// A cache entry is malformed or incomplete.
     #[error("corrupt cache entry at {path}: {reason}")]
@@ -37,17 +42,18 @@ pub enum CacheStoreError {
     },
     /// Cache metadata could not be decoded or encoded.
     #[error("cache metadata error: {0}")]
-    Json(#[from] serde_json::Error),
+    Json(#[from] JsonError),
     /// A cache lock is poisoned.
     #[error("cache lock is poisoned")]
     Poisoned,
     /// A blocking cache task panicked or was cancelled.
     #[error("cache task failed: {0}")]
-    Task(#[from] tokio::task::JoinError),
+    Task(#[from] JoinError),
 }
 
 /// Errors raised by the cache or by an upstream fetch behind it.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum CacheError<E> {
     /// The cache backend failed.
     ///
@@ -60,9 +66,8 @@ pub enum CacheError<E> {
     Fetch(#[source] E),
 }
 
-impl<E: std::error::Error + 'static> CacheError<E> {
+impl<E: Error + 'static> CacheError<E> {
     /// Wraps an upstream fetch error.
-    #[must_use]
     pub const fn fetch(error: E) -> Self {
         Self::Fetch(error)
     }
@@ -70,6 +75,7 @@ impl<E: std::error::Error + 'static> CacheError<E> {
 
 /// Errors raised by an upstream source client.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum SourceError {
     /// No client is registered for the requested platform.
     #[error("unsupported source platform {platform}")]

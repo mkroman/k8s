@@ -1,9 +1,10 @@
 //! The `outdated` command.
 
 use jiff::Timestamp;
-use miette::IntoDiagnostic as _;
+use miette::Result;
+use serde_json::Value;
 
-use super::plan::{EvaluationStatus, evaluate};
+use super::plan::{self, EvaluationStatus};
 use crate::context::Context;
 
 /// Reports upstream versions and whether an update is available.
@@ -12,18 +13,20 @@ pub(super) async fn run(
     only: Option<&str>,
     allow_major: bool,
     json: bool,
-) -> miette::Result<i32> {
+) -> Result<i32> {
+    use miette::IntoDiagnostic as _;
+
     let now = Timestamp::now();
     let mut rows = Vec::new();
     for component in &context.catalog.components {
         if only.is_some_and(|name| name != component.name) {
             continue;
         }
-        let evaluation = evaluate(context, component, allow_major, now).await?;
+        let evaluation = plan::evaluate(context, component, allow_major, now).await?;
         rows.push(evaluation);
     }
     if json {
-        let values: Vec<serde_json::Value> = rows
+        let values: Vec<Value> = rows
             .iter()
             .map(|row| {
                 serde_json::json!({

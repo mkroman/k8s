@@ -1,10 +1,10 @@
 //! Candidate readiness checks for a planned update.
 
 use jiff::Timestamp;
-use miette::IntoDiagnostic as _;
+use miette::Result;
 use revendor_core::catalog::{Component, Preflight, Source};
 use revendor_core::release::ReleaseInfo;
-use revendor_core::template::render;
+use revendor_core::template;
 use revendor_core::version::{self, Candidate};
 use revendor_core::{CoreError, RepositoryId};
 use revendor_fetch::SourceClient;
@@ -27,7 +27,9 @@ pub(super) async fn readiness(
     releases: &[ReleaseInfo],
     candidate: &Candidate,
     now: Timestamp,
-) -> miette::Result<Readiness> {
+) -> Result<Readiness> {
+    use miette::IntoDiagnostic as _;
+
     let min_age = component
         .min_age_secs(&context.catalog.settings)
         .into_diagnostic()?;
@@ -54,11 +56,8 @@ pub(super) async fn readiness(
     }
     match &component.source {
         Source::ReleaseAsset { asset } => {
-            let asset = render(
-                asset,
-                &candidate.version.to_string(),
-                &candidate.version.to_string(),
-            );
+            let version = candidate.version.to_string();
+            let asset = template::render(asset, &version, &version);
             let Some(info) = release.assets.iter().find(|item| item.name == asset) else {
                 return Ok(Readiness::NotReady(format!(
                     "release {} has no {asset} yet",
@@ -91,11 +90,8 @@ pub(super) async fn readiness(
         }
     }
     if let Some(Preflight::QuayTag { repository, tag }) = &component.preflight {
-        let tag = render(
-            tag,
-            &candidate.version.to_string(),
-            &candidate.version.to_string(),
-        );
+        let version = candidate.version.to_string();
+        let tag = template::render(tag, &version, &version);
         if !context
             .client
             .quay_tag_exists(repository, &tag)

@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use crate::client::Client;
 use crate::error::{GithubError, Result};
-use crate::http::{API, endpoint, repo_endpoint, with_query};
+use crate::http::{self, API};
 use crate::releases::PER_PAGE;
 
 /// A pull request as returned by the GitHub API.
@@ -69,8 +69,8 @@ impl Client {
     /// response cannot be read.
     pub async fn open_pulls(&self, repo: &str) -> Result<Vec<PullInfo>> {
         let per_page = PER_PAGE.to_string();
-        let url = with_query(
-            &repo_endpoint(repo, &["pulls"])?,
+        let url = http::with_query(
+            &http::repo_endpoint(repo, &["pulls"])?,
             &[("state", "open"), ("per_page", per_page.as_str())],
         )?;
         let raw: Vec<RawPull> = self.get_json(&url).await?;
@@ -89,7 +89,7 @@ impl Client {
     /// response cannot be read.
     pub async fn pull(&self, repo: &str, number: u64) -> Result<PullInfo> {
         let number = number.to_string();
-        let url = repo_endpoint(repo, &["pulls", number.as_str()])?;
+        let url = http::repo_endpoint(repo, &["pulls", number.as_str()])?;
         let raw: RawPull = self.get_json(&url).await?;
         Ok(raw.into_pull())
     }
@@ -101,7 +101,7 @@ impl Client {
     /// Returns [`GithubError`] when the user URL cannot be built, the API
     /// response cannot be read, or the response has no login.
     pub async fn current_user(&self) -> Result<String> {
-        let url = endpoint(API, &["user"])?;
+        let url = http::endpoint(API, &["user"])?;
         let raw: RawUser = self.get_json(&url).await?;
         raw.login
             .filter(|login| !login.is_empty())
@@ -111,7 +111,7 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::RawPull;
 
     #[test]
     fn maps_single_pull_mergeability() {

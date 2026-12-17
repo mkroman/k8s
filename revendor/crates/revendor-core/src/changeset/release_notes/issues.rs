@@ -12,8 +12,8 @@ pub(super) struct IssueReference {
 }
 
 /// Lazy scanner over eligible issue references in a text fragment.
-pub(super) struct IssueReferences<'a> {
-    text: &'a str,
+pub(super) struct IssueReferences<'text> {
+    text: &'text str,
     index: usize,
 }
 

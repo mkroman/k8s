@@ -1,10 +1,12 @@
 //! Target version and tag selection for planning one update.
 
 use jiff::Timestamp;
+use miette::Result;
 use revendor_core::catalog::Component;
+use semver::Version;
 
-use super::PlanRequest;
-use super::evaluate::{EvaluationStatus, evaluate};
+use super::evaluate::{self, EvaluationStatus};
+use super::request::PlanRequest;
 use crate::context::Context;
 
 /// Parses an explicit target version and returns it with its upstream tag.
@@ -15,8 +17,8 @@ use crate::context::Context;
 pub(in crate::commands) fn explicit_target(
     component: &Component,
     text: &str,
-) -> miette::Result<(semver::Version, String)> {
-    let version: semver::Version = text
+) -> Result<(Version, String)> {
+    let version: Version = text
         .parse()
         .map_err(|error| miette::miette!("{text:?} is not a version: {error}"))?;
     Ok((version, format!("{}{text}", component.tag_prefix)))
@@ -28,12 +30,13 @@ pub(super) async fn resolve_target(
     component: &Component,
     request: &PlanRequest<'_>,
     now: Timestamp,
-) -> miette::Result<Option<(semver::Version, String)>> {
+) -> Result<Option<(Version, String)>> {
     let name = component.name.as_str();
     if let Some(text) = request.to {
         return Ok(Some(explicit_target(component, text)?));
     }
-    let evaluation = evaluate(context, component, request.policy.allow_major, now).await?;
+    let evaluation =
+        evaluate::evaluate(context, component, request.policy.allow_major, now).await?;
     match evaluation.status {
         EvaluationStatus::Update | EvaluationStatus::Unlocked => {
             let Some(candidate) = evaluation.allowed.or(evaluation.latest) else {

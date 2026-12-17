@@ -3,10 +3,11 @@
 use thiserror::Error;
 
 use super::{DigestKind, Lock};
-use crate::digest::{git_blob_sha1, sha256_hex};
+use crate::digest;
 
 /// A local vendored file that does not match the invariants recorded in a lock.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[must_use]
 pub enum LockFileIssue {
     /// The file's SHA-256 digest differs from the locked digest.
     #[error("{file} hashes to {actual}, lock records {expected}")]
@@ -49,7 +50,7 @@ impl Lock {
     #[must_use]
     pub fn file_issues(&self, bytes: &[u8]) -> Vec<LockFileIssue> {
         let mut issues = Vec::new();
-        let digest = format!("sha256:{}", sha256_hex(bytes));
+        let digest = format!("sha256:{}", digest::sha256_hex(bytes));
         if digest != self.digest {
             issues.push(LockFileIssue::Digest {
                 file: self.file.clone(),
@@ -66,7 +67,7 @@ impl Lock {
             });
         }
         if self.digest_kind == DigestKind::GitBlob {
-            let actual = git_blob_sha1(bytes);
+            let actual = digest::git_blob_sha1(bytes);
             if self.source_ref.strip_prefix("git-blob:") != Some(actual.as_str()) {
                 issues.push(LockFileIssue::GitBlob {
                     file: self.file.clone(),
@@ -81,9 +82,9 @@ impl Lock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::digest::sha256_hex;
-    use crate::lock::LOCK_FORMAT;
+    use super::LockFileIssue;
+    use crate::digest;
+    use crate::lock::{DigestKind, LOCK_FORMAT, Lock};
 
     fn lock() -> Lock {
         Lock {
@@ -105,7 +106,7 @@ mod tests {
 
     fn lock_for(bytes: &[u8]) -> Lock {
         let mut lock = lock();
-        lock.digest = format!("sha256:{}", sha256_hex(bytes));
+        lock.digest = format!("sha256:{}", digest::sha256_hex(bytes));
         lock.size = bytes.len() as u64;
         lock
     }
@@ -114,20 +115,14 @@ mod tests {
     fn reports_no_file_issues_for_matching_bytes() {
         let bytes = b"kind: Service\n";
         let lock = lock_for(bytes);
-        assert!(
-            lock.file_issues(bytes).is_empty(),
-            "{:?}",
-            lock.file_issues(bytes)
-        );
+        let issues = lock.file_issues(bytes);
+        assert!(issues.is_empty(), "{issues:?}");
 
         let mut git_blob_lock = lock_for(bytes);
         git_blob_lock.digest_kind = DigestKind::GitBlob;
-        git_blob_lock.source_ref = format!("git-blob:{}", git_blob_sha1(bytes));
-        assert!(
-            git_blob_lock.file_issues(bytes).is_empty(),
-            "{:?}",
-            git_blob_lock.file_issues(bytes)
-        );
+        git_blob_lock.source_ref = format!("git-blob:{}", digest::git_blob_sha1(bytes));
+        let issues = git_blob_lock.file_issues(bytes);
+        assert!(issues.is_empty(), "{issues:?}");
     }
 
     #[test]
@@ -136,7 +131,7 @@ mod tests {
         let actual = b"world";
         let expected = LockFileIssue::Digest {
             file: lock.file.clone(),
-            actual: format!("sha256:{}", sha256_hex(actual)),
+            actual: format!("sha256:{}", digest::sha256_hex(actual)),
             expected: lock.digest.clone(),
         };
         assert_eq!(lock.file_issues(actual), vec![expected]);
@@ -165,7 +160,7 @@ mod tests {
         lock.source_ref = format!("git-blob:{}", "0".repeat(40));
         let expected = LockFileIssue::GitBlob {
             file: lock.file.clone(),
-            actual: git_blob_sha1(bytes),
+            actual: digest::git_blob_sha1(bytes),
             expected: lock.source_ref.clone(),
         };
         assert_eq!(lock.file_issues(bytes), vec![expected]);

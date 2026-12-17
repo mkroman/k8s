@@ -1,15 +1,15 @@
 //! Batched issue and pull request existence lookups.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 
 use reqwest::Method;
 use revendor_core::RepositoryId;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::client::Client;
 use crate::error::{GithubError, Result};
-use crate::http::{API, endpoint, repo_parts};
+use crate::http::{self, API};
 
 /// Maximum number of issue numbers sent in one GraphQL query.
 const MAX_ISSUES_PER_LOOKUP: usize = 100;
@@ -59,7 +59,7 @@ struct RawGraphQlError {
     message: String,
     #[serde(rename = "type")]
     kind: Option<String>,
-    path: Vec<serde_json::Value>,
+    path: Vec<Value>,
 }
 
 impl Client {
@@ -73,8 +73,8 @@ impl Client {
         source: &RepositoryId,
         numbers: &[u64],
     ) -> Result<BTreeMap<u64, IssueDetails>> {
-        let (owner, name) = repo_parts(source.locator())?;
-        let url = endpoint(API, &["graphql"])?;
+        let (owner, name) = http::repo_parts(source.locator())?;
+        let url = http::endpoint(API, &["graphql"])?;
         let mut details = BTreeMap::new();
         for batch in numbers.chunks(MAX_ISSUES_PER_LOOKUP) {
             let body = serde_json::json!({
@@ -101,11 +101,14 @@ pub(crate) fn canonical_issue_numbers(numbers: &BTreeSet<u64>) -> Vec<u64> {
 }
 
 fn issue_query(numbers: &[u64]) -> String {
+    use std::fmt::Write as _;
+
     let mut query = String::with_capacity(90 + numbers.len() * 50);
     query.push_str(
         "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {",
     );
-    for (index, number) in numbers.iter().enumerate() {
+    let indexed_numbers = numbers.iter().enumerate();
+    for (index, number) in indexed_numbers {
         let _ = write!(
             query,
             " i{index}: issueOrPullRequest(number: {number}) {{ __typename }}"
@@ -186,24 +189,38 @@ fn is_missing_alias_error(error: &RawGraphQlError, requested: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use serde_json::Error as JsonError;
+
+    use super::{IssueDetails, IssueKind, RawIssueLookup};
+    use crate::error::GithubError;
 
     #[test]
     fn canonicalizes_issue_numbers() {
         let numbers = BTreeSet::from([42, 7, 0, 2_147_483_648]);
-        assert_eq!(canonical_issue_numbers(&numbers), vec![7, 42]);
+        assert_eq!(super::canonical_issue_numbers(&numbers), vec![7, 42]);
     }
 
     #[test]
     fn builds_one_query_with_aliases() {
-        let query = issue_query(&[7, 42]);
-        assert!(query.contains("query($owner: String!, $name: String!)"));
-        assert!(query.contains("i0: issueOrPullRequest(number: 7) { __typename }"));
-        assert!(query.contains("i1: issueOrPullRequest(number: 42) { __typename }"));
+        let query = super::issue_query(&[7, 42]);
+        assert!(
+            query.contains("query($owner: String!, $name: String!)"),
+            "{query}"
+        );
+        assert!(
+            query.contains("i0: issueOrPullRequest(number: 7) { __typename }"),
+            "{query}"
+        );
+        assert!(
+            query.contains("i1: issueOrPullRequest(number: 42) { __typename }"),
+            "{query}"
+        );
     }
 
     #[test]
-    fn decodes_existing_issues_and_pull_requests() -> std::result::Result<(), serde_json::Error> {
+    fn decodes_existing_issues_and_pull_requests() -> Result<(), JsonError> {
         let value = serde_json::json!({
             "data": {
                 "repository": {
@@ -214,7 +231,8 @@ mod tests {
             }
         });
         let response: RawIssueLookup = serde_json::from_value(value)?;
-        let details = decode_issue_lookup(response, &[7, 42, 99]).expect("issue lookup decodes");
+        let details =
+            super::decode_issue_lookup(response, &[7, 42, 99]).expect("issue lookup decodes");
         assert_eq!(
             details,
             BTreeMap::from([
@@ -238,8 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn ignores_not_found_errors_for_requested_aliases() -> std::result::Result<(), serde_json::Error>
-    {
+    fn ignores_not_found_errors_for_requested_aliases() -> Result<(), JsonError> {
         let value = serde_json::json!({
             "data": {
                 "repository": {
@@ -255,7 +272,8 @@ mod tests {
             }]
         });
         let response: RawIssueLookup = serde_json::from_value(value)?;
-        let details = decode_issue_lookup(response, &[7, 42, 99]).expect("issue lookup decodes");
+        let details =
+            super::decode_issue_lookup(response, &[7, 42, 99]).expect("issue lookup decodes");
         assert_eq!(details.keys().copied().collect::<Vec<_>>(), vec![7, 99]);
         assert_eq!(details[&7].kind, IssueKind::Issue);
         assert_eq!(details[&99].kind, IssueKind::PullRequest);
@@ -263,21 +281,23 @@ mod tests {
     }
 
     #[test]
-    fn surfaces_graphql_errors() -> std::result::Result<(), serde_json::Error> {
+    fn surfaces_graphql_errors() -> Result<(), JsonError> {
         let value = serde_json::json!({
             "errors": [{"message": "rate limited"}]
         });
         let response: RawIssueLookup = serde_json::from_value(value)?;
-        assert!(matches!(
-            decode_issue_lookup(response, &[7]),
-            Err(GithubError::GraphQl { message }) if message == "rate limited"
-        ));
+        assert!(
+            matches!(
+                super::decode_issue_lookup(response, &[7]),
+                Err(GithubError::GraphQl { message }) if message == "rate limited"
+            ),
+            "plain GraphQL errors should surface with their message"
+        );
         Ok(())
     }
 
     #[test]
-    fn rejects_not_found_errors_that_do_not_name_a_requested_alias()
-    -> std::result::Result<(), serde_json::Error> {
+    fn rejects_not_found_errors_that_do_not_name_a_requested_alias() -> Result<(), JsonError> {
         let value = serde_json::json!({
             "data": {"repository": null},
             "errors": [{
@@ -287,17 +307,19 @@ mod tests {
             }]
         });
         let response: RawIssueLookup = serde_json::from_value(value)?;
-        assert!(matches!(
-            decode_issue_lookup(response, &[7]),
-            Err(GithubError::GraphQl { message })
-                if message.contains("Could not resolve to a Repository")
-        ));
+        assert!(
+            matches!(
+                super::decode_issue_lookup(response, &[7]),
+                Err(GithubError::GraphQl { message })
+                    if message.contains("Could not resolve to a Repository")
+            ),
+            "a repository-level NOT_FOUND must surface as a GraphQL error"
+        );
         Ok(())
     }
 
     #[test]
-    fn surfaces_non_not_found_errors_even_with_partial_data()
-    -> std::result::Result<(), serde_json::Error> {
+    fn surfaces_non_not_found_errors_even_with_partial_data() -> Result<(), JsonError> {
         let value = serde_json::json!({
             "data": {"repository": {"i0": {"__typename": "Issue"}}},
             "errors": [{
@@ -307,10 +329,13 @@ mod tests {
             }]
         });
         let response: RawIssueLookup = serde_json::from_value(value)?;
-        assert!(matches!(
-            decode_issue_lookup(response, &[7]),
-            Err(GithubError::GraphQl { message }) if message == "Resource not accessible"
-        ));
+        assert!(
+            matches!(
+                super::decode_issue_lookup(response, &[7]),
+                Err(GithubError::GraphQl { message }) if message == "Resource not accessible"
+            ),
+            "a non-NOT_FOUND error must surface even when partial data is present"
+        );
         Ok(())
     }
 }

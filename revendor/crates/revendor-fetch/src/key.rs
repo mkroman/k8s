@@ -1,9 +1,9 @@
 //! Platform-qualified cache keys and content digests.
 
-use std::fmt;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 
 use revendor_core::RepositoryId;
-use revendor_core::digest::sha256_hex;
+use revendor_core::digest;
 use serde::{Deserialize, Serialize};
 
 /// Schema version of [`CacheKey`].
@@ -138,7 +138,7 @@ impl ContentDigest {
     /// Computes the SHA-256 digest of `bytes`.
     #[must_use]
     pub fn sha256(bytes: &[u8]) -> Self {
-        Self(format!("sha256:{}", sha256_hex(bytes)))
+        Self(format!("sha256:{}", digest::sha256_hex(bytes)))
     }
 
     /// Returns the digest as `algorithm:hex`.
@@ -148,19 +148,21 @@ impl ContentDigest {
     }
 }
 
-impl fmt::Display for ContentDigest {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for ContentDigest {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
         formatter.write_str(&self.0)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use revendor_core::SourcePlatform;
+    use revendor_core::{RepositoryId, SourcePlatform};
+    use serde_json::Error as JsonError;
+
+    use super::{CacheKey, ContentDigest, ObjectId};
 
     fn repository(platform: SourcePlatform, locator: &str) -> RepositoryId {
-        RepositoryId::new(platform, locator).expect("repository")
+        RepositoryId::try_new(platform, locator).expect("repository")
     }
 
     #[test]
@@ -179,11 +181,14 @@ mod tests {
                 per_page: 100,
             },
         );
-        assert_ne!(github, gitlab);
+        assert_ne!(
+            github, gitlab,
+            "the same object on different platforms must have distinct cache keys"
+        );
     }
 
     #[test]
-    fn serializes_the_explicit_platform_name() -> Result<(), serde_json::Error> {
+    fn serializes_the_explicit_platform_name() -> Result<(), JsonError> {
         let key = CacheKey::new(
             repository(SourcePlatform::GitHub, "argoproj/argo-cd"),
             ObjectId::Commit {
@@ -191,8 +196,14 @@ mod tests {
             },
         );
         let json = serde_json::to_string(&key)?;
-        assert!(json.contains("\"platform\":\"github\""));
-        assert!(!json.contains("git-hub"));
+        assert!(
+            json.contains("\"platform\":\"github\""),
+            "expected the explicit platform name in {json}"
+        );
+        assert!(
+            !json.contains("git-hub"),
+            "kebab-case platform names must not appear in {json}"
+        );
         Ok(())
     }
 

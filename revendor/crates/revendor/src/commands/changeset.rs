@@ -1,16 +1,19 @@
 //! Reading and writing change set documents at the CLI boundary.
 
-use std::io::Read as _;
 use std::path::Path;
 
-use miette::IntoDiagnostic as _;
+use miette::Result;
 use revendor_core::changeset::ChangeSet;
 
 /// Reads a change set from `path`, or from standard input when it is `-`.
-pub(super) fn read_changeset(path: &str) -> miette::Result<ChangeSet> {
+pub(super) fn read_changeset(path: &str) -> Result<ChangeSet> {
+    use miette::IntoDiagnostic as _;
+
     let text = if path == "-" {
+        use std::io::{self, Read as _};
+
         let mut text = String::new();
-        std::io::stdin()
+        io::stdin()
             .read_to_string(&mut text)
             .map_err(|error| miette::miette!("failed to read stdin: {error}"))?;
         text
@@ -22,7 +25,9 @@ pub(super) fn read_changeset(path: &str) -> miette::Result<ChangeSet> {
 }
 
 /// Writes a change set as pretty JSON, replacing `path` atomically.
-pub(super) fn write_json(path: &Path, plan: &ChangeSet) -> miette::Result<()> {
+pub(super) fn write_json(path: &Path, plan: &ChangeSet) -> Result<()> {
+    use miette::IntoDiagnostic as _;
+
     let text = serde_json::to_string_pretty(plan).into_diagnostic()?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)

@@ -35,7 +35,8 @@ pub struct Candidate {
 /// Parses a release tag with the configured prefix.
 #[must_use]
 pub fn parse_tag(tag: &str, prefix: &str) -> Option<Version> {
-    tag.strip_prefix(prefix)?.parse().ok()
+    let version: Version = tag.strip_prefix(prefix)?.parse().ok()?;
+    Some(version)
 }
 
 /// Returns the semver candidates from a release list, newest first.
@@ -61,6 +62,8 @@ pub fn candidates(releases: &[ReleaseInfo], prefix: &str, repository: &str) -> V
 }
 
 /// Returns the newest candidate that is allowed by the breaking-change policy.
+///
+/// When `allow_major` is true, breaking version bumps are considered allowed.
 #[must_use]
 pub fn latest_allowed<'a>(
     candidates: &'a [Candidate],
@@ -93,27 +96,54 @@ pub const fn is_breaking(current: &Version, candidate: &Version, mode: Breaking)
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use semver::Version;
+
+    use super::{Breaking, Candidate};
 
     fn version(text: &str) -> Version {
-        text.parse().expect("valid semver")
+        let version: Version = text.parse().expect("valid semver");
+        version
     }
 
     #[test]
     fn major_policy_allows_zero_minors() {
         let current = version("0.94.1");
-        assert!(!is_breaking(&current, &version("0.95.2"), Breaking::Major));
-        assert!(is_breaking(&current, &version("1.0.0"), Breaking::Major));
+        let minor = version("0.95.2");
+        let major = version("1.0.0");
+        assert!(
+            !super::is_breaking(&current, &minor, Breaking::Major),
+            "{current} -> {minor} should be allowed by the major policy"
+        );
+        assert!(
+            super::is_breaking(&current, &major, Breaking::Major),
+            "{current} -> {major} should be breaking under the major policy"
+        );
     }
 
     #[test]
     fn caret_policy_treats_zero_minors_as_breaking() {
         let current = version("0.94.1");
-        assert!(is_breaking(&current, &version("0.95.2"), Breaking::Caret));
-        assert!(!is_breaking(&current, &version("0.94.2"), Breaking::Caret));
+        let minor = version("0.95.2");
+        let patch = version("0.94.2");
+        assert!(
+            super::is_breaking(&current, &minor, Breaking::Caret),
+            "{current} -> {minor} should be breaking under the caret policy"
+        );
+        assert!(
+            !super::is_breaking(&current, &patch, Breaking::Caret),
+            "{current} -> {patch} should be allowed under the caret policy"
+        );
         let stable = version("3.6.3");
-        assert!(!is_breaking(&stable, &version("3.7.0"), Breaking::Caret));
-        assert!(is_breaking(&stable, &version("4.0.0"), Breaking::Caret));
+        let next_minor = version("3.7.0");
+        let next_major = version("4.0.0");
+        assert!(
+            !super::is_breaking(&stable, &next_minor, Breaking::Caret),
+            "{stable} -> {next_minor} should be allowed under the caret policy"
+        );
+        assert!(
+            super::is_breaking(&stable, &next_major, Breaking::Caret),
+            "{stable} -> {next_major} should be breaking under the caret policy"
+        );
     }
 
     #[test]
@@ -131,11 +161,11 @@ mod tests {
             },
         ];
         let current = version("1.0.0");
-        let allowed = latest_allowed(&candidates, &current, Breaking::Major, false)
+        let allowed = super::latest_allowed(&candidates, &current, Breaking::Major, false)
             .expect("a candidate is allowed");
         assert_eq!(allowed.version, version("1.2.0"));
-        let allowed =
-            latest_allowed(&candidates, &current, Breaking::Major, true).expect("major allowed");
+        let allowed = super::latest_allowed(&candidates, &current, Breaking::Major, true)
+            .expect("major allowed");
         assert_eq!(allowed.version, version("2.0.0"));
     }
 }

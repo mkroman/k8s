@@ -1,14 +1,14 @@
 //! Release asset downloads with manually validated, bounded redirects.
 
-use reqwest::Method;
 use reqwest::header::LOCATION;
+use reqwest::{Method, Response};
 use revendor_core::RepositoryId;
 use url::Url;
 
 use crate::client::Client;
-use crate::error::{GithubError, Result, sanitize_url};
-use crate::http::{Auth, repo_endpoint};
-use crate::source::repository_id;
+use crate::error::{self, GithubError, Result};
+use crate::http::{self, Auth};
+use crate::source;
 
 /// Number of redirects a single asset download may follow.
 const MAX_REDIRECTS: usize = 3;
@@ -45,7 +45,7 @@ impl Client {
         asset_id: u64,
         max_bytes: u64,
     ) -> Result<Vec<u8>> {
-        let source = repository_id(repo)?;
+        let source = source::repository_id(repo)?;
         self.cached_download_asset(&source, asset_id, max_bytes)
             .await
     }
@@ -58,7 +58,7 @@ impl Client {
         max_bytes: u64,
     ) -> Result<Vec<u8>> {
         let id = asset_id.to_string();
-        let initial = repo_endpoint(source.locator(), &["releases", "assets", &id])?;
+        let initial = http::repo_endpoint(source.locator(), &["releases", "assets", &id])?;
         let mut url = Url::parse(&initial)?;
         let mut hops = 0;
         loop {
@@ -87,7 +87,7 @@ impl Client {
             if !status.is_success() {
                 return Err(GithubError::Http {
                     status: status.as_u16(),
-                    url: sanitize_url(url.as_str()),
+                    url: error::sanitize_url(url.as_str()),
                 });
             }
             return read_limited(response, max_bytes).await;
@@ -121,7 +121,7 @@ fn resolve_redirect(current: &Url, location: &str, allow_api: bool) -> Result<Ur
 }
 
 /// Reads a response body, aborting as soon as it exceeds `max_bytes`.
-async fn read_limited(mut response: reqwest::Response, max_bytes: u64) -> Result<Vec<u8>> {
+async fn read_limited(mut response: Response, max_bytes: u64) -> Result<Vec<u8>> {
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         let total = body
@@ -138,13 +138,17 @@ async fn read_limited(mut response: reqwest::Response, max_bytes: u64) -> Result
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::error::Error;
+
+    use url::Url;
+
+    use super::DOWNLOAD_HOSTS;
+    use crate::error::GithubError;
 
     #[test]
-    fn follows_relative_redirects_on_allowed_hosts()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn follows_relative_redirects_on_allowed_hosts() -> Result<(), Box<dyn Error>> {
         let current = Url::parse("https://objects.githubusercontent.com/a/b")?;
-        let next = resolve_redirect(&current, "../c?signature=secret", false)?;
+        let next = super::resolve_redirect(&current, "../c?signature=secret", false)?;
         assert_eq!(
             next.as_str(),
             "https://objects.githubusercontent.com/c?signature=secret"
@@ -154,44 +158,53 @@ mod tests {
     }
 
     #[test]
-    fn allows_the_api_host_only_on_the_first_hop()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn allows_the_api_host_only_on_the_first_hop() -> Result<(), Box<dyn Error>> {
         let current = Url::parse("https://api.github.com/repos/o/r/releases/assets/1")?;
-        let next = resolve_redirect(&current, "https://api.github.com/next", true)?;
+        let next = super::resolve_redirect(&current, "https://api.github.com/next", true)?;
         assert_eq!(next.host_str(), Some("api.github.com"));
-        assert!(matches!(
-            resolve_redirect(&current, "https://api.github.com/next", false),
-            Err(GithubError::UnsafeRedirect { .. })
-        ));
+        assert!(
+            matches!(
+                super::resolve_redirect(&current, "https://api.github.com/next", false),
+                Err(GithubError::UnsafeRedirect { .. })
+            ),
+            "api.github.com must not be allowed after the first hop"
+        );
         Ok(())
     }
 
     #[test]
-    fn rejects_untrusted_hosts_and_plain_http()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn rejects_untrusted_hosts_and_plain_http() -> Result<(), Box<dyn Error>> {
         let current = Url::parse("https://api.github.com/repos/o/r/releases/assets/1")?;
-        assert!(matches!(
-            resolve_redirect(&current, "https://example.invalid/asset", true),
-            Err(GithubError::UnsafeRedirect { .. })
-        ));
-        assert!(matches!(
-            resolve_redirect(&current, "http://github.com/asset", true),
-            Err(GithubError::InsecureRedirect { .. })
-        ));
-        assert!(matches!(
-            resolve_redirect(&current, "https://github.com.evil.invalid/asset", true),
-            Err(GithubError::UnsafeRedirect { .. })
-        ));
+        assert!(
+            matches!(
+                super::resolve_redirect(&current, "https://example.invalid/asset", true),
+                Err(GithubError::UnsafeRedirect { .. })
+            ),
+            "an unlisted redirect host must be refused"
+        );
+        assert!(
+            matches!(
+                super::resolve_redirect(&current, "http://github.com/asset", true),
+                Err(GithubError::InsecureRedirect { .. })
+            ),
+            "a plain HTTP redirect must be refused"
+        );
+        assert!(
+            matches!(
+                super::resolve_redirect(&current, "https://github.com.evil.invalid/asset", true),
+                Err(GithubError::UnsafeRedirect { .. })
+            ),
+            "a lookalike host must not match the allowlist"
+        );
         Ok(())
     }
 
     #[test]
-    fn accepts_every_allowlisted_download_host()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn accepts_every_allowlisted_download_host() -> Result<(), Box<dyn Error>> {
         let current = Url::parse("https://api.github.com/repos/o/r/releases/assets/1")?;
         for host in DOWNLOAD_HOSTS {
             let location = format!("https://{host}/asset");
-            let next = resolve_redirect(&current, &location, false)?;
+            let next = super::resolve_redirect(&current, &location, false)?;
             assert_eq!(next.host_str(), Some(*host));
         }
         Ok(())

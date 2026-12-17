@@ -1,7 +1,7 @@
 //! Cache backends.
 
 use std::collections::HashMap;
-use std::fmt;
+use std::fmt::Debug;
 use std::sync::RwLock;
 
 use async_trait::async_trait;
@@ -12,7 +12,7 @@ use crate::object::CachedObject;
 
 /// A storage backend for cached objects.
 #[async_trait]
-pub trait CacheStore: fmt::Debug + Send + Sync {
+pub trait CacheStore: Debug + Send + Sync {
     /// Reads an object by key.
     ///
     /// # Errors
@@ -61,9 +61,12 @@ impl CacheStore for MemoryStore {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{ContentDigest, ObjectId};
     use revendor_core::RepositoryId;
+
+    use super::{CacheStore, MemoryStore};
+    use crate::error::CacheStoreError;
+    use crate::key::{CacheKey, ContentDigest, ObjectId};
+    use crate::object::CachedObject;
 
     fn key() -> CacheKey {
         CacheKey::new(
@@ -79,10 +82,10 @@ mod tests {
         let store = MemoryStore::new();
         let object = CachedObject::new(b"hello".to_vec(), Some("text/plain".to_owned()));
         store.put(&key(), &object).await?;
-        let stored = store.get(&key()).await?;
-        let Some(stored) = stored else {
-            panic!("stored object");
-        };
+        let stored = store
+            .get(&key())
+            .await?
+            .expect("the stored object should be present");
         assert_eq!(&*stored.bytes, b"hello");
         assert_eq!(stored.digest, ContentDigest::sha256(b"hello"));
         assert_eq!(stored.media_type.as_deref(), Some("text/plain"));
@@ -92,7 +95,10 @@ mod tests {
     #[tokio::test]
     async fn misses_an_unknown_key() -> Result<(), CacheStoreError> {
         let store = MemoryStore::new();
-        assert!(store.get(&key()).await?.is_none());
+        assert!(
+            store.get(&key()).await?.is_none(),
+            "an empty store must report a miss"
+        );
         Ok(())
     }
 }

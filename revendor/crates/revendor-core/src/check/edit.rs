@@ -7,8 +7,8 @@ use regex::Regex;
 use super::CheckIssue;
 use crate::catalog::Edit;
 use crate::lock::Lock;
-use crate::path::read_text;
-use crate::template::render;
+use crate::path;
+use crate::template;
 
 /// Checks one catalog edit against the worktree and the locked version.
 pub(super) fn check_edit(
@@ -18,7 +18,7 @@ pub(super) fn check_edit(
     edit: &Edit,
     issues: &mut Vec<CheckIssue>,
 ) {
-    let content = match read_text(root, &edit.path) {
+    let content = match path::read_text(root, &edit.path) {
         Ok(content) => content,
         Err(error) => {
             issues.push(CheckIssue::new(Some(name), error.to_string()));
@@ -59,7 +59,7 @@ pub(super) fn check_edit(
             ),
         ));
     }
-    let expected = render(&edit.replace, &lock.version, &lock.version);
+    let expected = template::render(&edit.replace, &lock.version, &lock.version);
     if content.matches(&expected).count() < edit.count {
         issues.push(CheckIssue::new(
             Some(name),

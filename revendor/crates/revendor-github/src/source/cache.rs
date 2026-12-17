@@ -16,7 +16,7 @@ use serde::de::DeserializeOwned;
 
 use crate::client::Client;
 use crate::error::{GithubError, Result};
-use crate::issues::{IssueDetails, canonical_issue_numbers};
+use crate::issues::{self, IssueDetails};
 use crate::releases::PER_PAGE;
 
 impl Client {
@@ -102,7 +102,7 @@ impl Client {
         source: &RepositoryId,
         numbers: &BTreeSet<u64>,
     ) -> Result<BTreeMap<u64, IssueDetails>> {
-        let numbers = canonical_issue_numbers(numbers);
+        let numbers = issues::canonical_issue_numbers(numbers);
         if numbers.is_empty() {
             return Ok(BTreeMap::new());
         }
@@ -256,9 +256,11 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use revendor_fetch::{CacheHandle, ImmutableCache};
+    use revendor_core::RepositoryId;
+    use revendor_fetch::{CacheHandle, CacheKey, CachePolicy, ImmutableCache, ObjectId};
 
-    use super::*;
+    use crate::client::Client;
+    use crate::error::Result;
 
     fn repository() -> RepositoryId {
         RepositoryId::github("owner/name").expect("repository")
@@ -267,7 +269,7 @@ mod tests {
     #[tokio::test]
     async fn cached_json_round_trips_and_reuses_cached_values() -> Result<()> {
         let cache = Arc::new(ImmutableCache::new());
-        let client = Client::new(None, CacheHandle::enabled(cache))?;
+        let client = Client::try_new(None, CacheHandle::enabled(cache))?;
         let source = repository();
         let key = CacheKey::new(
             source,
@@ -285,29 +287,42 @@ mod tests {
                 .await?;
             assert_eq!(value, "release");
         }
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "the cached value should be served twice from one fetch"
+        );
         Ok(())
     }
 
     #[test]
     fn recognizes_only_full_hex_commit_ids() {
         let sha = "0123456789abcdef0123456789abcdef01234567";
-        assert!(is_full_commit_id(sha));
-        assert!(is_full_commit_id(
-            "0123456789ABCDEF0123456789ABCDEF01234567"
-        ));
-        assert!(!is_full_commit_id("v1.2.3"));
-        assert!(!is_full_commit_id("main"));
-        assert!(!is_full_commit_id(""));
-        assert!(!is_full_commit_id(&sha[..39]));
-        assert!(!is_full_commit_id(&"g".repeat(40)));
+        assert!(
+            super::is_full_commit_id(sha),
+            "a full lowercase hex SHA should be a commit id"
+        );
+        assert!(
+            super::is_full_commit_id("0123456789ABCDEF0123456789ABCDEF01234567"),
+            "commit ids accept uppercase hex digits"
+        );
+        for not_a_commit in ["v1.2.3", "main", "", &sha[..39]] {
+            assert!(
+                !super::is_full_commit_id(not_a_commit),
+                "{not_a_commit:?} should not be a commit id"
+            );
+        }
+        assert!(
+            !super::is_full_commit_id(&"g".repeat(40)),
+            "non-hex characters should be rejected"
+        );
     }
 
     #[test]
     fn commit_addressed_files_are_immutable() {
         let source = repository();
         let sha = "0123456789abcdef0123456789abcdef01234567";
-        let (key, policy) = file_cache_entry(&source, "vendor/manifests/demo.yaml", sha);
+        let (key, policy) = super::file_cache_entry(&source, "vendor/manifests/demo.yaml", sha);
         assert_eq!(policy, CachePolicy::Immutable);
         assert_eq!(key.source(), &source);
         assert_eq!(
@@ -318,9 +333,9 @@ mod tests {
             }
         );
 
-        let (_, policy) = file_cache_entry(&source, "vendor/manifests/demo.yaml", "v1.2.3");
+        let (_, policy) = super::file_cache_entry(&source, "vendor/manifests/demo.yaml", "v1.2.3");
         assert_eq!(policy, CachePolicy::RunSnapshot);
-        let (_, policy) = file_cache_entry(&source, "vendor/manifests/demo.yaml", "main");
+        let (_, policy) = super::file_cache_entry(&source, "vendor/manifests/demo.yaml", "main");
         assert_eq!(policy, CachePolicy::RunSnapshot);
     }
 }

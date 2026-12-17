@@ -47,7 +47,7 @@ pub(super) fn bot_pull<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use revendor_core::PullInfo;
 
     #[test]
     fn only_accepts_bot_pulls_from_the_target_repository() {
@@ -82,8 +82,12 @@ mod tests {
             merge_state_status: None,
         };
         let pulls = vec![fork, wrong_base, target];
-        let found = bot_pull(&pulls, "mkroman/k8s", "vendor/demo", "main").expect("target pull");
+        let found =
+            super::bot_pull(&pulls, "mkroman/k8s", "vendor/demo", "main").expect("target pull");
         assert_eq!(found.number, 1);
-        assert!(bot_pull(&pulls, "mkroman/k8s", "vendor/other", "main").is_none());
+        assert!(
+            super::bot_pull(&pulls, "mkroman/k8s", "vendor/other", "main").is_none(),
+            "another branch must not match"
+        );
     }
 }

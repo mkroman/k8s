@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use super::CatalogError;
 use crate::error::Result;
-use crate::path::safe_join;
+use crate::path;
 
 /// An in-place edit to a hand-written file.
 #[derive(Debug, Clone, Deserialize)]
@@ -25,7 +25,7 @@ pub struct Edit {
 
 impl Edit {
     pub(super) fn validate(&self) -> Result<()> {
-        safe_join(Path::new("/"), &self.path)?;
+        path::safe_join(Path::new("/"), &self.path)?;
         if !self.find.contains("{current_version}") {
             return Err(CatalogError::EditFindTemplate {
                 template: self.find.clone(),

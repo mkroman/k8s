@@ -1,8 +1,12 @@
 //! Error types for the domain crate.
 
+use std::io::Error as IoError;
 use std::path::PathBuf;
 
+use serde_json::Error as JsonError;
 use thiserror::Error;
+use toml::de::Error as TomlDeError;
+use toml::ser::Error as TomlSerError;
 
 use crate::catalog::{CatalogError, ComponentError};
 use crate::changeset::ChangeSetError;
@@ -14,6 +18,7 @@ pub type Result<T> = std::result::Result<T, CoreError>;
 
 /// Errors raised while loading, planning, or applying updates.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum CoreError {
     /// A file could not be read.
     #[error("failed to read {path}: {source}")]
@@ -22,7 +27,7 @@ pub enum CoreError {
         path: PathBuf,
         /// Underlying I/O error.
         #[source]
-        source: std::io::Error,
+        source: IoError,
     },
     /// A file could not be written.
     #[error("failed to write {path}: {source}")]
@@ -31,7 +36,7 @@ pub enum CoreError {
         path: PathBuf,
         /// Underlying I/O error.
         #[source]
-        source: std::io::Error,
+        source: IoError,
     },
     /// A file could not be deleted.
     #[error("failed to delete {path}: {source}")]
@@ -40,7 +45,7 @@ pub enum CoreError {
         path: PathBuf,
         /// Underlying I/O error.
         #[source]
-        source: std::io::Error,
+        source: IoError,
     },
     /// The catalog is syntactically valid but semantically wrong.
     #[error(transparent)]
@@ -61,14 +66,14 @@ pub enum CoreError {
         path: PathBuf,
         /// Parser error.
         #[source]
-        source: toml::de::Error,
+        source: TomlDeError,
     },
     /// A TOML document could not be serialised.
     #[error("failed to encode TOML: {0}")]
-    TomlWrite(#[from] toml::ser::Error),
+    TomlWrite(#[from] TomlSerError),
     /// A JSON document could not be parsed or serialised.
     #[error("invalid JSON: {0}")]
-    Json(#[from] serde_json::Error),
+    Json(#[from] JsonError),
     /// A catalog or lock path escapes the repository.
     #[error("unsafe path: {path}")]
     UnsafePath {
@@ -77,7 +82,7 @@ pub enum CoreError {
     },
     /// An I/O operation failed without a more specific context.
     #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
+    Io(#[from] IoError),
 }
 
 impl From<DurationError> for CoreError {
@@ -90,7 +95,10 @@ impl From<DurationError> for CoreError {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::CoreError;
+    use crate::catalog::{CatalogError, ComponentError};
+    use crate::duration::DurationError;
+    use crate::lock::LockError;
 
     #[test]
     fn domain_errors_keep_their_user_facing_context() {

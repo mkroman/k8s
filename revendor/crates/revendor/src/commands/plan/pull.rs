@@ -1,6 +1,6 @@
 //! GitHub pull-request policy for planning one update.
 
-use miette::IntoDiagnostic as _;
+use miette::Result;
 use revendor_core::PullInfo;
 
 use crate::context::Context;
@@ -36,6 +36,9 @@ fn same_repository(pull: &PullInfo, target: &str, default_branch: &str) -> bool 
 
 /// Inspects an existing bot pull request and decides whether to skip planning.
 ///
+/// When `refresh` is true, a mergeable bot pull request is regenerated instead
+/// of skipped.
+///
 /// # Errors
 ///
 /// Returns an error when fetching the pull request to compute mergeability fails.
@@ -47,7 +50,9 @@ pub(super) async fn skip_existing_pull(
     default_branch: &str,
     title: &str,
     refresh: bool,
-) -> miette::Result<bool> {
+) -> Result<bool> {
+    use miette::IntoDiagnostic as _;
+
     let branch = format!("vendor/{name}");
     let Some(candidate) = pulls
         .iter()
@@ -89,7 +94,6 @@ fn needs_refresh(pull: &PullInfo, force: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{find_human_pull, matches_bot_pull, needs_refresh};
     use revendor_core::PullInfo;
 
     fn pull(mergeable: Option<bool>, state: Option<&str>) -> PullInfo {
@@ -116,63 +120,108 @@ mod tests {
 
     #[test]
     fn refreshes_conflicting_or_forced_pulls() {
-        assert!(!needs_refresh(&pull(Some(true), Some("clean")), false));
-        assert!(needs_refresh(&pull(Some(false), Some("dirty")), false));
-        assert!(needs_refresh(&pull(Some(true), Some("dirty")), false));
-        assert!(needs_refresh(&pull(Some(true), Some("clean")), true));
-        assert!(!needs_refresh(&pull(None, None), false));
-        assert!(!needs_refresh(&pull(Some(true), Some("blocked")), false));
-        assert!(!needs_refresh(&pull(Some(true), Some("behind")), false));
-        assert!(!needs_refresh(&pull(Some(true), Some("unstable")), false));
+        assert!(
+            !super::needs_refresh(&pull(Some(true), Some("clean")), false),
+            "a clean mergeable pull request should not refresh"
+        );
+        assert!(
+            super::needs_refresh(&pull(Some(false), Some("dirty")), false),
+            "a conflicting pull request should refresh"
+        );
+        assert!(
+            super::needs_refresh(&pull(Some(true), Some("dirty")), false),
+            "a dirty merge state should refresh even when mergeable"
+        );
+        assert!(
+            super::needs_refresh(&pull(Some(true), Some("clean")), true),
+            "force should refresh a clean mergeable pull request"
+        );
+        assert!(
+            !super::needs_refresh(&pull(None, None), false),
+            "unknown mergeability should not refresh"
+        );
+        assert!(
+            !super::needs_refresh(&pull(Some(true), Some("blocked")), false),
+            "a blocked pull request should not refresh"
+        );
+        assert!(
+            !super::needs_refresh(&pull(Some(true), Some("behind")), false),
+            "a behind pull request should not refresh"
+        );
+        assert!(
+            !super::needs_refresh(&pull(Some(true), Some("unstable")), false),
+            "an unstable pull request should not refresh"
+        );
     }
 
     #[test]
     fn matches_bot_pull_by_branch_repository_base_and_title() {
         let bot = pull(Some(true), Some("clean"));
-        assert!(matches_bot_pull(
-            &bot,
-            "vendor/demo",
-            "mkroman/k8s",
-            "main",
-            "demo: Update to v1.0.0"
-        ));
-        assert!(!matches_bot_pull(
-            &bot,
-            "vendor/other",
-            "mkroman/k8s",
-            "main",
-            "demo: Update to v1.0.0"
-        ));
-        assert!(!matches_bot_pull(
-            &bot,
-            "vendor/demo",
-            "other/k8s",
-            "main",
-            "demo: Update to v1.0.0"
-        ));
-        assert!(!matches_bot_pull(
-            &bot,
-            "vendor/demo",
-            "mkroman/k8s",
-            "release",
-            "demo: Update to v1.0.0"
-        ));
-        assert!(!matches_bot_pull(
-            &bot,
-            "vendor/demo",
-            "mkroman/k8s",
-            "main",
-            "demo: Update to v2.0.0"
-        ));
+        assert!(
+            super::matches_bot_pull(
+                &bot,
+                "vendor/demo",
+                "mkroman/k8s",
+                "main",
+                "demo: Update to v1.0.0"
+            ),
+            "a pull request with the expected branch, repository, base and title should match"
+        );
+        assert!(
+            !super::matches_bot_pull(
+                &bot,
+                "vendor/other",
+                "mkroman/k8s",
+                "main",
+                "demo: Update to v1.0.0"
+            ),
+            "another branch must not match"
+        );
+        assert!(
+            !super::matches_bot_pull(
+                &bot,
+                "vendor/demo",
+                "other/k8s",
+                "main",
+                "demo: Update to v1.0.0"
+            ),
+            "another repository must not match"
+        );
+        assert!(
+            !super::matches_bot_pull(
+                &bot,
+                "vendor/demo",
+                "mkroman/k8s",
+                "release",
+                "demo: Update to v1.0.0"
+            ),
+            "another base branch must not match"
+        );
+        assert!(
+            !super::matches_bot_pull(
+                &bot,
+                "vendor/demo",
+                "mkroman/k8s",
+                "main",
+                "demo: Update to v2.0.0"
+            ),
+            "another title must not match"
+        );
     }
 
     #[test]
     fn finds_human_pull_only_for_component_prefix() {
         let human = pull_with_head("demo/fix", "demo: update");
         let pulls = vec![pull_with_head("demo2/fix", "demo2: update"), human];
-        let found = find_human_pull(&pulls, "demo", "mkroman/k8s", "main");
+        let found = super::find_human_pull(&pulls, "demo", "mkroman/k8s", "main");
         assert_eq!(found.map(|pull| pull.head.as_str()), Some("demo/fix"));
-        assert!(find_human_pull(&pulls, "demo", "other/k8s", "main").is_none());
-        assert!(find_human_pull(&pulls, "demo", "mkroman/k8s", "release").is_none());
+        assert!(
+            super::find_human_pull(&pulls, "demo", "other/k8s", "main").is_none(),
+            "a pull request targeting another repository must not match"
+        );
+        assert!(
+            super::find_human_pull(&pulls, "demo", "mkroman/k8s", "release").is_none(),
+            "a pull request targeting another base branch must not match"
+        );
     }
 }

@@ -1,13 +1,14 @@
 //! Fetching the upstream artifact for one release.
 
-use miette::IntoDiagnostic as _;
+use miette::Result;
 use revendor_core::catalog::{Component, Source};
 use revendor_core::changeset::Upstream;
-use revendor_core::digest::{git_blob_sha1, sha256_hex};
+use revendor_core::digest;
 use revendor_core::lock::DigestKind;
 use revendor_core::release::CommitInfo;
-use revendor_core::template::render;
+use revendor_core::template;
 use revendor_fetch::SourceClient;
+use semver::Version;
 
 use super::notes::CollectedReleaseNotes;
 use crate::context::Context;
@@ -18,7 +19,7 @@ const MAX_ASSET_BYTES: u64 = 64 * 1024 * 1024;
 /// The artifact fetched for one upstream release.
 pub(in crate::commands) struct Fetched {
     /// Target semantic version.
-    pub(in crate::commands) version: semver::Version,
+    pub(in crate::commands) version: Version,
     /// Upstream tag.
     pub(in crate::commands) tag: String,
     /// Commit the tag resolved to.
@@ -37,6 +38,7 @@ pub(in crate::commands) struct Fetched {
 
 impl Fetched {
     /// Builds the core change-set input from this artifact and its release notes.
+    #[must_use]
     pub(in crate::commands) fn upstream<'a>(
         &'a self,
         notes: &'a CollectedReleaseNotes,
@@ -65,9 +67,11 @@ impl Fetched {
 pub(in crate::commands) async fn fetch_cached(
     context: &Context,
     component: &Component,
-    version: &semver::Version,
+    version: &Version,
     tag: &str,
-) -> miette::Result<Fetched> {
+) -> Result<Fetched> {
+    use miette::IntoDiagnostic as _;
+
     let source = context.source(component).into_diagnostic()?;
     fetch(source.as_ref(), component, version, tag).await
 }
@@ -75,9 +79,11 @@ pub(in crate::commands) async fn fetch_cached(
 pub(in crate::commands) async fn fetch(
     source: &dyn SourceClient,
     component: &Component,
-    version: &semver::Version,
+    version: &Version,
     tag: &str,
-) -> miette::Result<Fetched> {
+) -> Result<Fetched> {
+    use miette::IntoDiagnostic as _;
+
     let repository = Context::repository(component).into_diagnostic()?;
     let release_url = Some(format!(
         "https://github.com/{}/releases/tag/{tag}",
@@ -86,7 +92,8 @@ pub(in crate::commands) async fn fetch(
     match &component.source {
         Source::ReleaseAsset { asset } => {
             let release = source.release(&repository, tag).await.into_diagnostic()?;
-            let asset = render(asset, &version.to_string(), &version.to_string());
+            let rendered_version = version.to_string();
+            let asset = template::render(asset, &rendered_version, &rendered_version);
             let Some(info) = release.assets.iter().find(|item| item.name == asset) else {
                 return Err(miette::miette!(
                     "release {tag} of {} has no asset {asset}",
@@ -98,10 +105,10 @@ pub(in crate::commands) async fn fetch(
                 .download_asset(&repository, &asset_id, MAX_ASSET_BYTES)
                 .await
                 .into_diagnostic()?;
-            let digest = info
-                .digest
-                .as_ref()
-                .map_or_else(|| format!("sha256:{}", sha256_hex(&bytes)), Clone::clone);
+            let digest = info.digest.as_ref().map_or_else(
+                || format!("sha256:{}", digest::sha256_hex(&bytes)),
+                Clone::clone,
+            );
             let digest_kind = if info.digest.is_some() {
                 DigestKind::Asset
             } else {
@@ -135,7 +142,7 @@ pub(in crate::commands) async fn fetch(
                 .blob(&repository, &blob_sha)
                 .await
                 .into_diagnostic()?;
-            let actual = git_blob_sha1(&bytes);
+            let actual = digest::git_blob_sha1(&bytes);
             if actual != blob_sha {
                 return Err(miette::miette!(
                     "{path} at {} hashes to git blob {actual}, expected {blob_sha}",
@@ -146,7 +153,7 @@ pub(in crate::commands) async fn fetch(
                 version: version.clone(),
                 tag: tag.to_owned(),
                 commit,
-                digest: format!("sha256:{}", sha256_hex(&bytes)),
+                digest: format!("sha256:{}", digest::sha256_hex(&bytes)),
                 digest_kind: DigestKind::GitBlob,
                 source_ref: format!("git-blob:{blob_sha}"),
                 bytes,
@@ -158,18 +165,23 @@ pub(in crate::commands) async fn fetch(
 
 #[cfg(test)]
 mod tests {
-    use revendor_core::release::ReleaseNote;
+    use jiff::Timestamp;
+    use revendor_core::lock::DigestKind;
+    use revendor_core::release::{CommitInfo, ReleaseNote};
+    use semver::Version;
 
-    use super::*;
+    use super::Fetched;
+    use crate::commands::plan::notes::CollectedReleaseNotes;
 
     fn fetched() -> Fetched {
+        let version: Version = "1.2.3".parse().expect("version");
         Fetched {
-            version: "1.2.3".parse().expect("version"),
+            version,
             tag: "v1.2.3".to_owned(),
             commit: CommitInfo {
                 sha: "a".repeat(40),
                 verified: true,
-                committed_at: jiff::Timestamp::now(),
+                committed_at: Timestamp::now(),
             },
             bytes: b"manifest\n".to_vec(),
             digest: format!("sha256:{}", "b".repeat(64)),

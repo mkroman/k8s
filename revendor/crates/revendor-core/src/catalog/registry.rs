@@ -1,13 +1,15 @@
 //! The catalog itself: repository-wide settings and the component list.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde::Deserialize;
 
 use super::CatalogError;
 use crate::catalog::{Component, Settings};
+use crate::duration;
 use crate::error::{CoreError, Result};
-use crate::path::safe_join;
+use crate::path;
 
 /// Repository-wide settings for the catalog.
 #[derive(Debug, Clone, Deserialize)]
@@ -28,7 +30,7 @@ impl Catalog {
     /// Returns [`CoreError`] when `relative` escapes `root`, the file cannot be
     /// read, the contents are not valid TOML, or the catalog fails validation.
     pub fn load(root: &Path, relative: &str) -> Result<Self> {
-        let path = safe_join(root, relative)?;
+        let path = path::safe_join(root, relative)?;
         let text = std::fs::read_to_string(&path).map_err(|source| CoreError::Read {
             path: path.clone(),
             source,
@@ -46,7 +48,7 @@ impl Catalog {
         if self.components.is_empty() {
             return Err(CatalogError::Empty.into());
         }
-        let mut names = std::collections::BTreeSet::new();
+        let mut names = BTreeSet::new();
         for component in &self.components {
             if !names.insert(component.name.as_str()) {
                 return Err(CatalogError::DuplicateComponent {
@@ -56,7 +58,7 @@ impl Catalog {
             }
             component.validate()?;
         }
-        crate::duration::parse_duration(&self.settings.ready_after)?;
+        duration::parse_duration(&self.settings.ready_after)?;
         if let Some(repository) = &self.settings.publish_repository
             && repository.split('/').count() != 2
         {
@@ -77,7 +79,7 @@ impl Catalog {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::catalog::Catalog;
 
     const MINIMAL: &str = r#"
 [[components]]
@@ -105,8 +107,8 @@ source = { kind = "release-asset", asset = "demo.yaml" }
     #[test]
     fn rejects_unknown_keys() {
         let text = format!("{MINIMAL}\nextra = true\n");
-        let result: std::result::Result<Catalog, _> = toml::from_str(&text);
-        assert!(result.is_err());
+        let result: Result<Catalog, _> = toml::from_str(&text);
+        assert!(result.is_err(), "unknown catalog keys must be rejected");
     }
 
     #[test]
@@ -116,6 +118,9 @@ source = { kind = "release-asset", asset = "demo.yaml" }
             "../escape-{version}.yaml",
         );
         let catalog: Catalog = toml::from_str(&text).expect("catalog parses");
-        assert!(catalog.validate().is_err());
+        assert!(
+            catalog.validate().is_err(),
+            "a file template escaping the repository must be rejected"
+        );
     }
 }

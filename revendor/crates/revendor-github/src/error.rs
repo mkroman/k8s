@@ -1,12 +1,20 @@
 //! Errors raised while talking to GitHub and Quay.
 
+use std::io::Error as IoError;
+
+use reqwest::Error as ReqwestError;
+use revendor_core::CoreError;
+use revendor_fetch::SourceError;
+use serde_json::Error as JsonError;
 use thiserror::Error;
+use url::{ParseError, Url};
 
 /// Result alias used throughout `revendor-github`.
 pub type Result<T> = std::result::Result<T, GithubError>;
 
 /// Errors raised by the GitHub client and publisher.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum GithubError {
     /// GitHub returned a non-success HTTP status.
     #[error("HTTP {status} from {url}")]
@@ -18,16 +26,16 @@ pub enum GithubError {
     },
     /// An HTTP request failed before a complete response was received.
     #[error("HTTP request failed: {0}")]
-    Reqwest(#[source] reqwest::Error),
+    Reqwest(#[source] ReqwestError),
     /// A response body was not valid JSON.
     #[error("invalid JSON: {0}")]
-    Json(#[from] serde_json::Error),
+    Json(#[from] JsonError),
     /// An operation in the domain crate failed.
     #[error(transparent)]
-    Core(#[from] revendor_core::CoreError),
+    Core(#[from] CoreError),
     /// A local I/O operation failed.
     #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
+    Io(#[from] IoError),
     /// The shared upstream cache failed.
     #[error("cache error: {0}")]
     Cache(String),
@@ -88,7 +96,7 @@ pub enum GithubError {
     },
     /// A URL could not be parsed.
     #[error("invalid URL: {0}")]
-    Url(#[from] url::ParseError),
+    Url(#[from] ParseError),
     /// A timestamp returned by GitHub could not be parsed.
     #[error("invalid timestamp {value}")]
     Timestamp {
@@ -126,8 +134,8 @@ pub enum GithubError {
     },
 }
 
-impl From<reqwest::Error> for GithubError {
-    fn from(source: reqwest::Error) -> Self {
+impl From<ReqwestError> for GithubError {
+    fn from(source: ReqwestError) -> Self {
         // `reqwest` embeds the request URL in its display output. Asset
         // redirects carry signed query strings, so drop the URL entirely.
         Self::Reqwest(source.without_url())
@@ -138,7 +146,7 @@ impl From<reqwest::Error> for GithubError {
 ///
 /// HTTP statuses, request URLs and download limits are kept intact so callers
 /// that branch on them keep working through [`SourceClient`](revendor_fetch::SourceClient).
-impl From<GithubError> for revendor_fetch::SourceError {
+impl From<GithubError> for SourceError {
     fn from(error: GithubError) -> Self {
         match error {
             GithubError::Http { status, url } => Self::Http { status, url },
@@ -163,7 +171,7 @@ impl From<GithubError> for revendor_fetch::SourceError {
 /// logs or error messages, so every URL that reaches an error passes through
 /// this function first.
 pub(crate) fn sanitize_url(url: &str) -> String {
-    url::Url::parse(url).map_or_else(
+    Url::parse(url).map_or_else(
         |_| url.split(['?', '#']).next().unwrap_or(url).to_owned(),
         |mut parsed| {
             parsed.set_query(None);
@@ -175,20 +183,21 @@ pub(crate) fn sanitize_url(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::GithubError;
+    use revendor_fetch::SourceError;
 
     #[test]
     fn strips_query_strings_from_urls() {
         assert_eq!(
-            sanitize_url("https://api.github.com/repos/a/b/releases?per_page=100&page=2"),
+            super::sanitize_url("https://api.github.com/repos/a/b/releases?per_page=100&page=2"),
             "https://api.github.com/repos/a/b/releases"
         );
         assert_eq!(
-            sanitize_url("https://quay.io/api/v1/repository/a/b/tag/?specificTag=v1.0.0"),
+            super::sanitize_url("https://quay.io/api/v1/repository/a/b/tag/?specificTag=v1.0.0"),
             "https://quay.io/api/v1/repository/a/b/tag/"
         );
         assert_eq!(
-            sanitize_url("https://example.invalid/path?signature=secret#fragment"),
+            super::sanitize_url("https://example.invalid/path?signature=secret#fragment"),
             "https://example.invalid/path"
         );
     }
@@ -197,49 +206,63 @@ mod tests {
     fn http_errors_do_not_contain_query_strings() {
         let error = GithubError::Http {
             status: 404,
-            url: sanitize_url("https://api.github.com/repos/a/b?token=secret"),
+            url: super::sanitize_url("https://api.github.com/repos/a/b?token=secret"),
         };
         let message = error.to_string();
-        assert!(!message.contains("secret"));
-        assert!(!message.contains('?'));
+        assert!(
+            !message.contains("secret"),
+            "signed query parameters must not leak into {message}"
+        );
+        assert!(!message.contains('?'), "{message}");
     }
 
     #[test]
     fn source_errors_keep_http_status_and_url() {
-        let error = revendor_fetch::SourceError::from(GithubError::Http {
+        let error = SourceError::from(GithubError::Http {
             status: 403,
             url: "https://api.github.com/repos/a/b/releases".to_owned(),
         });
-        assert!(matches!(
-            error,
-            revendor_fetch::SourceError::Http { status: 403, url }
-                if url == "https://api.github.com/repos/a/b/releases"
-        ));
+        assert!(
+            matches!(
+                error,
+                SourceError::Http { status: 403, url }
+                    if url == "https://api.github.com/repos/a/b/releases"
+            ),
+            "expected the HTTP status and URL to be preserved"
+        );
     }
 
     #[test]
     fn source_errors_keep_the_asset_size_limit() {
-        let error = revendor_fetch::SourceError::from(GithubError::AssetTooLarge { limit: 1024 });
-        assert!(matches!(
-            error,
-            revendor_fetch::SourceError::TooLarge { limit: 1024 }
-        ));
+        let error = SourceError::from(GithubError::AssetTooLarge { limit: 1024 });
+        assert!(
+            matches!(error, SourceError::TooLarge { limit: 1024 }),
+            "expected the download limit to be preserved"
+        );
     }
 
     #[test]
     fn source_errors_classify_decode_and_cache_failures() {
         let json = serde_json::from_str::<u8>("not json").expect_err("invalid JSON");
-        let error = revendor_fetch::SourceError::from(GithubError::Json(json));
-        assert!(matches!(error, revendor_fetch::SourceError::Decode(_)));
+        let error = SourceError::from(GithubError::Json(json));
+        assert!(
+            matches!(error, SourceError::Decode(_)),
+            "JSON failures should map to decode errors"
+        );
 
-        let error =
-            revendor_fetch::SourceError::from(GithubError::Cache("disk is full".to_owned()));
-        assert!(matches!(
-            error,
-            revendor_fetch::SourceError::Cache(message) if message == "disk is full"
-        ));
+        let error = SourceError::from(GithubError::Cache("disk is full".to_owned()));
+        assert!(
+            matches!(
+                error,
+                SourceError::Cache(message) if message == "disk is full"
+            ),
+            "cache messages should pass through unchanged"
+        );
 
-        let error = revendor_fetch::SourceError::from(GithubError::MissingUser);
-        assert!(matches!(error, revendor_fetch::SourceError::Other(_)));
+        let error = SourceError::from(GithubError::MissingUser);
+        assert!(
+            matches!(error, SourceError::Other(_)),
+            "untouched GitHub errors should map to Other"
+        );
     }
 }

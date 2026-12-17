@@ -3,9 +3,10 @@
 use std::collections::BTreeSet;
 
 use revendor_core::catalog::Component;
-use revendor_core::changeset::prepare_release_note_body;
+use revendor_core::changeset;
 use revendor_core::release::{ReleaseInfo, ReleaseNote};
 use revendor_core::version;
+use semver::Version;
 
 use crate::context::Context;
 
@@ -21,8 +22,8 @@ pub(in crate::commands) struct CollectedReleaseNotes {
 pub(in crate::commands) async fn release_notes(
     context: &Context,
     component: &Component,
-    current: Option<&semver::Version>,
-    target: &semver::Version,
+    current: Option<&Version>,
+    target: &Version,
 ) -> CollectedReleaseNotes {
     let (source, repository) = match (context.source(component), Context::repository(component)) {
         (Ok(source), Ok(repository)) => (source, repository),
@@ -41,7 +42,7 @@ pub(in crate::commands) async fn release_notes(
             return CollectedReleaseNotes::default();
         }
     };
-    let mut selected: Vec<(semver::Version, ReleaseInfo)> = releases
+    let mut selected: Vec<(Version, ReleaseInfo)> = releases
         .into_iter()
         .filter(|release| !release.draft && !release.prerelease)
         .filter_map(|release| {
@@ -70,7 +71,7 @@ pub(in crate::commands) async fn release_notes(
     for (version, release) in selected {
         let body = release.body.filter(|body| !body.trim().is_empty());
         let prepared_note = body.as_deref().map(|body| {
-            let prepared = prepare_release_note_body(body);
+            let prepared = changeset::prepare_release_note_body(body);
             issue_numbers.extend(prepared.issues().iter().copied());
             prepared
         });

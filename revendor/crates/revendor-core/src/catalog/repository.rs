@@ -1,6 +1,6 @@
 //! Platform-qualified upstream repository identities.
 
-use std::fmt;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -15,7 +15,7 @@ pub struct RepositoryId {
     locator: String,
 }
 
-/// Deserialization form that runs the same validation as [`RepositoryId::new`].
+/// Deserialization form that runs the same validation as [`RepositoryId::try_new`].
 #[derive(Deserialize)]
 struct RepositoryIdWire {
     platform: SourcePlatform,
@@ -26,7 +26,7 @@ impl TryFrom<RepositoryIdWire> for RepositoryId {
     type Error = RepositoryIdError;
 
     fn try_from(wire: RepositoryIdWire) -> Result<Self, Self::Error> {
-        Self::new(wire.platform, wire.locator)
+        Self::try_new(wire.platform, wire.locator)
     }
 }
 
@@ -42,11 +42,11 @@ impl RepositoryId {
     ///
     /// Returns [`RepositoryIdError`] when the locator is empty or contains
     /// surrounding whitespace or control characters.
-    pub fn new(
+    pub fn try_new(
         platform: SourcePlatform,
         locator: impl Into<String>,
     ) -> Result<Self, RepositoryIdError> {
-        let locator = locator.into();
+        let locator: String = locator.into();
         if locator.trim().is_empty() {
             return Err(RepositoryIdError::EmptyLocator { platform });
         }
@@ -59,13 +59,29 @@ impl RepositoryId {
         Ok(Self { platform, locator })
     }
 
+    /// Builds a repository identity, kept for backwards compatibility.
+    ///
+    /// Prefer [`RepositoryId::try_new`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryIdError`] when the locator is empty or contains
+    /// surrounding whitespace or control characters.
+    #[deprecated(note = "use RepositoryId::try_new instead")]
+    pub fn new(
+        platform: SourcePlatform,
+        locator: impl Into<String>,
+    ) -> Result<Self, RepositoryIdError> {
+        Self::try_new(platform, locator)
+    }
+
     /// Builds a GitHub repository identity.
     ///
     /// # Errors
     ///
     /// Returns [`RepositoryIdError`] when the locator is invalid.
     pub fn github(locator: impl Into<String>) -> Result<Self, RepositoryIdError> {
-        Self::new(SourcePlatform::GitHub, locator)
+        Self::try_new(SourcePlatform::GitHub, locator)
     }
 
     /// Returns the protocol family.
@@ -87,14 +103,15 @@ impl RepositoryId {
     }
 }
 
-impl fmt::Display for RepositoryId {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for RepositoryId {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
         formatter.write_str(&self.canonical())
     }
 }
 
 /// Errors raised while building a [`RepositoryId`].
 #[derive(Debug, Error)]
+#[must_use]
 pub enum RepositoryIdError {
     /// The locator is empty.
     #[error("source platform {platform} needs a non-empty repository locator")]
@@ -118,7 +135,7 @@ pub enum RepositoryIdError {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::catalog::{RepositoryId, RepositoryIdError, SourcePlatform};
 
     #[test]
     fn canonicalizes_platform_and_locator() -> Result<(), RepositoryIdError> {
@@ -132,9 +149,12 @@ mod tests {
 
     #[test]
     fn different_platforms_do_not_collide() -> Result<(), RepositoryIdError> {
-        let github = RepositoryId::new(SourcePlatform::GitHub, "owner/name")?;
-        let gitlab = RepositoryId::new(SourcePlatform::GitLab, "owner/name")?;
-        assert_ne!(github, gitlab);
+        let github = RepositoryId::try_new(SourcePlatform::GitHub, "owner/name")?;
+        let gitlab = RepositoryId::try_new(SourcePlatform::GitLab, "owner/name")?;
+        assert_ne!(
+            github, gitlab,
+            "identical locators on different platforms must stay distinct"
+        );
         Ok(())
     }
 
@@ -144,13 +164,19 @@ mod tests {
         let repository: RepositoryId = serde_json::from_str(valid).expect("valid repository");
         assert_eq!(repository.canonical(), "github:owner/name");
         let invalid = r#"{"platform":"github","locator":" owner/name"}"#;
-        assert!(serde_json::from_str::<RepositoryId>(invalid).is_err());
+        assert!(
+            serde_json::from_str::<RepositoryId>(invalid).is_err(),
+            "deserialization must reject a locator with surrounding whitespace"
+        );
     }
 
     #[test]
     fn rejects_invalid_locators() {
-        assert!(RepositoryId::github("").is_err());
-        assert!(RepositoryId::github(" owner/name").is_err());
-        assert!(RepositoryId::github("owner/name\n").is_err());
+        for locator in ["", " owner/name", "owner/name\n"] {
+            assert!(
+                RepositoryId::github(locator).is_err(),
+                "locator {locator:?} must be rejected"
+            );
+        }
     }
 }
