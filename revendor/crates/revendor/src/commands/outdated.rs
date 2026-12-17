@@ -29,8 +29,13 @@ pub(super) async fn run(
         let values: Vec<Value> = rows
             .iter()
             .map(|row| {
+                let unit = context
+                    .catalog
+                    .group_for_component(&row.component)
+                    .map_or(row.component.as_str(), |group| group.name.as_str());
                 serde_json::json!({
                     "component": row.component,
+                    "unit": unit,
                     "current": row.current.as_ref().map(ToString::to_string),
                     "latest": row.latest.as_ref().map(|candidate| candidate.version.to_string()),
                     "allowed": row.allowed.as_ref().map(|candidate| candidate.version.to_string()),

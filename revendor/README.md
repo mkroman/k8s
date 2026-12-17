@@ -8,18 +8,22 @@ Operator bundle, Gateway API CRDs, the CloudNativePG operator and Barman
 plugin, and the Sealed Secrets controller. Renovate can bump version strings;
 it cannot replace a 4 MB manifest, rewrite a kustomization reference, and keep
 the Prometheus Operator admission webhook's image and labels in step. `revendor`
-does exactly that, with verification and a pull request per component.
+does exactly that, with verification and a pull request per component or
+configured update group.
 
 ## How it works
 
 - `catalog.toml` declares each component: where the bytes come from, where they
   live, which files reference them, which hand-written files carry version pins,
-  and which checks must pass.
+  and which checks must pass. Optional `[[groups]]` tables bundle related
+  components into one update pull request.
 - `locks/<component>.toml` records the verified state: version, tag, the commit
   the tag resolved to, the digest of the bytes and where that digest came from,
   the immutable upstream reference (asset id or git blob), the file hash, and a
   human-owned `hold` flag.
-- One lock per component means update branches never conflict with each other.
+- One lock per component keeps ungrouped update branches independent. A
+  configured group intentionally combines its members on one branch and pull
+  request.
 
 ```console
 revendor check                 # offline: locks, files, references, inline pins
@@ -95,18 +99,39 @@ the tag's commit.
 
 ## Pull requests
 
+Components can be grouped in `catalog.toml`:
+
+```toml
+[[groups]]
+name = "argo-cd-release"
+components = ["argo-cd", "argo-cd-notifications"]
+```
+
+Membership is explicit, flat, and each component belongs to at most one group.
+Members keep their own locks and select their own targets. When planning a
+group, held, current, unready or in-flight members are omitted; the remaining
+eligible updates are composed against one base and validated together. Planning
+a member by component name resolves to its group. Updates to a shared file are
+staged sequentially in memory and emitted as one final write. The group uses
+one `vendor/group/<name>` branch and pull request, with the combined validation
+tasks in the body.
+
 The scheduled `Revendor Updates` workflow runs `outdated`, then one job per
-component with an update: plan, apply, run the catalog's validation tasks
-(`validate:kustomize`, `lint:yaml`), and publish. If the bot's open pull
-request has become conflicting, the branch is regenerated from `main` instead
-of being skipped. `plan` records the local `HEAD` as the change set base;
-`publish` refuses if the default branch no longer matches, so plan and publish
-from an up-to-date default-branch checkout. Publishing creates or updates
-one mutable `vendor/<component>` branch and one pull request titled
-`<component>: Update to vX.Y.Z`. The body is generated from the change set:
-versions, commit, digest, CRD and image deltas, line counts, and the release
-notes for every version between the locked version and the target. Upstream notes are parsed with comrak, raw HTML
-(including comments such as `<!-- 1.28 -->`) is dropped, and the snippets are
+update unit (an ungrouped component or a group with an eligible update):
+plan, apply, run the catalog's validation tasks (`validate:kustomize`,
+`lint:yaml`), and publish. If the bot's open pull request has become
+conflicting, the branch is regenerated from `main` instead of being skipped.
+`plan` records the local `HEAD` as the change set base; `publish` refuses if
+the default branch no longer matches, so plan and publish from an up-to-date
+default-branch checkout. Publishing creates or updates one mutable
+`vendor/<component>` or `vendor/group/<group>` branch and one pull request.
+Component titles are `<component>: Update to vX.Y.Z`; group titles are
+`<group>: Update to <tag>` when every update targets the same tag, or
+`<group>: Update dependencies` otherwise. The body is generated from the
+change set: versions, commit, digest, CRD and image deltas, line counts, and the
+release notes for every version between the locked version and the target.
+Upstream notes are parsed with comrak, raw HTML (including comments such as
+`<!-- 1.28 -->`) is dropped, and the snippets are
 rendered back as Markdown with mentions escaped and `#123` issue references
 linked to the upstream repository only after their existence is verified in
 batched GraphQL lookups. Long

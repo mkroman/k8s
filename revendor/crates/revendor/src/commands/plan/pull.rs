@@ -18,20 +18,32 @@ pub(super) fn find_human_pull<'a>(
     })
 }
 
-/// Returns whether `pull` is the bot pull request for `title` on `branch`.
-fn matches_bot_pull(
-    pull: &PullInfo,
-    branch: &str,
-    target: &str,
-    default_branch: &str,
-    title: &str,
-) -> bool {
-    pull.head == branch && same_repository(pull, target, default_branch) && pull.title == title
+/// Returns whether `pull` is the bot pull request on `branch`.
+fn matches_bot_pull(pull: &PullInfo, branch: &str, target: &str, default_branch: &str) -> bool {
+    pull.head == branch && same_repository(pull, target, default_branch)
 }
 
 /// Returns whether `pull` targets `target` from `default_branch`.
 fn same_repository(pull: &PullInfo, target: &str, default_branch: &str) -> bool {
     pull.head_repo.as_deref() == Some(target) && pull.base_ref == default_branch
+}
+
+/// Identifies the bot pull request a plan might update.
+pub(super) struct PullCheck<'a> {
+    /// Unit name shown in diagnostics.
+    pub(super) name: &'a str,
+    /// Branch owned by the unit.
+    pub(super) branch: &'a str,
+    /// Repository receiving the pull request.
+    pub(super) target: &'a str,
+    /// Base branch of the pull request.
+    pub(super) default_branch: &'a str,
+    /// Title the new or updated pull request would have.
+    pub(super) title: &'a str,
+    /// Hidden marker identifying the planned target versions.
+    pub(super) marker: &'a str,
+    /// Regenerate even a mergeable pull request.
+    pub(super) refresh: bool,
 }
 
 /// Inspects an existing bot pull request and decides whether to skip planning.
@@ -44,19 +56,21 @@ fn same_repository(pull: &PullInfo, target: &str, default_branch: &str) -> bool 
 /// Returns an error when fetching the pull request to compute mergeability fails.
 pub(super) async fn skip_existing_pull(
     context: &Context,
-    name: &str,
-    target: &str,
     pulls: &[PullInfo],
-    default_branch: &str,
-    title: &str,
-    refresh: bool,
+    check: &PullCheck<'_>,
 ) -> Result<bool> {
     use miette::IntoDiagnostic as _;
 
-    let branch = format!("vendor/{name}");
+    let name = check.name;
+    let branch = check.branch;
+    let target = check.target;
+    let default_branch = check.default_branch;
+    let title = check.title;
+    let marker = check.marker;
+    let refresh = check.refresh;
     let Some(candidate) = pulls
         .iter()
-        .find(|pull| matches_bot_pull(pull, &branch, target, default_branch, title))
+        .find(|pull| matches_bot_pull(pull, branch, target, default_branch))
     else {
         return Ok(false);
     };
@@ -69,7 +83,7 @@ pub(super) async fn skip_existing_pull(
     } else {
         candidate.clone()
     };
-    if !matches_bot_pull(&pull, &branch, target, default_branch, title) {
+    if !matches_bot_pull(&pull, branch, target, default_branch) {
         println!("skip: {name} pull request changed while planning");
         return Ok(true);
     }
@@ -77,15 +91,29 @@ pub(super) async fn skip_existing_pull(
         println!("skip: {name} mergeability is not computed yet; leaving it for the next run");
         return Ok(true);
     }
-    if !needs_refresh(&pull, refresh) {
+    let same_target = carries_target(&pull, marker);
+    if !needs_refresh(&pull, refresh) && same_target {
         println!("skip: {name} already has an open update pull request for {title}");
         return Ok(true);
     }
-    println!(
-        "refreshing {name}: regenerating pull request #{} from {default_branch}",
-        pull.number
-    );
+    if same_target {
+        println!(
+            "refreshing {name}: regenerating pull request #{} from {default_branch}",
+            pull.number
+        );
+    } else {
+        println!(
+            "updating {name}: pull request #{} does not carry the planned versions",
+            pull.number
+        );
+    }
     Ok(false)
+}
+
+fn carries_target(pull: &PullInfo, marker: &str) -> bool {
+    pull.body
+        .as_deref()
+        .is_some_and(|body| body.lines().any(|line| line == marker))
 }
 
 fn needs_refresh(pull: &PullInfo, force: bool) -> bool {
@@ -103,6 +131,7 @@ mod tests {
             head_repo: Some("mkroman/k8s".to_owned()),
             base_ref: "main".to_owned(),
             title: "demo: Update to v1.0.0".to_owned(),
+            body: None,
             draft: false,
             mergeable,
             merge_state_status: state.map(ToOwned::to_owned),
@@ -155,57 +184,42 @@ mod tests {
     }
 
     #[test]
-    fn matches_bot_pull_by_branch_repository_base_and_title() {
+    fn matches_bot_pull_by_branch_repository_and_base() {
         let bot = pull(Some(true), Some("clean"));
         assert!(
-            super::matches_bot_pull(
-                &bot,
-                "vendor/demo",
-                "mkroman/k8s",
-                "main",
-                "demo: Update to v1.0.0"
-            ),
-            "a pull request with the expected branch, repository, base and title should match"
+            super::matches_bot_pull(&bot, "vendor/demo", "mkroman/k8s", "main"),
+            "a pull request with the expected branch, repository and base should match"
         );
         assert!(
-            !super::matches_bot_pull(
-                &bot,
-                "vendor/other",
-                "mkroman/k8s",
-                "main",
-                "demo: Update to v1.0.0"
-            ),
+            !super::matches_bot_pull(&bot, "vendor/other", "mkroman/k8s", "main"),
             "another branch must not match"
         );
         assert!(
-            !super::matches_bot_pull(
-                &bot,
-                "vendor/demo",
-                "other/k8s",
-                "main",
-                "demo: Update to v1.0.0"
-            ),
+            !super::matches_bot_pull(&bot, "vendor/demo", "other/k8s", "main"),
             "another repository must not match"
         );
         assert!(
-            !super::matches_bot_pull(
-                &bot,
-                "vendor/demo",
-                "mkroman/k8s",
-                "release",
-                "demo: Update to v1.0.0"
-            ),
+            !super::matches_bot_pull(&bot, "vendor/demo", "mkroman/k8s", "release"),
             "another base branch must not match"
         );
+    }
+
+    #[test]
+    fn recognizes_a_pull_request_carrying_the_target_marker() {
+        let marker = "<!-- revendor-target unit=group/demo updates=a=1.0.0,b=2.0.0 -->";
+        let mut pull = pull(Some(true), Some("clean"));
         assert!(
-            !super::matches_bot_pull(
-                &bot,
-                "vendor/demo",
-                "mkroman/k8s",
-                "main",
-                "demo: Update to v2.0.0"
-            ),
-            "another title must not match"
+            !super::carries_target(&pull, marker),
+            "a pull request without a body must not carry a target marker"
+        );
+        pull.body = Some(format!("body\n{marker}\n"));
+        assert!(
+            super::carries_target(&pull, marker),
+            "a pull request body containing the exact marker line should match"
+        );
+        assert!(
+            !super::carries_target(&pull, "<!-- revendor-target other -->"),
+            "a different marker must not match"
         );
     }
 

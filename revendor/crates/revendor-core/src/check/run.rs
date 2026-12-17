@@ -163,6 +163,7 @@ source = { kind = "release-asset", asset = "demo.yaml" }
         Catalog {
             settings: Settings::default(),
             components: vec![component()],
+            groups: Vec::new(),
         }
     }
 

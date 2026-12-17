@@ -115,7 +115,7 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
   tracked by `revendor/catalog.toml` and one lock per component. Never
   hand-edit a vendored file or its lock: the bytes, digest, size, source
   reference, and the files that reference them must stay consistent.
-- Use `revendor plan <component> --latest|--to <version> --changeset <path>`,
+- Use `revendor plan <component|group> --latest|--to <version> --changeset <path>`,
   `revendor update <component> --latest`, and `revendor adopt <component>` to
   change a component. Inspect state with `revendor outdated [--json]` and
   `revendor check`; `revendor verify` re-downloads the locked artifact and
@@ -125,7 +125,8 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
   locks, files, and references. It is required in CI and must pass on every
   pull request.
 - `.github/workflows/revendor-updates.yaml` runs daily and opens one pull
-  request per component through `revendor publish` using the fine-grained
+  request per update unit (an ungrouped component or a configured group in
+  `revendor/catalog.toml`) through `revendor publish` using the fine-grained
   `REVENDOR_TOKEN` PAT. A bot pull request that has become conflicting is
   regenerated from `main`; `revendor plan --refresh` forces a mergeable one.
   The PAT must be able to read public repositories for upstream releases (the

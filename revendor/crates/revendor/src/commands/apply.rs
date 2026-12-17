@@ -15,7 +15,7 @@ pub(super) fn run(context: &Context, path: &str) -> Result<i32> {
     println!(
         "applied {} change(s) for {}",
         plan.files.len(),
-        plan.component
+        plan.unit.name
     );
     Ok(0)
 }

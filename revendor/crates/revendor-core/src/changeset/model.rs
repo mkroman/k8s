@@ -1,5 +1,7 @@
 //! The change set data model.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use super::ChangeSetError;
@@ -10,16 +12,89 @@ use crate::release::ReleaseNote;
 use crate::summary::Summary;
 
 /// Schema version of the change set format.
-pub const CHANGESET_FORMAT: u32 = 1;
+pub const CHANGESET_FORMAT: u32 = 2;
 
-/// A fully described update that can be reviewed, applied, or published.
+/// Whether a change set updates one component or a configured group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UnitKind {
+    /// A single standalone component.
+    Component,
+    /// A configured group of components.
+    Group,
+}
+
+/// The publication unit a change set belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Unit {
+    /// Whether this is a component or a group.
+    pub kind: UnitKind,
+    /// Component or group name.
+    pub name: String,
+}
+
+impl Unit {
+    /// Creates a component unit.
+    #[must_use]
+    pub fn component(name: &str) -> Self {
+        Self {
+            kind: UnitKind::Component,
+            name: name.to_owned(),
+        }
+    }
+
+    /// Creates a group unit.
+    #[must_use]
+    pub fn group(name: &str) -> Self {
+        Self {
+            kind: UnitKind::Group,
+            name: name.to_owned(),
+        }
+    }
+
+    /// Returns a stable identifier for this unit.
+    #[must_use]
+    pub fn id(&self) -> String {
+        match self.kind {
+            UnitKind::Component => self.name.clone(),
+            UnitKind::Group => format!("group/{}", self.name),
+        }
+    }
+
+    /// Returns the branch that receives this unit's updates.
+    #[must_use]
+    pub fn branch(&self) -> String {
+        match self.kind {
+            UnitKind::Component => format!("vendor/{}", self.name),
+            UnitKind::Group => format!("vendor/group/{}", self.name),
+        }
+    }
+}
+
+/// Renders the hidden target marker used to tell whether an open bot pull
+/// request already carries the versions currently being planned.
+#[must_use]
+pub fn target_marker<'a>(
+    unit: &Unit,
+    updates: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> String {
+    let updates: BTreeMap<&str, &str> = updates.into_iter().collect();
+    let rendered = updates
+        .into_iter()
+        .map(|(component, version)| format!("{component}={version}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "<!-- revendor-target unit={} updates={rendered} -->",
+        unit.id()
+    )
+}
+
+/// Metadata for one component update inside a change set.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ChangeSet {
-    /// Change set schema version.
-    pub format: u32,
-    /// Version of `revendor` that produced the change set.
-    pub tool_version: String,
+pub struct Update {
     /// Component name.
     pub component: String,
     /// Target version.
@@ -30,8 +105,6 @@ pub struct ChangeSet {
     pub tag: String,
     /// Full commit SHA the tag resolved to.
     pub commit: String,
-    /// Default-branch commit the change set was planned against.
-    pub base: String,
     /// Whether GitHub reports the commit as verified.
     pub verified: bool,
     /// Digest of the new vendored file.
@@ -46,10 +119,26 @@ pub struct ChangeSet {
     pub release_url: Option<String>,
     /// Release notes for every version between the locked and target release.
     pub release_notes: Vec<ReleaseNote>,
-    /// File writes and deletes, in crash-safe order.
-    pub files: Vec<FileChange>,
     /// Structural summary of the manifest change.
     pub summary: Summary,
+}
+
+/// A fully described update that can be reviewed, applied, or published.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeSet {
+    /// Change set schema version.
+    pub format: u32,
+    /// Version of `revendor` that produced the change set.
+    pub tool_version: String,
+    /// Component or group this change set updates.
+    pub unit: Unit,
+    /// Default-branch commit the change set was planned against.
+    pub base: String,
+    /// Per-component updates included in this change set.
+    pub updates: Vec<Update>,
+    /// Final file writes and deletes, in crash-safe order.
+    pub files: Vec<FileChange>,
     /// Suggested commit title.
     pub commit_title: String,
     /// Pull request title.

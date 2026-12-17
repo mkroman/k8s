@@ -2,8 +2,9 @@ name: Revendor Updates
 
 # Scheduled vendored-manifest updater. It resolves the newest published
 # Revendor release, verifies its checksum and provenance attestation, asks the
-# catalog which components are behind, and opens one pull request per component
-# through `revendor publish`. Manual dispatches default to a dry run;
+# catalog which components are behind, and opens one pull request per update
+# unit (an ungrouped component or a configured group) through `revendor
+# publish`. Manual dispatches default to a dry run;
 # publishing needs the fine-grained `REVENDOR_TOKEN` secret and the
 # `REVENDOR_PUBLISH` variable.
 #
@@ -16,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       component:
-        description: "Only update this component; leave empty for every component"
+        description: "Only update this component or group; empty means everything"
         required: false
         type: string
       allow_major:
@@ -104,25 +105,27 @@ jobs:
         fi
         revendor "${args[@]}" >"${report}"
         # `outdated --json` returns one row per component with the current and
-        # latest versions and a status of current, update, unlocked, not-ready
-        # or refused. Normalize the names for the summary tables.
+        # latest versions, its update unit, and a status of current, update,
+        # unlocked, not-ready or refused. Normalize the names for the summary
+        # tables.
         jq '
           map({
             name: .component,
+            unit: .unit,
             current: (.current // "none"),
             latest: (.latest // "none"),
             status: .status,
             reason: (.reason // "")
           })
         ' "${report}" >"${normalized}"
-        names="$(jq -c '[.[] | select(.status == "update") | .name] | unique' "${normalized}")"
+        names="$(jq -c '[.[] | select(.status == "update") | .unit] | unique' "${normalized}")"
         if [[ -n "${INPUT_COMPONENT}" ]]; then
-          # A dispatched component always runs; its plan step reports exit 2
-          # when the catalog has nothing ready.
-          names="$(jq -cn --arg component "${INPUT_COMPONENT}" '[$component]')"
+          # A dispatched unit always runs; its plan step reports exit 2 when the
+          # catalog has nothing ready.
+          names="$(jq -cn --arg unit "${INPUT_COMPONENT}" '[$unit]')"
         fi
-        matrix="$(jq -cn --argjson names "${names}" '{component: $names}')"
-        count="$(jq -r '.component | length' <<<"${matrix}")"
+        matrix="$(jq -cn --argjson names "${names}" '{unit: $names}')"
+        count="$(jq -r '.unit | length' <<<"${matrix}")"
         echo "matrix=${matrix}" >>"${GITHUB_OUTPUT}"
         if [[ "${count}" -gt 0 ]]; then
           echo "has_updates=true" >>"${GITHUB_OUTPUT}"
@@ -130,7 +133,7 @@ jobs:
           echo "has_updates=false" >>"${GITHUB_OUTPUT}"
         fi
   component:
-    name: Update ${{ matrix.component }}
+    name: Update ${{ matrix.unit }}
     needs: plan
     if: needs.plan.outputs.has_updates == 'true'
     runs-on: ubuntu-26.04
@@ -144,7 +147,7 @@ jobs:
       max-parallel: 2
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
-      COMPONENT: ${{ matrix.component }}
+      UNIT: ${{ matrix.unit }}
       DRY_RUN: ${{ inputs.dry_run || 'false' }}
       ALLOW_MAJOR: ${{ inputs.allow_major || 'false' }}
       REFRESH: ${{ inputs.refresh || 'false' }}
@@ -191,7 +194,7 @@ jobs:
       run: |
         set -euo pipefail
         changeset="${RUNNER_TEMP}/revendor-changeset.json"
-        args=("${COMPONENT}" --latest --changeset "${changeset}" --base "$(git rev-parse HEAD)")
+        args=("${UNIT}" --latest --changeset "${changeset}" --base "$(git rev-parse HEAD)")
         if [[ "${ALLOW_MAJOR}" == "true" ]]; then
           args+=(--allow-major)
         fi

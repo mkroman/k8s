@@ -1,14 +1,15 @@
 //! Change set build tests.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use jiff::Timestamp;
 use semver::Version;
 use tempfile::TempDir;
 
-use super::{BuildOptions, Upstream};
+use super::{BuildOptions, UpdateSpec, Upstream};
 use crate::catalog::{Catalog, Component};
-use crate::changeset::{self, ChangeSet, ChangeSetError};
+use crate::changeset::{self, ChangeSet, ChangeSetError, FileChange, Unit, target_marker};
 use crate::digest;
 use crate::error::{CoreError, Result};
 use crate::lock::{DigestKind, LOCK_FORMAT, Lock};
@@ -204,7 +205,10 @@ fn refuses_crd_removals_without_an_override() {
         &options(true),
     )
     .expect("override allows the removal");
-    assert_eq!(allowed.summary.crds_removed, vec!["demo.example.com"]);
+    assert_eq!(
+        allowed.updates[0].summary.crds_removed,
+        vec!["demo.example.com"]
+    );
 }
 
 #[test]
@@ -257,4 +261,109 @@ fn builds_and_applies_a_change_set() {
         root.join("revendor/locks/demo.toml").exists(),
         "the lock file should be written"
     );
+}
+
+#[test]
+fn composes_group_updates_against_one_base() {
+    #[allow(clippy::literal_string_with_formatting_args)]
+    let text = r#"
+[[components]]
+name = "alpha"
+repository = "example/alpha"
+file = "alpha/manifests/alpha-v{version}.yaml"
+references = ["stack/kustomization.yaml"]
+validate = ["validate:yaml", "lint:yaml"]
+source = { kind = "release-asset", asset = "alpha.yaml" }
+
+[[components]]
+name = "beta"
+repository = "example/beta"
+file = "beta/manifests/beta-v{version}.yaml"
+references = ["stack/kustomization.yaml"]
+validate = ["lint:yaml"]
+source = { kind = "release-asset", asset = "beta.yaml" }
+"#;
+    let catalog: Catalog = toml::from_str(text).expect("catalog parses");
+    let alpha = catalog.component("alpha").expect("alpha").clone();
+    let beta = catalog.component("beta").expect("beta").clone();
+    let directory = tempfile::tempdir().expect("temp dir");
+    let root = directory.path();
+    std::fs::create_dir_all(root.join("alpha/manifests")).expect("dirs");
+    std::fs::create_dir_all(root.join("beta/manifests")).expect("dirs");
+    std::fs::create_dir_all(root.join("stack")).expect("dirs");
+    std::fs::write(
+        root.join("alpha/manifests/alpha-v1.0.0.yaml"),
+        b"kind: Deployment\nmetadata:\n  name: alpha\n",
+    )
+    .expect("alpha");
+    std::fs::write(
+        root.join("beta/manifests/beta-v1.0.0.yaml"),
+        b"kind: Deployment\nmetadata:\n  name: beta\n",
+    )
+    .expect("beta");
+    std::fs::write(
+        root.join("stack/kustomization.yaml"),
+        b"resources:\n  - ../alpha/manifests/alpha-v1.0.0.yaml\n  - ../beta/manifests/beta-v1.0.0.yaml\n",
+    )
+    .expect("kustomization");
+
+    let mut alpha_lock = lock(
+        "alpha/manifests/alpha-v1.0.0.yaml",
+        "1.0.0",
+        &format!("sha256:{}", "a".repeat(64)),
+        1,
+    );
+    alpha_lock.name = "alpha".to_owned();
+    let mut beta_lock = lock(
+        "beta/manifests/beta-v1.0.0.yaml",
+        "1.0.0",
+        &format!("sha256:{}", "b".repeat(64)),
+        1,
+    );
+    beta_lock.name = "beta".to_owned();
+
+    let version: Version = "1.1.0".parse().expect("version");
+    let commit = commit();
+    let alpha_bytes =
+        b"kind: Deployment\nmetadata:\n  name: alpha\n  labels:\n    version: 1.1.0\n";
+    let beta_bytes = b"kind: Deployment\nmetadata:\n  name: beta\n  labels:\n    version: 1.1.0\n";
+    let alpha_upstream = upstream(&version, &commit, alpha_bytes);
+    let beta_upstream = upstream(&version, &commit, beta_bytes);
+    let specs = [
+        UpdateSpec {
+            component: &alpha,
+            previous: Some(&alpha_lock),
+            upstream: alpha_upstream,
+        },
+        UpdateSpec {
+            component: &beta,
+            previous: Some(&beta_lock),
+            upstream: beta_upstream,
+        },
+    ];
+    let changeset = super::build_unit(root, Unit::group("stack"), &specs, &options(false))
+        .expect("group build");
+    assert_eq!(changeset.commit_title, "stack: Update to v1.1.0");
+    assert_eq!(changeset.updates.len(), 2);
+    let paths: Vec<&str> = changeset.files.iter().map(FileChange::path).collect();
+    let unique: BTreeSet<&str> = paths.iter().copied().collect();
+    assert_eq!(paths.len(), unique.len(), "one final operation per path");
+    let kustomization = changeset
+        .files
+        .iter()
+        .find(|change| change.path() == "stack/kustomization.yaml")
+        .expect("shared reference updated");
+    let text = String::from_utf8(kustomization.decode().expect("decode")).expect("utf-8");
+    assert!(text.contains("alpha-v1.1.0.yaml"));
+    assert!(text.contains("beta-v1.1.0.yaml"));
+    assert!(changeset.pr_body.contains("alpha"));
+    assert!(changeset.pr_body.contains("beta"));
+    let marker = target_marker(&changeset.unit, [("beta", "1.1.0"), ("alpha", "1.1.0")]);
+    assert!(changeset.pr_body.contains(&marker));
+    assert_eq!(changeset.pr_body.matches("mise run lint:yaml").count(), 1);
+    changeset::apply(root, &changeset).expect("apply");
+    assert!(root.join("alpha/manifests/alpha-v1.1.0.yaml").exists());
+    assert!(root.join("beta/manifests/beta-v1.1.0.yaml").exists());
+    assert!(root.join("revendor/locks/alpha.toml").exists());
+    assert!(root.join("revendor/locks/beta.toml").exists());
 }

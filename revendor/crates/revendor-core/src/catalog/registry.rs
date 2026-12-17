@@ -1,12 +1,12 @@
 //! The catalog itself: repository-wide settings and the component list.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::Deserialize;
 
 use super::CatalogError;
-use crate::catalog::{Component, Settings};
+use crate::catalog::{Component, Group, Settings};
 use crate::duration;
 use crate::error::{CoreError, Result};
 use crate::path;
@@ -20,6 +20,9 @@ pub struct Catalog {
     pub settings: Settings,
     /// Components whose files are vendored into this repository.
     pub components: Vec<Component>,
+    /// Configured groups whose updates share a pull request.
+    #[serde(default)]
+    pub groups: Vec<Group>,
 }
 
 impl Catalog {
@@ -58,6 +61,59 @@ impl Catalog {
             }
             component.validate()?;
         }
+        let mut group_names = BTreeSet::new();
+        let mut membership: BTreeMap<&str, &str> = BTreeMap::new();
+        for group in &self.groups {
+            if !Group::valid_name(&group.name) {
+                return Err(CatalogError::InvalidGroupName {
+                    name: group.name.clone(),
+                }
+                .into());
+            }
+            if names.contains(group.name.as_str()) {
+                return Err(CatalogError::GroupComponentName {
+                    name: group.name.clone(),
+                }
+                .into());
+            }
+            if !group_names.insert(group.name.as_str()) {
+                return Err(CatalogError::DuplicateGroup {
+                    name: group.name.clone(),
+                }
+                .into());
+            }
+            if group.components.is_empty() {
+                return Err(CatalogError::EmptyGroup {
+                    group: group.name.clone(),
+                }
+                .into());
+            }
+            let mut members = BTreeSet::new();
+            for component in &group.components {
+                if !names.contains(component.as_str()) {
+                    return Err(CatalogError::UnknownGroupMember {
+                        group: group.name.clone(),
+                        component: component.clone(),
+                    }
+                    .into());
+                }
+                if !members.insert(component.as_str()) {
+                    return Err(CatalogError::DuplicateGroupMember {
+                        group: group.name.clone(),
+                        component: component.clone(),
+                    }
+                    .into());
+                }
+                if let Some(first) = membership.insert(component.as_str(), group.name.as_str()) {
+                    return Err(CatalogError::OverlappingGroupMember {
+                        component: component.clone(),
+                        first: first.to_owned(),
+                        second: group.name.clone(),
+                    }
+                    .into());
+                }
+            }
+        }
         duration::parse_duration(&self.settings.ready_after)?;
         if let Some(repository) = &self.settings.publish_repository
             && repository.split('/').count() != 2
@@ -74,6 +130,20 @@ impl Catalog {
     #[must_use]
     pub fn component(&self, name: &str) -> Option<&Component> {
         self.components.iter().find(|item| item.name == name)
+    }
+
+    /// Looks up a group by name.
+    #[must_use]
+    pub fn group(&self, name: &str) -> Option<&Group> {
+        self.groups.iter().find(|item| item.name == name)
+    }
+
+    /// Returns the group containing `component`, when it belongs to one.
+    #[must_use]
+    pub fn group_for_component(&self, component: &str) -> Option<&Group> {
+        self.groups
+            .iter()
+            .find(|group| group.components.iter().any(|name| name == component))
     }
 }
 
@@ -121,6 +191,60 @@ source = { kind = "release-asset", asset = "demo.yaml" }
         assert!(
             catalog.validate().is_err(),
             "a file template escaping the repository must be rejected"
+        );
+    }
+    #[test]
+    fn validates_group_membership() {
+        use crate::catalog::CatalogError;
+        use crate::error::CoreError;
+
+        let second = r#"
+[[components]]
+name = "other"
+repository = "example/other"
+file = "other/manifests/other-v{version}.yaml"
+source = { kind = "release-asset", asset = "other.yaml" }
+"#;
+        let valid = format!(
+            "{MINIMAL}{second}\n[[groups]]\nname = \"demo-group\"\ncomponents = [\"demo\", \"other\"]\n"
+        );
+        let catalog: Catalog = toml::from_str(&valid).expect("catalog parses");
+        catalog.validate().expect("catalog validates");
+        assert_eq!(
+            catalog
+                .group_for_component("demo")
+                .map(|group| group.name.as_str()),
+            Some("demo-group")
+        );
+        let unknown = valid.replace("\"other\"]", "\"missing\"]");
+        let catalog: Catalog = toml::from_str(&unknown).expect("catalog parses");
+        assert!(
+            matches!(
+                catalog.validate(),
+                Err(CoreError::Catalog(CatalogError::UnknownGroupMember { .. }))
+            ),
+            "an unknown group member must be rejected"
+        );
+        let overlap = format!("{valid}\n[[groups]]\nname = \"another\"\ncomponents = [\"demo\"]\n");
+        let catalog: Catalog = toml::from_str(&overlap).expect("catalog parses");
+        assert!(
+            matches!(
+                catalog.validate(),
+                Err(CoreError::Catalog(
+                    CatalogError::OverlappingGroupMember { .. }
+                ))
+            ),
+            "overlapping group membership must be rejected"
+        );
+        let same_name =
+            format!("{MINIMAL}{second}\n[[groups]]\nname = \"demo\"\ncomponents = [\"other\"]\n");
+        let catalog: Catalog = toml::from_str(&same_name).expect("catalog parses");
+        assert!(
+            matches!(
+                catalog.validate(),
+                Err(CoreError::Catalog(CatalogError::GroupComponentName { .. }))
+            ),
+            "a group named like a component must be rejected"
         );
     }
 }

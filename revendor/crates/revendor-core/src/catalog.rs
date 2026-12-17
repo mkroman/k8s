@@ -5,6 +5,7 @@
 //! - `registry` holds the catalog itself and its validation.
 //! - `settings` holds the repository-wide defaults.
 //! - `component` holds one vendored component and its breaking-change policy.
+//! - `group` holds configured update groups.
 //! - `platform` holds the supported upstream protocol families.
 //! - `repository` holds platform-qualified repository identities.
 //! - `source` holds the byte source, required assertions and preflight checks.
@@ -14,6 +15,7 @@
 mod component;
 mod edit;
 mod error;
+mod group;
 mod platform;
 mod registry;
 mod repository;
@@ -24,6 +26,7 @@ pub use crate::version::Breaking;
 pub use component::{Component, ComponentError};
 pub use edit::Edit;
 pub use error::CatalogError;
+pub use group::Group;
 pub use platform::{SourcePlatform, SourcePlatformError};
 pub use registry::Catalog;
 pub use repository::{RepositoryId, RepositoryIdError};

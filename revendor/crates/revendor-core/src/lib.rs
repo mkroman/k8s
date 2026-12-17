@@ -19,10 +19,10 @@ pub mod template;
 pub mod version;
 
 pub use catalog::{
-    Catalog, CatalogError, Component, ComponentError, Edit, Preflight, RepositoryId,
+    Catalog, CatalogError, Component, ComponentError, Edit, Group, Preflight, RepositoryId,
     RepositoryIdError, Settings, Source, SourcePlatform, SourcePlatformError,
 };
-pub use changeset::{ChangeSet, ChangeSetError, FileChange};
+pub use changeset::{ChangeSet, ChangeSetError, FileChange, Unit, UnitKind, Update};
 pub use check::CheckIssue;
 pub use duration::DurationError;
 pub use error::{CoreError, Result};

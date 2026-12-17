@@ -10,7 +10,7 @@
 //!   change set and renders its pull request body.
 //! - `tests` covers builds against temporary repositories.
 
-mod output;
+pub(super) mod output;
 mod repository;
 mod run;
 
@@ -19,4 +19,4 @@ mod tests;
 
 pub use output::BuildOptions;
 pub use repository::Upstream;
-pub use run::build;
+pub use run::{UpdateSpec, build, build_unit};
