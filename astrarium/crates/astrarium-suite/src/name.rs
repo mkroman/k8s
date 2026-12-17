@@ -148,7 +148,7 @@ mod tests {
         );
         assert_eq!(
             NamespaceName::new("mqtt2prometheus-mqtt-topic")
-                .expect("valid app name")
+                .expect("valid namespace name")
                 .as_str(),
             "mqtt2prometheus-mqtt-topic"
         );
@@ -185,12 +185,12 @@ mod tests {
         {
             let source = toml::to_string(&Named { name }).expect("serialize TOML");
             toml::from_str::<Named<T>>(&source)
-                .expect("serialize TOML")
+                .expect("deserialize TOML")
                 .name
         }
 
         assert_eq!(
-            round_trip(AppName::new("mosquitto").expect("deserialize TOML")).as_str(),
+            round_trip(AppName::new("mosquitto").expect("valid app name")).as_str(),
             "mosquitto"
         );
         assert_eq!(

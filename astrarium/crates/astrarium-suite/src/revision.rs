@@ -113,7 +113,7 @@ mod tests {
     {
         let source = toml::to_string(&Named { name: value }).expect("serialize TOML");
         toml::from_str::<Named<T>>(&source)
-            .expect("serialize TOML")
+            .expect("deserialize TOML")
             .name
     }
 
