@@ -70,6 +70,7 @@ impl FromStr for SourcePlatform {
 
 /// Errors raised while parsing a [`SourcePlatform`].
 #[derive(Debug, Error)]
+#[must_use]
 pub enum SourcePlatformError {
     /// The platform name is not one of the supported protocol families.
     #[error("unknown source platform {platform:?}")]
@@ -81,10 +82,12 @@ pub enum SourcePlatformError {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Error as JsonError;
+
     use super::SourcePlatform;
 
     #[test]
-    fn serializes_explicit_platform_names() -> Result<(), serde_json::Error> {
+    fn serializes_explicit_platform_names() -> Result<(), JsonError> {
         let cases = [
             (SourcePlatform::GitHub, "github"),
             (SourcePlatform::GitLab, "gitlab"),

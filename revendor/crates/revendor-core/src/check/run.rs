@@ -100,7 +100,9 @@ pub fn check(root: &Path, catalog: &Catalog) -> Result<Vec<CheckIssue>> {
 mod tests {
     use std::path::Path;
 
-    use crate::catalog::{Catalog, Component};
+    use tempfile::TempDir;
+
+    use crate::catalog::{Catalog, Component, Settings};
     use crate::digest;
     use crate::lock::{DigestKind, LOCK_FORMAT, Lock};
 
@@ -118,7 +120,7 @@ source = { kind = "release-asset", asset = "demo.yaml" }
         catalog.components[0].clone()
     }
 
-    fn set_up() -> (tempfile::TempDir, Lock) {
+    fn set_up() -> (TempDir, Lock) {
         let directory = tempfile::tempdir().expect("temp dir");
         let root = directory.path();
         std::fs::create_dir_all(root.join("demo/manifests")).expect("dirs");
@@ -159,7 +161,7 @@ source = { kind = "release-asset", asset = "demo.yaml" }
 
     fn catalog() -> Catalog {
         Catalog {
-            settings: crate::catalog::Settings::default(),
+            settings: Settings::default(),
             components: vec![component()],
         }
     }

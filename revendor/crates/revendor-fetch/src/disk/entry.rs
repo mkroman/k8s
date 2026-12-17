@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use revendor_core::digest;
 use serde::{Deserialize, Serialize};
 
-use super::store::{BODY_FILE, FORMAT_VERSION, LOCKS_DIR, META_FILE, corrupt, io_error};
+use super::store::{self, BODY_FILE, FORMAT_VERSION, LOCKS_DIR, META_FILE};
 use crate::error::CacheStoreError;
 use crate::key::{CACHE_KEY_VERSION, CacheKey, ContentDigest};
 use crate::object::CachedObject;
@@ -58,9 +58,9 @@ pub(super) fn entry_name(key: &CacheKey) -> Result<EntryName, CacheStoreError> {
 pub(super) fn entry_directory_exists(path: &Path) -> Result<bool, CacheStoreError> {
     match fs::metadata(path) {
         Ok(metadata) if metadata.is_dir() => Ok(true),
-        Ok(_) => Err(corrupt(path, "the entry path is not a directory")),
+        Ok(_) => Err(store::corrupt(path, "the entry path is not a directory")),
         Err(source) if source.kind() == ErrorKind::NotFound => Ok(false),
-        Err(source) => Err(io_error(path, source)),
+        Err(source) => Err(store::io_error(path, source)),
     }
 }
 
@@ -75,9 +75,9 @@ pub(super) fn read_locked(
     let meta_path = entry.join(META_FILE);
     let meta_bytes = read_required(&meta_path, "the metadata file is missing")?;
     let metadata: EntryMetadata = serde_json::from_slice(&meta_bytes)
-        .map_err(|error| corrupt(&meta_path, format!("invalid metadata: {error}")))?;
+        .map_err(|error| store::corrupt(&meta_path, format!("invalid metadata: {error}")))?;
     if metadata.format != FORMAT_VERSION {
-        return Err(corrupt(
+        return Err(store::corrupt(
             &meta_path,
             format!(
                 "unsupported entry format {}, expected {FORMAT_VERSION}",
@@ -86,7 +86,7 @@ pub(super) fn read_locked(
         ));
     }
     if metadata.key.version() != CACHE_KEY_VERSION {
-        return Err(corrupt(
+        return Err(store::corrupt(
             &meta_path,
             format!(
                 "unsupported cache key version {}, expected {CACHE_KEY_VERSION}",
@@ -95,7 +95,7 @@ pub(super) fn read_locked(
         ));
     }
     if metadata.key != *key {
-        return Err(corrupt(
+        return Err(store::corrupt(
             &meta_path,
             "metadata key does not match the requested key",
         ));
@@ -103,7 +103,7 @@ pub(super) fn read_locked(
     let body_path = entry.join(BODY_FILE);
     let bytes = read_required(&body_path, "the body file is missing")?;
     if bytes.len() as u64 != metadata.size {
-        return Err(corrupt(
+        return Err(store::corrupt(
             &body_path,
             format!(
                 "body is {} bytes, metadata records {}",
@@ -133,8 +133,8 @@ pub(super) fn read_locked(
 fn read_required(path: &Path, missing: &str) -> Result<Vec<u8>, CacheStoreError> {
     match fs::read(path) {
         Ok(bytes) => Ok(bytes),
-        Err(source) if source.kind() == ErrorKind::NotFound => Err(corrupt(path, missing)),
-        Err(source) => Err(io_error(path, source)),
+        Err(source) if source.kind() == ErrorKind::NotFound => Err(store::corrupt(path, missing)),
+        Err(source) => Err(store::io_error(path, source)),
     }
 }
 

@@ -5,6 +5,7 @@ use thiserror::Error;
 
 /// Errors raised while building, decoding, or applying a change set.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum ChangeSetError {
     /// The update would remove CRDs without an explicit override.
     #[error(

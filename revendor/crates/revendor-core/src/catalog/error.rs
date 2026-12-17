@@ -6,6 +6,7 @@ use crate::duration::DurationError;
 
 /// Errors raised while validating the catalog as a whole.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum CatalogError {
     /// The catalog does not declare any components.
     #[error("invalid catalog: the catalog has no components")]

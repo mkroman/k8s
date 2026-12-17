@@ -1,6 +1,6 @@
 //! The disk cache store, layout constants and entry I/O helpers.
 
-use std::fs;
+use std::fs::{self, Permissions};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -160,7 +160,7 @@ fn stage_temp(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        builder.permissions(fs::Permissions::from_mode(0o666));
+        builder.permissions(Permissions::from_mode(0o666));
     }
     let mut temp = builder
         .tempfile_in(directory)

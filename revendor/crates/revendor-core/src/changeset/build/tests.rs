@@ -4,6 +4,7 @@ use std::path::Path;
 
 use jiff::Timestamp;
 use semver::Version;
+use tempfile::TempDir;
 
 use super::{BuildOptions, Upstream};
 use crate::catalog::{Catalog, Component};
@@ -79,7 +80,7 @@ fn options(allow_crd_removal: bool) -> BuildOptions<'static> {
     }
 }
 
-fn demo_root() -> tempfile::TempDir {
+fn demo_root() -> TempDir {
     let directory = tempfile::tempdir().expect("temp dir");
     std::fs::create_dir_all(directory.path().join("demo/manifests")).expect("dirs");
     directory

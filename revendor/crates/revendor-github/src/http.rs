@@ -183,7 +183,7 @@ fn retry_delay(response: &Response) -> Option<Duration> {
         return None;
     }
     let value = response.headers().get(RETRY_AFTER)?.to_str().ok()?;
-    let seconds = value.trim().parse::<u64>().ok()?;
+    let seconds: u64 = value.trim().parse().ok()?;
     Some(Duration::from_secs(seconds.min(MAX_RETRY_SECONDS)))
 }
 

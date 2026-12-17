@@ -1,6 +1,6 @@
 //! Fetching the upstream artifact for one release.
 
-use miette::{IntoDiagnostic as _, Result};
+use miette::Result;
 use revendor_core::catalog::{Component, Source};
 use revendor_core::changeset::Upstream;
 use revendor_core::digest;
@@ -70,6 +70,8 @@ pub(in crate::commands) async fn fetch_cached(
     version: &Version,
     tag: &str,
 ) -> Result<Fetched> {
+    use miette::IntoDiagnostic as _;
+
     let source = context.source(component).into_diagnostic()?;
     fetch(source.as_ref(), component, version, tag).await
 }
@@ -80,6 +82,8 @@ pub(in crate::commands) async fn fetch(
     version: &Version,
     tag: &str,
 ) -> Result<Fetched> {
+    use miette::IntoDiagnostic as _;
+
     let repository = Context::repository(component).into_diagnostic()?;
     let release_url = Some(format!(
         "https://github.com/{}/releases/tag/{tag}",

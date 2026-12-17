@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 
-use miette::{IntoDiagnostic as _, Result};
+use miette::Result;
 use revendor_core::RepositoryId;
 use revendor_core::catalog::{Catalog, Component};
 use revendor_core::lock::Lock;
@@ -37,6 +37,8 @@ pub(crate) struct Context {
 impl Context {
     /// Loads the catalog and builds the upstream clients.
     pub(crate) fn load(cli: &Cli) -> Result<Self> {
+        use miette::IntoDiagnostic as _;
+
         let catalog = Catalog::load(&cli.repo_root, &cli.catalog).into_diagnostic()?;
         let token = revendor_github::discover_token();
         let cache = cache_handle(cli)?;
@@ -128,6 +130,8 @@ impl Context {
 
     /// Loads a component's lock, when it has one.
     pub(crate) fn lock(&self, name: &str) -> Result<Option<Lock>> {
+        use miette::IntoDiagnostic as _;
+
         let relative = Lock::path_for(&self.catalog.settings.lock_dir, name);
         let path = path::safe_join(&self.root, &relative).into_diagnostic()?;
         if !path.exists() {
@@ -142,6 +146,8 @@ impl Context {
 /// `--no-cache` wins over `--cache-dir`: the persistent store is not opened at
 /// all when caching is explicitly disabled.
 fn cache_handle(cli: &Cli) -> Result<CacheHandle> {
+    use miette::IntoDiagnostic as _;
+
     if cli.no_cache {
         return Ok(CacheHandle::disabled());
     }

@@ -159,6 +159,7 @@ impl Lock {
 
 /// Errors raised while validating a lock file.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum LockError {
     /// The lock uses an unsupported schema version.
     #[error("invalid lock for {component}: unsupported format {format}, expected {expected}")]

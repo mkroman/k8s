@@ -111,6 +111,7 @@ impl Display for RepositoryId {
 
 /// Errors raised while building a [`RepositoryId`].
 #[derive(Debug, Error)]
+#[must_use]
 pub enum RepositoryIdError {
     /// The locator is empty.
     #[error("source platform {platform} needs a non-empty repository locator")]

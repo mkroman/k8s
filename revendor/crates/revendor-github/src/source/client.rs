@@ -75,7 +75,7 @@ impl SourceClient for Client {
         asset_id: &str,
         max_bytes: u64,
     ) -> Result<Vec<u8>, SourceError> {
-        let parsed_asset_id: u64 = asset_id.parse::<u64>().map_err(|error| {
+        let parsed_asset_id: u64 = asset_id.parse().map_err(|error| {
             SourceError::Other(format!("invalid GitHub asset id {asset_id:?}: {error}"))
         })?;
         self.cached_download_asset(source, parsed_asset_id, max_bytes)

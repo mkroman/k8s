@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use jiff::Timestamp;
-use miette::{IntoDiagnostic as _, Result};
+use miette::Result;
 use revendor_core::catalog::{Component, Preflight};
 use revendor_core::changeset::ChangeSet;
 use revendor_core::lock::Lock;
@@ -27,6 +27,8 @@ pub(in crate::commands) async fn run(
     changeset_path: Option<&Path>,
     json: bool,
 ) -> Result<i32> {
+    use miette::IntoDiagnostic as _;
+
     let Some(built) = plan(context, request).await? else {
         return Ok(2);
     };
@@ -53,6 +55,8 @@ pub(in crate::commands) async fn plan(
     context: &Context,
     request: &PlanRequest<'_>,
 ) -> Result<Option<ChangeSet>> {
+    use miette::IntoDiagnostic as _;
+
     let name = request.component;
     if request.to.is_none() && !request.latest {
         return Err(miette::miette!("pass --to <version> or --latest"));
@@ -126,6 +130,8 @@ async fn fetch_upstream(
     tag: &str,
     lock: Option<&Lock>,
 ) -> Result<Fetched> {
+    use miette::IntoDiagnostic as _;
+
     let name = component.name.as_str();
     let fetched = fetch::fetch_cached(context, component, version, tag).await?;
     if let Some(Preflight::QuayTag {

@@ -15,7 +15,7 @@ use crate::lock::{LOCK_FORMAT, Lock};
 use crate::summary;
 
 /// Settings shared by every change set built in one run.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct BuildOptions<'catalog> {
     /// Version of `revendor` writing the change set.
     pub tool_version: &'catalog str,

@@ -7,6 +7,7 @@ use thiserror::Error;
 
 /// A duration string is not valid.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[must_use]
 pub enum DurationError {
     /// The duration is empty or contains only whitespace.
     #[error("duration is empty")]

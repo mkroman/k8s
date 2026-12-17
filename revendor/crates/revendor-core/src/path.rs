@@ -4,6 +4,8 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component as PathComponent, Path, PathBuf};
 
+use regex::Regex;
+
 use crate::error::{CoreError, Result};
 
 /// Joins a repository-relative path to `root`, rejecting escapes.
@@ -122,5 +124,5 @@ pub fn glob_match(pattern: &str, value: &str) -> bool {
         }
     }
     regex.push('$');
-    regex::Regex::new(&regex).is_ok_and(|compiled| compiled.is_match(value))
+    Regex::new(&regex).is_ok_and(|compiled| compiled.is_match(value))
 }

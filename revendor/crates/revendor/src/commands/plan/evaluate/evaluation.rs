@@ -41,6 +41,7 @@ pub(in crate::commands) enum EvaluationStatus {
 
 impl EvaluationStatus {
     /// Stable label used in tables and JSON.
+    #[must_use]
     pub(in crate::commands) const fn label(&self) -> &'static str {
         match self {
             Self::Current => "current",

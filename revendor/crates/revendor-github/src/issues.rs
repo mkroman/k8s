@@ -191,6 +191,8 @@ fn is_missing_alias_error(error: &RawGraphQlError, requested: usize) -> bool {
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
+    use serde_json::Error as JsonError;
+
     use super::{IssueDetails, IssueKind, RawIssueLookup};
     use crate::error::GithubError;
 
@@ -218,7 +220,7 @@ mod tests {
     }
 
     #[test]
-    fn decodes_existing_issues_and_pull_requests() -> Result<(), serde_json::Error> {
+    fn decodes_existing_issues_and_pull_requests() -> Result<(), JsonError> {
         let value = serde_json::json!({
             "data": {
                 "repository": {
@@ -254,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn ignores_not_found_errors_for_requested_aliases() -> Result<(), serde_json::Error> {
+    fn ignores_not_found_errors_for_requested_aliases() -> Result<(), JsonError> {
         let value = serde_json::json!({
             "data": {
                 "repository": {
@@ -279,7 +281,7 @@ mod tests {
     }
 
     #[test]
-    fn surfaces_graphql_errors() -> Result<(), serde_json::Error> {
+    fn surfaces_graphql_errors() -> Result<(), JsonError> {
         let value = serde_json::json!({
             "errors": [{"message": "rate limited"}]
         });
@@ -295,8 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_not_found_errors_that_do_not_name_a_requested_alias() -> Result<(), serde_json::Error>
-    {
+    fn rejects_not_found_errors_that_do_not_name_a_requested_alias() -> Result<(), JsonError> {
         let value = serde_json::json!({
             "data": {"repository": null},
             "errors": [{
@@ -318,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn surfaces_non_not_found_errors_even_with_partial_data() -> Result<(), serde_json::Error> {
+    fn surfaces_non_not_found_errors_even_with_partial_data() -> Result<(), JsonError> {
         let value = serde_json::json!({
             "data": {"repository": {"i0": {"__typename": "Issue"}}},
             "errors": [{

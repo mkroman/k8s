@@ -167,6 +167,7 @@ impl Component {
 /// Errors raised while validating a component or applying its configured
 /// edits and references.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum ComponentError {
     /// The component name contains characters other than ASCII letters,
     /// digits, and hyphens.

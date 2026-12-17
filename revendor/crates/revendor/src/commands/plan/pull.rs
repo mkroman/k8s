@@ -120,72 +120,93 @@ mod tests {
 
     #[test]
     fn refreshes_conflicting_or_forced_pulls() {
-        assert!(!super::needs_refresh(
-            &pull(Some(true), Some("clean")),
-            false
-        ));
-        assert!(super::needs_refresh(
-            &pull(Some(false), Some("dirty")),
-            false
-        ));
-        assert!(super::needs_refresh(
-            &pull(Some(true), Some("dirty")),
-            false
-        ));
-        assert!(super::needs_refresh(&pull(Some(true), Some("clean")), true));
-        assert!(!super::needs_refresh(&pull(None, None), false));
-        assert!(!super::needs_refresh(
-            &pull(Some(true), Some("blocked")),
-            false
-        ));
-        assert!(!super::needs_refresh(
-            &pull(Some(true), Some("behind")),
-            false
-        ));
-        assert!(!super::needs_refresh(
-            &pull(Some(true), Some("unstable")),
-            false
-        ));
+        assert!(
+            !super::needs_refresh(&pull(Some(true), Some("clean")), false),
+            "a clean mergeable pull request should not refresh"
+        );
+        assert!(
+            super::needs_refresh(&pull(Some(false), Some("dirty")), false),
+            "a conflicting pull request should refresh"
+        );
+        assert!(
+            super::needs_refresh(&pull(Some(true), Some("dirty")), false),
+            "a dirty merge state should refresh even when mergeable"
+        );
+        assert!(
+            super::needs_refresh(&pull(Some(true), Some("clean")), true),
+            "force should refresh a clean mergeable pull request"
+        );
+        assert!(
+            !super::needs_refresh(&pull(None, None), false),
+            "unknown mergeability should not refresh"
+        );
+        assert!(
+            !super::needs_refresh(&pull(Some(true), Some("blocked")), false),
+            "a blocked pull request should not refresh"
+        );
+        assert!(
+            !super::needs_refresh(&pull(Some(true), Some("behind")), false),
+            "a behind pull request should not refresh"
+        );
+        assert!(
+            !super::needs_refresh(&pull(Some(true), Some("unstable")), false),
+            "an unstable pull request should not refresh"
+        );
     }
 
     #[test]
     fn matches_bot_pull_by_branch_repository_base_and_title() {
         let bot = pull(Some(true), Some("clean"));
-        assert!(super::matches_bot_pull(
-            &bot,
-            "vendor/demo",
-            "mkroman/k8s",
-            "main",
-            "demo: Update to v1.0.0"
-        ));
-        assert!(!super::matches_bot_pull(
-            &bot,
-            "vendor/other",
-            "mkroman/k8s",
-            "main",
-            "demo: Update to v1.0.0"
-        ));
-        assert!(!super::matches_bot_pull(
-            &bot,
-            "vendor/demo",
-            "other/k8s",
-            "main",
-            "demo: Update to v1.0.0"
-        ));
-        assert!(!super::matches_bot_pull(
-            &bot,
-            "vendor/demo",
-            "mkroman/k8s",
-            "release",
-            "demo: Update to v1.0.0"
-        ));
-        assert!(!super::matches_bot_pull(
-            &bot,
-            "vendor/demo",
-            "mkroman/k8s",
-            "main",
-            "demo: Update to v2.0.0"
-        ));
+        assert!(
+            super::matches_bot_pull(
+                &bot,
+                "vendor/demo",
+                "mkroman/k8s",
+                "main",
+                "demo: Update to v1.0.0"
+            ),
+            "a pull request with the expected branch, repository, base and title should match"
+        );
+        assert!(
+            !super::matches_bot_pull(
+                &bot,
+                "vendor/other",
+                "mkroman/k8s",
+                "main",
+                "demo: Update to v1.0.0"
+            ),
+            "another branch must not match"
+        );
+        assert!(
+            !super::matches_bot_pull(
+                &bot,
+                "vendor/demo",
+                "other/k8s",
+                "main",
+                "demo: Update to v1.0.0"
+            ),
+            "another repository must not match"
+        );
+        assert!(
+            !super::matches_bot_pull(
+                &bot,
+                "vendor/demo",
+                "mkroman/k8s",
+                "release",
+                "demo: Update to v1.0.0"
+            ),
+            "another base branch must not match"
+        );
+        assert!(
+            !super::matches_bot_pull(
+                &bot,
+                "vendor/demo",
+                "mkroman/k8s",
+                "main",
+                "demo: Update to v2.0.0"
+            ),
+            "another title must not match"
+        );
     }
 
     #[test]

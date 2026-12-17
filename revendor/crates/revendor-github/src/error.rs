@@ -1,7 +1,11 @@
 //! Errors raised while talking to GitHub and Quay.
 
+use std::io::Error as IoError;
+
 use reqwest::Error as ReqwestError;
+use revendor_core::CoreError;
 use revendor_fetch::SourceError;
+use serde_json::Error as JsonError;
 use thiserror::Error;
 use url::{ParseError, Url};
 
@@ -10,6 +14,7 @@ pub type Result<T> = std::result::Result<T, GithubError>;
 
 /// Errors raised by the GitHub client and publisher.
 #[derive(Debug, Error)]
+#[must_use]
 pub enum GithubError {
     /// GitHub returned a non-success HTTP status.
     #[error("HTTP {status} from {url}")]
@@ -24,13 +29,13 @@ pub enum GithubError {
     Reqwest(#[source] ReqwestError),
     /// A response body was not valid JSON.
     #[error("invalid JSON: {0}")]
-    Json(#[from] serde_json::Error),
+    Json(#[from] JsonError),
     /// An operation in the domain crate failed.
     #[error(transparent)]
-    Core(#[from] revendor_core::CoreError),
+    Core(#[from] CoreError),
     /// A local I/O operation failed.
     #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
+    Io(#[from] IoError),
     /// The shared upstream cache failed.
     #[error("cache error: {0}")]
     Cache(String),

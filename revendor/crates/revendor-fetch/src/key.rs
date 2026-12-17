@@ -157,6 +157,7 @@ impl Display for ContentDigest {
 #[cfg(test)]
 mod tests {
     use revendor_core::{RepositoryId, SourcePlatform};
+    use serde_json::Error as JsonError;
 
     use super::{CacheKey, ContentDigest, ObjectId};
 
@@ -187,7 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn serializes_the_explicit_platform_name() -> Result<(), serde_json::Error> {
+    fn serializes_the_explicit_platform_name() -> Result<(), JsonError> {
         let key = CacheKey::new(
             repository(SourcePlatform::GitHub, "argoproj/argo-cd"),
             ObjectId::Commit {

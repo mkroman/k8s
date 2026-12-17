@@ -29,6 +29,7 @@ pub(in crate::commands) struct PlanRequest<'cli> {
 
 impl<'cli> PlanRequest<'cli> {
     /// Builds a request from parsed command-line arguments.
+    #[must_use]
     pub(in crate::commands) fn from_args(args: &'cli PlanArgs) -> Self {
         Self {
             component: &args.component,

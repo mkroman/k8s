@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::io::Error as IoError;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -33,7 +34,7 @@ fn cache() -> ImmutableCache {
 }
 
 #[tokio::test]
-async fn serves_a_second_request_from_memory() -> Result<(), CacheError<std::io::Error>> {
+async fn serves_a_second_request_from_memory() -> Result<(), CacheError<IoError>> {
     let cache = cache();
     let calls = AtomicUsize::new(0);
     let fetch = || {
@@ -58,7 +59,7 @@ async fn serves_a_second_request_from_memory() -> Result<(), CacheError<std::io:
 }
 
 #[tokio::test]
-async fn single_flights_concurrent_misses() -> Result<(), CacheError<std::io::Error>> {
+async fn single_flights_concurrent_misses() -> Result<(), CacheError<IoError>> {
     let cache = cache();
     let calls = AtomicUsize::new(0);
     let first = cache.get_or_fetch(key(), CachePolicy::Immutable, || async {
@@ -82,7 +83,7 @@ async fn single_flights_concurrent_misses() -> Result<(), CacheError<std::io::Er
 }
 
 #[tokio::test]
-async fn disabled_handle_fetches_every_time() -> Result<(), CacheError<std::io::Error>> {
+async fn disabled_handle_fetches_every_time() -> Result<(), CacheError<IoError>> {
     let handle = CacheHandle::disabled();
     let calls = AtomicUsize::new(0);
     for _ in 0..2 {
@@ -125,8 +126,7 @@ impl CacheStore for CountingStore {
 }
 
 #[tokio::test]
-async fn only_immutable_entries_reach_the_persistent_store()
--> Result<(), CacheError<std::io::Error>> {
+async fn only_immutable_entries_reach_the_persistent_store() -> Result<(), CacheError<IoError>> {
     let store = Arc::new(CountingStore::default());
     let persistent: Arc<dyn CacheStore> = store.clone();
     let cache = cache().with_persistent(persistent);
@@ -160,14 +160,14 @@ async fn retries_after_a_failed_fetch() {
     let first = cache
         .get_or_fetch(key(), CachePolicy::Immutable, || async {
             calls.fetch_add(1, Ordering::SeqCst);
-            Err::<Vec<u8>, std::io::Error>(std::io::Error::other("upstream down"))
+            Err::<Vec<u8>, IoError>(IoError::other("upstream down"))
         })
         .await;
     assert!(first.is_err(), "the first fetch should fail");
     cache
         .get_or_fetch(key(), CachePolicy::Immutable, || async {
             calls.fetch_add(1, Ordering::SeqCst);
-            Ok::<Vec<u8>, std::io::Error>(b"hello".to_vec())
+            Ok::<Vec<u8>, IoError>(b"hello".to_vec())
         })
         .await
         .expect("retry succeeds");
@@ -193,7 +193,7 @@ async fn persistent_hits_respect_the_memory_limit() {
     for _ in 0..2 {
         let object = cache
             .get_or_fetch(key.clone(), CachePolicy::Immutable, || async {
-                Err::<Vec<u8>, std::io::Error>(std::io::Error::other("should not fetch"))
+                Err::<Vec<u8>, IoError>(IoError::other("should not fetch"))
             })
             .await
             .expect("persistent hit");
@@ -231,7 +231,7 @@ async fn ignores_a_persistent_entry_with_a_mismatched_digest() {
     let cache = cache().with_persistent(persistent);
     let object = cache
         .get_or_fetch(key(), CachePolicy::Immutable, || async {
-            Ok::<Vec<u8>, std::io::Error>(b"upstream".to_vec())
+            Ok::<Vec<u8>, IoError>(b"upstream".to_vec())
         })
         .await
         .expect("upstream fetch");
@@ -239,8 +239,8 @@ async fn ignores_a_persistent_entry_with_a_mismatched_digest() {
 }
 
 #[tokio::test]
-async fn oversized_results_do_not_stay_in_the_single_flight_map()
--> Result<(), CacheError<std::io::Error>> {
+async fn oversized_results_do_not_stay_in_the_single_flight_map() -> Result<(), CacheError<IoError>>
+{
     let cache = ImmutableCache::with_limits(CacheLimits {
         max_memory_entry_bytes: 1,
     });
@@ -249,7 +249,7 @@ async fn oversized_results_do_not_stay_in_the_single_flight_map()
         cache
             .get_or_fetch(key(), CachePolicy::Immutable, || async {
                 calls.fetch_add(1, Ordering::SeqCst);
-                Ok::<Vec<u8>, std::io::Error>(b"hello".to_vec())
+                Ok::<Vec<u8>, IoError>(b"hello".to_vec())
             })
             .await?;
     }
