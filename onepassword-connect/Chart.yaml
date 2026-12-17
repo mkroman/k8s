@@ -38,5 +38,5 @@ annotations:
       url: https://www.1password.dev/connect/security
 dependencies:
   - name: connect
-    version: 2.4.3
+    version: 2.4.4
     repository: https://1password.github.io/connect-helm-charts
