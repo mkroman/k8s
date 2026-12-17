@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use comrak::nodes::{AstNode, NodeValue};
+use comrak::nodes::{AstNode, NodeLink, NodeValue};
 use comrak::{Arena, Options};
 
 use super::{hashes, issues};
@@ -39,11 +39,11 @@ impl PreparedReleaseNote {
     }
 }
 
-/// Parses a release-note body once, links every eligible `#123` reference and
-/// full git hash, and returns both the rendered `CommonMark` and the referenced
-/// issue numbers.
+/// Parses a release-note body once, links full git hashes to `repository`,
+/// replaces eligible `#123` references with placeholders, and returns both the
+/// rendered `CommonMark` and the referenced issue numbers.
 #[must_use]
-pub fn prepare_release_note_body(body: &str) -> PreparedReleaseNote {
+pub fn prepare_release_note_body(body: &str, repository: &str) -> PreparedReleaseNote {
     let options = options();
     let arena = Arena::new();
     let root = comrak::parse_document(&arena, body, &options);
@@ -52,7 +52,7 @@ pub fn prepare_release_note_body(body: &str) -> PreparedReleaseNote {
     let marker = unique_marker(body);
     let mut issues = BTreeSet::new();
     link_issue_references(&arena, root, &marker, &mut issues);
-    link_git_hashes(&arena, root, &marker);
+    link_git_hashes(&arena, root, repository);
 
     let mut rendered = String::new();
     if comrak::format_commonmark(root, &options, &mut rendered).is_err() {
@@ -74,7 +74,7 @@ pub(in crate::changeset) fn render_body(
     repository: &str,
     verified_issues: &BTreeSet<u64>,
 ) -> String {
-    prepare_release_note_body(body).finish(repository, verified_issues)
+    prepare_release_note_body(body, repository).finish(repository, verified_issues)
 }
 
 fn unique_marker(body: &str) -> String {
@@ -100,17 +100,6 @@ fn finish_rendered_body(
     while let Some(position) = rest.find(marker) {
         output.push_str(&rest[..position]);
         let after_marker = &rest[position + marker.len()..];
-        if let Some((hash, remaining)) = take_hash_placeholder(after_marker, marker) {
-            output.push('[');
-            output.push_str(&hash[..hashes::SHORT_HASH_LEN]);
-            output.push_str("](https://github.com/");
-            output.push_str(repository);
-            output.push_str("/commit/");
-            output.push_str(hash);
-            output.push(')');
-            rest = remaining;
-            continue;
-        }
         let digits_len = after_marker.bytes().take_while(u8::is_ascii_digit).count();
         let number_text = &after_marker[..digits_len];
         let close_marker = &after_marker[digits_len..];
@@ -138,20 +127,6 @@ fn finish_rendered_body(
         }
     }
     output.push_str(rest);
-}
-
-fn take_hash_placeholder<'text>(
-    text: &'text str,
-    marker: &str,
-) -> Option<(&'text str, &'text str)> {
-    let after_kind = text.strip_prefix('h')?;
-    let hash_len = after_kind.bytes().take_while(u8::is_ascii_hexdigit).count();
-    let hash = &after_kind[..hash_len];
-    let close_marker = &after_kind[hash_len..];
-    if hash_len != hashes::FULL_HASH_LEN || !close_marker.starts_with(marker) {
-        return None;
-    }
-    Some((hash, &close_marker[marker.len()..]))
 }
 
 fn options() -> Options<'static> {
@@ -202,7 +177,7 @@ fn link_issue_references<'a>(
     }
 }
 
-fn link_git_hashes<'a>(arena: &'a Arena<'a>, root: &'a AstNode<'a>, marker: &str) {
+fn link_git_hashes<'a>(arena: &'a Arena<'a>, root: &'a AstNode<'a>, repository: &str) {
     let candidates: Vec<_> = root
         .descendants()
         .filter(|node| {
@@ -214,7 +189,7 @@ fn link_git_hashes<'a>(arena: &'a Arena<'a>, root: &'a AstNode<'a>, marker: &str
         })
         .collect();
     for node in candidates {
-        rewrite_git_hashes(arena, node, marker);
+        rewrite_git_hashes(arena, node, repository);
     }
 }
 
@@ -261,7 +236,7 @@ fn rewrite_issue_references<'a>(
     node.detach();
 }
 
-fn rewrite_git_hashes<'a>(arena: &'a Arena<'a>, node: &'a AstNode<'a>, marker: &str) {
+fn rewrite_git_hashes<'a>(arena: &'a Arena<'a>, node: &'a AstNode<'a>, repository: &str) {
     let data = node.data.borrow();
     let NodeValue::Text(text) = &data.value else {
         return;
@@ -274,9 +249,9 @@ fn rewrite_git_hashes<'a>(arena: &'a Arena<'a>, node: &'a AstNode<'a>, marker: &
             previous.insert_after(prefix);
             previous = prefix;
         }
-        let placeholder = hash_marker_node(arena, marker, &text[hash.start..hash.end]);
-        previous.insert_after(placeholder);
-        previous = placeholder;
+        let link = hash_link_node(arena, repository, &text[hash.start..hash.end]);
+        previous.insert_after(link);
+        previous = link;
         cursor = hash.end;
     }
     if previous.same_node(node) {
@@ -298,13 +273,11 @@ fn marker_node<'a>(arena: &'a Arena<'a>, marker: &str, number: u64) -> &'a AstNo
     arena.alloc(NodeValue::Raw(placeholder).into())
 }
 
-fn hash_marker_node<'a>(arena: &'a Arena<'a>, marker: &str, hash: &str) -> &'a AstNode<'a> {
-    let mut placeholder = String::with_capacity(marker.len() * 2 + 1 + hash.len());
-    placeholder.push_str(marker);
-    placeholder.push('h');
-    placeholder.push_str(hash);
-    placeholder.push_str(marker);
-    arena.alloc(NodeValue::Raw(placeholder).into())
+fn hash_link_node<'a>(arena: &'a Arena<'a>, repository: &str, hash: &str) -> &'a AstNode<'a> {
+    let url = format!("https://github.com/{repository}/commit/{hash}");
+    let link = arena.alloc(NodeValue::Link(Box::new(NodeLink::new(url, ""))).into());
+    link.append(text_node(arena, &hash[..hashes::SHORT_HASH_LEN]));
+    link
 }
 
 fn text_node<'a>(arena: &'a Arena<'a>, text: &str) -> &'a AstNode<'a> {

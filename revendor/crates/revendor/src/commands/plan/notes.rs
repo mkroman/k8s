@@ -71,7 +71,7 @@ pub(in crate::commands) async fn release_notes(
     for (version, release) in selected {
         let body = release.body.filter(|body| !body.trim().is_empty());
         let prepared_note = body.as_deref().map(|body| {
-            let prepared = changeset::prepare_release_note_body(body);
+            let prepared = changeset::prepare_release_note_body(body, &component.repository);
             issue_numbers.extend(prepared.issues().iter().copied());
             prepared
         });

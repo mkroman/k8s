@@ -70,13 +70,14 @@ fn leaves_issue_like_text_in_code_links_and_other_repositories_alone() {
 fn extracts_reference_numbers_from_eligible_text() {
     let prepared = super::prepare_release_note_body(
         "Fixes #12 and (#34).\n`#56` [#78](https://example.com) <!-- #90 -->\n```\n#111\n```",
+        "example/demo",
     );
     assert_eq!(prepared.issues(), &verified(&[12, 34]));
 }
 
 #[test]
 fn prepared_body_links_all_verified_issues() {
-    let prepared = super::prepare_release_note_body("Fixes #12 and #34.");
+    let prepared = super::prepare_release_note_body("Fixes #12 and #34.", "example/demo");
     assert_eq!(prepared.issues(), &verified(&[12, 34]));
     let rendered = prepared.finish("example/demo", &verified(&[12, 34]));
     assert!(
@@ -91,7 +92,7 @@ fn prepared_body_links_all_verified_issues() {
 
 #[test]
 fn prepared_body_downgrades_only_unverified_links() {
-    let prepared = super::prepare_release_note_body("Fixes #12 and #13.");
+    let prepared = super::prepare_release_note_body("Fixes #12 and #13.", "example/demo");
     let rendered = prepared.finish("example/demo", &verified(&[12]));
     assert!(
         rendered.contains("[#12](https://github.com/example/demo/issues/12)"),
@@ -105,6 +106,7 @@ fn prepared_body_downgrades_only_unverified_links() {
 fn prepared_body_keeps_generated_link_text_inside_code_spans() {
     let prepared = super::prepare_release_note_body(
         "Fixes #12 and `[#13](https://github.com/example/demo/issues/13)`.",
+        "example/demo",
     );
     let rendered = prepared.finish("example/demo", &verified(&[12]));
     assert!(

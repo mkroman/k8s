@@ -5,7 +5,7 @@
 //! because they are ambiguous in prose.
 
 /// Length of a full SHA-1 git hash.
-pub(super) const FULL_HASH_LEN: usize = 40;
+const FULL_HASH_LEN: usize = 40;
 
 /// Length of the shortened hash displayed in links.
 pub(super) const SHORT_HASH_LEN: usize = 7;
