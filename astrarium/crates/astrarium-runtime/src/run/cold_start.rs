@@ -48,6 +48,7 @@ pub(super) async fn prepare_cold_start_apps(
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::time::Duration;
 
     use astrarium_kube::cluster::ClusterHandle;
     use astrarium_kube::kube::POD;
@@ -95,6 +96,6 @@ mod tests {
             .await
             .expect("cold-start preparation");
 
-        assert_eq!(clock.sleeps(), vec![std::time::Duration::from_secs(1)]);
+        assert_eq!(clock.sleeps(), vec![Duration::from_secs(1)]);
     }
 }
