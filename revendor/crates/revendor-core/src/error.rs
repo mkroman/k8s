@@ -10,6 +10,7 @@ use toml::ser::Error as TomlSerError;
 
 use crate::catalog::{CatalogError, ComponentError};
 use crate::changeset::ChangeSetError;
+use crate::dependency_lock::DependencyLockError;
 use crate::duration::DurationError;
 use crate::lock::LockError;
 
@@ -56,6 +57,9 @@ pub enum CoreError {
     /// A lock file is invalid or inconsistent.
     #[error(transparent)]
     Lock(#[from] LockError),
+    /// A live dependency lock file is invalid or inconsistent.
+    #[error(transparent)]
+    DependencyLock(#[from] DependencyLockError),
     /// A change set is invalid, refused, or failed an assertion.
     #[error(transparent)]
     ChangeSet(#[from] ChangeSetError),
@@ -79,6 +83,15 @@ pub enum CoreError {
     UnsafePath {
         /// The offending path.
         path: String,
+    },
+    /// A glob pattern could not be parsed.
+    #[error("invalid glob pattern {pattern:?}: {source}")]
+    InvalidGlob {
+        /// The offending glob pattern.
+        pattern: String,
+        /// Underlying glob parser error.
+        #[source]
+        source: globset::Error,
     },
     /// An I/O operation failed without a more specific context.
     #[error("I/O error: {0}")]
@@ -104,7 +117,7 @@ mod tests {
     fn domain_errors_keep_their_user_facing_context() {
         assert_eq!(
             CoreError::from(CatalogError::Empty).to_string(),
-            "invalid catalog: the catalog has no components"
+            "invalid catalog: the catalog has no components or declarations"
         );
         assert_eq!(
             CoreError::from(DurationError::UnknownUnit {

@@ -1,18 +1,21 @@
 //! Process-wide state shared by the command implementations.
 
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Component as PathComponent, Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
 use miette::Result;
 use revendor_core::RepositoryId;
 use revendor_core::catalog::{Catalog, Component};
+use revendor_core::dependency_lock::DependencyLock;
 use revendor_core::lock::Lock;
 use revendor_core::path;
 use revendor_fetch::{
     CacheHandle, DiskStore, ImmutableCache, SourceClient, SourceError, SourceRegistry,
 };
 use revendor_github::Client;
+use secrecy::SecretString;
 
 use crate::cli::Cli;
 
@@ -23,7 +26,7 @@ pub(crate) struct Context {
     /// Parsed and validated catalog.
     pub(crate) catalog: Catalog,
     /// GitHub token, when one was discovered.
-    pub(crate) token: Option<String>,
+    pub(crate) token: Option<SecretString>,
     /// GitHub client used for publishing and GitHub-specific operations.
     pub(crate) client: Client,
     /// Source clients backed by the configured cache.
@@ -139,6 +142,95 @@ impl Context {
         }
         Ok(Some(Lock::load(&path, name).into_diagnostic()?))
     }
+
+    /// Loads a dependency's lock, when it has one.
+    pub(crate) fn dependency_lock(&self, name: &str) -> Result<Option<DependencyLock>> {
+        use miette::IntoDiagnostic as _;
+
+        let relative = DependencyLock::path_for(&self.catalog.settings.dependency_lock_dir, name);
+        let Some((path, metadata)) = resolve_repo_path_without_symlinks(&self.root, &relative)?
+        else {
+            return Ok(None);
+        };
+        if !metadata.is_file() {
+            return Err(miette::miette!(
+                "dependency lock path {relative} is not a regular file"
+            ));
+        }
+        Ok(Some(DependencyLock::load(&path, name).into_diagnostic()?))
+    }
+}
+
+/// Resolves a repository-relative path without following symlinks.
+///
+/// Returns `Ok(None)` when the path or one of its components does not exist.
+/// Returns an error when any component is a symlink, an intermediate component
+/// is not a directory, or the canonical path escapes `root`.
+pub(crate) fn resolve_repo_path_without_symlinks(
+    root: &Path,
+    relative: &str,
+) -> Result<Option<(PathBuf, std::fs::Metadata)>> {
+    use miette::IntoDiagnostic as _;
+
+    path::safe_join(root, relative).into_diagnostic()?;
+    let components: Vec<_> = Path::new(relative)
+        .components()
+        .filter_map(|component| match component {
+            PathComponent::Normal(part) => Some(part),
+            _ => None,
+        })
+        .collect();
+    if components.is_empty() {
+        return Err(miette::miette!(
+            "dependency lock path {relative:?} has no usable path components"
+        ));
+    }
+    let last_index = components.len() - 1;
+    let mut current = root.to_path_buf();
+    for (index, part) in components.iter().enumerate() {
+        current.push(part);
+        let metadata = match std::fs::symlink_metadata(&current) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                let shown = current.strip_prefix(root).unwrap_or(&current);
+                return Err(miette::miette!(
+                    "cannot inspect dependency lock path {}: {error}",
+                    shown.display()
+                ));
+            }
+        };
+        if metadata.file_type().is_symlink() {
+            let shown = current.strip_prefix(root).unwrap_or(&current);
+            return Err(miette::miette!(
+                "refusing to follow symlink at {} while resolving dependency lock path {relative}",
+                shown.display()
+            ));
+        }
+        if index == last_index {
+            let canonical_root = std::fs::canonicalize(root)
+                .map_err(|error| miette::miette!("cannot canonicalize repository root: {error}"))?;
+            let canonical_path = std::fs::canonicalize(&current).map_err(|error| {
+                miette::miette!("cannot canonicalize dependency lock path {relative}: {error}")
+            })?;
+            if !canonical_path.starts_with(&canonical_root) {
+                return Err(miette::miette!(
+                    "dependency lock path {relative} resolves outside the repository root"
+                ));
+            }
+            return Ok(Some((current, metadata)));
+        }
+        if !metadata.is_dir() {
+            let shown = current.strip_prefix(root).unwrap_or(&current);
+            return Err(miette::miette!(
+                "dependency lock path {relative} traverses non-directory {}",
+                shown.display()
+            ));
+        }
+    }
+    Err(miette::miette!(
+        "dependency lock path {relative:?} has no usable path components"
+    ))
 }
 
 /// Builds the cache handle selected by the command line.

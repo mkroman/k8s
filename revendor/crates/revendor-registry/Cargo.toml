@@ -1,0 +1,25 @@
+[package]
+name = "revendor-registry"
+description = "OCI registry and source resolution for revendor"
+version.workspace = true
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+reqwest.workspace = true
+secrecy.workspace = true
+zeroize.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

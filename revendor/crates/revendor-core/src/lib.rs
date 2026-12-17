@@ -7,6 +7,7 @@
 pub mod catalog;
 pub mod changeset;
 pub mod check;
+pub mod dependency_lock;
 pub mod digest;
 pub mod duration;
 pub mod error;
@@ -19,11 +20,17 @@ pub mod template;
 pub mod version;
 
 pub use catalog::{
-    Catalog, CatalogError, Component, ComponentError, Edit, Group, Preflight, RepositoryId,
-    RepositoryIdError, Settings, Source, SourcePlatform, SourcePlatformError,
+    Catalog, CatalogError, Component, ComponentError, Declaration, DependencyBump,
+    DependencySettings, DependencySource, Edit, Group, Managers, Preflight, ProofConfig,
+    RepositoryId, RepositoryIdError, Settings, Source, SourcePlatform, SourcePlatformError,
 };
 pub use changeset::{ChangeSet, ChangeSetError, FileChange, Unit, UnitKind, Update};
 pub use check::CheckIssue;
+pub use dependency_lock::{
+    DEPENDENCY_LOCK_FORMAT, DependencyArtifactLock, DependencyLock, DependencyLockError,
+    DependencyOccurrenceLock, DependencyProofLock, OccurrenceLocator, OccurrenceValue, PinPolicy,
+    Representation, WorkflowEnvLayout, WorkflowScope,
+};
 pub use duration::DurationError;
 pub use error::{CoreError, Result};
 pub use lock::{DigestKind, Lock, LockError, LockFileIssue};

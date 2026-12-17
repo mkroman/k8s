@@ -65,12 +65,7 @@ pub struct Component {
 
 impl Component {
     pub(super) fn validate(&self) -> Result<()> {
-        if self.name.is_empty()
-            || !self
-                .name
-                .chars()
-                .all(|character| character.is_ascii_alphanumeric() || character == '-')
-        {
+        if !super::valid_dependency_name(&self.name) {
             return Err(ComponentError::InvalidName {
                 component: self.name.clone(),
             }
@@ -101,6 +96,15 @@ impl Component {
         )?;
         for reference in &self.references {
             path::safe_join(Path::new("/"), reference)?;
+        }
+        for pattern in &self.owned {
+            if !path::valid_path_pattern(pattern) {
+                return Err(ComponentError::InvalidOwnedPattern {
+                    component: self.name.clone(),
+                    pattern: pattern.clone(),
+                }
+                .into());
+            }
         }
         for edit in &self.edits {
             edit.validate()?;
@@ -203,6 +207,14 @@ pub enum ComponentError {
         component: String,
         /// The offending task name.
         task: String,
+    },
+    /// An owned glob pattern is malformed.
+    #[error("component {component}: owned glob pattern {pattern:?} is invalid")]
+    InvalidOwnedPattern {
+        /// The component name.
+        component: String,
+        /// The offending owned glob pattern.
+        pattern: String,
     },
     /// A release-asset source does not name an asset.
     #[error("component {component}: release-asset source needs a non-empty asset")]
@@ -341,6 +353,27 @@ source = { kind = "release-asset", asset = "demo.yaml" }
             parse(&text).validate().is_err(),
             "a file template without `{{version}}` must be rejected: {text}"
         );
+    }
+
+    #[test]
+    fn validates_owned_globs() {
+        let valid = parse(&format!(
+            "{MINIMAL}\nowned = [\"demo/manifests/demo-v*.yaml\"]\n"
+        ));
+        valid.validate().expect("valid owned glob");
+
+        for pattern in ["demo/[ab]/**", "demo/{a,b}", "demo/[bad", "../escape"] {
+            let invalid = parse(&format!("{MINIMAL}\nowned = [{pattern:?}]\n"));
+            assert!(
+                matches!(
+                    invalid.validate(),
+                    Err(crate::error::CoreError::Component(
+                        crate::catalog::ComponentError::InvalidOwnedPattern { .. }
+                    ))
+                ),
+                "owned pattern {pattern:?} must be rejected with a typed error"
+            );
+        }
     }
 
     #[test]

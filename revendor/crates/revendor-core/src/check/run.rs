@@ -81,7 +81,7 @@ pub fn check(root: &Path, catalog: &Catalog) -> Result<Vec<CheckIssue>> {
 
     for component in &catalog.components {
         match locks.get(&component.name) {
-            Some(lock) => component::check_component(root, component, lock, &mut issues),
+            Some(lock) => component::check_component(root, component, lock, &mut issues)?,
             None => issues.push(CheckIssue::new(
                 Some(&component.name),
                 format!(
@@ -164,6 +164,8 @@ source = { kind = "release-asset", asset = "demo.yaml" }
             settings: Settings::default(),
             components: vec![component()],
             groups: Vec::new(),
+            managers: crate::catalog::Managers::default(),
+            declarations: Vec::new(),
         }
     }
 
@@ -208,5 +210,14 @@ source = { kind = "release-asset", asset = "demo.yaml" }
                 .any(|issue| issue.message.contains("is not the locked file")),
             "expected a stray-file issue: {issues:?}"
         );
+    }
+
+    #[test]
+    fn rejects_an_invalid_owned_glob_with_a_typed_error() {
+        let (directory, _lock) = set_up();
+        let mut catalog = catalog();
+        catalog.components[0].owned = vec!["demo/[bad".to_owned()];
+        let error = super::check(directory.path(), &catalog).expect_err("invalid owned glob");
+        assert!(matches!(error, crate::error::CoreError::InvalidGlob { .. }));
     }
 }

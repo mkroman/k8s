@@ -9,6 +9,9 @@ mod adopt;
 mod apply;
 mod changeset;
 mod check;
+mod discover;
+mod explain;
+mod live;
 mod outdated;
 mod plan;
 mod publish;
@@ -24,6 +27,8 @@ pub(crate) async fn run(cli: Cli) -> Result<i32> {
     let context = Context::load(&cli)?;
     match cli.command {
         Command::Check => check::run(&context),
+        Command::Discover => discover::run(&context, cli.json),
+        Command::Explain { target } => explain::run(&context, &target, cli.json),
         Command::Outdated {
             component,
             allow_major,

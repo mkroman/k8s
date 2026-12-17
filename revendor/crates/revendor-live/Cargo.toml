@@ -1,0 +1,27 @@
+[package]
+name = "revendor-live"
+description = "Live dependency discovery, adapters and planning for revendor"
+version.workspace = true
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+revendor-core.workspace = true
+rowan = "0.16"
+semver.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+walkdir = "2.5.1"
+yaml-edit = { version = "0.3.6", default-features = false }
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -68,6 +68,13 @@ pub(crate) struct PlanArgs {
 pub(crate) enum Command {
     /// Check the catalog, locks, files and references offline.
     Check,
+    /// Discover live dependency candidates in the repository.
+    Discover,
+    /// Explain one discovered live dependency.
+    Explain {
+        /// Dependency ID to explain.
+        target: String,
+    },
     /// Show upstream versions and whether an update is available.
     Outdated {
         /// Only report this component.
@@ -153,6 +160,37 @@ mod tests {
         let cli = Cli::try_parse_from(["revendor", "outdated", "--cache-dir", "/tmp/cache"])
             .expect("parse CLI");
         assert_eq!(cli.cache_dir.as_deref(), Some(Path::new("/tmp/cache")));
+    }
+
+    #[test]
+    fn parses_discover_with_json_before_and_after_the_subcommand() {
+        for arguments in [
+            ["revendor", "--json", "discover"],
+            ["revendor", "discover", "--json"],
+        ] {
+            let cli = Cli::try_parse_from(arguments).expect("parse CLI");
+            assert!(cli.json, "`--json` should enable JSON output");
+            assert!(matches!(cli.command, Command::Discover));
+        }
+    }
+
+    #[test]
+    fn parses_explain_target_and_json() {
+        let cli = Cli::try_parse_from(["revendor", "explain", "demo", "--json"])
+            .expect("parse explain with trailing json");
+        assert!(cli.json, "`--json` after the target should parse");
+        let Command::Explain { target } = cli.command else {
+            panic!("expected explain command");
+        };
+        assert_eq!(target, "demo");
+
+        let cli = Cli::try_parse_from(["revendor", "--json", "explain", "demo"])
+            .expect("parse explain with leading json");
+        assert!(cli.json, "`--json` before the subcommand should parse");
+        let Command::Explain { target } = cli.command else {
+            panic!("expected explain command");
+        };
+        assert_eq!(target, "demo");
     }
 
     #[test]
