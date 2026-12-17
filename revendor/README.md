@@ -114,7 +114,9 @@ eligible updates are composed against one base and validated together. Planning
 a member by component name resolves to its group. Updates to a shared file are
 staged sequentially in memory and emitted as one final write. The group uses
 one `vendor/group/<name>` branch and pull request, with the combined validation
-tasks in the body.
+tasks in the body. An explicit `--to` target bypasses release cooldown and
+readiness checks, but a grouped `--to` still omits held members and members
+already at or past the requested version.
 
 The scheduled `Revendor Updates` workflow runs `outdated`, then one job per
 update unit (an ungrouped component or a group with an eligible update):

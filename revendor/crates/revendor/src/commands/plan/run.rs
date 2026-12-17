@@ -158,9 +158,12 @@ async fn collect_candidates<'component>(
             continue;
         }
         let lock = context.lock(&component.name)?;
-        let Some((version, tag)) =
+        let resolved = if grouped && let Some(text) = request.to {
+            explicit_group_target(component, lock.as_ref(), text)?
+        } else {
             target::resolve_target(context, component, request, Timestamp::now()).await?
-        else {
+        };
+        let Some((version, tag)) = resolved else {
             if !grouped {
                 return Ok(Vec::new());
             }
@@ -275,6 +278,30 @@ fn planned_title(unit: &Unit, candidates: &[Candidate<'_>]) -> String {
     }
 }
 
+fn explicit_group_target(
+    component: &Component,
+    lock: Option<&Lock>,
+    text: &str,
+) -> Result<Option<(Version, String)>> {
+    let name = component.name.as_str();
+    if lock.is_some_and(|lock| lock.hold) {
+        println!("skip: {name} is held in its lock");
+        return Ok(None);
+    }
+    let target = target::explicit_target(component, text)?;
+    if let Some(lock) = lock {
+        let current: Version = lock
+            .version
+            .parse()
+            .map_err(|error| miette::miette!("{name}: {error}"))?;
+        if target.0 <= current {
+            println!("skip: {name} is already at or past {}", target.0);
+            return Ok(None);
+        }
+    }
+    Ok(Some(target))
+}
+
 /// Fetches the upstream artifact and validates its preflight requirement.
 async fn fetch_upstream(
     context: &Context,
@@ -306,4 +333,88 @@ async fn fetch_upstream(
         }
     }
     Ok(fetched)
+}
+
+#[cfg(test)]
+mod tests {
+    use revendor_core::catalog::{Breaking, Component, Source, SourcePlatform};
+    use revendor_core::lock::{DigestKind, LOCK_FORMAT, Lock};
+
+    use super::explicit_group_target;
+
+    fn component() -> Component {
+        Component {
+            name: "demo".to_owned(),
+            description: None,
+            repository: "example/demo".to_owned(),
+            platform: SourcePlatform::GitHub,
+            tag_prefix: "v".to_owned(),
+            file: "demo-v{version}.yaml".to_owned(),
+            references: Vec::new(),
+            owned: Vec::new(),
+            validate: Vec::new(),
+            breaking: Breaking::default(),
+            min_age: None,
+            commit_template: "{name}: Update to v{version}".to_owned(),
+            source: Source::ReleaseAsset {
+                asset: "demo.yaml".to_owned(),
+            },
+            assertions: Vec::new(),
+            edits: Vec::new(),
+            preflight: None,
+        }
+    }
+
+    fn lock(version: &str, hold: bool) -> Lock {
+        Lock {
+            format: LOCK_FORMAT,
+            tool_version: "0.1.0".to_owned(),
+            name: "demo".to_owned(),
+            version: version.to_owned(),
+            tag: format!("v{version}"),
+            commit: "a".repeat(40),
+            verified: true,
+            digest: format!("sha256:{}", "b".repeat(64)),
+            digest_kind: DigestKind::Asset,
+            source_ref: "release-asset:1".to_owned(),
+            file: format!("demo-v{version}.yaml"),
+            size: 1,
+            hold,
+        }
+    }
+
+    #[test]
+    fn explicit_group_target_skips_held_members() {
+        let component = component();
+        let result = explicit_group_target(&component, Some(&lock("1.0.0", true)), "1.1.0")
+            .expect("target resolution");
+        assert!(result.is_none(), "held members must be omitted");
+    }
+
+    #[test]
+    fn explicit_group_target_skips_current_or_newer_members() {
+        let component = component();
+        for version in ["1.1.0", "1.2.0"] {
+            let result = explicit_group_target(&component, Some(&lock(version, false)), "1.1.0")
+                .expect("target resolution");
+            assert!(
+                result.is_none(),
+                "member at {version} must not be moved to 1.1.0"
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_group_target_includes_older_and_unlocked_members() {
+        let component = component();
+        let older = explicit_group_target(&component, Some(&lock("1.0.0", false)), "1.1.0")
+            .expect("target resolution")
+            .expect("older member updated");
+        assert_eq!(older.0.to_string(), "1.1.0");
+        assert_eq!(older.1, "v1.1.0");
+        let unlocked = explicit_group_target(&component, None, "1.1.0")
+            .expect("target resolution")
+            .expect("unlocked member included");
+        assert_eq!(unlocked.0.to_string(), "1.1.0");
+    }
 }

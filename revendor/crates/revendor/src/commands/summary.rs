@@ -13,7 +13,7 @@ pub(super) fn print_summary(plan: &ChangeSet) {
             update.component, update.version, plan.commit_title
         );
     } else {
-        println!("{}: {}", plan.unit.name, plan.commit_title);
+        println!("{}", plan.commit_title);
         for update in &plan.updates {
             let previous = update.previous_version.as_deref().unwrap_or("none");
             println!("  {}: {previous} -> {}", update.component, update.version);

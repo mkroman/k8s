@@ -111,7 +111,7 @@ jobs:
         jq '
           map({
             name: .component,
-            unit: .unit,
+            unit: (.unit // .component),
             current: (.current // "none"),
             latest: (.latest // "none"),
             status: .status,
