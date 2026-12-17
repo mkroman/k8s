@@ -142,6 +142,17 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
   validation workflows resolve the newest published Revendor release at run
   time and verify its checksum and build provenance before use; there is no
   version pin to update.
+- Revendor release-note rendering (`revendor-core`'s `changeset/release_notes`)
+  follows Comrak's parse AST -> mutate nodes -> format once workflow. Prefer
+  real AST nodes (for example `NodeValue::Link` with a label child) over
+  temporary in-band placeholder strings for anything known during that pass.
+  Comrak's `NodeValue` is non-exhaustive with no custom-node variant, and
+  `format_commonmark` has no plugin/formatter hook (`create_formatter` and
+  `format_document_with_formatter` only customize HTML). `NodeValue::Raw` is
+  for programmatic verbatim output, not sentinel bookkeeping. Deferred
+  placeholders are only needed where an async check (issue existence between
+  parse and render) forces them; keep that state typed rather than encoding
+  ad-hoc kind tags in the rendered text.
 
 ## Checks
 
