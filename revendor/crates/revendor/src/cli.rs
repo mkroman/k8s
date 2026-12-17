@@ -41,7 +41,7 @@ pub(crate) struct Cli {
 )]
 #[derive(Debug, Args)]
 pub(crate) struct PlanArgs {
-    /// Component name.
+    /// Component or group name.
     pub(crate) component: String,
     /// Target version (without the tag prefix).
     #[arg(long, conflicts_with = "latest")]
@@ -76,7 +76,7 @@ pub(crate) enum Command {
         #[arg(long)]
         allow_major: bool,
     },
-    /// Build a change set for a component.
+    /// Build a change set for a component or configured group.
     Plan {
         /// Plan arguments.
         #[command(flatten)]

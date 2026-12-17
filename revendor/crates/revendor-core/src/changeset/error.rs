@@ -7,6 +7,9 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 #[must_use]
 pub enum ChangeSetError {
+    /// A change set must contain at least one component update.
+    #[error("cannot build an empty change set")]
+    Empty,
     /// The update would remove CRDs without an explicit override.
     #[error(
         "refused {component}: the new release removes CRDs ({}); pass --allow-crd-removal if the stored resources are safe to lose",

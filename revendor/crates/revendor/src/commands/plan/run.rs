@@ -1,19 +1,21 @@
 //! Planning orchestration and upstream preflight checks.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use jiff::Timestamp;
 use miette::Result;
+use revendor_core::PullInfo;
 use revendor_core::catalog::{Component, Preflight};
-use revendor_core::changeset::ChangeSet;
+use revendor_core::changeset::{ChangeSet, Unit, UnitKind, UpdateSpec, target_marker};
 use revendor_core::lock::Lock;
 use revendor_core::template;
 use semver::Version;
 
 use super::build;
 use super::fetch::{self, Fetched};
-use super::notes;
-use super::pull;
+use super::notes::{self, CollectedReleaseNotes};
+use super::pull::{self, PullCheck};
 use super::request::PlanRequest;
 use super::target;
 use crate::commands::changeset;
@@ -61,7 +63,7 @@ pub(in crate::commands) async fn plan(
     if request.to.is_none() && !request.latest {
         return Err(miette::miette!("pass --to <version> or --latest"));
     }
-    let component = context.component(name)?;
+    let (unit, members) = resolve_unit(context, name)?;
     let target = context.catalog.settings.publish_repository.as_deref();
     let default_branch = context.catalog.settings.default_branch.as_str();
     let pulls = match target {
@@ -69,57 +71,235 @@ pub(in crate::commands) async fn plan(
         None => Vec::new(),
     };
     let base = context.base()?;
-    if !request.ignore_in_flight
-        && let Some(target) = target
-        && let Some(pull) = pull::find_human_pull(&pulls, name, target, default_branch)
-    {
-        println!(
-            "skip: {name} already has an open pull request #{} ({})",
-            pull.number, pull.head
-        );
+
+    let candidates = collect_candidates(context, request, &unit, &members, &pulls).await?;
+    if candidates.is_empty() {
+        println!("skip: {name} has no eligible updates");
         return Ok(None);
     }
-    let lock = context.lock(name)?;
-    let Some((version, tag)) =
-        target::resolve_target(context, component, request, Timestamp::now()).await?
-    else {
-        return Ok(None);
-    };
-    let title = component.title_for(&version.to_string());
+    let title = planned_title(&unit, &candidates);
+    let versions: Vec<(String, String)> = candidates
+        .iter()
+        .map(|candidate| {
+            (
+                candidate.component.name.clone(),
+                candidate.version.to_string(),
+            )
+        })
+        .collect();
+    let marker = target_marker(
+        &unit,
+        versions
+            .iter()
+            .map(|(component, version)| (component.as_str(), version.as_str())),
+    );
     if let Some(target) = target
         && pull::skip_existing_pull(
             context,
-            name,
-            target,
             &pulls,
-            default_branch,
-            &title,
-            request.refresh,
+            &PullCheck {
+                name: &unit.name,
+                branch: &unit.branch(),
+                target,
+                default_branch,
+                title: &title,
+                marker: &marker,
+                refresh: request.refresh,
+            },
         )
         .await?
     {
         return Ok(None);
     }
-    let current = lock
-        .as_ref()
-        .map(|lock| {
-            lock.version
-                .parse::<Version>()
-                .map_err(|error| miette::miette!("{}: {error}", component.name))
+
+    let selected = fetch_selected(context, candidates).await?;
+    let specs: Vec<UpdateSpec<'_>> = selected
+        .iter()
+        .map(|item| UpdateSpec {
+            component: item.component,
+            previous: item.lock.as_ref(),
+            upstream: item.fetched.upstream(&item.collected),
         })
-        .transpose()?;
-    let collected = notes::release_notes(context, component, current.as_ref(), &version).await;
-    let fetched = fetch_upstream(context, component, &version, &tag, lock.as_ref()).await?;
-    let changeset = build::build_changeset(
+        .collect();
+    let changeset = build::build_unit_changeset(
         context,
-        component,
-        lock.as_ref(),
-        &fetched,
-        &collected,
+        unit,
+        &specs,
         &base,
         request.policy.allow_crd_removal,
     )?;
     Ok(Some(changeset))
+}
+
+async fn collect_candidates<'component>(
+    context: &Context,
+    request: &PlanRequest<'_>,
+    unit: &Unit,
+    members: &[&'component Component],
+    pulls: &[PullInfo],
+) -> Result<Vec<Candidate<'component>>> {
+    let grouped = unit.kind == UnitKind::Group;
+    let target = context.catalog.settings.publish_repository.as_deref();
+    let default_branch = context.catalog.settings.default_branch.as_str();
+    let mut candidates = Vec::new();
+    for component in members {
+        if !request.ignore_in_flight
+            && let Some(target) = target
+            && let Some(pull) =
+                pull::find_human_pull(pulls, &component.name, target, default_branch)
+        {
+            println!(
+                "skip: {} already has an open pull request #{} ({})",
+                component.name, pull.number, pull.head
+            );
+            if !grouped {
+                return Ok(Vec::new());
+            }
+            continue;
+        }
+        let lock = context.lock(&component.name)?;
+        let resolved = if grouped && let Some(text) = request.to {
+            explicit_group_target(component, lock.as_ref(), text)?
+        } else {
+            target::resolve_target(context, component, request, Timestamp::now()).await?
+        };
+        let Some((version, tag)) = resolved else {
+            if !grouped {
+                return Ok(Vec::new());
+            }
+            continue;
+        };
+        candidates.push(Candidate {
+            component,
+            lock,
+            version,
+            tag,
+        });
+    }
+    Ok(candidates)
+}
+
+async fn fetch_selected<'component>(
+    context: &Context,
+    candidates: Vec<Candidate<'component>>,
+) -> Result<Vec<Selected<'component>>> {
+    let mut selected = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        let current = candidate
+            .lock
+            .as_ref()
+            .map(|lock| {
+                lock.version
+                    .parse::<Version>()
+                    .map_err(|error| miette::miette!("{}: {error}", candidate.component.name))
+            })
+            .transpose()?;
+        let collected = notes::release_notes(
+            context,
+            candidate.component,
+            current.as_ref(),
+            &candidate.version,
+        )
+        .await;
+        let fetched = fetch_upstream(
+            context,
+            candidate.component,
+            &candidate.version,
+            &candidate.tag,
+            candidate.lock.as_ref(),
+        )
+        .await?;
+        selected.push(Selected {
+            component: candidate.component,
+            lock: candidate.lock,
+            collected,
+            fetched,
+        });
+    }
+    Ok(selected)
+}
+
+struct Candidate<'component> {
+    component: &'component Component,
+    lock: Option<Lock>,
+    version: Version,
+    tag: String,
+}
+
+struct Selected<'component> {
+    component: &'component Component,
+    lock: Option<Lock>,
+    collected: CollectedReleaseNotes,
+    fetched: Fetched,
+}
+
+fn resolve_unit<'context>(
+    context: &'context Context,
+    name: &str,
+) -> Result<(Unit, Vec<&'context Component>)> {
+    if let Some(group) = context.catalog.group(name) {
+        let members = group
+            .components
+            .iter()
+            .map(|component| context.component(component))
+            .collect::<Result<Vec<_>>>()?;
+        return Ok((Unit::group(&group.name), members));
+    }
+    let component = context.component(name)?;
+    if let Some(group) = context.catalog.group_for_component(name) {
+        let members = group
+            .components
+            .iter()
+            .map(|component| context.component(component))
+            .collect::<Result<Vec<_>>>()?;
+        return Ok((Unit::group(&group.name), members));
+    }
+    Ok((Unit::component(name), vec![component]))
+}
+
+fn planned_title(unit: &Unit, candidates: &[Candidate<'_>]) -> String {
+    if unit.kind == UnitKind::Component
+        && let Some(candidate) = candidates.first()
+    {
+        return candidate
+            .component
+            .title_for(&candidate.version.to_string());
+    }
+    let tags: BTreeSet<&str> = candidates
+        .iter()
+        .map(|candidate| candidate.tag.as_str())
+        .collect();
+    if tags.len() == 1
+        && let Some(tag) = tags.first()
+    {
+        format!("{}: Update to {tag}", unit.name)
+    } else {
+        format!("{}: Update dependencies", unit.name)
+    }
+}
+
+fn explicit_group_target(
+    component: &Component,
+    lock: Option<&Lock>,
+    text: &str,
+) -> Result<Option<(Version, String)>> {
+    let name = component.name.as_str();
+    if lock.is_some_and(|lock| lock.hold) {
+        println!("skip: {name} is held in its lock");
+        return Ok(None);
+    }
+    let target = target::explicit_target(component, text)?;
+    if let Some(lock) = lock {
+        let current: Version = lock
+            .version
+            .parse()
+            .map_err(|error| miette::miette!("{name}: {error}"))?;
+        if target.0 <= current {
+            println!("skip: {name} is already at or past {}", target.0);
+            return Ok(None);
+        }
+    }
+    Ok(Some(target))
 }
 
 /// Fetches the upstream artifact and validates its preflight requirement.
@@ -136,11 +316,11 @@ async fn fetch_upstream(
     let fetched = fetch::fetch_cached(context, component, version, tag).await?;
     if let Some(Preflight::QuayTag {
         repository,
-        tag: template,
+        tag: template_text,
     }) = &component.preflight
     {
         let current = lock.map_or_else(|| version.to_string(), |lock| lock.version.clone());
-        let tag = template::render(template, &current, &version.to_string());
+        let tag = template::render(template_text, &current, &version.to_string());
         if !context
             .client
             .quay_tag_exists(repository, &tag)
@@ -153,4 +333,88 @@ async fn fetch_upstream(
         }
     }
     Ok(fetched)
+}
+
+#[cfg(test)]
+mod tests {
+    use revendor_core::catalog::{Breaking, Component, Source, SourcePlatform};
+    use revendor_core::lock::{DigestKind, LOCK_FORMAT, Lock};
+
+    use super::explicit_group_target;
+
+    fn component() -> Component {
+        Component {
+            name: "demo".to_owned(),
+            description: None,
+            repository: "example/demo".to_owned(),
+            platform: SourcePlatform::GitHub,
+            tag_prefix: "v".to_owned(),
+            file: "demo-v{version}.yaml".to_owned(),
+            references: Vec::new(),
+            owned: Vec::new(),
+            validate: Vec::new(),
+            breaking: Breaking::default(),
+            min_age: None,
+            commit_template: "{name}: Update to v{version}".to_owned(),
+            source: Source::ReleaseAsset {
+                asset: "demo.yaml".to_owned(),
+            },
+            assertions: Vec::new(),
+            edits: Vec::new(),
+            preflight: None,
+        }
+    }
+
+    fn lock(version: &str, hold: bool) -> Lock {
+        Lock {
+            format: LOCK_FORMAT,
+            tool_version: "0.1.0".to_owned(),
+            name: "demo".to_owned(),
+            version: version.to_owned(),
+            tag: format!("v{version}"),
+            commit: "a".repeat(40),
+            verified: true,
+            digest: format!("sha256:{}", "b".repeat(64)),
+            digest_kind: DigestKind::Asset,
+            source_ref: "release-asset:1".to_owned(),
+            file: format!("demo-v{version}.yaml"),
+            size: 1,
+            hold,
+        }
+    }
+
+    #[test]
+    fn explicit_group_target_skips_held_members() {
+        let component = component();
+        let result = explicit_group_target(&component, Some(&lock("1.0.0", true)), "1.1.0")
+            .expect("target resolution");
+        assert!(result.is_none(), "held members must be omitted");
+    }
+
+    #[test]
+    fn explicit_group_target_skips_current_or_newer_members() {
+        let component = component();
+        for version in ["1.1.0", "1.2.0"] {
+            let result = explicit_group_target(&component, Some(&lock(version, false)), "1.1.0")
+                .expect("target resolution");
+            assert!(
+                result.is_none(),
+                "member at {version} must not be moved to 1.1.0"
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_group_target_includes_older_and_unlocked_members() {
+        let component = component();
+        let older = explicit_group_target(&component, Some(&lock("1.0.0", false)), "1.1.0")
+            .expect("target resolution")
+            .expect("older member updated");
+        assert_eq!(older.0.to_string(), "1.1.0");
+        assert_eq!(older.1, "v1.1.0");
+        let unlocked = explicit_group_target(&component, None, "1.1.0")
+            .expect("target resolution")
+            .expect("unlocked member included");
+        assert_eq!(unlocked.0.to_string(), "1.1.0");
+    }
 }

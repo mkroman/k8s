@@ -5,6 +5,7 @@
 //! and deletes in apply order; [`crate::changeset::apply`] performs them.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::Path;
 
 use semver::Version;
@@ -13,11 +14,88 @@ use crate::catalog::{Component, ComponentError};
 use crate::changeset::ChangeSetError;
 use crate::changeset::model::FileChange;
 use crate::digest;
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 use crate::lock::{DigestKind, Lock};
 use crate::path;
 use crate::release::{CommitInfo, ReleaseNote};
 use crate::template;
+
+/// A read-through view of the repository with staged changes overlaid.
+///
+/// A group is planned against one base while later members see the writes of
+/// earlier members. Nothing touches the worktree until the composed change set
+/// is applied.
+pub(super) struct Overlay<'repository> {
+    root: &'repository Path,
+    entries: BTreeMap<String, Option<Vec<u8>>>,
+}
+
+impl<'repository> Overlay<'repository> {
+    pub(super) const fn new(root: &'repository Path) -> Self {
+        Self {
+            root,
+            entries: BTreeMap::new(),
+        }
+    }
+
+    fn read_bytes(&self, relative: &str) -> Result<Vec<u8>> {
+        if let Some(entry) = self.entries.get(relative) {
+            return match entry {
+                Some(bytes) => Ok(bytes.clone()),
+                None => Err(CoreError::Read {
+                    path: path::safe_join(self.root, relative)?,
+                    source: std::io::Error::from(std::io::ErrorKind::NotFound),
+                }),
+            };
+        }
+        path::read_bytes(self.root, relative)
+    }
+
+    fn read_text(&self, relative: &str) -> Result<String> {
+        String::from_utf8(self.read_bytes(relative)?).map_err(|source| CoreError::Read {
+            path: self.root.join(relative),
+            source: std::io::Error::new(std::io::ErrorKind::InvalidData, source),
+        })
+    }
+
+    pub(super) fn apply(&mut self, staged: &Staged) -> Result<()> {
+        for change in &staged.writes {
+            if let FileChange::Write { path, .. } = change {
+                self.entries.insert(path.clone(), Some(change.decode()?));
+            }
+        }
+        for change in &staged.deletes {
+            self.entries.insert(change.path().to_owned(), None);
+        }
+        Ok(())
+    }
+
+    pub(super) fn write(&mut self, path: &str, bytes: &[u8]) {
+        self.entries.insert(path.to_owned(), Some(bytes.to_vec()));
+    }
+
+    pub(super) fn changes(&self) -> Result<Vec<FileChange>> {
+        let mut changes = Vec::new();
+        for (entry_path, entry) in &self.entries {
+            let full = path::safe_join(self.root, entry_path)?;
+            let current = match fs::read(&full) {
+                Ok(bytes) => Some(bytes),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(source) => return Err(CoreError::Read { path: full, source }),
+            };
+            match (entry, current) {
+                (Some(bytes), Some(existing)) if bytes == &existing => {}
+                (Some(bytes), _) => changes.push(FileChange::write(entry_path, bytes)),
+                (None, Some(existing)) => changes.push(FileChange::Delete {
+                    path: entry_path.clone(),
+                    sha256: format!("sha256:{}", digest::sha256_hex(&existing)),
+                }),
+                (None, None) => {}
+            }
+        }
+        Ok(changes)
+    }
+}
 
 /// The upstream artifact selected for an update.
 #[derive(Debug, Clone)]
@@ -60,7 +138,7 @@ pub(super) struct Staged {
 
 /// Verifies the upstream artifact and stages the repository changes.
 pub(super) fn stage(
-    root: &Path,
+    view: &Overlay<'_>,
     component: &Component,
     previous: Option<&Lock>,
     upstream: &Upstream<'_>,
@@ -70,7 +148,7 @@ pub(super) fn stage(
 
     let previous_version = previous.map(|lock| lock.version.clone());
     let previous_file = previous.map(|lock| lock.file.clone());
-    let previous_bytes = previous.and_then(|lock| path::read_bytes(root, &lock.file).ok());
+    let previous_bytes = previous.and_then(|lock| view.read_bytes(&lock.file).ok());
     let file = component.file_for(&version);
     let current_version = previous_version.as_deref().unwrap_or(&version);
 
@@ -82,11 +160,11 @@ pub(super) fn stage(
     if file_changed {
         writes.push(FileChange::write(&file, upstream.bytes));
     }
-    apply_edits(root, component, current_version, &version, &mut writes)?;
+    apply_edits(view, component, current_version, &version, &mut writes)?;
     if let Some(previous_file) = &previous_file
         && previous_file != &file
     {
-        rewrite_references(root, component, previous_file, &file, &mut writes)?;
+        rewrite_references(view, component, previous_file, &file, &mut writes)?;
     }
 
     let deletes = match previous {
@@ -142,7 +220,7 @@ fn check_assertions(
 }
 
 fn apply_edits(
-    root: &Path,
+    view: &Overlay<'_>,
     component: &Component,
     current_version: &str,
     version: &str,
@@ -152,7 +230,7 @@ fn apply_edits(
     for edit in &component.edits {
         let content = match edited.get(&edit.path) {
             Some(content) => content.clone(),
-            None => path::read_text(root, &edit.path)?,
+            None => view.read_text(&edit.path)?,
         };
         let find = template::render(&edit.find, current_version, version);
         let replace = template::render(&edit.replace, current_version, version);
@@ -179,7 +257,7 @@ fn apply_edits(
         edited.insert(edit.path.clone(), updated);
     }
     for (path, content) in &edited {
-        let original = path::read_text(root, path)?;
+        let original = view.read_text(path)?;
         if &original != content {
             writes.push(FileChange::write(path, content.as_bytes()));
         }
@@ -188,7 +266,7 @@ fn apply_edits(
 }
 
 fn rewrite_references(
-    root: &Path,
+    view: &Overlay<'_>,
     component: &Component,
     previous_file: &str,
     file: &str,
@@ -197,7 +275,7 @@ fn rewrite_references(
     let old_name = path::basename(previous_file);
     let new_name = path::basename(file);
     for reference in &component.references {
-        let content = path::read_text(root, reference)?;
+        let content = view.read_text(reference)?;
         let found = content.matches(old_name).count();
         if found != 1 {
             return Err(ComponentError::ReferenceCount {

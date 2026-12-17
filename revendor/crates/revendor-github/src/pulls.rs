@@ -16,6 +16,8 @@ struct RawPull {
     base: RawPullBase,
     title: String,
     #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
     draft: bool,
     mergeable: Option<bool>,
     mergeable_state: Option<String>,
@@ -29,6 +31,7 @@ impl RawPull {
             head_repo: self.head.repo.map(|repo| repo.full_name),
             base_ref: self.base.reference,
             title: self.title,
+            body: self.body,
             draft: self.draft,
             mergeable: self.mergeable,
             merge_state_status: self.mergeable_state,

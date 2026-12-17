@@ -101,7 +101,7 @@ impl Client {
             .request_json(Method::POST, &commit_url, Some(&commit_body))
             .await?;
 
-        let branch = format!("vendor/{}", changeset.component);
+        let branch = changeset.unit.branch();
         self.ensure_branch(repo, &branch, &commit.sha, default_branch)
             .await?;
 

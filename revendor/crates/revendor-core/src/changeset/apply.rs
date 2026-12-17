@@ -29,7 +29,7 @@ pub fn apply(root: &Path, changeset: &ChangeSet) -> Result<()> {
                 let actual_size = bytes.len() as u64;
                 if actual_size != *size {
                     return Err(ChangeSetError::PayloadSize {
-                        component: changeset.component.clone(),
+                        component: changeset.unit.name.clone(),
                         path: path.clone(),
                         actual: actual_size,
                         expected: *size,
@@ -39,7 +39,7 @@ pub fn apply(root: &Path, changeset: &ChangeSet) -> Result<()> {
                 let actual = digest::sha256_hex(&bytes);
                 if &actual != sha256 {
                     return Err(ChangeSetError::PayloadDigest {
-                        component: changeset.component.clone(),
+                        component: changeset.unit.name.clone(),
                         path: path.clone(),
                         actual,
                     }
@@ -49,7 +49,7 @@ pub fn apply(root: &Path, changeset: &ChangeSet) -> Result<()> {
                 let written = path::read_bytes(root, path)?;
                 if digest::sha256_hex(&written) != *sha256 {
                     return Err(ChangeSetError::WriteVerification {
-                        component: changeset.component.clone(),
+                        component: changeset.unit.name.clone(),
                         path: path.clone(),
                     }
                     .into());
@@ -66,8 +66,9 @@ pub fn apply(root: &Path, changeset: &ChangeSet) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use crate::changeset::{CHANGESET_FORMAT, ChangeSet, ChangeSetError, FileChange};
-    use crate::digest;
+    use super::*;
+    use crate::changeset::model::FileChange;
+    use crate::changeset::{CHANGESET_FORMAT, Unit, Update};
     use crate::error::CoreError;
     use crate::lock::DigestKind;
     use crate::summary::Summary;
@@ -76,21 +77,24 @@ mod tests {
         ChangeSet {
             format: CHANGESET_FORMAT,
             tool_version: "0.1.0".to_owned(),
-            component: "demo".to_owned(),
-            version: "1.1.0".to_owned(),
-            previous_version: Some("1.0.0".to_owned()),
-            tag: "v1.1.0".to_owned(),
-            commit: "a".repeat(40),
+            unit: Unit::component("demo"),
             base: "b".repeat(40),
-            verified: true,
-            digest: format!("sha256:{}", digest::sha256_hex(b"new contents\n")),
-            digest_kind: DigestKind::Asset,
-            source_ref: "release-asset:1".to_owned(),
-            file: "demo/manifests/demo-v1.1.0.yaml".to_owned(),
-            release_url: None,
-            release_notes: Vec::new(),
+            updates: vec![Update {
+                component: "demo".to_owned(),
+                version: "1.1.0".to_owned(),
+                previous_version: Some("1.0.0".to_owned()),
+                tag: "v1.1.0".to_owned(),
+                commit: "a".repeat(40),
+                verified: true,
+                digest: format!("sha256:{}", digest::sha256_hex(b"new contents\n")),
+                digest_kind: DigestKind::Asset,
+                source_ref: "release-asset:1".to_owned(),
+                file: "demo/manifests/demo-v1.1.0.yaml".to_owned(),
+                release_url: None,
+                release_notes: Vec::new(),
+                summary: Summary::default(),
+            }],
             files,
-            summary: Summary::default(),
             commit_title: "demo: Update to v1.1.0".to_owned(),
             pr_title: "demo: Update to v1.1.0".to_owned(),
             pr_body: String::new(),
@@ -101,7 +105,7 @@ mod tests {
     fn rejects_payload_size_mismatch() {
         let directory = tempfile::tempdir().expect("temp dir");
         let bytes = b"new contents\n";
-        let content_base64: String = {
+        let content_base64 = {
             use base64::Engine as _;
             base64::engine::general_purpose::STANDARD.encode(bytes)
         };
@@ -111,25 +115,21 @@ mod tests {
             size: bytes.len() as u64 + 1,
             content_base64,
         };
-        let error = super::apply(directory.path(), &changeset(vec![change]))
+        let error = apply(directory.path(), &changeset(vec![change]))
             .expect_err("size mismatch is rejected");
-        assert!(
-            matches!(
-                &error,
-                CoreError::ChangeSet(ChangeSetError::PayloadSize {
-                    actual,
-                    expected,
-                    ..
-                }) if *actual == bytes.len() as u64 && *expected == bytes.len() as u64 + 1
-            ),
-            "expected a payload size mismatch, got {error:?}"
-        );
+        assert!(matches!(
+            error,
+            CoreError::ChangeSet(ChangeSetError::PayloadSize {
+                actual,
+                expected,
+                ..
+            }) if actual == bytes.len() as u64 && expected == bytes.len() as u64 + 1
+        ));
         assert!(
             !directory
                 .path()
                 .join("demo/manifests/demo-v1.1.0.yaml")
-                .exists(),
-            "the file must not be written when payload validation fails"
+                .exists()
         );
     }
 }

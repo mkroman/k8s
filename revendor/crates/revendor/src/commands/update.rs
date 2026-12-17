@@ -17,14 +17,21 @@ pub(super) async fn run(
 ) -> Result<i32> {
     use miette::IntoDiagnostic as _;
 
-    let name = request.component.to_owned();
     let Some(built) = plan::plan(context, request).await? else {
         return Ok(2);
     };
     changeset::apply(&context.root, &built).into_diagnostic()?;
-    let definition = context.component(&name)?;
     if !no_validate {
-        validate::validate(definition)?;
+        let mut tasks = Vec::new();
+        for update in &built.updates {
+            let definition = context.component(&update.component)?;
+            for task in &definition.validate {
+                if !tasks.contains(task) {
+                    tasks.push(task.clone());
+                }
+            }
+        }
+        validate::validate_tasks(&tasks)?;
     }
     summary::print_summary(&built);
     Ok(0)

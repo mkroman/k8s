@@ -10,7 +10,7 @@ pub(super) async fn run(context: &Context, changeset: &str, dry_run: bool) -> Re
     use miette::IntoDiagnostic as _;
 
     let plan = changeset::read_changeset(changeset)?;
-    let branch = format!("vendor/{}", plan.component);
+    let branch = plan.unit.branch();
     let target = context
         .catalog
         .settings
@@ -20,7 +20,7 @@ pub(super) async fn run(context: &Context, changeset: &str, dry_run: bool) -> Re
     if dry_run {
         println!(
             "would publish {} to {branch} on {target}: {}",
-            plan.component, plan.pr_title
+            plan.unit.name, plan.pr_title
         );
         return Ok(0);
     }

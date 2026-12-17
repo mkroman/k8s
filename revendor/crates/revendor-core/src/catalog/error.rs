@@ -17,6 +17,56 @@ pub enum CatalogError {
         /// The duplicated component name.
         name: String,
     },
+    /// Two groups share the same name.
+    #[error("invalid catalog: duplicate group {name}")]
+    DuplicateGroup {
+        /// The duplicated group name.
+        name: String,
+    },
+    /// A group name is not a valid unit name.
+    #[error("invalid catalog: group {name:?} must contain only ASCII letters, digits and hyphens")]
+    InvalidGroupName {
+        /// The offending group name.
+        name: String,
+    },
+    /// A group has no members.
+    #[error("invalid catalog: group {group} has no components")]
+    EmptyGroup {
+        /// The group with no members.
+        group: String,
+    },
+    /// A group refers to a component that is not in the catalog.
+    #[error("invalid catalog: group {group} refers to unknown component {component}")]
+    UnknownGroupMember {
+        /// The group name.
+        group: String,
+        /// The unknown component.
+        component: String,
+    },
+    /// A group lists a component more than once.
+    #[error("invalid catalog: group {group} lists component {component} more than once")]
+    DuplicateGroupMember {
+        /// The group name.
+        group: String,
+        /// The duplicated component.
+        component: String,
+    },
+    /// A component belongs to more than one group.
+    #[error("invalid catalog: component {component} belongs to both {first} and {second}")]
+    OverlappingGroupMember {
+        /// The component in both groups.
+        component: String,
+        /// The first group.
+        first: String,
+        /// The second group.
+        second: String,
+    },
+    /// A group name collides with a component name.
+    #[error("invalid catalog: group {name} has the same name as a component")]
+    GroupComponentName {
+        /// The shared name.
+        name: String,
+    },
     /// The publish repository is not in `owner/name` form.
     #[error("invalid catalog: publish_repository {repository:?} must be owner/name")]
     PublishRepository {

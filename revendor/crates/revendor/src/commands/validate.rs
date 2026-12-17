@@ -3,11 +3,9 @@
 use std::process::Command;
 
 use miette::Result;
-use revendor_core::catalog::Component;
-
-/// Runs the component's `mise` validation tasks in order.
-pub(super) fn validate(component: &Component) -> Result<()> {
-    for task in &component.validate {
+/// Runs a deduplicated list of validation tasks in order.
+pub(super) fn validate_tasks(tasks: &[String]) -> Result<()> {
+    for task in tasks {
         println!("running mise run {task}");
         let status = Command::new("mise")
             .args(["run", task])

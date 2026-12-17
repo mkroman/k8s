@@ -8,8 +8,8 @@ mod pr;
 mod release_notes;
 
 pub use apply::apply;
-pub use build::{BuildOptions, Upstream, build};
+pub use build::{BuildOptions, UpdateSpec, Upstream, build, build_unit};
 pub use error::ChangeSetError;
-pub use model::{CHANGESET_FORMAT, ChangeSet, FileChange};
+pub use model::{CHANGESET_FORMAT, ChangeSet, FileChange, Unit, UnitKind, Update, target_marker};
 pub use pr::PR_BODY_LIMIT;
 pub use release_notes::{PreparedReleaseNote, prepare_release_note_body};

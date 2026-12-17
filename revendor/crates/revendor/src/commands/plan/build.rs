@@ -2,7 +2,7 @@
 
 use miette::Result;
 use revendor_core::catalog::Component;
-use revendor_core::changeset::{self, BuildOptions, ChangeSet};
+use revendor_core::changeset::{self, BuildOptions, ChangeSet, Unit, UpdateSpec};
 use revendor_core::lock::Lock;
 
 use super::fetch::Fetched;
@@ -35,4 +35,23 @@ pub(in crate::commands) fn build_changeset(
         allow_crd_removal,
     };
     changeset::build(&context.root, component, previous, &upstream, &options).into_diagnostic()
+}
+
+/// Builds one change set for a component or group from fetched updates.
+pub(in crate::commands) fn build_unit_changeset(
+    context: &Context,
+    unit: Unit,
+    specs: &[UpdateSpec<'_>],
+    base: &str,
+    allow_crd_removal: bool,
+) -> Result<ChangeSet> {
+    use miette::IntoDiagnostic as _;
+
+    let options = BuildOptions {
+        tool_version: env!("CARGO_PKG_VERSION"),
+        lock_dir: &context.catalog.settings.lock_dir,
+        base,
+        allow_crd_removal,
+    };
+    changeset::build_unit(&context.root, unit, specs, &options).into_diagnostic()
 }

@@ -72,6 +72,8 @@ pub struct PullInfo {
     pub base_ref: String,
     /// Pull request title.
     pub title: String,
+    /// Pull request body, when GitHub returned one.
+    pub body: Option<String>,
     /// Whether the pull request is a draft.
     pub draft: bool,
     /// Whether GitHub reports the pull request as mergeable.
