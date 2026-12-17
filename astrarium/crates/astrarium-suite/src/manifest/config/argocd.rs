@@ -1,6 +1,7 @@
 //! Argo CD installation and project settings.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -37,7 +38,7 @@ fn default_argocd_install() -> PathBuf {
 }
 
 fn default_argocd_namespace() -> NamespaceName {
-    NamespaceName::new("argocd").unwrap_or_else(|_| unreachable!("argocd is a static namespace"))
+    NamespaceName::new("argocd").expect("argocd is a static namespace")
 }
 
 fn default_argocd_project() -> String {
@@ -53,7 +54,7 @@ fn default_argocd_server() -> String {
 }
 
 const fn default_argocd_wait() -> HumanDuration {
-    HumanDuration::new(std::time::Duration::from_secs(600))
+    HumanDuration::new(Duration::from_secs(600))
 }
 
 impl Default for ArgoCdConfig {

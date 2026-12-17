@@ -9,24 +9,24 @@ use astrarium_toolchain::command::{CommandRunner, CommandSpec, Tool};
 use super::error::UpgradeError;
 
 /// A Helm release in the disposable rollout namespace.
-pub(super) struct HelmRelease<'a> {
-    runner: &'a dyn CommandRunner,
-    manifest: &'a Manifest,
-    kubeconfig: &'a Path,
+pub(super) struct HelmRelease<'release> {
+    runner: &'release dyn CommandRunner,
+    manifest: &'release Manifest,
+    kubeconfig: &'release Path,
     timeout: Duration,
-    release: &'a str,
-    namespace: &'a str,
+    release: &'release str,
+    namespace: &'release str,
 }
 
-impl<'a> HelmRelease<'a> {
+impl<'release> HelmRelease<'release> {
     /// Binds Helm to the target cluster, namespace and release.
     pub(super) const fn new(
-        runner: &'a dyn CommandRunner,
-        manifest: &'a Manifest,
-        kubeconfig: &'a Path,
+        runner: &'release dyn CommandRunner,
+        manifest: &'release Manifest,
+        kubeconfig: &'release Path,
         timeout: Duration,
-        release: &'a str,
-        namespace: &'a str,
+        release: &'release str,
+        namespace: &'release str,
     ) -> Self {
         Self {
             runner,
@@ -113,12 +113,13 @@ mod tests {
     use astrarium_test_support::FakeCommandRunner;
     use astrarium_toolchain::command::Tool;
 
+    use crate::upgrade::test_support;
+
     use super::HelmRelease;
-    use crate::upgrade::test_support::manifest;
 
     #[test]
     fn release_commands_preserve_helm_arguments_and_timeout() {
-        let (_directory, manifest) = manifest();
+        let (_directory, manifest) = test_support::manifest();
         let runner = FakeCommandRunner::new();
         let release = HelmRelease::new(
             &runner,

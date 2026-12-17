@@ -10,14 +10,18 @@ use std::path::{Path, PathBuf};
 use astrarium_suite::Revision;
 use astrarium_suite::manifest::Manifest;
 use astrarium_suite::plan::{PreviousResults, SelectionRequest};
+use gix::Error;
+use gix::Id;
 use gix::ObjectId;
-use gix::bstr::ByteSlice;
+use gix::Repository as GixRepository;
+use gix::bstr::BStr;
+use gix::diff::{Options, Rewrites};
 
 use super::SelectionError;
 
 /// A discovered Git repository with its working tree.
 pub(super) struct Repository {
-    inner: gix::Repository,
+    inner: GixRepository,
     work_dir: PathBuf,
 }
 
@@ -38,6 +42,7 @@ impl Repository {
     }
 
     /// Returns the repository's working tree path.
+    #[must_use]
     pub(super) fn work_dir(&self) -> &Path {
         &self.work_dir
     }
@@ -93,7 +98,7 @@ impl Repository {
             .map_err(git_error("read the head commit"))?
             .parent_ids()
             .next()
-            .map(gix::Id::detach);
+            .map(Id::detach);
         Ok(parent)
     }
 
@@ -124,8 +129,7 @@ impl Repository {
 
         // Rename tracking makes a move count at both the old and new path. The
         // tree diff still reports directory entries, which are filtered below.
-        let options =
-            gix::diff::Options::default().with_rewrites(Some(gix::diff::Rewrites::default()));
+        let options = Options::default().with_rewrites(Some(Rewrites::default()));
         let changes = self
             .inner
             .diff_tree_to_tree(old_tree.as_ref(), &new_tree, options)
@@ -160,7 +164,7 @@ impl Repository {
             .inner
             .merge_base(tip, head)
             .map_err(git_error("find the merge base"))?;
-        Ok(base.map_or(tip, gix::Id::detach))
+        Ok(base.map_or(tip, Id::detach))
     }
 
     fn resolve_commit(&self, spec: &str) -> Result<ObjectId, SelectionError> {
@@ -178,13 +182,15 @@ impl Repository {
     }
 }
 
-fn insert_path(paths: &mut BTreeSet<PathBuf>, location: &gix::bstr::BStr) {
+fn insert_path(paths: &mut BTreeSet<PathBuf>, location: &BStr) {
+    use gix::bstr::ByteSlice;
+
     if location.is_empty() {
         return;
     }
     paths.insert(PathBuf::from(location.to_str_lossy().into_owned()));
 }
 
-fn git_error(context: &'static str) -> impl FnOnce(gix::Error) -> SelectionError {
+fn git_error(context: &'static str) -> impl FnOnce(Error) -> SelectionError {
     move |error| SelectionError::Git(format!("{context}: {error}"))
 }

@@ -13,7 +13,7 @@ use axum::body::Body;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
@@ -23,6 +23,7 @@ struct RepositoryState {
     root: Arc<PathBuf>,
 }
 
+#[must_use]
 pub(super) fn spawn_server(listener: TcpListener, root: PathBuf) -> CancellationToken {
     let shutdown = CancellationToken::new();
     let token = shutdown.clone();
@@ -30,8 +31,8 @@ pub(super) fn spawn_server(listener: TcpListener, root: PathBuf) -> Cancellation
         root: Arc::new(root),
     };
     let router = Router::new()
-        .route("/", get(index_file))
-        .route("/{*path}", get(repository_file))
+        .route("/", routing::get(index_file))
+        .route("/{*path}", routing::get(repository_file))
         .with_state(state);
 
     tokio::spawn(async move {
@@ -116,8 +117,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use axum::http::{StatusCode, header};
+    use reqwest::Client;
 
-    use super::{content_type, sanitize_relative_path};
     use crate::repository::HttpChartRepository;
 
     #[tokio::test]
@@ -142,7 +143,7 @@ mod tests {
         assert_ne!(server.port, 0);
         assert_eq!(server.url, format!("http://127.0.0.1:{}", server.port));
 
-        let client = reqwest::Client::new();
+        let client = Client::new();
         let index = client
             .get(format!("{}/index.yaml", server.url))
             .send()
@@ -196,32 +197,35 @@ mod tests {
     #[test]
     fn sanitizes_relative_paths() {
         assert_eq!(
-            sanitize_relative_path("charts/demo-0.1.0.tgz"),
+            super::sanitize_relative_path("charts/demo-0.1.0.tgz"),
             Some(PathBuf::from("charts/demo-0.1.0.tgz"))
         );
-        assert!(sanitize_relative_path("../index.yaml").is_none());
-        assert!(sanitize_relative_path("/etc/passwd").is_none());
-        assert!(sanitize_relative_path("./index.yaml").is_none());
-        assert!(sanitize_relative_path("").is_none());
+        assert!(super::sanitize_relative_path("../index.yaml").is_none());
+        assert!(super::sanitize_relative_path("/etc/passwd").is_none());
+        assert!(super::sanitize_relative_path("./index.yaml").is_none());
+        assert!(super::sanitize_relative_path("").is_none());
     }
 
     #[test]
     fn maps_file_extensions_to_content_types() {
         assert_eq!(
-            content_type(Path::new("index.yaml")),
+            super::content_type(Path::new("index.yaml")),
             "text/yaml; charset=utf-8"
         );
         assert_eq!(
-            content_type(Path::new("values.yml")),
+            super::content_type(Path::new("values.yml")),
             "text/yaml; charset=utf-8"
         );
         assert_eq!(
-            content_type(Path::new("demo-0.1.0.tgz")),
+            super::content_type(Path::new("demo-0.1.0.tgz")),
             "application/gzip"
         );
-        assert_eq!(content_type(Path::new("metadata.json")), "application/json");
         assert_eq!(
-            content_type(Path::new("README")),
+            super::content_type(Path::new("metadata.json")),
+            "application/json"
+        );
+        assert_eq!(
+            super::content_type(Path::new("README")),
             "application/octet-stream"
         );
     }

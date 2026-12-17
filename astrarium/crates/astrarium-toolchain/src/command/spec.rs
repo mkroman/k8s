@@ -69,9 +69,10 @@ impl CommandSpec {
     /// Creates a command for a tool using an explicit executable path.
     #[must_use]
     pub fn with_program(tool: Tool, program: impl Into<String>) -> Self {
+        let program: String = program.into();
         Self {
             tool: Some(tool),
-            program: program.into(),
+            program,
             ..Self::default()
         }
     }
@@ -88,7 +89,8 @@ impl CommandSpec {
     /// Appends one argument.
     #[must_use]
     pub fn arg(mut self, argument: impl Into<String>) -> Self {
-        self.args.push(argument.into());
+        let argument: String = argument.into();
+        self.args.push(argument);
         self
     }
 
@@ -106,14 +108,17 @@ impl CommandSpec {
     /// Sets the working directory.
     #[must_use]
     pub fn cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
-        self.cwd = Some(cwd.into());
+        let cwd: PathBuf = cwd.into();
+        self.cwd = Some(cwd);
         self
     }
 
     /// Adds an environment variable.
     #[must_use]
     pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
-        self.env.insert(key.into(), value.into());
+        let key: String = key.into();
+        let value: String = value.into();
+        self.env.insert(key, value);
         self
     }
 
@@ -127,7 +132,8 @@ impl CommandSpec {
     /// Sets standard input.
     #[must_use]
     pub fn stdin(mut self, stdin: impl Into<String>) -> Self {
-        self.stdin = Some(stdin.into());
+        let stdin: String = stdin.into();
+        self.stdin = Some(stdin);
         self
     }
 

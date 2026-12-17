@@ -43,5 +43,7 @@ pub use poll::Poll;
 pub use revision::Revision;
 pub use value_error::ValueError;
 
+use std::pin::Pin;
+
 /// A boxed, sendable future used by object-safe async traits.
-pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub type BoxFuture<'future, T> = Pin<Box<dyn Future<Output = T> + Send + 'future>>;

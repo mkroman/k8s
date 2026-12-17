@@ -9,7 +9,7 @@ use tracing::warn;
 use astrarium_kube::kube::{KubeApi, LogRequest, POD};
 use astrarium_toolchain::redact;
 
-use super::parse::parse_pod_object;
+use super::parse;
 use crate::diagnostics::report::ArgoCdDiagnostics;
 
 /// Collects error-shaped lines from the Argo CD control plane in `namespace`.
@@ -31,7 +31,7 @@ pub(super) async fn collect(
         }
     };
 
-    let mut pods: Vec<Pod> = objects.iter().filter_map(parse_pod_object).collect();
+    let mut pods: Vec<Pod> = objects.iter().filter_map(parse::parse_pod_object).collect();
     pods.sort_by(|left, right| left.metadata.name.cmp(&right.metadata.name));
 
     for pod in pods {

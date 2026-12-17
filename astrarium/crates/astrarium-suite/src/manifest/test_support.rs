@@ -3,6 +3,7 @@
 /// A valid native manifest with one project, one namespace and one app.
 ///
 /// `extra_apps` is appended to the `[[apps]]` table and can add more apps.
+#[must_use]
 pub(super) fn base_manifest(extra_apps: &str) -> String {
     format!(
         r#"

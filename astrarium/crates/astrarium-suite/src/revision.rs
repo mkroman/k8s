@@ -1,5 +1,6 @@
 //! Git revision values.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
@@ -21,7 +22,7 @@ impl Revision {
     /// Returns [`ValueError`] when the revision is empty or contains whitespace
     /// or control characters.
     pub fn new(value: impl Into<String>) -> Result<Self, ValueError> {
-        let value = value.into();
+        let value: String = value.into();
         if value.is_empty() {
             return Err(ValueError::new("revision", &value, "must not be empty"));
         }
@@ -43,6 +44,11 @@ impl Revision {
             ));
         }
         Ok(Self(value))
+    }
+
+    /// Returns the `HEAD` revision.
+    pub(crate) fn head() -> Self {
+        Self("HEAD".to_owned())
     }
 
     /// Returns the revision as a string slice.
@@ -72,13 +78,13 @@ impl<'de> Deserialize<'de> for Revision {
         D: Deserializer<'de>,
     {
         let value = String::deserialize(deserializer)?;
-        value.parse().map_err(serde::de::Error::custom)
+        value.parse::<Self>().map_err(serde::de::Error::custom)
     }
 }
 
 impl JsonSchema for Revision {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "Revision".into()
+    fn schema_name() -> Cow<'static, str> {
+        Cow::Borrowed("Revision")
     }
 
     fn json_schema(_generator: &mut SchemaGenerator) -> Schema {
@@ -101,8 +107,10 @@ mod tests {
     where
         T: Serialize + serde::de::DeserializeOwned,
     {
-        let source = toml::to_string(&Named { name: value }).unwrap();
-        toml::from_str::<Named<T>>(&source).unwrap().name
+        let source = toml::to_string(&Named { name: value }).expect("serialize TOML");
+        toml::from_str::<Named<T>>(&source)
+            .expect("serialize TOML")
+            .name
     }
 
     /// Asserts a value is rejected on deserialize, using the TOML serializer
@@ -112,8 +120,8 @@ mod tests {
     where
         T: serde::de::DeserializeOwned + fmt::Debug,
     {
-        let source = toml::to_string(&Named { name: input }).unwrap();
-        let error = toml::from_str::<Named<T>>(&source).unwrap_err();
+        let source = toml::to_string(&Named { name: input }).expect("serialize TOML");
+        let error = toml::from_str::<Named<T>>(&source).expect_err("invalid revision rejected");
         let message = error.to_string();
         assert!(
             message.contains(&format!("invalid {kind} {input:?}")),
@@ -137,7 +145,7 @@ mod tests {
             "refs/heads/main",
             "0123456789abcdef0123456789abcdef01234567",
         ] {
-            let revision = round_trip_through_toml(Revision::new(input).unwrap());
+            let revision = round_trip_through_toml(Revision::new(input).expect("valid revision"));
             assert_eq!(revision.as_str(), input);
         }
     }

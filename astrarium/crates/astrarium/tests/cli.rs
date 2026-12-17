@@ -3,17 +3,25 @@
 use std::path::PathBuf;
 
 use assert_cmd::Command;
+use gix::ObjectId;
+use gix::Repository;
+use gix::actor::SignatureRef;
+use gix::bstr::BStr;
+use gix::objs::Blob;
+use gix::objs::tree::EntryKind;
+use gix::refs::FullName;
 use gix::refs::transaction::{PreviousValue, RefEdit};
-use predicates::prelude::*;
+use serde_json::Value;
+use tempfile::TempDir;
 
 fn binary() -> Command {
     Command::cargo_bin("astrarium").expect("astrarium binary")
 }
 
 struct Repo {
-    directory: tempfile::TempDir,
-    repository: gix::Repository,
-    commits: Vec<gix::ObjectId>,
+    directory: TempDir,
+    repository: Repository,
+    commits: Vec<ObjectId>,
 }
 
 impl Repo {
@@ -27,7 +35,7 @@ impl Repo {
         }
     }
 
-    fn commit(&mut self, files: &[(&str, &str)]) -> gix::ObjectId {
+    fn commit(&mut self, files: &[(&str, &str)]) -> ObjectId {
         let parent = self.commits.last().copied();
         let tree = match parent {
             Some(parent) => self
@@ -43,18 +51,20 @@ impl Repo {
         for (path, contents) in files {
             let blob = self
                 .repository
-                .write_object(gix::objs::Blob {
+                .write_object(Blob {
                     data: contents.as_bytes().to_vec(),
                 })
                 .expect("blob");
             editor
-                .upsert(*path, gix::objs::tree::EntryKind::Blob, blob.detach())
+                .upsert(*path, EntryKind::Blob, blob.detach())
                 .expect("upsert");
         }
         let tree = editor.write().expect("write tree").detach();
-        let signature = gix::actor::SignatureRef {
-            name: "test".into(),
-            email: "test@example.com".into(),
+        let name: &BStr = "test".into();
+        let email: &BStr = "test@example.com".into();
+        let signature = SignatureRef {
+            name,
+            email,
             time: "1700000000 +0000",
         };
         let commit = self
@@ -62,7 +72,7 @@ impl Repo {
             .new_commit_as(signature, signature, "test commit", tree, parent)
             .expect("commit");
         let id = commit.id;
-        let reference = "refs/heads/main".try_into().expect("reference name");
+        let reference: FullName = "refs/heads/main".try_into().expect("reference name");
         let edit = RefEdit::update(reference, id, PreviousValue::Any, "commit test");
         self.repository
             .edit_references_as([edit], Some(signature))
@@ -117,7 +127,7 @@ fn version_subcommand_prints_version() {
         .arg("version")
         .assert()
         .success()
-        .stdout(predicate::str::contains(env!("CARGO_PKG_VERSION")));
+        .stdout(predicates::str::contains(env!("CARGO_PKG_VERSION")));
 }
 
 #[test]
@@ -129,7 +139,7 @@ fn schema_is_valid_json() {
         .get_output()
         .stdout
         .clone();
-    let schema: serde_json::Value = serde_json::from_slice(&output).expect("schema JSON");
+    let schema: Value = serde_json::from_slice(&output).expect("schema JSON");
     assert_eq!(schema["title"], "Manifest");
     assert!(schema["properties"]["apps"].is_object());
 }
@@ -164,7 +174,7 @@ mirrors = []
         .arg(&manifest)
         .assert()
         .success()
-        .stdout(predicate::str::contains("valid:"));
+        .stdout(predicates::str::contains("valid:"));
 }
 
 #[test]
@@ -187,7 +197,7 @@ unknown = true
         .arg(&manifest)
         .assert()
         .failure()
-        .stderr(predicate::str::contains("unknown field"));
+        .stderr(predicates::str::contains("unknown field"));
 }
 
 #[test]
@@ -241,7 +251,7 @@ source = "demo"
         .env_remove("GITHUB_STEP_SUMMARY")
         .assert()
         .success()
-        .stdout(predicate::str::contains(r#""app": "demo""#));
+        .stdout(predicates::str::contains(r#""app": "demo""#));
 }
 
 #[test]
@@ -267,7 +277,7 @@ fn plan_change_selection_writes_matrix_and_outputs() {
         .get_output()
         .stdout
         .clone();
-    let plan: serde_json::Value = serde_json::from_slice(&stdout).expect("plan JSON");
+    let plan: Value = serde_json::from_slice(&stdout).expect("plan JSON");
     assert_eq!(plan["base"], base.to_string());
     assert_eq!(plan["head"], head.to_string());
     assert_eq!(
@@ -306,7 +316,7 @@ fn plan_empty_selection_is_a_success() {
         .get_output()
         .stdout
         .clone();
-    let plan: serde_json::Value = serde_json::from_slice(&stdout).expect("plan JSON");
+    let plan: Value = serde_json::from_slice(&stdout).expect("plan JSON");
     assert_eq!(plan["matrix"], serde_json::json!({"include": []}));
     assert_eq!(plan["has_apps"], false);
 
@@ -322,11 +332,11 @@ fn run_help_lists_selection_flags() {
         .args(["run", "--help"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("--app"))
-        .stdout(predicate::str::contains("--all"))
-        .stdout(predicate::str::contains("--keep-cluster"))
-        .stdout(predicate::str::contains("--reuse-cluster"))
-        .stdout(predicate::str::contains("--fast-fail"));
+        .stdout(predicates::str::contains("--app"))
+        .stdout(predicates::str::contains("--all"))
+        .stdout(predicates::str::contains("--keep-cluster"))
+        .stdout(predicates::str::contains("--reuse-cluster"))
+        .stdout(predicates::str::contains("--fast-fail"));
 }
 
 #[test]
@@ -335,10 +345,10 @@ fn upgrade_help_lists_cluster_flags() {
         .args(["upgrade", "--help"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("--app"))
-        .stdout(predicate::str::contains("--keep-cluster"))
-        .stdout(predicate::str::contains("--reuse-cluster"))
-        .stdout(predicate::str::contains("--no-deploy"));
+        .stdout(predicates::str::contains("--app"))
+        .stdout(predicates::str::contains("--keep-cluster"))
+        .stdout(predicates::str::contains("--reuse-cluster"))
+        .stdout(predicates::str::contains("--no-deploy"));
 }
 
 #[test]
@@ -354,7 +364,7 @@ fn upgrade_unknown_app_fails_before_creating_a_cluster() {
         .env_remove("GITHUB_STEP_SUMMARY")
         .assert()
         .failure()
-        .stderr(predicate::str::contains("not declared in the manifest"));
+        .stderr(predicates::str::contains("not declared in the manifest"));
 
     assert!(
         !directory.path().join(".astrarium").exists(),
@@ -375,7 +385,7 @@ fn upgrade_without_an_upgrade_block_is_a_noop() {
         .env_remove("GITHUB_STEP_SUMMARY")
         .assert()
         .success()
-        .stdout(predicate::str::contains("has no upgrade test"));
+        .stdout(predicates::str::contains("has no upgrade test"));
 
     assert!(
         !directory.path().join(".astrarium").exists(),
@@ -396,7 +406,7 @@ fn run_without_app_or_all_fails_before_creating_a_cluster() {
         .env_remove("GITHUB_STEP_SUMMARY")
         .assert()
         .failure()
-        .stderr(predicate::str::contains("select apps with --all or --app"));
+        .stderr(predicates::str::contains("select apps with --all or --app"));
 
     assert!(
         !directory.path().join(".astrarium").exists(),
@@ -417,7 +427,7 @@ fn run_unknown_app_fails_without_creating_a_cluster() {
         .env_remove("GITHUB_STEP_SUMMARY")
         .assert()
         .failure()
-        .stderr(predicate::str::contains("unknown app \"missing\""));
+        .stderr(predicates::str::contains("unknown app \"missing\""));
 
     assert!(!directory.path().join(".astrarium").exists());
 }
@@ -433,7 +443,7 @@ fn render_unknown_app_fails() {
         .arg(&manifest)
         .assert()
         .failure()
-        .stderr(predicate::str::contains("is not declared"));
+        .stderr(predicates::str::contains("is not declared"));
 }
 
 #[cfg(unix)]
@@ -536,8 +546,8 @@ renderer = "helm"
         .arg(&manifest)
         .assert()
         .success()
-        .stdout(predicate::str::contains("chart name: demo"))
-        .stdout(predicate::str::contains("chart version: 0.1.0"));
+        .stdout(predicates::str::contains("chart name: demo"))
+        .stdout(predicates::str::contains("chart version: 0.1.0"));
 
     assert!(
         output.join("demo-0.1.0.tgz").is_file(),

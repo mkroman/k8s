@@ -1,6 +1,5 @@
 //! The upgrade report and its summary.
 
-use std::fmt::Write as _;
 use std::time::Duration;
 
 use astrarium_suite::AppName;
@@ -26,6 +25,8 @@ impl UpgradeReport {
     /// Renders a concise human-readable summary.
     #[must_use]
     pub fn summary(&self) -> String {
+        use std::fmt::Write as _;
+
         let mut output = self.run.summary();
         let _ = writeln!(
             output,

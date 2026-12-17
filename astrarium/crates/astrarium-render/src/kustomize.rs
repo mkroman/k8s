@@ -4,15 +4,19 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde_json::{Map, Value};
+use tempfile::Builder;
+
 use astrarium_suite::BoxFuture;
 use astrarium_suite::manifest::RendererKind;
 use astrarium_suite::{AppName, ChartVersion};
 use astrarium_toolchain::command::{CommandRunner, CommandSpec, Tool};
 
 use crate::error::RenderError;
-use crate::output::{content_hash, manifest_count};
-use crate::package::package_chart;
-use crate::rendered::{RenderedApp, default_chart_version};
+use crate::output;
+use crate::package;
+use crate::rendered;
+use crate::rendered::RenderedApp;
 use crate::renderer::ChartRenderer;
 use crate::request::RenderRequest;
 
@@ -65,7 +69,7 @@ pub fn write_wrapper_chart(
     version: &ChartVersion,
     manifests: &str,
 ) -> Result<WrapperChart, RenderError> {
-    let count = manifest_count(manifests)?;
+    let count = output::manifest_count(manifests)?;
     let name = wrapper_chart_name(app);
     let template_directory = directory.join(WRAPPER_TEMPLATE_DIRECTORY);
     std::fs::create_dir_all(&template_directory)
@@ -124,8 +128,8 @@ impl KustomizeRenderer {
         let version = request
             .chart_version
             .clone()
-            .unwrap_or_else(default_chart_version);
-        let work = tempfile::Builder::new()
+            .unwrap_or_else(rendered::default_chart_version);
+        let work = Builder::new()
             .prefix("astrarium-wrapper-")
             .tempdir()
             .map_err(|source| RenderError::io(std::env::temp_dir(), source))?;
@@ -136,7 +140,7 @@ impl KustomizeRenderer {
             &rendered.stdout,
         )?;
 
-        let chart_path = package_chart(
+        let chart_path = package::package_chart(
             self.runner.as_ref(),
             request,
             &wrapper.directory,
@@ -150,7 +154,7 @@ impl KustomizeRenderer {
             ("chart-version".to_owned(), version.to_string().into_bytes()),
             ("rendered".to_owned(), rendered.stdout.as_bytes().to_vec()),
         ];
-        let hash = content_hash(
+        let hash = output::content_hash(
             hash_parts
                 .iter()
                 .map(|(label, contents)| (label.as_str(), contents.as_slice())),
@@ -162,7 +166,7 @@ impl KustomizeRenderer {
             chart_name: wrapper.name,
             chart_version: version,
             chart_path,
-            values: serde_json::Value::Object(serde_json::Map::new()),
+            values: Value::Object(Map::new()),
             content_hash: hash,
             manifest_count: Some(wrapper.manifest_count),
         })

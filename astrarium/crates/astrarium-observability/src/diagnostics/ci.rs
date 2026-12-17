@@ -1,12 +1,13 @@
 //! GitHub Actions output for diagnostics.
 
+use std::ffi::OsString;
 use std::path::Path;
 
 use astrarium_toolchain::redact;
 
 use super::DiagnosticsError;
 use super::report::DiagnosticsReport;
-use super::write::append_to;
+use super::write;
 use crate::telemetry::RunResult;
 use astrarium_suite::AppName;
 
@@ -27,7 +28,7 @@ impl DiagnosticsReport {
         if path.is_empty() {
             return Ok(false);
         }
-        append_to(Path::new(&path), &self.summary_markdown())?;
+        write::append_to(Path::new(&path), &self.summary_markdown())?;
         Ok(true)
     }
 
@@ -72,16 +73,22 @@ impl DiagnosticsReport {
 }
 
 /// Returns a non-empty GitHub Actions environment variable.
-fn github_env(name: &str) -> Option<std::ffi::OsString> {
+fn github_env(name: &str) -> Option<OsString> {
     std::env::var_os(name).filter(|value| !value.is_empty())
 }
 
 /// Escapes a GitHub Actions command's message payload.
 fn escape_github_data(value: &str) -> String {
-    value
-        .replace('%', "%25")
-        .replace('\r', "%0D")
-        .replace('\n', "%0A")
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '%' => escaped.push_str("%25"),
+            '\r' => escaped.push_str("%0D"),
+            '\n' => escaped.push_str("%0A"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
 }
 
 /// Escapes a GitHub Actions command's property value.
@@ -89,9 +96,15 @@ fn escape_github_data(value: &str) -> String {
 /// Property values additionally escape `:` and `,`, which separate the
 /// command's properties.
 fn escape_github_property(value: &str) -> String {
-    escape_github_data(value)
-        .replace(':', "%3A")
-        .replace(',', "%2C")
+    let mut escaped = String::with_capacity(value.len());
+    for character in escape_github_data(value).chars() {
+        match character {
+            ':' => escaped.push_str("%3A"),
+            ',' => escaped.push_str("%2C"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
 }
 
 #[cfg(test)]

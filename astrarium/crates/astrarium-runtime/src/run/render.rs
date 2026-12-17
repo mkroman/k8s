@@ -4,7 +4,6 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use futures::{StreamExt as _, TryStreamExt as _};
 use tracing::{info, warn};
 
 use astrarium_render::{
@@ -52,6 +51,8 @@ async fn render_apps(
     work_dir: &Path,
     runner: Arc<dyn CommandRunner>,
 ) -> Result<Vec<RenderedApp>, RunError> {
+    use futures::{StreamExt as _, TryStreamExt as _};
+
     let charts = work_dir.join("charts");
     if charts.exists() {
         fs::remove_dir_all(&charts).map_err(|source| RunError::io(&charts, source))?;

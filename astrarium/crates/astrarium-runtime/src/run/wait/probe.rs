@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use astrarium_kube::kube::KubeApi;
-use astrarium_kube::probe::{ProbeOutcome, check_app};
+use astrarium_kube::probe;
+use astrarium_kube::probe::ProbeOutcome;
 use astrarium_suite::clock::Clock;
 use astrarium_suite::manifest::AppSpec;
 use astrarium_suite::poll::Poll;
@@ -17,7 +18,7 @@ pub(in crate::run) async fn wait_for_probe(
 ) -> Result<ProbeOutcome, String> {
     Poll::new(clock, Duration::from_secs(120))
         .until(Duration::from_secs(2), async || {
-            check_app(kube, app)
+            probe::check_app(kube, app)
                 .await
                 .map_err(|error| format!("post-sync checks for {} did not pass: {error}", app.name))
         })
@@ -28,14 +29,13 @@ pub(in crate::run) async fn wait_for_probe(
 mod tests {
     use std::time::Duration;
 
-    use super::wait_for_probe;
-    use crate::run::testing::test_manifest;
+    use crate::run::testing;
     use astrarium_kube::probe::ProbeOutcome;
     use astrarium_test_support::{FakeClock, FakeKubeApi};
 
     #[tokio::test]
     async fn probe_retries_until_the_resource_exists() {
-        let manifest = test_manifest(
+        let manifest = testing::test_manifest(
             r#"resources = [{ api_version = "v1", kind = "ConfigMap", namespace = "demo", name = "demo-config" }]"#,
         );
         let app = manifest.app("demo").expect("app");
@@ -45,7 +45,9 @@ mod tests {
             .with_resource_exists(true);
         let clock = FakeClock::default();
 
-        let outcome = wait_for_probe(&kube, app, &clock).await.expect("probe");
+        let outcome = super::wait_for_probe(&kube, app, &clock)
+            .await
+            .expect("probe");
 
         assert_eq!(
             outcome,
@@ -63,14 +65,14 @@ mod tests {
 
     #[tokio::test]
     async fn probe_fails_after_the_two_minute_window() {
-        let manifest = test_manifest(
+        let manifest = testing::test_manifest(
             r#"resources = [{ api_version = "v1", kind = "ConfigMap", namespace = "demo", name = "demo-config" }]"#,
         );
         let app = manifest.app("demo").expect("app");
         let kube = FakeKubeApi::new().with_resource_exists(false);
         let clock = FakeClock::default();
 
-        let error = wait_for_probe(&kube, app, &clock)
+        let error = super::wait_for_probe(&kube, app, &clock)
             .await
             .expect_err("probe timeout");
 

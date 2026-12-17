@@ -6,19 +6,17 @@ use std::time::Duration;
 use kube::core::DynamicObject;
 use serde_json::{Value, json};
 
-use astrarium_kube::argocd::{
-    DEFAULT_DESTINATION_SERVER, InstallError, PublishedChart, app_project,
-    application_for_manifest, apply_app_project, apply_application, apply_namespace,
-    install_argo_cd,
-};
+use astrarium_kube::argocd;
+use astrarium_kube::argocd::{DEFAULT_DESTINATION_SERVER, InstallError, PublishedChart};
 use astrarium_kube::kube::{APP_PROJECT, APPLICATION, ApplyOptions, NAMESPACE};
 use astrarium_suite::ChartVersion;
 use astrarium_suite::manifest::Manifest;
 use astrarium_test_support::{FakeClock, FakeCommandRunner, FakeKubeApi};
 use astrarium_toolchain::command::Tool;
+use tempfile::TempDir;
 
 fn version(value: &str) -> ChartVersion {
-    value.parse().expect("chart version")
+    value.parse::<ChartVersion>().expect("chart version")
 }
 
 const MANIFEST: &str = r#"
@@ -95,7 +93,7 @@ metadata:
   namespace: argocd
 ";
 
-fn install_manifest() -> (tempfile::TempDir, Manifest) {
+fn install_manifest() -> (TempDir, Manifest) {
     let directory = tempfile::tempdir().expect("temp project");
     let manifest = Manifest::from_toml_str(
         r#"
@@ -172,7 +170,7 @@ fn assert_timeout(error: InstallError, what: &str, timeout: Duration) {
 async fn applies_typed_resources_through_the_kube_api() {
     let manifest = fixture();
     let app = manifest.app("demo").expect("app");
-    let resource = application_for_manifest(
+    let resource = argocd::application_for_manifest(
         &manifest,
         app,
         &chart(),
@@ -182,7 +180,7 @@ async fn applies_typed_resources_through_the_kube_api() {
     .expect("application");
     let api = FakeKubeApi::new();
     let options = ApplyOptions::dry_run();
-    apply_application(&api, &resource, options.clone())
+    argocd::apply_application(&api, &resource, options.clone())
         .await
         .expect("applied");
 
@@ -203,17 +201,17 @@ async fn applies_typed_resources_through_the_kube_api() {
     );
 
     let namespace_spec = manifest.namespace("demo").expect("namespace");
-    apply_namespace(&api, namespace_spec, options.clone())
+    argocd::apply_namespace(&api, namespace_spec, options.clone())
         .await
         .expect("applied namespace");
     let project = manifest.project("demo").expect("project");
-    let project_resource = app_project(
+    let project_resource = argocd::app_project(
         project,
         "argocd",
         "http://127.0.0.1:1234",
         DEFAULT_DESTINATION_SERVER,
     );
-    apply_app_project(&api, &project_resource, options)
+    argocd::apply_app_project(&api, &project_resource, options)
         .await
         .expect("applied project");
 
@@ -237,7 +235,7 @@ async fn install_applies_crds_first_and_waits_on_the_injected_clock() {
         .with_object_data(ready_stateful_set("argocd-application-controller"));
     let clock = FakeClock::default();
 
-    install_argo_cd(&runner, &kube, &manifest, &clock)
+    argocd::install_argo_cd(&runner, &kube, &manifest, &clock)
         .await
         .expect("install");
 
@@ -308,7 +306,7 @@ async fn install_times_out_waiting_for_crds_on_the_injected_clock() {
         "status": {"conditions": [{"type": "Established", "status": "False"}]},
     })));
 
-    let error = install_argo_cd(&runner, &kube, &manifest, &clock)
+    let error = argocd::install_argo_cd(&runner, &kube, &manifest, &clock)
         .await
         .expect_err("crd timeout");
 
@@ -338,7 +336,7 @@ async fn install_times_out_waiting_for_workloads_on_the_injected_clock() {
             "status": {"availableReplicas": 0},
         })));
 
-    let error = install_argo_cd(&runner, &kube, &manifest, &clock)
+    let error = argocd::install_argo_cd(&runner, &kube, &manifest, &clock)
         .await
         .expect_err("workload timeout");
 

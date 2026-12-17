@@ -3,16 +3,18 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use astrarium_render::{ChartRenderer, HelmHome, HelmRenderer, RenderRequest};
+use tempfile::{Builder, TempDir};
+
+use astrarium_render::{HelmHome, HelmRenderer, RenderRequest};
 use astrarium_suite::NamespaceName;
 
 use super::{Rollout, RolloutTarget};
 use crate::upgrade::error::UpgradeError;
-use crate::upgrade::names::{disable_e2e, write_values};
+use crate::upgrade::names;
 
 /// The rendered charts and values files for one rollout.
 pub(super) struct PreparedRollout {
-    pub(super) _work: tempfile::TempDir,
+    pub(super) _work: TempDir,
     pub(super) chart: String,
     pub(super) baseline_values_path: PathBuf,
     pub(super) current_values_path: PathBuf,
@@ -23,7 +25,9 @@ pub(super) async fn prepare(
     rollout: &Rollout<'_>,
     target: &RolloutTarget,
 ) -> Result<PreparedRollout, UpgradeError> {
-    let work = tempfile::Builder::new()
+    use astrarium_render::ChartRenderer;
+
+    let work = Builder::new()
         .prefix("astrarium-upgrade-")
         .tempdir()
         .map_err(|source| UpgradeError::io(std::env::temp_dir(), source))?;
@@ -33,7 +37,7 @@ pub(super) async fn prepare(
     baseline_request.namespace = NamespaceName::new(target.namespace.clone())?;
     baseline_request.release_name = target.release.clone();
     baseline_request.values.inline_values =
-        disable_e2e(baseline_request.values.inline_values.clone());
+        names::disable_e2e(baseline_request.values.inline_values.clone());
     baseline_request.values.values_files.extend(
         rollout
             .upgrade
@@ -50,7 +54,7 @@ pub(super) async fn prepare(
     let mut current_request = base_request;
     current_request.namespace = NamespaceName::new(target.namespace.clone())?;
     current_request.release_name = target.release.clone();
-    current_request.values.inline_values = disable_e2e(current_request.values.inline_values);
+    current_request.values.inline_values = names::disable_e2e(current_request.values.inline_values);
 
     let renderer = HelmRenderer::new(Arc::clone(&rollout.runner))
         .with_home(HelmHome::temporary_in(work.path())?);
@@ -64,8 +68,8 @@ pub(super) async fn prepare(
 
     let baseline_values_path = work.path().join("values-baseline.json");
     let current_values_path = work.path().join("values-current.json");
-    write_values(&baseline_values_path, &baseline.values)?;
-    write_values(&current_values_path, &current.values)?;
+    names::write_values(&baseline_values_path, &baseline.values)?;
+    names::write_values(&current_values_path, &current.values)?;
 
     Ok(PreparedRollout {
         _work: work,

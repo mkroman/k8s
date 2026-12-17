@@ -3,18 +3,18 @@
 use std::path::PathBuf;
 
 use super::CatalogError;
-use super::load::read_yaml;
+use super::load;
 use super::model::E2eCatalog;
-use super::test_support::{APPS, E2E, MANIFEST, repository_root, write_catalogs, write_chart};
+use super::test_support;
 use crate::manifest::{Manifest, ManifestError, RendererKind, UpgradeSecurityProfile};
 use crate::{AppName, NamespaceName};
 
 #[test]
 fn converts_the_repository_catalogues() {
-    let root = repository_root();
+    let root = test_support::repository_root();
     let manifest = Manifest::load(root.join("astrarium.toml")).expect("repository manifest");
 
-    let e2e: E2eCatalog = read_yaml(&root.join("hack/e2e/apps.yaml")).expect("e2e catalog");
+    let e2e: E2eCatalog = load::read_yaml(&root.join("hack/e2e/apps.yaml")).expect("e2e catalog");
     for (name, expected) in &e2e.apps {
         let app = manifest.app(name).unwrap_or_else(|| {
             panic!("{name:?} is in the e2e catalog but not converted");
@@ -30,7 +30,8 @@ fn converts_the_repository_catalogues() {
         );
         assert_eq!(app.timeout_seconds, expected.timeout_seconds);
         assert_eq!(app.resources.len(), expected.resources.len());
-        for (actual, expected) in app.resources.iter().zip(&expected.resources) {
+        let resource_pairs = app.resources.iter().zip(&expected.resources);
+        for (actual, expected) in resource_pairs {
             assert_eq!(actual.api_version, expected.api_version);
             assert_eq!(actual.kind, expected.kind);
             assert_eq!(
@@ -113,8 +114,8 @@ fn converts_the_repository_catalogues() {
 #[test]
 fn converts_application_set_elements_with_project_and_namespace_fallbacks() {
     let directory = tempfile::tempdir().expect("tempdir");
-    write_chart(directory.path(), "group");
-    write_catalogs(
+    test_support::write_chart(directory.path(), "group");
+    test_support::write_catalogs(
         directory.path(),
         r#"
 projects:
@@ -153,7 +154,8 @@ apps:
 ",
     );
 
-    let manifest = Manifest::from_toml_str(MANIFEST, directory.path()).expect("catalog manifest");
+    let manifest = Manifest::from_toml_str(test_support::MANIFEST, directory.path())
+        .expect("catalog manifest");
 
     let alpha = manifest.app("alpha").expect("alpha");
     assert_eq!(alpha.namespace.as_str(), "custom-namespace");
@@ -177,8 +179,8 @@ apps:
 #[test]
 fn duplicate_names_between_applications_and_application_sets_are_rejected() {
     let directory = tempfile::tempdir().expect("tempdir");
-    write_chart(directory.path(), "alpha");
-    write_catalogs(
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_catalogs(
         directory.path(),
         r"
 projects:
@@ -206,7 +208,8 @@ apps:
   alpha: {}
 ",
     );
-    let error = Manifest::from_toml_str(MANIFEST, directory.path()).expect_err("duplicate");
+    let error =
+        Manifest::from_toml_str(test_support::MANIFEST, directory.path()).expect_err("duplicate");
     assert!(
         matches!(
             error,
@@ -220,8 +223,8 @@ apps:
 #[test]
 fn application_set_element_without_project_is_rejected() {
     let directory = tempfile::tempdir().expect("tempdir");
-    write_chart(directory.path(), "group");
-    write_catalogs(
+    test_support::write_chart(directory.path(), "group");
+    test_support::write_catalogs(
         directory.path(),
         r"
 projects:
@@ -244,7 +247,8 @@ apps:
   alpha: {}
 ",
     );
-    let error = Manifest::from_toml_str(MANIFEST, directory.path()).expect_err("missing project");
+    let error = Manifest::from_toml_str(test_support::MANIFEST, directory.path())
+        .expect_err("missing project");
     assert!(
         matches!(
             error,
@@ -261,7 +265,8 @@ apps:
 fn rejects_mixed_native_and_catalog_definitions() {
     let directory = tempfile::tempdir().expect("tempdir");
     let source = format!(
-        "{MANIFEST}\n[[apps]]\nname = \"alpha\"\nnamespace = \"alpha\"\nsource = \"alpha\"\n"
+        "{}\n[[apps]]\nname = \"alpha\"\nnamespace = \"alpha\"\nsource = \"alpha\"\n",
+        test_support::MANIFEST
     );
     let error = Manifest::from_toml_str(&source, directory.path()).expect_err("mixed mode");
     assert!(
@@ -273,7 +278,7 @@ fn rejects_mixed_native_and_catalog_definitions() {
 #[test]
 fn missing_e2e_application_is_reported() {
     let directory = tempfile::tempdir().expect("tempdir");
-    write_catalogs(
+    test_support::write_catalogs(
         directory.path(),
         r"
 projects:
@@ -293,7 +298,8 @@ apps:
   missing: {}
 ",
     );
-    let error = Manifest::from_toml_str(MANIFEST, directory.path()).expect_err("missing app");
+    let error =
+        Manifest::from_toml_str(test_support::MANIFEST, directory.path()).expect_err("missing app");
     assert!(
         matches!(
             error,
@@ -307,7 +313,7 @@ apps:
 #[test]
 fn missing_project_is_reported() {
     let directory = tempfile::tempdir().expect("tempdir");
-    write_catalogs(
+    test_support::write_catalogs(
         directory.path(),
         r"
 projects:
@@ -327,7 +333,8 @@ apps:
   alpha: {}
 ",
     );
-    let error = Manifest::from_toml_str(MANIFEST, directory.path()).expect_err("missing project");
+    let error = Manifest::from_toml_str(test_support::MANIFEST, directory.path())
+        .expect_err("missing project");
     assert!(
         matches!(
             error,
@@ -341,7 +348,7 @@ apps:
 #[test]
 fn missing_destination_namespace_is_reported() {
     let directory = tempfile::tempdir().expect("tempdir");
-    write_catalogs(
+    test_support::write_catalogs(
         directory.path(),
         r"
 projects:
@@ -359,7 +366,8 @@ apps:
   alpha: {}
 ",
     );
-    let error = Manifest::from_toml_str(MANIFEST, directory.path()).expect_err("missing namespace");
+    let error = Manifest::from_toml_str(test_support::MANIFEST, directory.path())
+        .expect_err("missing namespace");
     assert!(
         matches!(
             error,
@@ -373,7 +381,7 @@ apps:
 #[test]
 fn wildcard_destination_namespace_is_rejected() {
     let directory = tempfile::tempdir().expect("tempdir");
-    write_catalogs(
+    test_support::write_catalogs(
         directory.path(),
         r#"
 projects:
@@ -392,8 +400,8 @@ apps:
   alpha: {}
 ",
     );
-    let error =
-        Manifest::from_toml_str(MANIFEST, directory.path()).expect_err("wildcard namespace");
+    let error = Manifest::from_toml_str(test_support::MANIFEST, directory.path())
+        .expect_err("wildcard namespace");
     assert!(
         matches!(
             error,
@@ -407,7 +415,7 @@ apps:
 #[test]
 fn missing_e2e_prerequisite_is_reported() {
     let directory = tempfile::tempdir().expect("tempdir");
-    write_catalogs(
+    test_support::write_catalogs(
         directory.path(),
         r"
 projects:
@@ -429,8 +437,8 @@ apps:
       - missing
 ",
     );
-    let error =
-        Manifest::from_toml_str(MANIFEST, directory.path()).expect_err("missing prerequisite");
+    let error = Manifest::from_toml_str(test_support::MANIFEST, directory.path())
+        .expect_err("missing prerequisite");
     assert!(
         matches!(
             error,
@@ -444,10 +452,11 @@ apps:
 #[test]
 fn serializes_catalog_manifests_as_native_suites() {
     let directory = tempfile::tempdir().expect("tempdir");
-    write_chart(directory.path(), "alpha");
-    write_catalogs(directory.path(), APPS, E2E);
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_catalogs(directory.path(), test_support::APPS, test_support::E2E);
 
-    let manifest = Manifest::from_toml_str(MANIFEST, directory.path()).expect("catalog manifest");
+    let manifest = Manifest::from_toml_str(test_support::MANIFEST, directory.path())
+        .expect("catalog manifest");
     assert!(manifest.catalog.is_some());
 
     let serialized = toml::to_string(&manifest).expect("serialize manifest");
@@ -496,10 +505,11 @@ fn serializes_catalog_manifests_as_native_suites() {
 #[test]
 fn catalog_paths_are_shared_inputs() {
     let directory = tempfile::tempdir().expect("tempdir");
-    write_chart(directory.path(), "alpha");
-    write_catalogs(directory.path(), APPS, E2E);
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_catalogs(directory.path(), test_support::APPS, test_support::E2E);
 
-    let manifest = Manifest::from_toml_str(MANIFEST, directory.path()).expect("catalog manifest");
+    let manifest = Manifest::from_toml_str(test_support::MANIFEST, directory.path())
+        .expect("catalog manifest");
     assert_eq!(
         manifest.project.shared_paths,
         vec![PathBuf::from("apps.yaml"), PathBuf::from("e2e.yaml")]
@@ -507,7 +517,7 @@ fn catalog_paths_are_shared_inputs() {
 
     // An already-listed catalogue path must not be added twice, and a
     // configured shared values file is shared as well.
-    let source = MANIFEST
+    let source = test_support::MANIFEST
         .replace(
             "root = \".\"",
             "root = \".\"\nshared_paths = [\"apps.yaml\"]",

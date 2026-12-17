@@ -62,16 +62,14 @@ pub(super) fn format_url(address: IpAddr, port: u16) -> Result<String, RenderErr
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
-    use super::{format_url, resolve_host};
-
     #[test]
     fn formats_ipv4_and_ipv6_urls() {
         assert_eq!(
-            format_url(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10)), 8080).expect("ipv4 URL"),
+            super::format_url(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10)), 8080).expect("ipv4 URL"),
             "http://192.0.2.10:8080"
         );
         assert_eq!(
-            format_url("::1".parse().expect("ipv6"), 8080).expect("ipv6 URL"),
+            super::format_url("::1".parse::<IpAddr>().expect("ipv6"), 8080).expect("ipv6 URL"),
             "http://[::1]:8080"
         );
     }
@@ -79,10 +77,10 @@ mod tests {
     #[test]
     fn explicit_hosts_must_be_ip_addresses() {
         assert_eq!(
-            resolve_host(Some("127.0.0.1")).expect("host"),
+            super::resolve_host(Some("127.0.0.1")).expect("host"),
             IpAddr::V4(Ipv4Addr::LOCALHOST)
         );
-        let error = resolve_host(Some("example.test")).expect_err("hostname rejected");
+        let error = super::resolve_host(Some("example.test")).expect_err("hostname rejected");
         assert!(
             error
                 .to_string()
@@ -90,8 +88,8 @@ mod tests {
             "{error}"
         );
         assert_eq!(
-            resolve_host(Some("auto")).expect("auto"),
-            resolve_host(None).expect("auto")
+            super::resolve_host(Some("auto")).expect("auto"),
+            super::resolve_host(None).expect("auto")
         );
     }
 }

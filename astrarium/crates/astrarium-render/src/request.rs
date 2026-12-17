@@ -3,7 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use astrarium_suite::manifest::{AppSpec, HelmRepository, Manifest, RendererKind, kind_overlay};
+use serde_json::Value;
+
+use astrarium_suite::manifest;
+use astrarium_suite::manifest::{AppSpec, HelmRepository, Manifest, RendererKind};
 use astrarium_suite::{AppName, ChartVersion, NamespaceName};
 
 use crate::error::RenderError;
@@ -27,6 +30,18 @@ pub struct RenderToolchain {
     pub timeout: Duration,
 }
 
+impl Default for RenderToolchain {
+    fn default() -> Self {
+        Self {
+            helm_program: "helm".to_owned(),
+            kustomize_program: "kustomize".to_owned(),
+            kustomize_args: Vec::new(),
+            repositories: Vec::new(),
+            timeout: Duration::from_secs(600),
+        }
+    }
+}
+
 /// Helm values inputs merged in order before rendering.
 ///
 /// The bundled fields are merged by [`merged_values`](crate::merged_values):
@@ -40,7 +55,17 @@ pub struct RenderValues {
     /// Helm values files, merged in order.
     pub values_files: Vec<PathBuf>,
     /// Inline values, merged last.
-    pub inline_values: serde_json::Value,
+    pub inline_values: Value,
+}
+
+impl Default for RenderValues {
+    fn default() -> Self {
+        Self {
+            common_values: None,
+            values_files: Vec::new(),
+            inline_values: Value::Null,
+        }
+    }
 }
 
 /// A request to render one app into a Helm chart.
@@ -98,7 +123,7 @@ impl RenderRequest {
         let chart_source = manifest.resolve_path(&app.source)?;
         let mut source = chart_source.clone();
         if app.renderer == RendererKind::Kustomize
-            && let Some(overlay) = kind_overlay(&source)
+            && let Some(overlay) = manifest::kind_overlay(&source)
         {
             source = overlay;
         }
@@ -116,7 +141,7 @@ impl RenderRequest {
             .as_ref()
             .map(|path| manifest.resolve_path(path))
             .transpose()?;
-        let inline_values = serde_json::Value::Object(
+        let inline_values = Value::Object(
             app.inline_values
                 .iter()
                 .map(|(key, value)| (key.clone(), value.clone()))

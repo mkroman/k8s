@@ -2,18 +2,23 @@
 
 use std::sync::Arc;
 
-use astrarium_render::{ChartRenderer as _, HelmHome, RenderRequest, Renderers};
+use serde_json::Value;
+
+use astrarium_render::{HelmHome, RenderRequest, Renderers};
+use astrarium_suite::ChartVersion;
 use astrarium_suite::Manifest;
 use astrarium_toolchain::command::RealCommandRunner;
 use miette::{IntoDiagnostic, Result, miette};
 
 use crate::cli::RenderArgs;
 
-use super::require_manifest;
+use crate::commands;
 
 /// Renders one app into a packaged Helm chart and prints a summary.
 pub(crate) async fn run(manifest: Option<&Manifest>, args: &RenderArgs) -> Result<()> {
-    let manifest = require_manifest(manifest, "render")?;
+    use astrarium_render::ChartRenderer as _;
+
+    let manifest = commands::require_manifest(manifest, "render")?;
     let app = manifest.app(&args.app).ok_or_else(|| {
         miette!(
             "app {:?} is not declared in {}",
@@ -40,7 +45,7 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &RenderArgs) -> Resul
     request.chart_version = args
         .chart_version
         .as_deref()
-        .map(str::parse)
+        .map(str::parse::<ChartVersion>)
         .transpose()
         .into_diagnostic()?;
     let home = HelmHome::temporary().into_diagnostic()?;
@@ -61,7 +66,7 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &RenderArgs) -> Resul
     Ok(())
 }
 
-fn values_summary(values: &serde_json::Value) -> String {
+fn values_summary(values: &Value) -> String {
     let Some(values) = values.as_object() else {
         return "not a mapping".to_owned();
     };

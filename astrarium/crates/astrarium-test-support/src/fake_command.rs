@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::process::ExitStatus;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use astrarium_suite::BoxFuture;
@@ -49,19 +49,23 @@ impl FakeCommandRunner {
     /// Queues a successful `stdout` response for the next invocation whose
     /// arguments contain `needle`.
     pub fn push_output_for(&self, needle: impl Into<String>, stdout: impl Into<String>) {
-        self.push(Some(needle.into()), FakeResponse::Output(stdout.into()));
+        let needle: String = needle.into();
+        let stdout: String = stdout.into();
+        self.push(Some(needle), FakeResponse::Output(stdout));
     }
 
     /// Queues a successful `stdout` response for the next invocation,
     /// regardless of its arguments.
     pub fn push_output(&self, stdout: impl Into<String>) {
-        self.push(None, FakeResponse::Output(stdout.into()));
+        let stdout: String = stdout.into();
+        self.push(None, FakeResponse::Output(stdout));
     }
 
     /// Queues an error for the next invocation whose arguments contain
     /// `needle`.
     pub fn push_error_for(&self, needle: impl Into<String>, error: CommandError) {
-        self.push(Some(needle.into()), FakeResponse::Error(error));
+        let needle: String = needle.into();
+        self.push(Some(needle), FakeResponse::Error(error));
     }
 
     /// Queues an error for the next invocation, regardless of its arguments.
@@ -105,7 +109,7 @@ impl FakeCommandRunner {
     }
 
     fn lock(&self) -> MutexGuard<'_, FakeCommandState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().expect("command runner mutex poisoned")
     }
 }
 

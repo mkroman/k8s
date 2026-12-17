@@ -5,11 +5,11 @@
 //! `serde_json::Value` so booleans, integers and floats reach Argo CD with
 //! their original JSON types.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use astrarium_suite::documents::json_type;
+use astrarium_suite::documents;
 
 use crate::error::RenderError;
 
@@ -56,7 +56,7 @@ pub fn load_values_file(path: &Path) -> Result<Map<String, Value>, RenderError> 
             path: path.display().to_string(),
             message: format!(
                 "the document root must be a mapping, found {}",
-                json_type(&other)
+                documents::json_type(&other)
             ),
         }),
     }
@@ -73,7 +73,7 @@ pub fn load_values_file(path: &Path) -> Result<Map<String, Value>, RenderError> 
 /// the inline values are not a JSON object.
 pub fn merged_values(
     common_values: Option<&Path>,
-    values_files: &[std::path::PathBuf],
+    values_files: &[PathBuf],
     inline_values: &Value,
 ) -> Result<Value, RenderError> {
     let mut merged = Map::new();
@@ -91,7 +91,7 @@ pub fn merged_values(
                 path: "<inline>".to_owned(),
                 message: format!(
                     "inline values must be a mapping, found {}",
-                    json_type(other)
+                    documents::json_type(other)
                 ),
             });
         }

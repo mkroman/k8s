@@ -8,13 +8,14 @@ use serde_json::json;
 
 use astrarium_kube::argocd::{ApplicationStatus, HealthStatus, OperationState, SyncStatus};
 use astrarium_kube::kube::{
-    ApplyOptions, DeleteOptions, KubeApi, KubeError, LogRequest, ResourceKey, ResourceType,
+    ApplyOptions, DeleteOptions, KubeApi, KubeError, LogRequest, ObjectReference, ProxyRequest,
+    ResourceKey, ResourceType,
 };
-use astrarium_suite::{AppName, NamespaceName};
+use astrarium_suite::{AppName, BoxFuture, NamespaceName};
 
 use super::DiagnosticsCollector;
 use super::app::ApplicationSummary;
-use super::parse::{parse_event, parse_pod, parse_pod_object};
+use super::parse;
 use crate::diagnostics::report::{AppRequest, DiagnosticsRequest, ResourceDiagnostic};
 use crate::telemetry::RunResult;
 
@@ -50,14 +51,11 @@ impl KubeApi for FakeKube {
         _key: ResourceKey,
         _object: DynamicObject,
         _options: ApplyOptions,
-    ) -> astrarium_suite::BoxFuture<'_, Result<DynamicObject, KubeError>> {
+    ) -> BoxFuture<'_, Result<DynamicObject, KubeError>> {
         Box::pin(async { panic!("apply is not used by diagnostics tests") })
     }
 
-    fn get(
-        &self,
-        key: ResourceKey,
-    ) -> astrarium_suite::BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
+    fn get(&self, key: ResourceKey) -> BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
         Box::pin(async move {
             Ok(self
                 .applications
@@ -72,15 +70,12 @@ impl KubeApi for FakeKube {
 
     fn get_object(
         &self,
-        _reference: astrarium_kube::kube::ObjectReference,
-    ) -> astrarium_suite::BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
+        _reference: ObjectReference,
+    ) -> BoxFuture<'_, Result<Option<DynamicObject>, KubeError>> {
         Box::pin(async { Ok(None) })
     }
 
-    fn service_proxy(
-        &self,
-        _request: astrarium_kube::kube::ProxyRequest,
-    ) -> astrarium_suite::BoxFuture<'_, Result<String, KubeError>> {
+    fn service_proxy(&self, _request: ProxyRequest) -> BoxFuture<'_, Result<String, KubeError>> {
         Box::pin(async { Ok(String::new()) })
     }
 
@@ -89,7 +84,7 @@ impl KubeApi for FakeKube {
         resource: ResourceType,
         namespace: Option<String>,
         _label_selector: Option<String>,
-    ) -> astrarium_suite::BoxFuture<'_, Result<Vec<DynamicObject>, KubeError>> {
+    ) -> BoxFuture<'_, Result<Vec<DynamicObject>, KubeError>> {
         Box::pin(async move {
             let namespace = namespace.unwrap_or_default();
             let objects = match resource.kind {
@@ -105,14 +100,11 @@ impl KubeApi for FakeKube {
         &self,
         _key: ResourceKey,
         _options: DeleteOptions,
-    ) -> astrarium_suite::BoxFuture<'_, Result<(), KubeError>> {
+    ) -> BoxFuture<'_, Result<(), KubeError>> {
         Box::pin(async { Ok(()) })
     }
 
-    fn logs(
-        &self,
-        request: LogRequest,
-    ) -> astrarium_suite::BoxFuture<'_, Result<String, KubeError>> {
+    fn logs(&self, request: LogRequest) -> BoxFuture<'_, Result<String, KubeError>> {
         Box::pin(async move {
             let key = log_key(
                 &request.namespace,
@@ -277,7 +269,7 @@ fn request() -> DiagnosticsRequest {
 #[test]
 fn parse_pod_object_decodes_pods_and_rejects_malformed_objects() {
     let valid = argo_pod("alpha-pod", "app");
-    let pod = parse_pod_object(&valid).expect("decoded pod");
+    let pod = parse::parse_pod_object(&valid).expect("decoded pod");
     assert_eq!(pod.metadata.name.as_deref(), Some("alpha-pod"));
 
     let malformed_pod: DynamicObject = serde_json::from_value(json!({
@@ -287,8 +279,8 @@ fn parse_pod_object_decodes_pods_and_rejects_malformed_objects() {
         "spec": "not-a-spec"
     }))
     .expect("malformed pod object");
-    assert!(parse_pod_object(&malformed_pod).is_none());
-    assert!(parse_pod(&malformed_pod).is_none());
+    assert!(parse::parse_pod_object(&malformed_pod).is_none());
+    assert!(parse::parse_pod(&malformed_pod).is_none());
 
     let malformed_event: DynamicObject = serde_json::from_value(json!({
         "apiVersion": "v1",
@@ -297,7 +289,7 @@ fn parse_pod_object_decodes_pods_and_rejects_malformed_objects() {
         "involvedObject": "not-an-object"
     }))
     .expect("malformed event object");
-    assert!(parse_event(&malformed_event).is_none());
+    assert!(parse::parse_event(&malformed_event).is_none());
 
     let unnamed: DynamicObject = serde_json::from_value(json!({
         "apiVersion": "v1",
@@ -305,8 +297,8 @@ fn parse_pod_object_decodes_pods_and_rejects_malformed_objects() {
         "metadata": {}
     }))
     .expect("unnamed pod object");
-    assert!(parse_pod_object(&unnamed).is_some());
-    assert!(parse_pod(&unnamed).is_none());
+    assert!(parse::parse_pod_object(&unnamed).is_some());
+    assert!(parse::parse_pod(&unnamed).is_none());
 }
 
 #[test]

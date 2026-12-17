@@ -62,11 +62,13 @@ pub(super) fn write_chart(directory: &Path, name: &str) {
 }
 
 /// The repository checkout that contains `astrarium.toml`.
+#[must_use]
 pub(super) fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
 /// Renders resource kinds as `(group, kind)` pairs for assertions.
+#[must_use]
 pub(super) fn kinds(kinds: &[ResourceKind]) -> Vec<(&str, &str)> {
     kinds
         .iter()

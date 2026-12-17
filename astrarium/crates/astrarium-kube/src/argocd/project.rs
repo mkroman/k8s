@@ -1,6 +1,6 @@
 //! Argo CD `AppProject` builders.
 
-use astrarium_suite::manifest::ProjectSpec;
+use astrarium_suite::manifest::{ProjectSpec, ResourceKind as ManifestResourceKind};
 
 use super::resources::{AppProject, AppProjectSpec, ApplicationDestination, ResourceKind};
 
@@ -68,7 +68,7 @@ impl From<&ProjectSpec> for AppProjectSpec {
     }
 }
 
-fn resource_kinds(kinds: &[astrarium_suite::manifest::ResourceKind]) -> Vec<ResourceKind> {
+fn resource_kinds(kinds: &[ManifestResourceKind]) -> Vec<ResourceKind> {
     kinds
         .iter()
         .map(|resource| ResourceKind {

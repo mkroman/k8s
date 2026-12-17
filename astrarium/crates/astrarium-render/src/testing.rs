@@ -12,5 +12,5 @@ use astrarium_suite::ChartVersion;
 /// Parses a chart version in tests without repeating the error handling.
 #[must_use]
 pub(crate) fn version(value: &str) -> ChartVersion {
-    value.parse().expect("chart version")
+    value.parse::<ChartVersion>().expect("chart version")
 }

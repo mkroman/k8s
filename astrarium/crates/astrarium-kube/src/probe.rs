@@ -19,7 +19,7 @@ use thiserror::Error;
 
 use astrarium_suite::manifest::{AppSpec, PrometheusTargets, ResourceRef};
 
-use crate::kube::{KubeApi, ObjectReference, ProxyRequest};
+use crate::kube::{KubeApi, KubeError, ObjectReference, ProxyRequest};
 
 const PROMETHEUS_TARGETS_PATH: &str = "/api/v1/targets?state=active";
 
@@ -68,7 +68,7 @@ pub enum ProbeError {
     TargetsDown(String),
     /// The Kubernetes API request failed.
     #[error(transparent)]
-    Kube(#[from] crate::kube::KubeError),
+    Kube(#[from] KubeError),
 }
 
 /// Runs every generic check declared by an app.

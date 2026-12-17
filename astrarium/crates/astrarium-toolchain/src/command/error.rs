@@ -1,5 +1,6 @@
 //! Failures from spawning or running external commands.
 
+use std::io;
 use std::process::ExitStatus;
 use std::time::Duration;
 
@@ -15,7 +16,7 @@ pub enum CommandError {
         command: String,
         /// The underlying I/O error.
         #[source]
-        source: std::io::Error,
+        source: io::Error,
     },
     /// The command exceeded its timeout.
     #[error("command timed out after {timeout:?}: {command}")]

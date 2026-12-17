@@ -174,9 +174,15 @@ fn table_row(output: &mut String, field: &str, value: &str) {
 
 /// Escapes a value for a single Markdown table cell.
 fn table_cell(value: &str) -> String {
-    redact::text(value)
-        .replace('|', "\\|")
-        .replace(['\r', '\n'], " ")
+    let mut escaped = String::with_capacity(value.len());
+    for character in redact::text(value).chars() {
+        match character {
+            '|' => escaped.push_str("\\|"),
+            '\r' | '\n' => escaped.push(' '),
+            other => escaped.push(other),
+        }
+    }
+    escaped
 }
 
 fn log_detail(output: &mut String, summary: &str, log: &str) {

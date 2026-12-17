@@ -1,5 +1,7 @@
 //! Renderer and external-tool settings.
 
+use std::time::Duration;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -52,7 +54,7 @@ fn default_kind() -> String {
 }
 
 const fn default_render_timeout() -> HumanDuration {
-    HumanDuration::new(std::time::Duration::from_secs(600))
+    HumanDuration::new(Duration::from_secs(600))
 }
 
 impl Default for RenderConfig {

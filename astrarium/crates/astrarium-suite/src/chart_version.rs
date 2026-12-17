@@ -1,10 +1,11 @@
 //! Semantic Helm chart versions.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
-use semver::Version;
+use semver::{Error as SemverError, Version};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// A semantic Helm chart version.
@@ -33,7 +34,7 @@ impl fmt::Display for ChartVersion {
 }
 
 impl FromStr for ChartVersion {
-    type Err = semver::Error;
+    type Err = SemverError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         Version::parse(value).map(Self)
@@ -46,13 +47,13 @@ impl<'de> Deserialize<'de> for ChartVersion {
         D: Deserializer<'de>,
     {
         let value = String::deserialize(deserializer)?;
-        value.parse().map_err(serde::de::Error::custom)
+        value.parse::<Self>().map_err(serde::de::Error::custom)
     }
 }
 
 impl JsonSchema for ChartVersion {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "ChartVersion".into()
+    fn schema_name() -> Cow<'static, str> {
+        Cow::Borrowed("ChartVersion")
     }
 
     fn json_schema(_generator: &mut SchemaGenerator) -> Schema {
@@ -75,16 +76,21 @@ mod tests {
     where
         T: Serialize + serde::de::DeserializeOwned,
     {
-        let source = toml::to_string(&Named { name: value }).unwrap();
-        toml::from_str::<Named<T>>(&source).unwrap().name
+        let source = toml::to_string(&Named { name: value }).expect("serialize TOML");
+        toml::from_str::<Named<T>>(&source)
+            .expect("serialize TOML")
+            .name
     }
 
     #[test]
     fn chart_versions_reject_invalid_values_on_deserialize() {
         for input in ["", "1.2", "1.2.3.4", "v1.2.3", "not-a-version"] {
-            let source = toml::to_string(&Named { name: input }).unwrap();
-            let error = toml::from_str::<Named<ChartVersion>>(&source).unwrap_err();
-            let expected = Version::parse(input).unwrap_err().to_string();
+            let source = toml::to_string(&Named { name: input }).expect("serialize TOML");
+            let error = toml::from_str::<Named<ChartVersion>>(&source)
+                .expect_err("invalid chart version rejected");
+            let expected = Version::parse(input)
+                .expect_err("fixture version is invalid")
+                .to_string();
             let message = error.to_string();
             assert!(message.contains(&expected), "{message}");
         }
@@ -93,8 +99,9 @@ mod tests {
     #[test]
     fn chart_versions_round_trip_through_serde() {
         for input in ["0.0.0", "0.1.0", "1.2.3-rc.1"] {
-            let version =
-                round_trip_through_toml(ChartVersion::new(Version::parse(input).unwrap()));
+            let version = round_trip_through_toml(ChartVersion::new(
+                Version::parse(input).expect("parse chart version"),
+            ));
             assert_eq!(version.to_string(), input);
         }
     }

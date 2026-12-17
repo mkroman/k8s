@@ -86,8 +86,8 @@ impl ChartMetadata {
         // Argo CD targetRevision use the canonical semantic version.
         let normalized = version.strip_prefix('v').unwrap_or(version);
         normalized
-            .parse()
-            .map_err(|error: semver::Error| RenderError::Chart {
+            .parse::<ChartVersion>()
+            .map_err(|error| RenderError::Chart {
                 path: chart_directory.join("Chart.yaml"),
                 message: format!("version {version:?} is not a semantic version: {error}"),
             })
@@ -144,12 +144,13 @@ pub(crate) fn repositories_for_chart(
 }
 
 fn generated_repository_name(url: &str) -> String {
+    use std::fmt::Write as _;
+
     use sha2::{Digest, Sha256};
 
     let digest = Sha256::digest(url.as_bytes());
     let mut suffix = String::with_capacity(16);
     for byte in &digest[..8] {
-        use std::fmt::Write as _;
         let _ = write!(suffix, "{byte:02x}");
     }
     format!("astrarium-{suffix}")
@@ -200,7 +201,10 @@ dependencies:
         let metadata = ChartMetadata::load(directory.path()).expect("metadata");
         assert_eq!(metadata.name, "demo");
         assert_eq!(
-            metadata.version(directory.path()).unwrap().to_string(),
+            metadata
+                .version(directory.path())
+                .expect("read chart version")
+                .to_string(),
             "1.2.3"
         );
         assert_eq!(

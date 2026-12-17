@@ -6,7 +6,7 @@ use thiserror::Error;
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("invalid {kind} {value:?}: {reason}")]
 pub struct ValueError {
-    /// The kind of value that was rejected, for example `app`.
+    /// The kind of value that was rejected, for example `app name`.
     pub kind: &'static str,
     /// The rejected value.
     pub value: String,
@@ -15,6 +15,7 @@ pub struct ValueError {
 }
 
 impl ValueError {
+    #[must_use]
     pub(crate) fn new(kind: &'static str, value: &str, reason: &'static str) -> Self {
         Self {
             kind,

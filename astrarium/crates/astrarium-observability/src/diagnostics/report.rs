@@ -184,10 +184,11 @@ impl AppRequest {
         phase: impl Into<String>,
         result: RunResult,
     ) -> Self {
+        let phase: String = phase.into();
         Self {
             app,
             namespace,
-            phase: phase.into(),
+            phase,
             result,
             message: None,
             resources: Vec::new(),
@@ -197,7 +198,8 @@ impl AppRequest {
     /// Adds a human-readable failure message.
     #[must_use]
     pub fn with_message(mut self, message: impl Into<String>) -> Self {
-        self.message = Some(message.into());
+        let message: String = message.into();
+        self.message = Some(message);
         self
     }
 
@@ -224,9 +226,11 @@ impl DiagnosticsRequest {
     /// Creates a request for a run.
     #[must_use]
     pub fn new(run_id: impl Into<String>, summary: impl Into<String>) -> Self {
+        let run_id: String = run_id.into();
+        let summary: String = summary.into();
         Self {
-            run_id: run_id.into(),
-            summary: summary.into(),
+            run_id,
+            summary,
             apps: Vec::new(),
         }
     }

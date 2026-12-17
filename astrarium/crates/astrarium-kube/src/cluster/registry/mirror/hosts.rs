@@ -38,7 +38,7 @@ pub(in super::super) fn endpoint_host(endpoint: &str) -> Option<String> {
 }
 
 fn resolve_endpoint(endpoint: &str, host: &str, upstream: &str) -> Result<String, ClusterError> {
-    let endpoint = endpoint.replace(HOST_PLACEHOLDER, host);
+    let endpoint = substitute_host(endpoint, host);
     let endpoint_url = Url::parse(&endpoint).map_err(|error| {
         ClusterError::Registry(format!(
             "mirror endpoint {endpoint:?} for {upstream} is not a URL: {error}"
@@ -50,6 +50,17 @@ fn resolve_endpoint(endpoint: &str, host: &str, upstream: &str) -> Result<String
         )));
     }
     Ok(endpoint)
+}
+
+fn substitute_host(endpoint: &str, host: &str) -> String {
+    let mut rendered = String::with_capacity(endpoint.len());
+    for (index, part) in endpoint.split(HOST_PLACEHOLDER).enumerate() {
+        if index > 0 {
+            rendered.push_str(host);
+        }
+        rendered.push_str(part);
+    }
+    rendered
 }
 
 fn validate_upstream(upstream: &str) -> Result<(), ClusterError> {

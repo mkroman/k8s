@@ -9,12 +9,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use serde_json::Value;
 
 use astrarium_suite::manifest::RegistryMirror;
 
-use super::mirror::{MirrorMount, endpoint_host};
+use super::mirror as mirror_config;
+use super::mirror::MirrorMount;
 use crate::cluster::ClusterError;
 
 /// Environment variable pointing at a plain Docker config.json whose
@@ -43,7 +44,7 @@ fn auth_hosts(mirrors: &[RegistryMirror]) -> BTreeSet<String> {
             hosts.insert("registry-1.docker.io".to_owned());
             hosts.insert("index.docker.io".to_owned());
         }
-        if let Some(host) = endpoint_host(&mirror.endpoint) {
+        if let Some(host) = mirror_config::endpoint_host(&mirror.endpoint) {
             hosts.insert(host);
         }
     }
@@ -56,8 +57,10 @@ pub(super) fn write_auth_file(
     user: &str,
     password: &str,
 ) -> Result<(), ClusterError> {
+    use base64::Engine as _;
+
     let encoded = STANDARD.encode(format!("{user}:{password}"));
-    let auths: BTreeMap<String, serde_json::Value> = auth_hosts(mirrors)
+    let auths: BTreeMap<String, Value> = auth_hosts(mirrors)
         .into_iter()
         .map(|host| (host, serde_json::json!({ "auth": encoded.clone() })))
         .collect();
@@ -66,8 +69,10 @@ pub(super) fn write_auth_file(
     fs::write(path, contents).map_err(|source| ClusterError::io(path, source))?;
     #[cfg(unix)]
     {
+        use std::fs::Permissions;
         use std::os::unix::fs::PermissionsExt as _;
-        let permissions = fs::Permissions::from_mode(0o600);
+
+        let permissions = Permissions::from_mode(0o600);
         fs::set_permissions(path, permissions).map_err(|source| ClusterError::io(path, source))?;
     }
     Ok(())
@@ -111,7 +116,7 @@ mod tests {
         ];
 
         write_auth_file(&path, &mirrors, "user", "password").expect("auth file");
-        let contents: serde_json::Value =
+        let contents: Value =
             serde_json::from_slice(&fs::read(&path).expect("read")).expect("json");
         let auths = contents["auths"].as_object().expect("auths");
         for host in [

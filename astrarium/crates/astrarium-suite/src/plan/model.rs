@@ -1,0 +1,198 @@
+//! Plan model and selection values.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::manifest::ManifestError;
+use crate::{AppName, Revision, ValueError};
+
+/// Why an app is part of a plan.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind", content = "detail")]
+pub enum SelectionReason {
+    /// The app was selected on the command line.
+    Explicit,
+    /// Every app in the suite was selected.
+    All,
+    /// A file under the app's source, watch, or values paths changed.
+    Changed(Vec<PathBuf>),
+    /// A path shared by every app changed.
+    SharedChanged(Vec<PathBuf>),
+    /// The app failed, was cancelled or was skipped in a previous run.
+    PreviousRun(PreviousRunStatus),
+    /// The app is a prerequisite of another selected app.
+    DependencyOf(AppName),
+}
+
+impl fmt::Display for SelectionReason {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Explicit => formatter.write_str("explicit"),
+            Self::All => formatter.write_str("all apps"),
+            Self::Changed(paths) => write!(formatter, "changed ({})", display_paths(paths)),
+            Self::SharedChanged(paths) => {
+                write!(formatter, "shared change ({})", display_paths(paths))
+            }
+            Self::PreviousRun(status) => write!(formatter, "previous run {}", status.as_str()),
+            Self::DependencyOf(app) => write!(formatter, "required by {app}"),
+        }
+    }
+}
+
+fn display_paths(paths: &[PathBuf]) -> String {
+    const MAX_PATHS: usize = 3;
+    let mut parts = paths
+        .iter()
+        .take(MAX_PATHS)
+        .map(|path| path.display().to_string())
+        .collect::<Vec<_>>();
+    if paths.len() > MAX_PATHS {
+        parts.push(format!("+{} more", paths.len() - MAX_PATHS));
+    }
+    parts.join(", ")
+}
+
+/// The result of an app in a previous run, as reported by CI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviousRunStatus {
+    /// The app passed.
+    Success,
+    /// The app failed.
+    Failure,
+    /// The app was cancelled.
+    Cancelled,
+    /// The app was skipped.
+    Skipped,
+    /// The CI provider reported a status Astrarium does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+impl PreviousRunStatus {
+    /// Returns true when a previous result should force a rerun.
+    #[must_use]
+    pub const fn needs_rerun(self) -> bool {
+        !matches!(self, Self::Success)
+    }
+
+    /// Returns the status as a lowercase word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::Failure => "failure",
+            Self::Cancelled => "cancelled",
+            Self::Skipped => "skipped",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Previous-run results supplied by CI.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreviousResults {
+    /// The head revision of the previous run.
+    pub head_sha: Option<String>,
+    /// The per-app results.
+    #[serde(default)]
+    pub apps: BTreeMap<String, PreviousRunStatus>,
+}
+
+/// A request to select apps.
+#[derive(Clone, Debug, Default)]
+pub struct SelectionRequest {
+    /// The explicit diff base, if any.
+    pub base: Option<Revision>,
+    /// The head revision, if any. Defaults to `HEAD`.
+    pub head: Option<Revision>,
+    /// Path to the previous-run JSON.
+    pub previous_results: Option<PathBuf>,
+    /// Explicit apps selected on the command line.
+    pub apps: Vec<AppName>,
+    /// Select every app.
+    pub all: bool,
+}
+
+impl SelectionRequest {
+    /// Returns the requested head revision, defaulting to `HEAD`.
+    #[must_use]
+    pub fn head_or_default(&self) -> Revision {
+        self.head.clone().unwrap_or_else(Revision::head)
+    }
+}
+
+/// An app in a plan, with the reason it was selected and its sync wave.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlannedApp {
+    /// The app name.
+    pub name: AppName,
+    /// Why the app is in the plan.
+    pub reason: SelectionReason,
+    /// The sync wave derived from dependency depth.
+    pub wave: i32,
+    /// The app's direct prerequisites.
+    pub requires: Vec<AppName>,
+}
+
+/// The selected suite.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    /// The diff base, when known. `None` means the diff was taken against an
+    /// empty tree, for example for a repository's first commit.
+    pub base: Option<Revision>,
+    /// The head revision.
+    pub head: Revision,
+    /// The apps in dependency order (prerequisites first).
+    pub apps: Vec<PlannedApp>,
+}
+
+impl Plan {
+    /// Returns an iterator over app names in dependency order.
+    pub fn names(&self) -> impl Iterator<Item = &str> + '_ {
+        self.apps.iter().map(|app| app.name.as_str())
+    }
+
+    /// Returns true when at least one app is selected.
+    #[must_use]
+    pub const fn has_apps(&self) -> bool {
+        !self.apps.is_empty()
+    }
+}
+
+/// An error while building a plan.
+#[derive(Debug, Error)]
+pub enum PlanError {
+    /// The manifest is invalid.
+    #[error(transparent)]
+    Manifest(#[from] ManifestError),
+    /// A semantic value, such as a resolved revision, is invalid.
+    #[error(transparent)]
+    Value(#[from] ValueError),
+    /// A requested app is not declared.
+    #[error("unknown app {0:?}")]
+    UnknownApp(String),
+    /// `--all` and `--app` were both supplied.
+    #[error("select either every app or specific apps, not both")]
+    ConflictingSelection,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PreviousResults, PreviousRunStatus};
+
+    #[test]
+    fn previous_run_status_parses_unknown_values() {
+        let results: PreviousResults =
+            serde_json::from_str(r#"{"head_sha": "abc", "apps": {"alpha": "timed_out"}}"#)
+                .expect("deserialize JSON");
+        assert_eq!(results.apps["alpha"], PreviousRunStatus::Unknown);
+        assert!(results.apps["alpha"].needs_rerun());
+        assert!(!PreviousRunStatus::Success.needs_rerun());
+    }
+}

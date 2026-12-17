@@ -1,5 +1,7 @@
 //! Options for one suite run and the cluster lifecycle they select.
 
+use astrarium_observability::telemetry;
+
 /// The lifecycle of the kind cluster used by one run.
 ///
 /// The command front ends resolve the CLI flags and the manifest's
@@ -58,6 +60,16 @@ pub struct RunOptions {
     pub fast_fail: bool,
     /// The unique run ID, shared with telemetry and diagnostics.
     pub run_id: String,
+}
+
+impl Default for RunOptions {
+    fn default() -> Self {
+        Self {
+            cluster: ClusterMode::default(),
+            fast_fail: false,
+            run_id: telemetry::new_run_id(),
+        }
+    }
 }
 
 #[cfg(test)]

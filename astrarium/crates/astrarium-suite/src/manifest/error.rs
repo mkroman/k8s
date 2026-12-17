@@ -84,8 +84,7 @@ pub enum ManifestError {
 impl ManifestError {
     /// Builds an [`ManifestError::Invalid`] with a human-readable message.
     pub(super) fn invalid(message: impl Into<String>) -> Self {
-        Self::Invalid {
-            message: message.into(),
-        }
+        let message: String = message.into();
+        Self::Invalid { message }
     }
 }

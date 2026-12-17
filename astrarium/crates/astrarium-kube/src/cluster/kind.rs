@@ -1,4 +1,4 @@
-//! kind cluster creation, reuse, listing and deletion.
+//! Kind cluster creation, reuse, listing and deletion.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,8 @@ use astrarium_toolchain::command::{CommandOutput, CommandRunner, CommandSpec, To
 use super::ClusterError;
 use super::ClusterOptions;
 use super::kind_config;
-use super::registry::{self, MirrorMount, resolve_registry_host};
+use super::registry;
+use super::registry::MirrorMount;
 
 /// How long kind may take to create a cluster.
 const CREATE_WAIT: Duration = Duration::from_secs(180);
@@ -72,11 +73,13 @@ pub struct KindCluster<R> {
 
 impl<R> KindCluster<R> {
     /// Creates a cluster manager that invokes kind through `runner`.
+    #[must_use]
     pub const fn new(runner: R) -> Self {
         Self { runner }
     }
 
     /// Returns the command runner.
+    #[must_use]
     pub const fn runner(&self) -> &R {
         &self.runner
     }
@@ -275,7 +278,7 @@ fn prepare_registry_mounts(
     if !options.registry_enabled || options.mirrors.is_empty() {
         return Ok(Vec::new());
     }
-    let host = resolve_registry_host(options.registry_host.as_deref().unwrap_or("auto"))?;
+    let host = registry::resolve_registry_host(options.registry_host.as_deref().unwrap_or("auto"))?;
     registry::prepare(work_dir, &host, &options.mirrors)
 }
 

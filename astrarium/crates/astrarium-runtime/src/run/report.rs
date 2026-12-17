@@ -1,6 +1,5 @@
 //! Per-app results, the run report and its summary.
 
-use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -39,6 +38,8 @@ impl RunReport {
     /// Renders a concise human-readable summary.
     #[must_use]
     pub fn summary(&self) -> String {
+        use std::fmt::Write as _;
+
         let mut output = format!("Astrarium run: {}\n", self.cluster);
         for app in &self.apps {
             let _ = writeln!(

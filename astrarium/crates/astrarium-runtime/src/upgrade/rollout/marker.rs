@@ -2,7 +2,8 @@
 
 use astrarium_kube::kube::{DEFAULT_EXEC_TIMEOUT, ExecOutput, ExecRequest, KubeApi};
 
-use crate::upgrade::{error::UpgradeError, names::marker_path};
+use crate::upgrade::error::UpgradeError;
+use crate::upgrade::names;
 
 /// Executes `command` in the rollout pod's container.
 async fn exec_in_pod(
@@ -32,7 +33,7 @@ pub(super) async fn write_marker(
     container: &str,
     data_path: &str,
 ) -> Result<(), UpgradeError> {
-    let marker = marker_path(data_path);
+    let marker = names::marker_path(data_path);
     let output = exec_in_pod(
         kube,
         namespace,
@@ -62,7 +63,7 @@ pub(super) async fn verify_marker(
     container: &str,
     data_path: &str,
 ) -> Result<(), UpgradeError> {
-    let marker = marker_path(data_path);
+    let marker = names::marker_path(data_path);
     let output = exec_in_pod(
         kube,
         namespace,

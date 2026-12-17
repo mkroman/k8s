@@ -4,15 +4,31 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::super::CatalogError;
-use super::super::index::destination_namespace;
-use super::super::model::{CatalogApplication, CatalogProject, E2eApp};
-use super::AppConversion;
-use super::e2e::{prometheus_targets, resource_ref, stale_probe_resources};
-use super::source::resolve_source;
-use super::sync_policy::sync_policy;
-use super::upgrade::upgrade_spec;
+use super::super::index;
+use super::super::index::{Indexed, ProjectIndex};
+use super::super::model::{CatalogApplication, CatalogProject, CatalogUpgradeDefaults, E2eApp};
+use super::e2e;
+use super::source;
+use super::sync_policy;
+use super::upgrade;
 use crate::manifest::{AppSpec, HelmOptions, KustomizeOptions};
 use crate::{AppName, NamespaceName, ProjectName};
+
+/// Shared conversion inputs for the e2e-selected catalogue applications.
+pub(in crate::manifest::catalog) struct AppConversion<'catalog> {
+    /// Repository root that application sources are resolved against.
+    pub(in crate::manifest::catalog) root: &'catalog Path,
+    /// Production catalogue path used in missing-application errors.
+    pub(in crate::manifest::catalog) apps_path: &'catalog Path,
+    /// Defaults inherited by application upgrade tests.
+    pub(in crate::manifest::catalog) upgrade_defaults: &'catalog CatalogUpgradeDefaults,
+    /// Helm values file shared by every converted application.
+    pub(in crate::manifest::catalog) common_values: Option<&'catalog Path>,
+    /// Indexed production applications, including applicationSet elements.
+    pub(in crate::manifest::catalog) applications: &'catalog Indexed<CatalogApplication>,
+    /// Indexed production projects referenced by the applications.
+    pub(in crate::manifest::catalog) projects: &'catalog ProjectIndex,
+}
 
 impl AppConversion<'_> {
     /// Looks up the production application and project for `name`.
@@ -56,8 +72,8 @@ impl AppConversion<'_> {
         e2e: &E2eApp,
     ) -> Result<AppSpec, CatalogError> {
         let (application, project) = self.resolve(name)?;
-        let namespace = destination_namespace(application, project)?;
-        let source = resolve_source(self.root, application, name)?;
+        let namespace = index::destination_namespace(application, project)?;
+        let source = source::resolve_source(self.root, application, name)?;
 
         Ok(AppSpec {
             name: AppName::new(name)?,
@@ -77,27 +93,27 @@ impl AppConversion<'_> {
             upgrade: e2e
                 .upgrade
                 .as_ref()
-                .map(|upgrade| upgrade_spec(name, upgrade, self.upgrade_defaults))
+                .map(|spec| upgrade::upgrade_spec(name, spec, self.upgrade_defaults))
                 .transpose()?,
             requires_fresh_image: e2e.requires_fresh_image,
             requires_containerd_config: e2e.requires_containerd_config,
             stale_probe_resources: e2e
                 .stale_probe_resources
                 .as_ref()
-                .map(stale_probe_resources)
+                .map(e2e::stale_probe_resources)
                 .transpose()?,
             resources: e2e
                 .resources
                 .iter()
-                .map(resource_ref)
+                .map(e2e::resource_ref)
                 .collect::<Result<_, _>>()?,
             prometheus_targets: e2e
                 .prometheus_targets
                 .as_ref()
-                .map(prometheus_targets)
+                .map(e2e::prometheus_targets)
                 .transpose()?,
             timeout_seconds: e2e.timeout_seconds,
-            sync_policy: sync_policy(application, e2e.retry_limit),
+            sync_policy: sync_policy::sync_policy(application, e2e.retry_limit),
             annotations: application.annotations.clone(),
             helm: HelmOptions::default(),
             kustomize: KustomizeOptions::default(),

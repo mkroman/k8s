@@ -6,6 +6,8 @@
 
 use std::collections::BTreeMap;
 
+use serde_json::Value;
+
 use astrarium_suite::ChartVersion;
 use astrarium_suite::manifest::{AppSpec, Manifest, SyncPolicySpec};
 
@@ -31,7 +33,7 @@ pub struct PublishedChart {
     /// The exact chart version.
     pub version: ChartVersion,
     /// The values passed as `source.helm.valuesObject`.
-    pub values: serde_json::Value,
+    pub values: Value,
 }
 
 impl PublishedChart {
@@ -41,11 +43,13 @@ impl PublishedChart {
         repository_url: impl Into<String>,
         chart_name: impl Into<String>,
         version: ChartVersion,
-        values: serde_json::Value,
+        values: Value,
     ) -> Self {
+        let repository_url: String = repository_url.into();
+        let chart_name: String = chart_name.into();
         Self {
-            repository_url: repository_url.into(),
-            chart_name: chart_name.into(),
+            repository_url,
+            chart_name,
             version,
             values,
         }
@@ -80,13 +84,15 @@ impl ApplicationSpec {
                 name: None,
                 namespace: app.namespace.to_string(),
             },
-            sync_policy: Some(ApplicationSyncPolicy::from(&app.sync_policy)),
+            sync_policy: Some(ApplicationSyncPolicy::from_sync_policy(&app.sync_policy)),
         }
     }
 }
 
-impl From<&SyncPolicySpec> for ApplicationSyncPolicy {
-    fn from(policy: &SyncPolicySpec) -> Self {
+impl ApplicationSyncPolicy {
+    /// Converts a native sync policy definition.
+    #[must_use]
+    pub fn from_sync_policy(policy: &SyncPolicySpec) -> Self {
         Self {
             automated: policy.automated.then_some(AutomatedSync {
                 prune: policy.prune,
@@ -103,6 +109,12 @@ impl From<&SyncPolicySpec> for ApplicationSyncPolicy {
                 },
             }),
         }
+    }
+}
+
+impl From<&SyncPolicySpec> for ApplicationSyncPolicy {
+    fn from(policy: &SyncPolicySpec) -> Self {
+        Self::from_sync_policy(policy)
     }
 }
 
@@ -172,7 +184,7 @@ pub fn sync_wave(application: &Application) -> i32 {
         .annotations
         .as_ref()
         .and_then(|annotations| annotations.get(SYNC_WAVE_ANNOTATION))
-        .and_then(|wave| wave.parse().ok())
+        .and_then(|wave| wave.parse::<i32>().ok())
         .unwrap_or(0)
 }
 
@@ -188,7 +200,7 @@ mod tests {
     use super::*;
 
     fn version(value: &str) -> ChartVersion {
-        value.parse().expect("chart version")
+        value.parse::<ChartVersion>().expect("chart version")
     }
 
     const MANIFEST: &str = r#"
@@ -315,6 +327,10 @@ requires = ["demo"]
             DEFAULT_DESTINATION_SERVER,
             1,
         );
-        assert_eq!(sync_wave(&annotated_resource), -5);
+        assert_eq!(
+            sync_wave(&annotated_resource),
+            -5,
+            "the manifest annotation must win over the computed wave"
+        );
     }
 }

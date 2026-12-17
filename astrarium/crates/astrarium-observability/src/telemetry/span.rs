@@ -6,8 +6,6 @@
 #[cfg(feature = "otel")]
 use opentelemetry::trace::Status;
 use tracing::Span;
-#[cfg(feature = "otel")]
-use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
 use super::outcome::{ErrorType, RunResult};
 
@@ -53,6 +51,9 @@ impl RunSpan {
 
     /// Records a low-cardinality error class and marks the span as failed.
     pub fn record_error(&self, error_type: ErrorType) {
+        #[cfg(feature = "otel")]
+        use tracing_opentelemetry::OpenTelemetrySpanExt as _;
+
         self.span.record("error.type", error_type.as_str());
         #[cfg(feature = "otel")]
         self.span.set_status(Status::error(error_type.as_str()));
@@ -105,6 +106,9 @@ pub fn record_task_result(span: &Span, result: RunResult) {
 
 /// Records a low-cardinality task error and marks the span as failed.
 pub fn record_task_error(span: &Span, error_type: ErrorType) {
+    #[cfg(feature = "otel")]
+    use tracing_opentelemetry::OpenTelemetrySpanExt as _;
+
     span.record("error.type", error_type.as_str());
     #[cfg(feature = "otel")]
     span.set_status(Status::error(error_type.as_str()));
@@ -113,6 +117,7 @@ pub fn record_task_error(span: &Span, error_type: ErrorType) {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::fmt::Debug;
     use std::sync::{Arc, Mutex};
 
     use tracing::Subscriber;
@@ -168,12 +173,12 @@ mod tests {
         }
     }
 
-    struct FieldVisitor<'a> {
-        fields: &'a mut BTreeMap<String, String>,
+    struct FieldVisitor<'fields> {
+        fields: &'fields mut BTreeMap<String, String>,
     }
 
     impl Visit for FieldVisitor<'_> {
-        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
             self.fields
                 .insert(field.name().to_owned(), format!("{value:?}"));
         }

@@ -2,7 +2,8 @@
 
 use super::super::CatalogError;
 use super::super::model::{CatalogUpgrade, CatalogUpgradeDefaults};
-use crate::manifest::{UpgradeSecurityProfile, UpgradeSpec, default_upgrade_timeout};
+use crate::manifest;
+use crate::manifest::{UpgradeSecurityProfile, UpgradeSpec};
 
 pub(super) fn upgrade_spec(
     app: &str,
@@ -33,7 +34,7 @@ pub(super) fn upgrade_spec(
         timeout_seconds: upgrade
             .timeout_seconds
             .or(defaults.timeout_seconds)
-            .unwrap_or_else(default_upgrade_timeout),
+            .unwrap_or_else(manifest::default_upgrade_timeout),
         security_profile,
         verify_pvc_retention: upgrade
             .verify_pvc_retention

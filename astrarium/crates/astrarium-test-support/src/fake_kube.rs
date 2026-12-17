@@ -1,10 +1,13 @@
 //! A scriptable in-memory Kubernetes API for orchestration tests.
 
 use std::collections::{HashSet, VecDeque};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
-use kube::core::DynamicObject;
+use kube::api::ApiResource;
+use kube::core::{DynamicObject, GroupVersionKind};
+use serde_json::Value;
 
+use astrarium_kube::kube as kube_api;
 use astrarium_kube::kube::{
     APPLICATION, ApplyOptions, DeleteOptions, ExecOutput, ExecRequest, KubeApi, KubeError,
     LogRequest, NAMESPACE, ObjectReference, PERSISTENT_VOLUME_CLAIM, POD, ProxyRequest,
@@ -72,7 +75,7 @@ struct FakeState {
     proxies: Vec<ProxyRequest>,
     proxy_response: Option<String>,
     marker: Option<String>,
-    application_statuses: VecDeque<serde_json::Value>,
+    application_statuses: VecDeque<Value>,
     application_gets: usize,
     objects: Vec<ObjectReference>,
     object_data: Vec<DynamicObject>,
@@ -97,7 +100,7 @@ impl FakeKubeApi {
     /// Statuses are consumed in order; the last queued status repeats once the
     /// queue is down to one entry.
     #[must_use]
-    pub fn with_application_status(self, status: serde_json::Value) -> Self {
+    pub fn with_application_status(self, status: Value) -> Self {
         self.lock().application_statuses.push_back(status);
         self
     }
@@ -139,7 +142,8 @@ impl FakeKubeApi {
     /// Marks a namespace as existing for [`KubeApi::get`].
     #[must_use]
     pub fn with_namespace(self, name: impl Into<String>) -> Self {
-        self.lock().namespaces.insert(name.into());
+        let name: String = name.into();
+        self.lock().namespaces.insert(name);
         self
     }
 
@@ -156,9 +160,9 @@ impl FakeKubeApi {
         restarts: i64,
         reason: Option<&str>,
     ) -> Self {
-        let namespace = namespace.into();
-        let name = name.into();
-        let mut pod = astrarium_kube::kube::object(POD, Some(&namespace), &name);
+        let namespace: String = namespace.into();
+        let name: String = name.into();
+        let mut pod = kube_api::object(POD, Some(&namespace), &name);
         pod.data = serde_json::json!({
             "status": {
                 "containerStatuses": [{
@@ -192,7 +196,8 @@ impl FakeKubeApi {
     /// Sets the value returned by an exec whose command starts with `cat`.
     #[must_use]
     pub fn with_marker(self, marker: impl Into<String>) -> Self {
-        self.lock().marker = Some(marker.into());
+        let marker: String = marker.into();
+        self.lock().marker = Some(marker);
         self
     }
 
@@ -201,7 +206,8 @@ impl FakeKubeApi {
     /// The default body is `{}`.
     #[must_use]
     pub fn with_proxy_response(self, response: impl Into<String>) -> Self {
-        self.lock().proxy_response = Some(response.into());
+        let response: String = response.into();
+        self.lock().proxy_response = Some(response);
         self
     }
 
@@ -254,7 +260,7 @@ impl FakeKubeApi {
     }
 
     fn lock(&self) -> MutexGuard<'_, FakeState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().expect("fake kube mutex poisoned")
     }
 }
 
@@ -302,9 +308,7 @@ impl KubeApi for FakeKubeApi {
                 }
             } else if key.resource == NAMESPACE && state.namespaces.contains(&key.name) {
                 let namespace = key.namespace.as_deref();
-                return Ok(Some(astrarium_kube::kube::object(
-                    NAMESPACE, namespace, &key.name,
-                )));
+                return Ok(Some(kube_api::object(NAMESPACE, namespace, &key.name)));
             } else if let Some(object) = state
                 .object_data
                 .iter()
@@ -344,8 +348,8 @@ impl KubeApi for FakeKubeApi {
                 return Ok(Some(object.clone()));
             }
             drop(state);
-            let api_resource = kube::api::ApiResource::from_gvk_with_plural(
-                &kube::core::GroupVersionKind::gvk("", "v1", "Object"),
+            let api_resource = ApiResource::from_gvk_with_plural(
+                &GroupVersionKind::gvk("", "v1", "Object"),
                 "objects",
             );
             let mut object = DynamicObject::new(&reference.name, &api_resource);

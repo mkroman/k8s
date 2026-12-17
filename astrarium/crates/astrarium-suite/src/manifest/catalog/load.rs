@@ -5,10 +5,10 @@ use std::fs;
 use std::path::Path;
 
 use super::CatalogError;
-use super::convert::{AppConversion, application_set_applications, namespace_spec, project_spec};
-use super::index::{
-    CatalogSuite, destination_namespace, index_applications, index_namespaces, index_projects,
-};
+use super::convert;
+use super::convert::AppConversion;
+use super::index;
+use super::index::CatalogSuite;
 use super::model::{E2eCatalog, ValuesCatalog};
 use crate::manifest::HelmRepository;
 
@@ -23,11 +23,13 @@ pub(in crate::manifest) fn load(
     let values: ValuesCatalog = read_yaml(apps_path)?;
     let e2e: E2eCatalog = read_yaml(e2e_path)?;
 
-    let projects = index_projects(values.projects)?;
-    let namespaces = index_namespaces(values.namespaces)?;
+    let projects = index::index_projects(values.projects)?;
+    let namespaces = index::index_namespaces(values.namespaces)?;
     let mut catalog_applications = values.applications;
-    catalog_applications.extend(application_set_applications(values.application_sets)?);
-    let applications = index_applications(catalog_applications)?;
+    catalog_applications.extend(convert::application_set_applications(
+        values.application_sets,
+    )?);
+    let applications = index::index_applications(catalog_applications)?;
 
     let conversion = AppConversion {
         root,
@@ -51,7 +53,7 @@ pub(in crate::manifest) fn load(
             }
         }
         selected_projects.insert(catalog_app.project.clone());
-        selected_namespaces.insert(destination_namespace(catalog_app, project)?);
+        selected_namespaces.insert(index::destination_namespace(catalog_app, project)?);
     }
 
     for project_name in &selected_projects {
@@ -68,12 +70,12 @@ pub(in crate::manifest) fn load(
     let converted_projects = projects
         .iter_ordered()
         .filter(|project| selected_projects.contains(project.name.as_str()))
-        .map(project_spec)
+        .map(convert::project_spec)
         .collect::<Result<Vec<_>, _>>()?;
 
     let converted_namespaces = selected_namespaces
         .iter()
-        .map(|name| namespace_spec(name, namespaces.get(name)))
+        .map(|name| convert::namespace_spec(name, namespaces.get(name)))
         .collect::<Result<Vec<_>, _>>()?;
 
     let converted_apps = e2e

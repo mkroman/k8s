@@ -1,8 +1,11 @@
 //! Cluster lifecycle errors.
 
+use std::io;
 use std::path::PathBuf;
 
 use thiserror::Error;
+
+use astrarium_toolchain::command::CommandError;
 
 /// An error from cluster lifecycle management.
 #[derive(Debug, Error)]
@@ -15,7 +18,7 @@ pub enum ClusterError {
     },
     /// An external command failed.
     #[error(transparent)]
-    Command(#[from] astrarium_toolchain::command::CommandError),
+    Command(#[from] CommandError),
     /// The kubeconfig could not be written.
     #[error("failed to write kubeconfig {path}: {source}")]
     Kubeconfig {
@@ -23,7 +26,7 @@ pub enum ClusterError {
         path: PathBuf,
         /// The underlying I/O error.
         #[source]
-        source: std::io::Error,
+        source: io::Error,
     },
     /// A filesystem operation failed.
     #[error("I/O error at {path}: {source}")]
@@ -32,7 +35,7 @@ pub enum ClusterError {
         path: PathBuf,
         /// The underlying I/O error.
         #[source]
-        source: std::io::Error,
+        source: io::Error,
     },
     /// The registry mirror configuration could not be prepared.
     #[error("failed to prepare registry mirror configuration: {0}")]
@@ -70,10 +73,8 @@ pub enum ClusterError {
 }
 
 impl ClusterError {
-    pub(super) fn io(path: impl Into<PathBuf>, source: std::io::Error) -> Self {
-        Self::Io {
-            path: path.into(),
-            source,
-        }
+    pub(super) fn io(path: impl Into<PathBuf>, source: io::Error) -> Self {
+        let path: PathBuf = path.into();
+        Self::Io { path, source }
     }
 }

@@ -18,8 +18,8 @@ use crate::clock::Clock;
 /// The deadline uses saturating arithmetic, so an absurd timeout becomes
 /// [`Timestamp::MAX`] instead of a panic.
 #[derive(Clone, Copy)]
-pub struct Poll<'a> {
-    clock: &'a dyn Clock,
+pub struct Poll<'clock> {
+    clock: &'clock dyn Clock,
     deadline: Timestamp,
 }
 
@@ -32,9 +32,10 @@ impl fmt::Debug for Poll<'_> {
     }
 }
 
-impl<'a> Poll<'a> {
+impl<'clock> Poll<'clock> {
     /// Starts a poll whose deadline is `clock.now() + timeout`.
-    pub fn new(clock: &'a dyn Clock, timeout: Duration) -> Self {
+    #[must_use]
+    pub fn new(clock: &'clock dyn Clock, timeout: Duration) -> Self {
         Self {
             clock,
             deadline: clock
@@ -113,7 +114,7 @@ impl<'a> Poll<'a> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Mutex, MutexGuard, PoisonError};
+    use std::sync::{Mutex, MutexGuard};
 
     use crate::BoxFuture;
     use crate::clock::Clock;
@@ -164,7 +165,7 @@ mod tests {
         }
 
         fn lock(&self) -> MutexGuard<'_, FakeClockState> {
-            self.state.lock().unwrap_or_else(PoisonError::into_inner)
+            self.state.lock().expect("clock mutex poisoned")
         }
     }
 

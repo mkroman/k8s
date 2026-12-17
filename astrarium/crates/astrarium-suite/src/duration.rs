@@ -1,5 +1,6 @@
 //! Human-readable duration values.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 use std::time::Duration;
@@ -38,13 +39,13 @@ impl HumanDuration {
 
 impl From<Duration> for HumanDuration {
     fn from(duration: Duration) -> Self {
-        Self(duration)
+        Self::new(duration)
     }
 }
 
 impl From<HumanDuration> for Duration {
     fn from(duration: HumanDuration) -> Self {
-        duration.0
+        duration.get()
     }
 }
 
@@ -160,13 +161,13 @@ impl<'de> Deserialize<'de> for HumanDuration {
         D: Deserializer<'de>,
     {
         let value = String::deserialize(deserializer)?;
-        value.parse().map_err(serde::de::Error::custom)
+        value.parse::<Self>().map_err(serde::de::Error::custom)
     }
 }
 
 impl JsonSchema for HumanDuration {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "HumanDuration".into()
+    fn schema_name() -> Cow<'static, str> {
+        Cow::Borrowed("HumanDuration")
     }
 
     fn json_schema(_generator: &mut SchemaGenerator) -> Schema {
@@ -186,11 +187,11 @@ mod tests {
     fn durations_round_trip_common_forms() {
         for (input, expected_seconds) in [("30s", 30), ("10m", 600), ("1h", 3600), ("2d", 172_800)]
         {
-            let duration: HumanDuration = input.parse().unwrap();
+            let duration: HumanDuration = input.parse().expect("parse duration");
             assert_eq!(duration.as_secs(), expected_seconds);
             assert_eq!(duration.to_string(), input);
         }
-        let combined: HumanDuration = "1h30m".parse().unwrap();
+        let combined: HumanDuration = "1h30m".parse().expect("parse combined duration");
         assert_eq!(combined.as_secs(), 5400);
         assert_eq!(combined.to_string(), "90m");
     }

@@ -1,5 +1,8 @@
 //! Process execution through the production command runner.
 
+use std::process::Stdio;
+use std::sync::Arc;
+
 use tokio::process::Command;
 use tracing::{debug, warn};
 
@@ -14,7 +17,7 @@ pub trait CommandRunner: Send + Sync {
     fn run(&self, spec: CommandSpec) -> BoxFuture<'_, Result<CommandOutput, CommandError>>;
 }
 
-impl<T: CommandRunner + ?Sized> CommandRunner for std::sync::Arc<T> {
+impl<T: CommandRunner + ?Sized> CommandRunner for Arc<T> {
     fn run(&self, spec: CommandSpec) -> BoxFuture<'_, Result<CommandOutput, CommandError>> {
         (**self).run(spec)
     }
@@ -42,10 +45,10 @@ async fn run_real(spec: CommandSpec) -> Result<CommandOutput, CommandError> {
     }
     command.envs(&spec.env);
     if spec.stdin.is_some() {
-        command.stdin(std::process::Stdio::piped());
+        command.stdin(Stdio::piped());
     }
-    command.stdout(std::process::Stdio::piped());
-    command.stderr(std::process::Stdio::piped());
+    command.stdout(Stdio::piped());
+    command.stderr(Stdio::piped());
 
     let mut child = command.spawn().map_err(|source| CommandError::Spawn {
         command: command_line.clone(),
@@ -114,15 +117,13 @@ fn tail_lines(value: &str, max_lines: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::tail_lines;
-
     #[test]
     fn tail_lines_bounds_output() {
         let text = (1..=100)
             .map(|n| n.to_string())
             .collect::<Vec<_>>()
             .join("\n");
-        let tail = tail_lines(&text, 3);
+        let tail = super::tail_lines(&text, 3);
         assert_eq!(tail, "98\n99\n100");
     }
 }

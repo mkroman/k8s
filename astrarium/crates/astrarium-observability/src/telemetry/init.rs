@@ -8,13 +8,10 @@
 use std::io;
 
 use opentelemetry::KeyValue;
-use opentelemetry::trace::TracerProvider as _;
-use opentelemetry_otlp::WithExportConfig;
+use opentelemetry_otlp::SpanExporter;
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::trace::SdkTracerProvider;
 use tracing::Subscriber;
-use tracing_subscriber::layer::SubscriberExt;
-use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, fmt};
 
 use super::options::{TelemetryError, TelemetryOptions};
@@ -65,6 +62,10 @@ pub fn init(
     config: &TelemetryConfig,
     options: &TelemetryOptions,
 ) -> Result<TelemetryGuard, TelemetryError> {
+    use opentelemetry::trace::TracerProvider as _;
+    use opentelemetry_otlp::WithExportConfig;
+    use tracing_subscriber::layer::SubscriberExt;
+
     let env_filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("astrarium=info,info"));
     let ansi = std::env::var_os("NO_COLOR").is_none() && std::env::var_os("CI").is_none();
@@ -79,7 +80,7 @@ pub fn init(
     let (provider, tracer) = if needs_provider {
         let mut builder = SdkTracerProvider::builder().with_resource(resource);
         if config.enabled {
-            let exporter = opentelemetry_otlp::SpanExporter::builder()
+            let exporter = SpanExporter::builder()
                 .with_tonic()
                 .with_endpoint(&config.otlp_endpoint)
                 .build()?;
@@ -146,6 +147,8 @@ fn install<S>(subscriber: S) -> Result<(), TelemetryError>
 where
     S: Subscriber + Send + Sync + 'static,
 {
+    use tracing_subscriber::util::SubscriberInitExt;
+
     subscriber
         .try_init()
         .map_err(|error| TelemetryError::Subscriber(error.to_string()))

@@ -1,5 +1,6 @@
 //! Filesystem helpers for copying and reading a Helm chart tree.
 
+use std::fs::DirEntry;
 use std::path::Path;
 
 use crate::error::RenderError;
@@ -11,7 +12,7 @@ pub(super) fn copy_directory(source: &Path, destination: &Path) -> Result<(), Re
         .map_err(|error| RenderError::io(source, error))?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| RenderError::io(source, error))?;
-    entries.sort_by_key(std::fs::DirEntry::file_name);
+    entries.sort_by_key(DirEntry::file_name);
 
     for entry in entries {
         let source_path = entry.path();
@@ -43,7 +44,7 @@ pub(super) fn read_tree(root: &Path) -> Result<Vec<(String, Vec<u8>)>, RenderErr
             .map_err(|error| RenderError::io(directory, error))?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| RenderError::io(directory, error))?;
-        entries.sort_by_key(std::fs::DirEntry::file_name);
+        entries.sort_by_key(DirEntry::file_name);
 
         for entry in entries {
             let path = entry.path();

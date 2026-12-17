@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use tempfile::TempDir;
+use tempfile::{Builder, TempDir};
 
 use crate::error::RenderError;
 
@@ -26,7 +26,7 @@ impl HelmHome {
     /// Returns [`RenderError::Io`] when the temporary directory cannot be
     /// created.
     pub fn temporary() -> Result<Self, RenderError> {
-        let temporary = tempfile::Builder::new()
+        let temporary = Builder::new()
             .prefix("astrarium-helm-")
             .tempdir()
             .map_err(|source| RenderError::io(std::env::temp_dir(), source))?;
@@ -60,8 +60,9 @@ impl HelmHome {
     /// Uses `root` as a persistent Helm home.
     #[must_use]
     pub fn at(root: impl Into<PathBuf>) -> Self {
+        let root: PathBuf = root.into();
         Self {
-            root: root.into(),
+            root,
             _temporary: None,
         }
     }

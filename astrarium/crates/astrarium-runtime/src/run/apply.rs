@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use astrarium_kube::argocd::{app_project, apply_app_project, apply_namespace};
+use astrarium_kube::argocd;
 use astrarium_kube::kube::{ApplyOptions, KubeApi};
 use astrarium_suite::NamespaceName;
 use astrarium_suite::manifest::Manifest;
@@ -40,20 +40,20 @@ pub(super) async fn apply_namespaces_and_projects(
         let spec = manifest
             .namespace(namespace.as_str())
             .ok_or_else(|| RunError::MissingNamespace(namespace.to_string()))?;
-        apply_namespace(kube, spec, ApplyOptions::default()).await?;
+        argocd::apply_namespace(kube, spec, ApplyOptions::default()).await?;
     }
 
     for project_name in projects {
         let project = manifest
             .project(project_name.as_str())
             .ok_or_else(|| RunError::MissingProject(project_name.clone()))?;
-        let resource = app_project(
+        let resource = argocd::app_project(
             project,
             argocd_namespace,
             repository_url,
             &manifest.argocd.server,
         );
-        apply_app_project(kube, &resource, ApplyOptions::default()).await?;
+        argocd::apply_app_project(kube, &resource, ApplyOptions::default()).await?;
     }
 
     Ok(())

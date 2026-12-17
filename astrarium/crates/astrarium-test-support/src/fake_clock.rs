@@ -1,6 +1,6 @@
 //! An in-memory clock for deadline-driven tests.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use astrarium_suite::BoxFuture;
@@ -83,7 +83,7 @@ impl FakeClock {
     }
 
     fn lock(&self) -> MutexGuard<'_, FakeClockState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().expect("clock mutex poisoned")
     }
 }
 

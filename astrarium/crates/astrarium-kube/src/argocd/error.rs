@@ -1,5 +1,6 @@
 //! Errors while building or applying Argo CD resources.
 
+use serde_json::Error as JsonError;
 use thiserror::Error;
 
 use astrarium_suite::manifest::ManifestError;
@@ -22,7 +23,7 @@ pub enum ArgoError {
         kind: &'static str,
         /// The JSON error.
         #[source]
-        source: serde_json::Error,
+        source: JsonError,
     },
     /// A resource has no name.
     #[error("{kind} has no metadata.name")]
