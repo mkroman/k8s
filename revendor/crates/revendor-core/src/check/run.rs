@@ -1,14 +1,15 @@
 //! The offline check entry point and lock-to-component matching.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
 use std::path::Path;
 
 use super::CheckIssue;
-use super::component::check_component;
+use super::component;
 use crate::catalog::Catalog;
 use crate::error::{CoreError, Result};
 use crate::lock::Lock;
-use crate::path::safe_join;
+use crate::path;
 
 /// Checks the catalog, all locks, their files, references and owned globs.
 ///
@@ -18,7 +19,7 @@ use crate::path::safe_join;
 /// when an owned glob cannot be evaluated.
 pub fn check(root: &Path, catalog: &Catalog) -> Result<Vec<CheckIssue>> {
     let mut issues = Vec::new();
-    let lock_dir = safe_join(root, &catalog.settings.lock_dir)?;
+    let lock_dir = path::safe_join(root, &catalog.settings.lock_dir)?;
     let mut locks: BTreeMap<String, Lock> = BTreeMap::new();
 
     match std::fs::read_dir(&lock_dir) {
@@ -47,7 +48,7 @@ pub fn check(root: &Path, catalog: &Catalog) -> Result<Vec<CheckIssue>> {
                 }
             }
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == ErrorKind::NotFound => {
             issues.push(CheckIssue::new(
                 None,
                 format!(
@@ -80,7 +81,7 @@ pub fn check(root: &Path, catalog: &Catalog) -> Result<Vec<CheckIssue>> {
 
     for component in &catalog.components {
         match locks.get(&component.name) {
-            Some(lock) => check_component(root, component, lock, &mut issues),
+            Some(lock) => component::check_component(root, component, lock, &mut issues),
             None => issues.push(CheckIssue::new(
                 Some(&component.name),
                 format!(
@@ -97,10 +98,11 @@ pub fn check(root: &Path, catalog: &Catalog) -> Result<Vec<CheckIssue>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::path::Path;
+
     use crate::catalog::{Catalog, Component};
-    use crate::digest::sha256_hex;
-    use crate::lock::{DigestKind, LOCK_FORMAT};
+    use crate::digest;
+    use crate::lock::{DigestKind, LOCK_FORMAT, Lock};
 
     fn component() -> Component {
         let text = r#"
@@ -140,7 +142,7 @@ source = { kind = "release-asset", asset = "demo.yaml" }
             tag: "v1.0.0".to_owned(),
             commit: "a".repeat(40),
             verified: true,
-            digest: format!("sha256:{}", sha256_hex(bytes)),
+            digest: format!("sha256:{}", digest::sha256_hex(bytes)),
             digest_kind: DigestKind::Asset,
             source_ref: "release-asset:1".to_owned(),
             file: "demo/manifests/demo-v1.0.0.yaml".to_owned(),
@@ -165,7 +167,7 @@ source = { kind = "release-asset", asset = "demo.yaml" }
     #[test]
     fn accepts_a_consistent_tree() {
         let (directory, _lock) = set_up();
-        let issues = check(directory.path(), &catalog()).expect("check");
+        let issues = super::check(directory.path(), &catalog()).expect("check");
         assert!(issues.is_empty(), "{issues:?}");
     }
 
@@ -173,7 +175,7 @@ source = { kind = "release-asset", asset = "demo.yaml" }
     fn checks_the_repository_catalog() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let catalog = Catalog::load(&root, "revendor/catalog.toml").expect("catalog loads");
-        let issues = check(&root, &catalog).expect("check runs");
+        let issues = super::check(&root, &catalog).expect("check runs");
         assert!(issues.is_empty(), "{issues:?}");
     }
 
@@ -190,16 +192,18 @@ source = { kind = "release-asset", asset = "demo.yaml" }
             b"kind: Service\n",
         )
         .expect("stray");
-        let issues = check(directory.path(), &catalog()).expect("check");
+        let issues = super::check(directory.path(), &catalog()).expect("check");
         assert!(
             issues
                 .iter()
-                .any(|issue| issue.message.contains("hashes to"))
+                .any(|issue| issue.message.contains("hashes to")),
+            "expected a digest mismatch issue: {issues:?}"
         );
         assert!(
             issues
                 .iter()
-                .any(|issue| issue.message.contains("is not the locked file"))
+                .any(|issue| issue.message.contains("is not the locked file")),
+            "expected a stray-file issue: {issues:?}"
         );
     }
 }

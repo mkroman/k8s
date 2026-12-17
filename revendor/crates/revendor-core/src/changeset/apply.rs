@@ -4,9 +4,9 @@ use std::path::Path;
 
 use super::ChangeSetError;
 use super::model::{ChangeSet, FileChange};
-use crate::digest::sha256_hex;
+use crate::digest;
 use crate::error::Result;
-use crate::path::{delete_file, read_bytes, write_file};
+use crate::path;
 
 /// Applies a change set to a worktree.
 ///
@@ -36,7 +36,7 @@ pub fn apply(root: &Path, changeset: &ChangeSet) -> Result<()> {
                     }
                     .into());
                 }
-                let actual = sha256_hex(&bytes);
+                let actual = digest::sha256_hex(&bytes);
                 if &actual != sha256 {
                     return Err(ChangeSetError::PayloadDigest {
                         component: changeset.component.clone(),
@@ -45,9 +45,9 @@ pub fn apply(root: &Path, changeset: &ChangeSet) -> Result<()> {
                     }
                     .into());
                 }
-                write_file(root, path, &bytes)?;
-                let written = read_bytes(root, path)?;
-                if sha256_hex(&written) != *sha256 {
+                path::write_file(root, path, &bytes)?;
+                let written = path::read_bytes(root, path)?;
+                if digest::sha256_hex(&written) != *sha256 {
                     return Err(ChangeSetError::WriteVerification {
                         component: changeset.component.clone(),
                         path: path.clone(),
@@ -59,16 +59,15 @@ pub fn apply(root: &Path, changeset: &ChangeSet) -> Result<()> {
         }
     }
     for path in deletes {
-        delete_file(root, &path)?;
+        path::delete_file(root, &path)?;
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::changeset::CHANGESET_FORMAT;
-    use crate::changeset::model::FileChange;
+    use crate::changeset::{CHANGESET_FORMAT, ChangeSet, ChangeSetError, FileChange};
+    use crate::digest;
     use crate::error::CoreError;
     use crate::lock::DigestKind;
     use crate::summary::Summary;
@@ -84,7 +83,7 @@ mod tests {
             commit: "a".repeat(40),
             base: "b".repeat(40),
             verified: true,
-            digest: format!("sha256:{}", sha256_hex(b"new contents\n")),
+            digest: format!("sha256:{}", digest::sha256_hex(b"new contents\n")),
             digest_kind: DigestKind::Asset,
             source_ref: "release-asset:1".to_owned(),
             file: "demo/manifests/demo-v1.1.0.yaml".to_owned(),
@@ -102,31 +101,35 @@ mod tests {
     fn rejects_payload_size_mismatch() {
         let directory = tempfile::tempdir().expect("temp dir");
         let bytes = b"new contents\n";
-        let content_base64 = {
+        let content_base64: String = {
             use base64::Engine as _;
             base64::engine::general_purpose::STANDARD.encode(bytes)
         };
         let change = FileChange::Write {
             path: "demo/manifests/demo-v1.1.0.yaml".to_owned(),
-            sha256: sha256_hex(bytes),
+            sha256: digest::sha256_hex(bytes),
             size: bytes.len() as u64 + 1,
             content_base64,
         };
-        let error = apply(directory.path(), &changeset(vec![change]))
+        let error = super::apply(directory.path(), &changeset(vec![change]))
             .expect_err("size mismatch is rejected");
-        assert!(matches!(
-            error,
-            CoreError::ChangeSet(ChangeSetError::PayloadSize {
-                actual,
-                expected,
-                ..
-            }) if actual == bytes.len() as u64 && expected == bytes.len() as u64 + 1
-        ));
+        assert!(
+            matches!(
+                &error,
+                CoreError::ChangeSet(ChangeSetError::PayloadSize {
+                    actual,
+                    expected,
+                    ..
+                }) if *actual == bytes.len() as u64 && *expected == bytes.len() as u64 + 1
+            ),
+            "expected a payload size mismatch, got {error:?}"
+        );
         assert!(
             !directory
                 .path()
                 .join("demo/manifests/demo-v1.1.0.yaml")
-                .exists()
+                .exists(),
+            "the file must not be written when payload validation fails"
         );
     }
 }

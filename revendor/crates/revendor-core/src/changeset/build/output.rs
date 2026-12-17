@@ -9,20 +9,20 @@ use super::repository::{Staged, Upstream};
 use crate::catalog::Component;
 use crate::changeset::ChangeSetError;
 use crate::changeset::model::{CHANGESET_FORMAT, ChangeSet, FileChange};
-use crate::changeset::pr::render_pr_body;
+use crate::changeset::pr;
 use crate::error::Result;
 use crate::lock::{LOCK_FORMAT, Lock};
-use crate::summary::summarize;
+use crate::summary;
 
 /// Settings shared by every change set built in one run.
 #[derive(Debug, Clone, Copy)]
-pub struct BuildOptions<'a> {
+pub struct BuildOptions<'catalog> {
     /// Version of `revendor` writing the change set.
-    pub tool_version: &'a str,
+    pub tool_version: &'catalog str,
     /// Directory holding the per-component lock files.
-    pub lock_dir: &'a str,
+    pub lock_dir: &'catalog str,
     /// Default-branch commit the plan is based on.
-    pub base: &'a str,
+    pub base: &'catalog str,
     /// Whether a release that removes CRDs may proceed.
     pub allow_crd_removal: bool,
 }
@@ -56,7 +56,7 @@ pub(super) fn assemble(
     files.push(FileChange::write(&lock_path, lock.to_toml()?.as_bytes()));
     files.extend(staged.deletes);
 
-    let summary = summarize(
+    let summary = summary::summarize(
         staged.previous_bytes.as_deref().unwrap_or_default(),
         upstream.bytes,
     );
@@ -90,6 +90,6 @@ pub(super) fn assemble(
         pr_title: title,
         pr_body: String::new(),
     };
-    changeset.pr_body = render_pr_body(&changeset, component, upstream.rendered_notes);
+    changeset.pr_body = pr::render_pr_body(&changeset, component, upstream.rendered_notes);
     Ok(changeset)
 }

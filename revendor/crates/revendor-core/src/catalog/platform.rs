@@ -1,6 +1,6 @@
 //! Upstream protocol families.
 
-use std::fmt;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
@@ -45,8 +45,8 @@ impl SourcePlatform {
     }
 }
 
-impl fmt::Display for SourcePlatform {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for SourcePlatform {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
         formatter.write_str(self.as_str())
     }
 }
@@ -81,7 +81,7 @@ pub enum SourcePlatformError {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::SourcePlatform;
 
     #[test]
     fn serializes_explicit_platform_names() -> Result<(), serde_json::Error> {
@@ -106,8 +106,13 @@ mod tests {
             "github".parse::<SourcePlatform>().expect("github"),
             SourcePlatform::GitHub
         );
-        // `kebab-case` would have produced `git-hub`, which must stay invalid.
-        assert!("git-hub".parse::<SourcePlatform>().is_err());
-        assert!("GitHub".parse::<SourcePlatform>().is_err());
+        assert!(
+            "git-hub".parse::<SourcePlatform>().is_err(),
+            "`rename_all = \"kebab-case\"` would make `git-hub` a valid platform name"
+        );
+        assert!(
+            "GitHub".parse::<SourcePlatform>().is_err(),
+            "platform names are case-sensitive"
+        );
     }
 }

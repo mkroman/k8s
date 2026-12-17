@@ -1,13 +1,16 @@
 //! The `verify` command.
 
-use miette::IntoDiagnostic as _;
-use revendor_core::path::read_bytes;
+use miette::Result;
+use revendor_core::path;
+use semver::Version;
 
-use super::plan::fetch;
+use super::plan;
 use crate::context::Context;
 
 /// Re-downloads locked artifacts and proves the recorded digests.
-pub(super) async fn run(context: &Context, only: Option<&str>) -> miette::Result<i32> {
+pub(super) async fn run(context: &Context, only: Option<&str>) -> Result<i32> {
+    use miette::IntoDiagnostic as _;
+
     let mut failures = 0;
     for component in &context.catalog.components {
         if only.is_some_and(|name| name != component.name) {
@@ -17,12 +20,12 @@ pub(super) async fn run(context: &Context, only: Option<&str>) -> miette::Result
             eprintln!("::warning::{} has no lock", component.name);
             continue;
         };
-        let version: semver::Version = lock
+        let version: Version = lock
             .version
             .parse()
             .map_err(|error| miette::miette!("{}: {error}", component.name))?;
         let source = context.uncached_source(component).into_diagnostic()?;
-        let fetched = fetch(source.as_ref(), component, &version, &lock.tag).await?;
+        let fetched = plan::fetch(source.as_ref(), component, &version, &lock.tag).await?;
         let mut ok = fetched.commit.sha == lock.commit;
         if !ok {
             eprintln!(
@@ -37,7 +40,7 @@ pub(super) async fn run(context: &Context, only: Option<&str>) -> miette::Result
             );
             ok = false;
         }
-        match read_bytes(&context.root, &lock.file) {
+        match path::read_bytes(&context.root, &lock.file) {
             Ok(bytes) => {
                 if !lock.file_issues(&bytes).is_empty() {
                     eprintln!(

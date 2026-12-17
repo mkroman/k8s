@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 
 use thiserror::Error;
+use toml::de::Error as TomlDeError;
+use toml::ser::Error as TomlSerError;
 
 use crate::catalog::{CatalogError, ComponentError};
 use crate::changeset::ChangeSetError;
@@ -61,11 +63,11 @@ pub enum CoreError {
         path: PathBuf,
         /// Parser error.
         #[source]
-        source: toml::de::Error,
+        source: TomlDeError,
     },
     /// A TOML document could not be serialised.
     #[error("failed to encode TOML: {0}")]
-    TomlWrite(#[from] toml::ser::Error),
+    TomlWrite(#[from] TomlSerError),
     /// A JSON document could not be parsed or serialised.
     #[error("invalid JSON: {0}")]
     Json(#[from] serde_json::Error),
@@ -90,7 +92,10 @@ impl From<DurationError> for CoreError {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::CoreError;
+    use crate::catalog::{CatalogError, ComponentError};
+    use crate::duration::DurationError;
+    use crate::lock::LockError;
 
     #[test]
     fn domain_errors_keep_their_user_facing_context() {

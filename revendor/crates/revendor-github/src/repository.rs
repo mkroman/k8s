@@ -1,14 +1,14 @@
 //! Commit resolution and Git blob reads from the repository APIs.
 
-use base64::Engine as _;
+use base64::DecodeError;
 use jiff::Timestamp;
 use revendor_core::{CommitInfo, RepositoryId};
 use serde::Deserialize;
 
 use crate::client::Client;
-use crate::error::{GithubError, Result};
-use crate::http::{repo_endpoint, with_query};
-use crate::source::repository_id;
+use crate::error::{GithubError, Result as GithubResult};
+use crate::http;
+use crate::source;
 
 /// A commit as returned by the GitHub API.
 #[derive(Debug, Deserialize)]
@@ -57,8 +57,8 @@ impl Client {
     /// Returns [`GithubError`] when `repo` is not in `owner/name` form, the
     /// commit URL cannot be built, the API response cannot be read, or GitHub
     /// reports a committer date that is not a valid timestamp.
-    pub async fn resolve_commit(&self, repo: &str, rev: &str) -> Result<CommitInfo> {
-        let source = repository_id(repo)?;
+    pub async fn resolve_commit(&self, repo: &str, rev: &str) -> GithubResult<CommitInfo> {
+        let source = source::repository_id(repo)?;
         self.cached_resolve_commit(&source, rev).await
     }
 
@@ -67,8 +67,8 @@ impl Client {
         &self,
         source: &RepositoryId,
         rev: &str,
-    ) -> Result<CommitInfo> {
-        let url = repo_endpoint(source.locator(), &["commits", rev])?;
+    ) -> GithubResult<CommitInfo> {
+        let url = http::repo_endpoint(source.locator(), &["commits", rev])?;
         let raw: RawCommit = self.get_json(&url).await?;
         let RawCommit {
             sha,
@@ -102,8 +102,8 @@ impl Client {
     ///
     /// Returns [`GithubError`] when `repo` is not in `owner/name` form, the
     /// contents URL cannot be built, or the API response cannot be read.
-    pub async fn file_blob_sha(&self, repo: &str, path: &str, rev: &str) -> Result<String> {
-        let source = repository_id(repo)?;
+    pub async fn file_blob_sha(&self, repo: &str, path: &str, rev: &str) -> GithubResult<String> {
+        let source = source::repository_id(repo)?;
         self.cached_file_blob_sha(&source, path, rev).await
     }
 
@@ -113,10 +113,13 @@ impl Client {
         source: &RepositoryId,
         path: &str,
         rev: &str,
-    ) -> Result<String> {
+    ) -> GithubResult<String> {
         let mut suffix = vec!["contents"];
         suffix.extend(path.split('/').filter(|part| !part.is_empty()));
-        let url = with_query(&repo_endpoint(source.locator(), &suffix)?, &[("ref", rev)])?;
+        let url = http::with_query(
+            &http::repo_endpoint(source.locator(), &suffix)?,
+            &[("ref", rev)],
+        )?;
         let raw: RawContent = self.get_json(&url).await?;
         Ok(raw.sha)
     }
@@ -128,14 +131,18 @@ impl Client {
     /// Returns [`GithubError`] when `repo` is not in `owner/name` form, the blob
     /// URL cannot be built, the API response cannot be read, or the body is not
     /// valid base64.
-    pub async fn blob(&self, repo: &str, sha: &str) -> Result<Vec<u8>> {
-        let source = repository_id(repo)?;
+    pub async fn blob(&self, repo: &str, sha: &str) -> GithubResult<Vec<u8>> {
+        let source = source::repository_id(repo)?;
         self.cached_blob(&source, sha).await
     }
 
     /// Fetches a Git blob without consulting the cache.
-    pub(crate) async fn fetch_blob(&self, source: &RepositoryId, sha: &str) -> Result<Vec<u8>> {
-        let url = repo_endpoint(source.locator(), &["git", "blobs", sha])?;
+    pub(crate) async fn fetch_blob(
+        &self,
+        source: &RepositoryId,
+        sha: &str,
+    ) -> GithubResult<Vec<u8>> {
+        let url = http::repo_endpoint(source.locator(), &["git", "blobs", sha])?;
         let raw: RawBlob = self.get_json(&url).await?;
         decode_blob(&raw.content).map_err(|error| GithubError::Base64 {
             context: format!("blob {sha}"),
@@ -145,7 +152,9 @@ impl Client {
 }
 
 /// Decodes the base64 body of a Git blob, ignoring line breaks.
-fn decode_blob(content: &str) -> std::result::Result<Vec<u8>, base64::DecodeError> {
+fn decode_blob(content: &str) -> Result<Vec<u8>, DecodeError> {
+    use base64::Engine as _;
+
     let compact: String = content
         .chars()
         .filter(|character| !character.is_ascii_whitespace())
@@ -155,14 +164,16 @@ fn decode_blob(content: &str) -> std::result::Result<Vec<u8>, base64::DecodeErro
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::error::Error;
 
     #[test]
-    fn decodes_base64_blobs_with_line_breaks() -> std::result::Result<(), Box<dyn std::error::Error>>
-    {
-        let decoded = decode_blob("aGVs\nbG8=\r\n")?;
+    fn decodes_base64_blobs_with_line_breaks() -> Result<(), Box<dyn Error>> {
+        let decoded = super::decode_blob("aGVs\nbG8=\r\n")?;
         assert_eq!(decoded, b"hello");
-        assert!(decode_blob("not base64!").is_err());
+        assert!(
+            super::decode_blob("not base64!").is_err(),
+            "invalid base64 must be rejected"
+        );
         Ok(())
     }
 }

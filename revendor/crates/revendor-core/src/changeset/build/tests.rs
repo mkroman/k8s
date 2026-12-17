@@ -1,12 +1,16 @@
 //! Change set build tests.
 
-use super::*;
-use crate::catalog::Catalog;
-use crate::changeset::ChangeSetError;
-use crate::changeset::apply;
-use crate::digest::sha256_hex;
-use crate::error::CoreError;
-use crate::lock::{DigestKind, LOCK_FORMAT};
+use std::path::Path;
+
+use jiff::Timestamp;
+use semver::Version;
+
+use super::{BuildOptions, Upstream};
+use crate::catalog::{Catalog, Component};
+use crate::changeset::{self, ChangeSet, ChangeSetError};
+use crate::digest;
+use crate::error::{CoreError, Result};
+use crate::lock::{DigestKind, LOCK_FORMAT, Lock};
 use crate::release::CommitInfo;
 
 const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -47,20 +51,16 @@ fn commit() -> CommitInfo {
     CommitInfo {
         sha: "c".repeat(40),
         verified: true,
-        committed_at: jiff::Timestamp::now(),
+        committed_at: Timestamp::now(),
     }
 }
 
-fn upstream<'a>(
-    version: &'a semver::Version,
-    commit: &'a CommitInfo,
-    bytes: &'a [u8],
-) -> Upstream<'a> {
+fn upstream<'a>(version: &'a Version, commit: &'a CommitInfo, bytes: &'a [u8]) -> Upstream<'a> {
     Upstream {
         version,
         tag: "v1.1.0",
         commit,
-        digest: format!("sha256:{}", sha256_hex(bytes)),
+        digest: format!("sha256:{}", digest::sha256_hex(bytes)),
         digest_kind: DigestKind::Asset,
         source_ref: "release-asset:2".to_owned(),
         bytes,
@@ -92,10 +92,10 @@ fn build_for(
     bytes: &[u8],
     options: &BuildOptions<'_>,
 ) -> Result<ChangeSet> {
-    let version: semver::Version = "1.1.0".parse().expect("version");
+    let version: Version = "1.1.0".parse().expect("version");
     let commit = commit();
     let upstream = upstream(&version, &commit, bytes);
-    build(root, component, Some(previous), &upstream, options)
+    super::build(root, component, Some(previous), &upstream, options)
 }
 
 #[test]
@@ -142,11 +142,20 @@ count = 1
     );
     let bytes = b"kind: Service\n";
     let changeset = build_for(root, &component, &previous, bytes, &options(false)).expect("build");
-    apply(root, &changeset).expect("apply");
+    changeset::apply(root, &changeset).expect("apply");
     let pins = std::fs::read_to_string(root.join("demo/pins.yaml")).expect("pins");
-    assert!(pins.contains("app.kubernetes.io/version: 1.1.0"));
-    assert!(pins.contains("admission-webhook:v1.1.0"));
-    assert!(!pins.contains("1.0.0"));
+    assert!(
+        pins.contains("app.kubernetes.io/version: 1.1.0"),
+        "expected the inline version pin to be updated: {pins}"
+    );
+    assert!(
+        pins.contains("admission-webhook:v1.1.0"),
+        "expected the image tag pin to be updated: {pins}"
+    );
+    assert!(
+        !pins.contains("1.0.0"),
+        "the old version must be gone after rewriting pins: {pins}"
+    );
 }
 
 #[test]
@@ -163,7 +172,7 @@ fn refuses_crd_removals_without_an_override() {
     let previous = lock(
         "demo/manifests/demo-v1.0.0.yaml",
         "1.0.0",
-        &format!("sha256:{}", sha256_hex(old)),
+        &format!("sha256:{}", digest::sha256_hex(old)),
         old.len() as u64,
     );
     let bytes = b"kind: Service\n";
@@ -179,10 +188,13 @@ fn refuses_crd_removals_without_an_override() {
         error.to_string(),
         "refused demo: the new release removes CRDs (demo.example.com); pass --allow-crd-removal if the stored resources are safe to lose"
     );
-    assert!(matches!(
-        error,
-        CoreError::ChangeSet(ChangeSetError::CrdsRemoved { .. })
-    ));
+    assert!(
+        matches!(
+            &error,
+            CoreError::ChangeSet(ChangeSetError::CrdsRemoved { .. })
+        ),
+        "expected a CRD-removal refusal, got {error:?}"
+    );
     let allowed = build_for(
         root,
         &component(COMPONENT),
@@ -226,10 +238,22 @@ fn builds_and_applies_a_change_set() {
     assert_eq!(changeset.commit_title, "demo: Update to v1.1.0");
     let json = serde_json::to_string(&changeset).expect("json");
     let decoded: ChangeSet = serde_json::from_str(&json).expect("json");
-    apply(root, &decoded).expect("apply");
-    assert!(root.join("demo/manifests/demo-v1.1.0.yaml").exists());
-    assert!(!root.join("demo/manifests/demo-v1.0.0.yaml").exists());
+    changeset::apply(root, &decoded).expect("apply");
+    assert!(
+        root.join("demo/manifests/demo-v1.1.0.yaml").exists(),
+        "the new vendored file should be written"
+    );
+    assert!(
+        !root.join("demo/manifests/demo-v1.0.0.yaml").exists(),
+        "the previous vendored file should be deleted"
+    );
     let reference = std::fs::read_to_string(root.join("demo/kustomization.yaml")).expect("read");
-    assert!(reference.contains("demo-v1.1.0.yaml"));
-    assert!(root.join("revendor/locks/demo.toml").exists());
+    assert!(
+        reference.contains("demo-v1.1.0.yaml"),
+        "the reference should point at the new file: {reference}"
+    );
+    assert!(
+        root.join("revendor/locks/demo.toml").exists(),
+        "the lock file should be written"
+    );
 }

@@ -3,11 +3,11 @@
 use std::path::Path;
 
 use super::CheckIssue;
-use super::edit::check_edit;
-use super::files::list_pattern;
+use super::edit;
+use super::files;
 use crate::catalog::Component;
 use crate::lock::{DigestKind, Lock};
-use crate::path::{basename, glob_match, read_bytes, read_text};
+use crate::path;
 
 /// Checks a component against its lock and the worktree.
 pub(super) fn check_component(
@@ -21,7 +21,7 @@ pub(super) fn check_component(
     check_file(root, name, lock, issues);
     check_references(root, name, component, lock, issues);
     for edit in &component.edits {
-        check_edit(root, name, lock, edit, issues);
+        edit::check_edit(root, name, lock, edit, issues);
     }
     check_owned(root, name, component, lock, issues);
 }
@@ -65,7 +65,7 @@ fn check_identity(name: &str, component: &Component, lock: &Lock, issues: &mut V
 
 /// Checks the locked file's digest, size and Git blob id.
 fn check_file(root: &Path, name: &str, lock: &Lock, issues: &mut Vec<CheckIssue>) {
-    match read_bytes(root, &lock.file) {
+    match path::read_bytes(root, &lock.file) {
         Ok(bytes) => {
             for issue in lock.file_issues(&bytes) {
                 issues.push(CheckIssue::new(Some(name), issue.to_string()));
@@ -83,9 +83,9 @@ fn check_references(
     lock: &Lock,
     issues: &mut Vec<CheckIssue>,
 ) {
-    let old_name = basename(&lock.file);
+    let old_name = path::basename(&lock.file);
     for reference in &component.references {
-        match read_text(root, reference) {
+        match path::read_text(root, reference) {
             Ok(content) => {
                 let found = content.matches(old_name).count();
                 if found != 1 {
@@ -109,7 +109,7 @@ fn check_owned(
     issues: &mut Vec<CheckIssue>,
 ) {
     for pattern in &component.owned {
-        match list_pattern(root, pattern) {
+        match files::list_pattern(root, pattern) {
             Ok(files) => {
                 for file in files {
                     if file != lock.file {
@@ -120,7 +120,7 @@ fn check_owned(
                     }
                 }
                 if let Some((_, file_pattern)) = pattern.rsplit_once('/')
-                    && !glob_match(file_pattern, basename(&lock.file))
+                    && !path::glob_match(file_pattern, path::basename(&lock.file))
                 {
                     issues.push(CheckIssue::new(
                         Some(name),

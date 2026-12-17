@@ -1,5 +1,7 @@
 //! Command dispatch.
 
+use miette::Result;
+
 use crate::cli::{Cli, Command};
 use crate::context::Context;
 
@@ -15,8 +17,10 @@ mod update;
 mod validate;
 mod verify;
 
+use plan::PlanRequest;
+
 /// Runs the requested command and returns its exit code.
-pub(crate) async fn run(cli: Cli) -> miette::Result<i32> {
+pub(crate) async fn run(cli: Cli) -> Result<i32> {
     let context = Context::load(&cli)?;
     match cli.command {
         Command::Check => check::run(&context),
@@ -25,12 +29,12 @@ pub(crate) async fn run(cli: Cli) -> miette::Result<i32> {
             allow_major,
         } => outdated::run(&context, component.as_deref(), allow_major, cli.json).await,
         Command::Plan { plan, changeset } => {
-            let request = plan::PlanRequest::from(&plan);
+            let request = PlanRequest::from_args(&plan);
             plan::run(&context, &request, changeset.as_deref(), cli.json).await
         }
         Command::Apply { changeset } => apply::run(&context, &changeset),
         Command::Update { plan, no_validate } => {
-            let request = plan::PlanRequest::from(&plan);
+            let request = PlanRequest::from_args(&plan);
             update::run(&context, &request, no_validate).await
         }
         Command::Adopt { component, to } => adopt::run(&context, &component, &to).await,

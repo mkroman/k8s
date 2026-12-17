@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// A GitHub release, reduced to the fields `revendor` needs.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleaseInfo {
     /// Release tag, for example `v3.6.4`.
     pub tag: String,
@@ -21,7 +21,7 @@ pub struct ReleaseInfo {
 }
 
 /// A release asset.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssetInfo {
     /// Asset file name.
     pub name: String,
@@ -36,7 +36,7 @@ pub struct AssetInfo {
 }
 
 /// The commit a tag resolves to.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommitInfo {
     /// Full commit SHA.
     pub sha: String,
@@ -47,7 +47,7 @@ pub struct CommitInfo {
 }
 
 /// Release notes for one version, rendered into an update pull request.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleaseNote {
     /// Version without the tag prefix.
     pub version: String,
@@ -60,7 +60,7 @@ pub struct ReleaseNote {
 }
 
 /// An open pull request, reduced to the fields the planner needs.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullInfo {
     /// Pull request number.
     pub number: u64,

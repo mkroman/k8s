@@ -1,5 +1,6 @@
 //! Errors raised by the upstream cache and source clients.
 
+use std::error::Error;
 use std::path::PathBuf;
 
 use revendor_core::SourcePlatform;
@@ -60,7 +61,7 @@ pub enum CacheError<E> {
     Fetch(#[source] E),
 }
 
-impl<E: std::error::Error + 'static> CacheError<E> {
+impl<E: Error + 'static> CacheError<E> {
     /// Wraps an upstream fetch error.
     #[must_use]
     pub const fn fetch(error: E) -> Self {

@@ -1,6 +1,7 @@
 //! Repository-relative paths: containment, I/O, and matching.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Component as PathComponent, Path, PathBuf};
 
 use crate::error::{CoreError, Result};
@@ -96,7 +97,7 @@ pub fn delete_file(root: &Path, relative: &str) -> Result<()> {
     let path = safe_join(root, relative)?;
     match fs::remove_file(&path) {
         Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         Err(source) => Err(CoreError::Delete { path, source }),
     }
 }

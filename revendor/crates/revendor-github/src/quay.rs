@@ -1,10 +1,12 @@
 //! Quay registry tag existence queries.
 
+use reqwest::Method;
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::client::Client;
-use crate::error::{GithubError, Result};
-use crate::http::{endpoint, with_query};
+use crate::error::{self, GithubError, Result};
+use crate::http::{self, Auth};
 
 /// Base URL of the Quay registry API.
 const QUAY: &str = "https://quay.io";
@@ -13,7 +15,7 @@ const QUAY: &str = "https://quay.io";
 #[derive(Debug, Deserialize)]
 struct RawTagList {
     #[serde(default)]
-    tags: Vec<serde_json::Value>,
+    tags: Vec<Value>,
 }
 
 impl Client {
@@ -32,15 +34,9 @@ impl Client {
         segments.push("tag");
         // Keep the trailing slash the Quay API documents.
         segments.push("");
-        let url = with_query(&endpoint(QUAY, &segments)?, &[("specificTag", tag)])?;
+        let url = http::with_query(&http::endpoint(QUAY, &segments)?, &[("specificTag", tag)])?;
         let response = self
-            .send_raw(
-                reqwest::Method::GET,
-                &url,
-                "application/json",
-                None,
-                crate::http::Auth::Anonymous,
-            )
+            .send_raw(Method::GET, &url, "application/json", None, Auth::Anonymous)
             .await?;
         let status = response.status();
         match status.as_u16() {
@@ -52,7 +48,7 @@ impl Client {
             404 => Ok(false),
             _ => Err(GithubError::Http {
                 status: status.as_u16(),
-                url: crate::error::sanitize_url(&url),
+                url: error::sanitize_url(&url),
             }),
         }
     }

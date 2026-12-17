@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::client::Client;
 use crate::error::{GithubError, Result};
-use crate::http::{git_ref_endpoint, repo_endpoint};
+use crate::http;
 
-use super::pull::bot_pull;
+use super::pull;
 
 /// A git ref as returned by the Git Data API.
 #[derive(Debug, Deserialize)]
@@ -68,7 +68,7 @@ pub(super) fn tree_entry(change: &FileChange, blob_sha: Option<&str>) -> TreeEnt
 impl Client {
     /// Uploads one file body and returns its blob SHA.
     pub(super) async fn create_blob(&self, repo: &str, content_base64: &str) -> Result<String> {
-        let url = repo_endpoint(repo, &["git", "blobs"])?;
+        let url = http::repo_endpoint(repo, &["git", "blobs"])?;
         let body = serde_json::json!({
             "content": content_base64,
             "encoding": "base64",
@@ -89,7 +89,7 @@ impl Client {
         commit: &str,
         default_branch: &str,
     ) -> Result<()> {
-        let url = repo_endpoint(repo, &["git", "refs"])?;
+        let url = http::repo_endpoint(repo, &["git", "refs"])?;
         let body = serde_json::json!({
             "ref": format!("refs/heads/{branch}"),
             "sha": commit,
@@ -101,12 +101,12 @@ impl Client {
             Ok(_) => Ok(()),
             Err(GithubError::Http { status: 422, .. }) => {
                 let pulls = self.open_pulls(repo).await?;
-                if bot_pull(&pulls, repo, branch, default_branch).is_none() {
+                if pull::bot_pull(&pulls, repo, branch, default_branch).is_none() {
                     return Err(GithubError::BranchExists {
                         branch: branch.to_owned(),
                     });
                 }
-                let url = git_ref_endpoint(repo, &["git", "refs", "heads"], branch)?;
+                let url = http::git_ref_endpoint(repo, &["git", "refs", "heads"], branch)?;
                 let body = serde_json::json!({
                     "sha": commit,
                     "force": true,
@@ -121,18 +121,19 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::error::Error;
+
+    use revendor_core::FileChange;
 
     #[test]
-    fn shapes_tree_entries_for_writes_and_deletes()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn shapes_tree_entries_for_writes_and_deletes() -> Result<(), Box<dyn Error>> {
         let write = FileChange::Write {
             path: "vendor/manifests/demo.yaml".to_owned(),
             sha256: "ignored".to_owned(),
             size: 1,
             content_base64: "AA==".to_owned(),
         };
-        let value = serde_json::to_value(tree_entry(&write, Some("blob-sha")))?;
+        let value = serde_json::to_value(super::tree_entry(&write, Some("blob-sha")))?;
         assert_eq!(
             value,
             serde_json::json!({
@@ -147,7 +148,7 @@ mod tests {
             path: "vendor/manifests/old.yaml".to_owned(),
             sha256: "ignored".to_owned(),
         };
-        let value = serde_json::to_value(tree_entry(&delete, Some("ignored")))?;
+        let value = serde_json::to_value(super::tree_entry(&delete, Some("ignored")))?;
         assert_eq!(
             value,
             serde_json::json!({

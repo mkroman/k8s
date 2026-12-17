@@ -1,15 +1,17 @@
 //! The `apply` command.
 
-use miette::IntoDiagnostic as _;
-use revendor_core::changeset;
+use miette::Result;
+use revendor_core::changeset as core_changeset;
 
-use super::changeset::read_changeset;
+use super::changeset;
 use crate::context::Context;
 
 /// Applies a change set to the worktree.
-pub(super) fn run(context: &Context, path: &str) -> miette::Result<i32> {
-    let plan = read_changeset(path)?;
-    changeset::apply(&context.root, &plan).into_diagnostic()?;
+pub(super) fn run(context: &Context, path: &str) -> Result<i32> {
+    use miette::IntoDiagnostic as _;
+
+    let plan = changeset::read_changeset(path)?;
+    core_changeset::apply(&context.root, &plan).into_diagnostic()?;
     println!(
         "applied {} change(s) for {}",
         plan.files.len(),

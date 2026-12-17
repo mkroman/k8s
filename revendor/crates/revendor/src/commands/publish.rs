@@ -1,13 +1,15 @@
 //! The `publish` command.
 
-use miette::IntoDiagnostic as _;
+use miette::Result;
 
-use super::changeset::read_changeset;
+use super::changeset;
 use crate::context::Context;
 
 /// Publishes a change set as a branch and pull request.
-pub(super) async fn run(context: &Context, changeset: &str, dry_run: bool) -> miette::Result<i32> {
-    let plan = read_changeset(changeset)?;
+pub(super) async fn run(context: &Context, changeset: &str, dry_run: bool) -> Result<i32> {
+    use miette::IntoDiagnostic as _;
+
+    let plan = changeset::read_changeset(changeset)?;
     let branch = format!("vendor/{}", plan.component);
     let target = context
         .catalog

@@ -115,10 +115,10 @@ pub fn parse_duration(text: &str) -> Result<i64, DurationError> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::DurationError;
 
     fn duration_error(text: &str) -> DurationError {
-        match parse_duration(text) {
+        match super::parse_duration(text) {
             Err(error) => error,
             Ok(other) => panic!("expected duration error for {text:?}, got {other:?}"),
         }
@@ -126,18 +126,24 @@ mod tests {
 
     #[test]
     fn parses_durations() {
-        assert_eq!(parse_duration("0").expect("bare zero"), 0);
-        assert_eq!(parse_duration("  0  ").expect("trimmed zero"), 0);
-        assert_eq!(parse_duration("0s").expect("zero seconds"), 0);
-        assert_eq!(parse_duration("10m").expect("minutes"), 600);
-        assert_eq!(parse_duration("1h30m").expect("compound"), 5_400);
-        assert_eq!(parse_duration("3d").expect("days"), 259_200);
-        assert_eq!(parse_duration("1w").expect("weeks"), 604_800);
-        assert_eq!(parse_duration("1w2d3h4m5s").expect("all units"), 788_645);
-        assert_eq!(parse_duration("30m1h").expect("unordered units"), 5_400);
-        assert_eq!(parse_duration("  1h30m  ").expect("trimmed"), 5_400);
+        assert_eq!(super::parse_duration("0").expect("bare zero"), 0);
+        assert_eq!(super::parse_duration("  0  ").expect("trimmed zero"), 0);
+        assert_eq!(super::parse_duration("0s").expect("zero seconds"), 0);
+        assert_eq!(super::parse_duration("10m").expect("minutes"), 600);
+        assert_eq!(super::parse_duration("1h30m").expect("compound"), 5_400);
+        assert_eq!(super::parse_duration("3d").expect("days"), 259_200);
+        assert_eq!(super::parse_duration("1w").expect("weeks"), 604_800);
         assert_eq!(
-            parse_duration("9223372036854775807s").expect("i64 max seconds"),
+            super::parse_duration("1w2d3h4m5s").expect("all units"),
+            788_645
+        );
+        assert_eq!(
+            super::parse_duration("30m1h").expect("unordered units"),
+            5_400
+        );
+        assert_eq!(super::parse_duration("  1h30m  ").expect("trimmed"), 5_400);
+        assert_eq!(
+            super::parse_duration("9223372036854775807s").expect("i64 max seconds"),
             i64::MAX
         );
     }

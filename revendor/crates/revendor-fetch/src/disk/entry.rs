@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use revendor_core::digest::sha256_hex;
+use revendor_core::digest;
 use serde::{Deserialize, Serialize};
 
-use super::{BODY_FILE, FORMAT_VERSION, LOCKS_DIR, META_FILE, corrupt, io_error};
+use super::store::{BODY_FILE, FORMAT_VERSION, LOCKS_DIR, META_FILE, corrupt, io_error};
 use crate::error::CacheStoreError;
 use crate::key::{CACHE_KEY_VERSION, CacheKey, ContentDigest};
 use crate::object::CachedObject;
@@ -51,7 +51,7 @@ impl EntryName {
 /// Hashes a key's canonical JSON encoding into its entry directory name.
 pub(super) fn entry_name(key: &CacheKey) -> Result<EntryName, CacheStoreError> {
     let canonical = serde_json::to_vec(key)?;
-    Ok(EntryName(sha256_hex(&canonical)))
+    Ok(EntryName(digest::sha256_hex(&canonical)))
 }
 
 /// Returns whether `path` is an entry directory, an absent entry, or neither.

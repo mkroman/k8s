@@ -1,10 +1,9 @@
 //! The change set data model.
 
-use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 use super::ChangeSetError;
-use crate::digest::sha256_hex;
+use crate::digest;
 use crate::error::Result;
 use crate::lock::DigestKind;
 use crate::release::ReleaseNote;
@@ -103,9 +102,11 @@ impl FileChange {
     /// Builds a write operation from raw bytes.
     #[must_use]
     pub fn write(path: &str, bytes: &[u8]) -> Self {
+        use base64::Engine as _;
+
         Self::Write {
             path: path.to_owned(),
-            sha256: sha256_hex(bytes),
+            sha256: digest::sha256_hex(bytes),
             size: bytes.len() as u64,
             content_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
         }
@@ -119,6 +120,8 @@ impl FileChange {
     /// and [`ChangeSetError::NoContents`] when this is a delete operation,
     /// which carries no contents.
     pub fn decode(&self) -> Result<Vec<u8>> {
+        use base64::Engine as _;
+
         match self {
             Self::Write {
                 path,

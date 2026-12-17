@@ -1,6 +1,6 @@
 //! Change-set staging shared by `plan` and `adopt`.
 
-use miette::IntoDiagnostic as _;
+use miette::Result;
 use revendor_core::catalog::Component;
 use revendor_core::changeset::{self, BuildOptions, ChangeSet};
 use revendor_core::lock::Lock;
@@ -24,7 +24,9 @@ pub(in crate::commands) fn build_changeset(
     notes: &CollectedReleaseNotes,
     base: &str,
     allow_crd_removal: bool,
-) -> miette::Result<ChangeSet> {
+) -> Result<ChangeSet> {
+    use miette::IntoDiagnostic as _;
+
     let upstream = fetched.upstream(notes);
     let options = BuildOptions {
         tool_version: env!("CARGO_PKG_VERSION"),

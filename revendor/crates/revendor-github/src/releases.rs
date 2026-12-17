@@ -6,8 +6,8 @@ use serde::Deserialize;
 
 use crate::client::Client;
 use crate::error::Result;
-use crate::http::{repo_endpoint, with_query};
-use crate::source::repository_id;
+use crate::http;
+use crate::source;
 
 /// Page size requested from the releases and pulls APIs.
 pub(crate) const PER_PAGE: usize = 100;
@@ -95,7 +95,7 @@ impl Client {
     /// `owner/name` form, a page URL cannot be built, or an API response cannot
     /// be read.
     pub async fn releases(&self, repo: &str, pages: usize) -> Result<Vec<ReleaseInfo>> {
-        let source = repository_id(repo)?;
+        let source = source::repository_id(repo)?;
         self.cached_releases(&source, pages).await
     }
 
@@ -107,8 +107,8 @@ impl Client {
     ) -> Result<Vec<ReleaseInfo>> {
         let page_number = page.to_string();
         let per_page = PER_PAGE.to_string();
-        let url = with_query(
-            &repo_endpoint(source.locator(), &["releases"])?,
+        let url = http::with_query(
+            &http::repo_endpoint(source.locator(), &["releases"])?,
             &[
                 ("per_page", per_page.as_str()),
                 ("page", page_number.as_str()),
@@ -126,7 +126,7 @@ impl Client {
     /// `owner/name` form, the tag URL cannot be built, or the API response
     /// cannot be read.
     pub async fn release(&self, repo: &str, tag: &str) -> Result<ReleaseInfo> {
-        let source = repository_id(repo)?;
+        let source = source::repository_id(repo)?;
         self.cached_release(&source, tag).await
     }
 
@@ -136,7 +136,7 @@ impl Client {
         source: &RepositoryId,
         tag: &str,
     ) -> Result<ReleaseInfo> {
-        let url = repo_endpoint(source.locator(), &["releases", "tags", tag])?;
+        let url = http::repo_endpoint(source.locator(), &["releases", "tags", tag])?;
         let raw: RawRelease = self.get_json(&url).await?;
         Ok(raw.into_release())
     }
@@ -149,13 +149,24 @@ fn parse_timestamp(value: Option<&str>) -> Option<Timestamp> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::error::Error;
+
+    use super::RawRelease;
 
     #[test]
     fn malformed_release_timestamps_become_none() {
-        assert!(parse_timestamp(Some("not a timestamp")).is_none());
-        assert!(parse_timestamp(None).is_none());
-        assert!(parse_timestamp(Some("2026-01-02T03:04:05Z")).is_some());
+        assert!(
+            super::parse_timestamp(Some("not a timestamp")).is_none(),
+            "malformed timestamps should be ignored"
+        );
+        assert!(
+            super::parse_timestamp(None).is_none(),
+            "an absent timestamp should stay absent"
+        );
+        assert!(
+            super::parse_timestamp(Some("2026-01-02T03:04:05Z")).is_some(),
+            "valid RFC 3339 timestamps should parse"
+        );
     }
 
     #[test]
@@ -174,7 +185,7 @@ mod tests {
     }
 
     #[test]
-    fn decodes_a_raw_release_page() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn decodes_a_raw_release_page() -> Result<(), Box<dyn Error>> {
         let value = serde_json::json!([
             {
                 "tag_name": "v1.2.3",
@@ -186,7 +197,7 @@ mod tests {
             }
         ]);
         let bytes = serde_json::to_vec(&value)?;
-        let releases = decode_release_page(&bytes)?;
+        let releases = super::decode_release_page(&bytes)?;
         assert_eq!(releases[0].tag, "v1.2.3");
         assert_eq!(releases[0].body.as_deref(), Some("notes"));
         Ok(())

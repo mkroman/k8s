@@ -1,13 +1,15 @@
 //! Command-line interface for `revendor`.
 
+use miette::Result;
+
 mod cli;
 mod commands;
 mod context;
 
-use clap::Parser as _;
-
 #[tokio::main]
-async fn main() -> miette::Result<()> {
+async fn main() -> Result<()> {
+    use clap::Parser as _;
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()

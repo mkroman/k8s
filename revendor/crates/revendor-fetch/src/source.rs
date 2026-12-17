@@ -1,6 +1,7 @@
 //! Vendor-neutral upstream source clients and their registry.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Debug;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -10,7 +11,7 @@ use crate::error::SourceError;
 
 /// One upstream platform client.
 #[async_trait]
-pub trait SourceClient: std::fmt::Debug + Send + Sync {
+pub trait SourceClient: Debug + Send + Sync {
     /// Returns the platform this client serves.
     fn platform(&self) -> SourcePlatform;
 
@@ -136,8 +137,14 @@ impl SourceRegistry {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use revendor_core::{ReleaseInfo, SourcePlatform};
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+    use revendor_core::{CommitInfo, ReleaseInfo, RepositoryId, SourcePlatform};
+
+    use super::{SourceClient, SourceRegistry};
+    use crate::error::SourceError;
 
     #[derive(Debug)]
     struct FakeClient(SourcePlatform);
@@ -216,10 +223,14 @@ mod tests {
     #[test]
     fn rejects_an_unregistered_platform() {
         let registry = SourceRegistry::new();
-        let source = RepositoryId::new(SourcePlatform::GitLab, "owner/name").expect("repository");
-        assert!(matches!(
-            registry.client(&source),
-            Err(SourceError::UnsupportedPlatform { .. })
-        ));
+        let source =
+            RepositoryId::try_new(SourcePlatform::GitLab, "owner/name").expect("repository");
+        assert!(
+            matches!(
+                registry.client(&source),
+                Err(SourceError::UnsupportedPlatform { .. })
+            ),
+            "a GitLab repository must be rejected when only GitHub is registered"
+        );
     }
 }

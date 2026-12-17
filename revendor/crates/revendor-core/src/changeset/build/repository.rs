@@ -7,25 +7,27 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use semver::Version;
+
 use crate::catalog::{Component, ComponentError};
 use crate::changeset::ChangeSetError;
 use crate::changeset::model::FileChange;
-use crate::digest::sha256_hex;
+use crate::digest;
 use crate::error::Result;
 use crate::lock::{DigestKind, Lock};
-use crate::path::{basename, read_bytes, read_text};
+use crate::path;
 use crate::release::{CommitInfo, ReleaseNote};
-use crate::template::render;
+use crate::template;
 
 /// The upstream artifact selected for an update.
 #[derive(Debug, Clone)]
-pub struct Upstream<'a> {
+pub struct Upstream<'release> {
     /// Target semantic version.
-    pub version: &'a semver::Version,
+    pub version: &'release Version,
     /// Upstream tag.
-    pub tag: &'a str,
+    pub tag: &'release str,
     /// Commit the tag resolved to.
-    pub commit: &'a CommitInfo,
+    pub commit: &'release CommitInfo,
     /// Digest of the downloaded bytes.
     pub digest: String,
     /// Where the digest came from.
@@ -33,13 +35,13 @@ pub struct Upstream<'a> {
     /// Immutable upstream reference.
     pub source_ref: String,
     /// Downloaded bytes.
-    pub bytes: &'a [u8],
+    pub bytes: &'release [u8],
     /// Release URL.
     pub release_url: Option<String>,
     /// Release notes for the versions being updated through.
-    pub notes: &'a [ReleaseNote],
+    pub notes: &'release [ReleaseNote],
     /// Pre-rendered release-note bodies, parallel to `notes`.
-    pub rendered_notes: &'a [Option<String>],
+    pub rendered_notes: &'release [Option<String>],
 }
 
 /// Repository state captured while staging a change set.
@@ -68,7 +70,7 @@ pub(super) fn stage(
 
     let previous_version = previous.map(|lock| lock.version.clone());
     let previous_file = previous.map(|lock| lock.file.clone());
-    let previous_bytes = previous.and_then(|lock| read_bytes(root, &lock.file).ok());
+    let previous_bytes = previous.and_then(|lock| path::read_bytes(root, &lock.file).ok());
     let file = component.file_for(&version);
     let current_version = previous_version.as_deref().unwrap_or(&version);
 
@@ -105,7 +107,7 @@ pub(super) fn stage(
 }
 
 fn verify_digest(component: &Component, upstream: &Upstream<'_>) -> Result<()> {
-    let actual = format!("sha256:{}", sha256_hex(upstream.bytes));
+    let actual = format!("sha256:{}", digest::sha256_hex(upstream.bytes));
     if actual != upstream.digest {
         return Err(ChangeSetError::DigestMismatch {
             component: component.name.clone(),
@@ -124,7 +126,7 @@ fn check_assertions(
     version: &str,
 ) -> Result<()> {
     for assertion in &component.assertions {
-        let text = render(&assertion.text, current_version, version);
+        let text = template::render(&assertion.text, current_version, version);
         let found = count_occurrences(upstream.bytes, text.as_bytes());
         if found != assertion.count {
             return Err(ChangeSetError::AssertionCount {
@@ -150,10 +152,10 @@ fn apply_edits(
     for edit in &component.edits {
         let content = match edited.get(&edit.path) {
             Some(content) => content.clone(),
-            None => read_text(root, &edit.path)?,
+            None => path::read_text(root, &edit.path)?,
         };
-        let find = render(&edit.find, current_version, version);
-        let replace = render(&edit.replace, current_version, version);
+        let find = template::render(&edit.find, current_version, version);
+        let replace = template::render(&edit.replace, current_version, version);
         let found = content.matches(&find).count();
         if found != edit.count {
             return Err(ComponentError::EditMatchCount {
@@ -177,7 +179,7 @@ fn apply_edits(
         edited.insert(edit.path.clone(), updated);
     }
     for (path, content) in &edited {
-        let original = read_text(root, path)?;
+        let original = path::read_text(root, path)?;
         if &original != content {
             writes.push(FileChange::write(path, content.as_bytes()));
         }
@@ -192,10 +194,10 @@ fn rewrite_references(
     file: &str,
     writes: &mut Vec<FileChange>,
 ) -> Result<()> {
-    let old_name = basename(previous_file);
-    let new_name = basename(file);
+    let old_name = path::basename(previous_file);
+    let new_name = path::basename(file);
     for reference in &component.references {
-        let content = read_text(root, reference)?;
+        let content = path::read_text(root, reference)?;
         let found = content.matches(old_name).count();
         if found != 1 {
             return Err(ComponentError::ReferenceCount {

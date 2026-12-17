@@ -135,14 +135,17 @@ mod tests {
     #[test]
     fn cache_flags_default_to_enabled_and_memory_only() {
         let cli = Cli::try_parse_from(["revendor", "check"]).expect("parse CLI");
-        assert!(!cli.no_cache);
-        assert!(cli.cache_dir.is_none());
+        assert!(!cli.no_cache, "caching should be enabled by default");
+        assert!(
+            cli.cache_dir.is_none(),
+            "the default cache should be memory-only"
+        );
     }
 
     #[test]
     fn accepts_no_cache_after_the_subcommand() {
         let cli = Cli::try_parse_from(["revendor", "verify", "--no-cache"]).expect("parse CLI");
-        assert!(cli.no_cache);
+        assert!(cli.no_cache, "`--no-cache` should disable caching");
     }
 
     #[test]
@@ -173,11 +176,17 @@ mod tests {
         };
         assert_eq!(plan.component, "demo");
         assert_eq!(plan.to.as_deref(), Some("1.2.3"));
-        assert!(!plan.latest);
-        assert!(plan.allow_major);
-        assert!(plan.allow_crd_removal);
-        assert!(plan.ignore_in_flight);
-        assert!(plan.refresh);
+        assert!(!plan.latest, "`--to` should leave `latest` false");
+        assert!(plan.allow_major, "`--allow-major` should be parsed");
+        assert!(
+            plan.allow_crd_removal,
+            "`--allow-crd-removal` should be parsed"
+        );
+        assert!(
+            plan.ignore_in_flight,
+            "`--ignore-in-flight` should be parsed"
+        );
+        assert!(plan.refresh, "`--refresh` should be parsed");
         assert_eq!(changeset.as_deref(), Some(Path::new("/tmp/changeset.json")));
     }
 
@@ -199,13 +208,19 @@ mod tests {
             panic!("expected update command");
         };
         assert_eq!(plan.component, "demo");
-        assert!(plan.to.is_none());
-        assert!(plan.latest);
-        assert!(plan.allow_major);
-        assert!(plan.allow_crd_removal);
-        assert!(plan.ignore_in_flight);
-        assert!(plan.refresh);
-        assert!(no_validate);
+        assert!(plan.to.is_none(), "`--latest` should leave `to` unset");
+        assert!(plan.latest, "`--latest` should be parsed");
+        assert!(plan.allow_major, "`--allow-major` should be parsed");
+        assert!(
+            plan.allow_crd_removal,
+            "`--allow-crd-removal` should be parsed"
+        );
+        assert!(
+            plan.ignore_in_flight,
+            "`--ignore-in-flight` should be parsed"
+        );
+        assert!(plan.refresh, "`--refresh` should be parsed");
+        assert!(no_validate, "`--no-validate` should be parsed");
     }
 
     #[test]

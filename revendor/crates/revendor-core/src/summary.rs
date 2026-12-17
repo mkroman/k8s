@@ -7,7 +7,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 /// A compact, review-oriented description of what changed between two manifests.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Summary {
     /// Number of `---` document separators before.
@@ -131,19 +131,23 @@ fn line_delta(before: &str, after: &str) -> (usize, usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     const BEFORE: &str = "kind: CustomResourceDefinition\nmetadata:\n  name: a.example.com\n---\nkind: Deployment\nspec:\n  template:\n    spec:\n      containers:\n      - image: example/app:1.0.0\n";
     const AFTER: &str = "kind: CustomResourceDefinition\nmetadata:\n  name: a.example.com\n---\nkind: CustomResourceDefinition\nmetadata:\n  name: b.example.com\n---\nkind: Deployment\nspec:\n  template:\n    spec:\n      containers:\n      - image: example/app:1.1.0\n";
 
     #[test]
     fn reports_added_and_removed_items() {
-        let summary = summarize(BEFORE.as_bytes(), AFTER.as_bytes());
+        let summary = super::summarize(BEFORE.as_bytes(), AFTER.as_bytes());
         assert_eq!(summary.crds_added, vec!["b.example.com"]);
         assert_eq!(summary.crds_removed, Vec::<String>::new());
         assert_eq!(summary.images_added, vec!["example/app:1.1.0"]);
         assert_eq!(summary.images_removed, vec!["example/app:1.0.0"]);
-        assert!(summary.lines_added > 0);
-        assert!(summary.lines_removed > 0);
+        assert!(
+            summary.lines_added > 0,
+            "the new manifest adds lines: {summary:?}"
+        );
+        assert!(
+            summary.lines_removed > 0,
+            "the new manifest removes lines: {summary:?}"
+        );
     }
 }
