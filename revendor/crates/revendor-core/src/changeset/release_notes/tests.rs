@@ -1,8 +1,10 @@
-//! Release-note rendering and issue-scanning tests.
+//! Release-note rendering, issue-scanning and hash-scanning tests.
 
 use std::collections::BTreeSet;
 
-use super::issues;
+use super::{hashes, issues};
+
+const GIT_HASH: &str = "c0fb624ac3586e5a4158e1a9030b0c660515dfdd";
 
 fn verified(numbers: &[u64]) -> BTreeSet<u64> {
     numbers.iter().copied().collect()
@@ -109,6 +111,73 @@ fn prepared_body_keeps_generated_link_text_inside_code_spans() {
         rendered.contains("`[#13](https://github.com/example/demo/issues/13)`"),
         "{rendered}"
     );
+}
+
+#[test]
+fn links_and_shortens_full_git_hashes_to_the_source_repository() {
+    let sanitized = super::render_body(
+        &format!("- {GIT_HASH}: fix the thing"),
+        "argoproj/argo-cd",
+        &verified(&[]),
+    );
+    assert!(
+        sanitized.contains(&format!(
+            "[c0fb624](https://github.com/argoproj/argo-cd/commit/{GIT_HASH})"
+        )),
+        "{sanitized:?}"
+    );
+    assert_eq!(sanitized.matches(GIT_HASH).count(), 1, "{sanitized:?}");
+    assert!(
+        !sanitized.contains(&format!("- {GIT_HASH}:")),
+        "{sanitized:?}"
+    );
+}
+
+#[test]
+fn leaves_hash_like_text_in_code_links_and_invalid_tokens_alone() {
+    let short = &GIT_HASH[..7];
+    let longer = format!("{GIT_HASH}0");
+    let prefixed = format!("x{GIT_HASH}");
+    let suffixed = format!("{GIT_HASH}z");
+    let sha256 = format!("{}{}", GIT_HASH, "0123456789abcdef0123456789abcdef");
+    let body = format!(
+        "See [{GIT_HASH}](https://example.com), `{GIT_HASH}`, <https://example.com/commit/{GIT_HASH}>, /commit/{GIT_HASH}, {short}, {longer}, {prefixed}, {suffixed}, {sha256}, and \\[x].\n\n```\n{GIT_HASH}\n```"
+    );
+    let sanitized = super::render_body(&body, "example/demo", &verified(&[]));
+    assert!(sanitized.contains("https://example.com"), "{sanitized:?}");
+    assert!(
+        sanitized.contains(&format!("`{GIT_HASH}`")),
+        "{sanitized:?}"
+    );
+    assert!(
+        !sanitized.contains("https://github.com/example/demo/commit/"),
+        "{sanitized:?}"
+    );
+    assert!(sanitized.contains(short), "{sanitized:?}");
+    assert!(sanitized.contains(&longer), "{sanitized:?}");
+    assert!(sanitized.contains(&prefixed), "{sanitized:?}");
+    assert!(sanitized.contains(&suffixed), "{sanitized:?}");
+    assert!(sanitized.contains(&sha256), "{sanitized:?}");
+}
+
+#[test]
+fn scans_full_git_hashes_lazily() {
+    let text = format!("see {GIT_HASH}: and ({GIT_HASH})");
+    let found: Vec<_> = hashes::git_hashes(&text)
+        .map(|hash| &text[hash.start..hash.end])
+        .collect();
+    assert_eq!(found, vec![GIT_HASH, GIT_HASH]);
+}
+
+#[test]
+fn rejects_hash_like_tokens() {
+    let short = &GIT_HASH[..39];
+    let longer = format!("{GIT_HASH}0");
+    let prefixed = format!("x{GIT_HASH}");
+    let suffixed = format!("{GIT_HASH}z");
+    let path = format!("/{GIT_HASH}");
+    let text = format!("{short} {longer} {prefixed} {suffixed} {path}");
+    assert!(hashes::git_hashes(&text).next().is_none());
 }
 
 #[test]
