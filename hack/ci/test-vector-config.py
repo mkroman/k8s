@@ -569,6 +569,12 @@ def check_agent_config(config: YamlDocument) -> None:
         ["kubernetes_logs"],
         "agent aggregator sink inputs",
     )
+    require(
+        str(nested(config, "sinks", "aggregator", "address") or "").startswith(
+            "http://"
+        ),
+        "agent aggregator vector sink must use an explicit http:// scheme",
+    )
 
 
 def check_otlp_routing(config: YamlDocument) -> None:
@@ -981,9 +987,15 @@ def check_quickwit_bootstrap_job(workdir: Path) -> None:
             container.get("envFrom") is None,
             f"Quickwit bootstrap Job {job_name}: must not inherit the B2 secret",
         )
+        command = " ".join(container.get("command", []))
         require(
-            index_id in " ".join(container.get("command", [])),
+            index_id in command,
             f"Quickwit bootstrap Job {job_name}: missing index ID in command",
+        )
+        require(
+            "'${QW_CLUSTER_ENDPOINT}'" not in command
+            and "${QW_CLUSTER_ENDPOINT}" in command,
+            f"Quickwit bootstrap Job {job_name}: endpoint variable must be shell-expanded",
         )
         require(
             any(

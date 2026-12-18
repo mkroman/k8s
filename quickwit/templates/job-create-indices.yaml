@@ -66,7 +66,7 @@ spec:
           {{- if $quickwit.Values.bootstrap.indexes.command }}
           command: {{- toYaml $quickwit.Values.bootstrap.indexes.command | nindent 12 }}
           {{- else }}
-          command: ["/bin/bash","-c","quickwit index describe --index {{ $indexId | squote }} --endpoint '${QW_CLUSTER_ENDPOINT}' || quickwit index create --index-config {{ $indexConfig | squote }} --endpoint '${QW_CLUSTER_ENDPOINT}'"]
+          command: ["/bin/bash","-c","quickwit index describe --index {{ $indexId | squote }} --endpoint \"${QW_CLUSTER_ENDPOINT}\" || quickwit index create --index-config {{ $indexConfig | squote }} --endpoint \"${QW_CLUSTER_ENDPOINT}\""]
           {{- end }}
           env:
             {{- include "quickwit.environment" $quickwit | nindent 12 }}

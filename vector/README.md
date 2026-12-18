@@ -152,7 +152,9 @@ exercised.
 
 - The agent accepts OTLP on `:4317`/`:4318` and forwards logs/traces to the
   aggregator as OTLP. The aggregator remains the direct cluster-wide OTLP
-  endpoint as well.
+  endpoint as well. The agent-to-aggregator Vector sink address uses an
+  explicit `http://` scheme because Vector 0.64 defaults schemeless addresses
+  to HTTPS while the aggregator source is plaintext.
 - Kubernetes pod/namespace annotations are suppressed at the source to keep
   log documents small. Pod labels are still available as `kubernetes.pod_labels`
   for future normalization.

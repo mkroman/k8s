@@ -170,7 +170,9 @@ vector:
       aggregator:
         type: vector
         inputs: [kubernetes_logs]
-        address: "vector-aggregator.vector.svc.cluster.local:6000"
+        # Vector 0.64 treats an address without a scheme as https; the
+        # aggregator source listens without TLS, so the scheme is explicit.
+        address: "http://vector-aggregator.vector.svc.cluster.local:6000"
 
       # Quickwit 0.8.2 has no OTLP metrics support. Metrics stay in Prometheus.
       drop_otel_metrics:
