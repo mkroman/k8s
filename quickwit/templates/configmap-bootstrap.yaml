@@ -16,6 +16,8 @@ metadata:
   name: {{ include "quickwit.fullname" $quickwit }}-bootstrap
   labels:
     {{- include "quickwit.labels" $quickwit | nindent 4 }}
+  annotations:
+    quickwit.uplink.io/bootstrap-checksum: {{ include "quickwit.wrapper.bootstrapChecksum" . | quote }}
 data:
   {{- range $quickwit.Values.seed.indexes }}
   {{ .index_id }}.yaml: |-

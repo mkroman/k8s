@@ -692,9 +692,20 @@ def check_aggregator_config(config: YamlDocument) -> None:
         nested(config, "sinks", "quickwit_traefik_access_logs", "request", "retry_attempts") is None,
         "durable access-log sink must keep unlimited retries",
     )
-    require(
-        bool(nested(config, "sinks", "quickwit_traefik_access_logs", "batch", "max_bytes")),
-        "Traefik access-log sink must cap batch bytes",
+    require_equal(
+        nested(config, "sinks", "quickwit_k8s_logs", "batch", "max_bytes"),
+        4194304,
+        "Kubernetes log sink batch byte cap",
+    )
+    require_equal(
+        nested(config, "sinks", "quickwit_k8s_logs", "batch", "max_events"),
+        1000,
+        "Kubernetes log sink batch event cap",
+    )
+    require_equal(
+        nested(config, "sinks", "quickwit_traefik_access_logs", "batch", "max_bytes"),
+        4194304,
+        "Traefik access-log sink batch byte cap",
     )
     require_equal(
         nested(config, "sinks", "quickwit_traefik_access_logs", "acknowledgements", "enabled"),
@@ -827,6 +838,11 @@ def check_quickwit_values() -> None:
         "Quickwit network policy must be enabled",
     )
     require_equal(
+        nested(values[0], "quickwit", "config", "ingest_api", "content_length_limit"),
+        "16MiB",
+        "Quickwit ingest body limit must leave headroom over Vector batches",
+    )
+    require_equal(
         nested(values[0], "quickwit", "podSecurityContext", "seccompProfile", "type"),
         "RuntimeDefault",
         "Quickwit pod seccomp profile",
@@ -950,11 +966,32 @@ def check_quickwit_bootstrap_job(workdir: Path) -> None:
         ]
     )
     manifests = Manifests("quickwit", load_yaml_documents(output))
-    for job_name, index_id in (
-        ("quickwit-index-vector-kubernetes-logs-v0-2", "vector-kubernetes_logs-v0_2"),
-        ("quickwit-index-traefik-access-logs-v0-1", "traefik-access_logs-v0_1"),
+    config_map = manifests.require("ConfigMap", "quickwit-bootstrap")
+    checksum = (
+        config_map.get("metadata", {}).get("annotations", {}).get(
+            "quickwit.uplink.io/bootstrap-checksum"
+        )
+    )
+    require(
+        isinstance(checksum, str)
+        and re.fullmatch(r"[0-9a-f]{64}", checksum) is not None,
+        "Quickwit bootstrap ConfigMap must carry a sha256 bootstrap checksum annotation",
+    )
+    for safe_index_id, index_id in (
+        ("vector-kubernetes-logs-v0-2", "vector-kubernetes_logs-v0_2"),
+        ("traefik-access-logs-v0-1", "traefik-access_logs-v0_1"),
     ):
+        job_name = f"quickwit-index-{safe_index_id}-{checksum[:8]}"
+        require(
+            len(job_name) <= 63,
+            f"Quickwit bootstrap Job name too long: {job_name}",
+        )
         job = manifests.require("Job", job_name)
+        require_equal(
+            job.get("metadata", {}).get("annotations", {}).get("helm.sh/hook"),
+            "post-install,post-upgrade",
+            f"Quickwit bootstrap Job {job_name}: hook annotation",
+        )
         pod = pod_spec(job)
         require_equal(
             pod.get("automountServiceAccountToken"),
@@ -992,10 +1029,17 @@ def check_quickwit_bootstrap_job(workdir: Path) -> None:
             index_id in command,
             f"Quickwit bootstrap Job {job_name}: missing index ID in command",
         )
+        expected_endpoint = (
+            "http://quickwit-metastore.quickwit-prod.svc.cluster.local:7280"
+        )
+        require_equal(
+            command.count(expected_endpoint),
+            2,
+            f"Quickwit bootstrap Job {job_name}: endpoint URL must be rendered explicitly",
+        )
         require(
-            "'${QW_CLUSTER_ENDPOINT}'" not in command
-            and "${QW_CLUSTER_ENDPOINT}" in command,
-            f"Quickwit bootstrap Job {job_name}: endpoint variable must be shell-expanded",
+            "${QW_CLUSTER_ENDPOINT}" not in command,
+            f"Quickwit bootstrap Job {job_name}: command must not depend on shell expansion",
         )
         require(
             any(
@@ -1004,7 +1048,6 @@ def check_quickwit_bootstrap_job(workdir: Path) -> None:
             ),
             f"Quickwit bootstrap Job {job_name}: missing writable /tmp",
         )
-    config_map = manifests.require("ConfigMap", "quickwit-bootstrap")
     for key in (
         "vector-kubernetes_logs-v0_2.yaml",
         "traefik-access_logs-v0_1.yaml",

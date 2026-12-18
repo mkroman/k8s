@@ -6,16 +6,20 @@ it. Index IDs may contain underscores, which are invalid in Kubernetes object
 names, so we render the Job here with the index ID normalized to an RFC 1123
 subdomain. This version keeps the upstream image, node-config/index mounts,
 and hook behaviour, while hardening the Job (read-only root with /tmp,
-restricted security context, no service-account token) and omitting the B2
-environment secret that the CLI does not need because QW_CLUSTER_ENDPOINT is
-provided directly by the chart environment.
+restricted security context, no service-account token), omitting the B2
+environment secret that the CLI does not need, and passing the cluster endpoint
+explicitly instead of relying on shell variable expansion. The Job name carries
+a short content checksum so template/config changes create a new hook Job even
+if an earlier fixed-name Job failed.
 */ -}}
 {{- $quickwit := .Subcharts.quickwit -}}
+{{- $checksum := include "quickwit.wrapper.bootstrapChecksum" . | trunc 8 -}}
 {{- range $index := $quickwit.Values.seed.indexes }}
 {{- $indexId := $index.index_id -}}
 {{- $indexConfig := printf "%s.yaml" $indexId -}}
 {{- $safeIndexId := $indexId | replace "_" "-" | lower | trimSuffix "-" | trimSuffix "." -}}
-{{- $jobName := printf "%s-index-%s" (include "quickwit.fullname" $quickwit | trunc 47) $safeIndexId | trunc 63 | trimSuffix "-" -}}
+{{- $jobBase := printf "%s-index-%s" (include "quickwit.fullname" $quickwit | trunc 47) $safeIndexId | trunc 54 | trimSuffix "-" -}}
+{{- $jobName := printf "%s-%s" $jobBase $checksum | trunc 63 | trimSuffix "-" -}}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -66,7 +70,10 @@ spec:
           {{- if $quickwit.Values.bootstrap.indexes.command }}
           command: {{- toYaml $quickwit.Values.bootstrap.indexes.command | nindent 12 }}
           {{- else }}
-          command: ["/bin/bash","-c","quickwit index describe --index {{ $indexId | squote }} --endpoint \"${QW_CLUSTER_ENDPOINT}\" || quickwit index create --index-config {{ $indexConfig | squote }} --endpoint \"${QW_CLUSTER_ENDPOINT}\""]
+          command:
+            - /bin/bash
+            - -c
+            - {{ include "quickwit.wrapper.bootstrapCommand" (dict "root" $ "quickwit" $quickwit "indexId" $indexId "indexConfig" $indexConfig) | quote }}
           {{- end }}
           env:
             {{- include "quickwit.environment" $quickwit | nindent 12 }}

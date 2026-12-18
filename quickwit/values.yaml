@@ -74,6 +74,13 @@ quickwit:
     indexer:
       enable_otlp_endpoint: true
 
+    # Quickwit's default 10 MiB ingest body limit is too close to Vector's
+    # pre-serialization batch estimate; JSON escaping/framing can push a batch
+    # over the limit and Quickwit answers 413, which Vector does not retry.
+    # Keep headroom here while Vector also caps JSON ingest batches.
+    ingest_api:
+      content_length_limit: 16MiB
+
   # Deploy the ServiceMonitor so we can pick up metrics.
   serviceMonitor:
     enabled: true
