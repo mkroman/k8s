@@ -723,6 +723,21 @@ applications:
     source:
       repoURL: https://github.com/mkroman/k8s
       path: grafana
+    syncPolicy:
+      automated:
+        prune: true
+        selfHeal: true
+      syncOptions:
+        - ApplyOutOfSyncOnly=true
+        # Dashboard ConfigMaps exceed the 262144-byte annotation limit for
+        # client-side apply's last-applied-configuration metadata.
+        - ServerSideApply=true
+      retry:
+        limit: 5
+        backoff:
+          duration: 5s
+          factor: 2
+          maxDuration: 3m
 
   - name: longhorn
     finalizers:
