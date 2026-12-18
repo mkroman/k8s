@@ -1243,8 +1243,11 @@ fn replacing_config_with_symlink_to_unchanged_file_forces_full_run() {
     assert_eq!(report.head, Some(revision(head)));
     assert_eq!(report.decision, Decision::RunFull);
     assert!(report.targets.is_empty());
-    assert!(matches!(report.reasons[0], Reason::ConfigChanged { .. }));
-    assert_eq!(reason_paths(&report.reasons[0]), vec![CONFIG_PATH]);
+    assert!(report.uncertain);
+    let Reason::Uncertain { message } = &report.reasons[0] else {
+        panic!("expected uncertain reason");
+    };
+    assert!(message.contains("symbolic link"), "{message}");
 }
 
 #[cfg(unix)]
@@ -1290,8 +1293,114 @@ fn changing_a_symlinked_config_target_forces_full_run() {
     assert_eq!(report.head, Some(revision(head)));
     assert_eq!(report.decision, Decision::RunFull);
     assert!(report.targets.is_empty());
-    assert!(matches!(report.reasons[0], Reason::ConfigChanged { .. }));
-    assert_eq!(reason_paths(&report.reasons[0]), vec!["config/base.toml"]);
+    assert!(report.uncertain);
+    let Reason::Uncertain { message } = &report.reasons[0] else {
+        panic!("expected uncertain reason");
+    };
+    assert!(message.contains("symbolic link"), "{message}");
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_parent_with_retargeted_config_symlink_forces_full_run() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::new();
+    let base = fixture.commit_with_links(
+        None,
+        &[
+            ("target1.toml", CONFIG),
+            ("target2.toml", CONFIG),
+            ("demo/Chart.yaml", "v1"),
+        ],
+        &[(".github", "cfg"), ("cfg/changes.toml", "../target1.toml")],
+        &[],
+        &[],
+    );
+    fixture.set_ref("refs/heads/main", base);
+    let head = fixture.commit_with_links(
+        Some(base),
+        &[],
+        &[(".github", "cfg"), ("cfg/changes.toml", "../target2.toml")],
+        &[],
+        &[base],
+    );
+    fixture.set_ref("refs/heads/main", head);
+    fixture.write_file("target1.toml", CONFIG);
+    fixture.write_file("target2.toml", CONFIG);
+    fs::create_dir_all(fixture.path().join("cfg")).expect("create cfg directory");
+    symlink("cfg", fixture.path().join(".github")).expect("create parent symlink");
+    symlink("../target2.toml", fixture.path().join("cfg/changes.toml"))
+        .expect("create config symlink");
+    let request = ChangesRequest {
+        scope: ScopeName::new("helm").expect("scope name"),
+        config_path: fixture.path().join(CONFIG_PATH),
+        base: None,
+        head: None,
+        github: false,
+        all: false,
+    };
+    let report = evaluate_fixture(&fixture, &request, &GitHubContext::default());
+    assert_invariants(&report);
+    assert_eq!(report.head, Some(revision(head)));
+    assert_eq!(report.decision, Decision::RunFull);
+    assert!(report.targets.is_empty());
+    assert!(report.uncertain);
+    let Reason::Uncertain { message } = &report.reasons[0] else {
+        panic!("expected uncertain reason");
+    };
+    assert!(message.contains("symbolic link"), "{message}");
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_parent_with_retargeted_nested_symlink_forces_full_run() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::new();
+    let base = fixture.commit_with_links(
+        None,
+        &[
+            ("target1/changes.toml", CONFIG),
+            ("target2/changes.toml", CONFIG),
+            ("demo/Chart.yaml", "v1"),
+        ],
+        &[(".github", "cfg"), ("cfg/nested", "../target1")],
+        &[],
+        &[],
+    );
+    fixture.set_ref("refs/heads/main", base);
+    let head = fixture.commit_with_links(
+        Some(base),
+        &[],
+        &[(".github", "cfg"), ("cfg/nested", "../target2")],
+        &[],
+        &[base],
+    );
+    fixture.set_ref("refs/heads/main", head);
+    fixture.write_file("target1/changes.toml", CONFIG);
+    fixture.write_file("target2/changes.toml", CONFIG);
+    fs::create_dir_all(fixture.path().join("cfg")).expect("create cfg directory");
+    symlink("cfg", fixture.path().join(".github")).expect("create parent symlink");
+    symlink("../target1", fixture.path().join("cfg/nested")).expect("create nested symlink");
+    let request = ChangesRequest {
+        scope: ScopeName::new("helm").expect("scope name"),
+        config_path: fixture.path().join(".github/nested/changes.toml"),
+        base: None,
+        head: None,
+        github: false,
+        all: false,
+    };
+    let report = evaluate_fixture(&fixture, &request, &GitHubContext::default());
+    assert_invariants(&report);
+    assert_eq!(report.head, Some(revision(head)));
+    assert_eq!(report.decision, Decision::RunFull);
+    assert!(report.targets.is_empty());
+    assert!(report.uncertain);
+    let Reason::Uncertain { message } = &report.reasons[0] else {
+        panic!("expected uncertain reason");
+    };
+    assert!(message.contains("symbolic link"), "{message}");
 }
 
 #[cfg(unix)]

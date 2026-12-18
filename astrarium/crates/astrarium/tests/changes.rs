@@ -81,6 +81,16 @@ impl Repo {
         files: &[(&str, &str)],
         parents: &[ObjectId],
     ) -> ObjectId {
+        self.create_commit_with_links(tree_parent, files, &[], parents)
+    }
+
+    fn create_commit_with_links(
+        &self,
+        tree_parent: Option<ObjectId>,
+        files: &[(&str, &str)],
+        links: &[(&str, &str)],
+        parents: &[ObjectId],
+    ) -> ObjectId {
         let tree = tree_parent.map_or_else(
             || self.repository.empty_tree().id,
             |parent| {
@@ -104,6 +114,17 @@ impl Repo {
                 .upsert(*path, EntryKind::Blob, blob.detach())
                 .expect("upsert");
         }
+        for (path, target) in links {
+            let blob = self
+                .repository
+                .write_object(Blob {
+                    data: target.as_bytes().to_vec(),
+                })
+                .expect("link blob");
+            editor
+                .upsert(*path, EntryKind::Link, blob.detach())
+                .expect("upsert link");
+        }
         let tree = editor.write().expect("write tree").detach();
         let name: &BStr = "test".into();
         let email: &BStr = "test@example.com".into();
@@ -126,8 +147,17 @@ impl Repo {
     }
 
     fn commit(&self, parent: Option<ObjectId>, files: &[(&str, &str)]) -> ObjectId {
+        self.commit_with_links(parent, files, &[])
+    }
+
+    fn commit_with_links(
+        &self,
+        parent: Option<ObjectId>,
+        files: &[(&str, &str)],
+        links: &[(&str, &str)],
+    ) -> ObjectId {
         let parents: Vec<ObjectId> = parent.into_iter().collect();
-        let id = self.create_commit(parent, files, &parents);
+        let id = self.create_commit_with_links(parent, files, links, &parents);
         self.set_ref("refs/heads/main", id);
         id
     }
@@ -586,6 +616,115 @@ fn changes_config_flag_selects_a_custom_config() {
         .clone();
     let scopes = parse_single_json(&output);
     assert_eq!(scopes, serde_json::json!(["custom"]));
+}
+
+#[test]
+fn relative_config_is_loaded_and_tracked_from_the_current_directory() {
+    let repo = Repo::new();
+    let root_config = "schema_version = 1\n[scopes.root]\nselector = \"charts\"\n";
+    let sub_original = format!("{CONFIG}\n# original");
+    let sub_updated = format!("{CONFIG}\n# updated");
+    let base = repo.commit(
+        None,
+        &[
+            (".github/changes.toml", root_config),
+            ("sub/.github/changes.toml", &sub_original),
+            ("demo/Chart.yaml", "v1"),
+        ],
+    );
+    let head = repo.commit(Some(base), &[("sub/.github/changes.toml", &sub_updated)]);
+    repo.write_file(".github/changes.toml", root_config);
+    repo.write_file("sub/.github/changes.toml", &sub_updated);
+
+    let output = repo
+        .raw_command()
+        .current_dir(repo.path().join("sub"))
+        .args([
+            "changes",
+            "--config",
+            CONFIG_PATH,
+            "--scope",
+            "helm",
+            "--base",
+            &base.to_string(),
+            "--head",
+            &head.to_string(),
+            "--json",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let report = parse_single_json(&output);
+    assert_eq!(report["base"], base.to_string());
+    assert_eq!(report["head"], head.to_string());
+    assert_eq!(report["decision"], "run_full");
+    assert_eq!(report["targets"], serde_json::json!([]));
+    assert_eq!(report["uncertain"], false);
+    assert_eq!(
+        report["reasons"],
+        serde_json::json!([{
+            "kind": "config_changed",
+            "paths": ["sub/.github/changes.toml"]
+        }])
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_parent_and_retargeted_config_symlink_force_full_run() {
+    use std::os::unix::fs::symlink;
+
+    let repo = Repo::new();
+    let base = repo.commit_with_links(
+        None,
+        &[
+            ("target1.toml", CONFIG),
+            ("target2.toml", CONFIG),
+            ("demo/Chart.yaml", "v1"),
+        ],
+        &[(".github", "cfg"), ("cfg/changes.toml", "../target1.toml")],
+    );
+    let head = repo.commit_with_links(
+        Some(base),
+        &[],
+        &[(".github", "cfg"), ("cfg/changes.toml", "../target2.toml")],
+    );
+    repo.write_file("target1.toml", CONFIG);
+    repo.write_file("target2.toml", CONFIG);
+    fs::create_dir_all(repo.path().join("cfg")).expect("create cfg directory");
+    symlink("cfg", repo.path().join(".github")).expect("create parent symlink");
+    symlink("../target2.toml", repo.path().join("cfg/changes.toml"))
+        .expect("create config symlink");
+
+    let output = repo
+        .raw_command()
+        .args([
+            "changes",
+            "--config",
+            CONFIG_PATH,
+            "--scope",
+            "helm",
+            "--base",
+            &base.to_string(),
+            "--head",
+            &head.to_string(),
+            "--json",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let report = parse_single_json(&output.stdout);
+    assert_eq!(report["base"], base.to_string());
+    assert_eq!(report["head"], head.to_string());
+    assert_eq!(report["decision"], "run_full");
+    assert_eq!(report["targets"], serde_json::json!([]));
+    assert_eq!(report["uncertain"], true);
+    assert_eq!(report["reasons"][0]["kind"], "uncertain");
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8 stderr");
+    assert!(stderr.contains("warning:"));
 }
 
 #[test]

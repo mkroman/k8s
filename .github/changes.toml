@@ -6,7 +6,8 @@
 #   run_full  the whole scope needs checking (`targets` is empty).
 #
 # `full_on` lists shared inputs that force a full run. A change to this file
-# itself also forces a full run for every scope. The selectors discover charts
+# itself also forces a full run for every scope; a symlinked config path or
+# parent fails closed as an uncertain full run. The selectors discover charts
 # and Kustomizations from the base and head trees; a removed or moved root
 # forces a full run. Patterns are repository-relative and use `/` with `*`,
 # `?`, and whole `**` segments.

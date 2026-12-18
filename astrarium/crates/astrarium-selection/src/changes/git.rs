@@ -394,8 +394,9 @@ fn collect_range(
 
     let base_units = discover_units(&base_tree, base, head)?;
     let head_units = discover_units(&head_tree, base, head)?;
-    let config_paths = relative_config_paths(work_dir, &request.config_path)
-        .map_err(|message| Uncertainty::new(message, Some(base), Some(head)))?;
+    let config_paths =
+        relative_config_paths(&base_tree, &head_tree, work_dir, &request.config_path)
+            .map_err(|message| Uncertainty::new(message, Some(base), Some(head)))?;
 
     Ok(ResolvedChanges {
         base,
@@ -484,86 +485,101 @@ fn discover_units(
     Ok(discovery)
 }
 
-/// Returns the lexical requested config path, any canonical target inside the
-/// work tree, and symlinked parent components. A mapping outside the work tree
-/// is rejected so evaluation fails closed as uncertain.
-fn relative_config_paths(work_dir: &Path, config_path: &Path) -> Result<Vec<RepoPath>, String> {
-    let original_work_dir = work_dir;
+/// Resolves the requested config path to a repository-relative path.
+///
+/// Precise diff tracking is used only when the requested path and every parent
+/// component are ordinary non-symlink entries in both trees and in the work
+/// tree. Any symbolic link, path traversal outside the work tree or inspection
+/// failure is rejected so evaluation fails closed as uncertain instead of
+/// trying to follow arbitrary symlink chains.
+fn relative_config_paths(
+    base_tree: &gix::Tree<'_>,
+    head_tree: &gix::Tree<'_>,
+    work_dir: &Path,
+    config_path: &Path,
+) -> Result<Vec<RepoPath>, String> {
     let canonical_work_dir = fs::canonicalize(work_dir).map_err(|error| {
         format!(
             "cannot resolve repository work tree {}: {error}",
             work_dir.display()
         )
     })?;
-    let requested_relative =
-        lexical_config_path(config_path, original_work_dir, &canonical_work_dir)?;
-    let requested_absolute = canonical_work_dir.join(&requested_relative);
+    let requested_relative = lexical_config_path(config_path, work_dir, &canonical_work_dir)?;
 
-    let parent = requested_absolute
-        .parent()
-        .ok_or_else(|| "changes config path has no parent directory".to_owned())?;
-    let canonical_parent = fs::canonicalize(parent).map_err(|error| {
-        format!(
-            "cannot resolve changes config directory {}: {error}",
-            parent.display()
-        )
-    })?;
-    if !canonical_parent.starts_with(&canonical_work_dir) {
-        return Err(format!(
-            "changes config {} resolves outside the repository work tree",
-            config_path.display()
-        ));
-    }
+    reject_tree_symlinks(base_tree, &requested_relative, "base", config_path)?;
+    reject_tree_symlinks(head_tree, &requested_relative, "head", config_path)?;
+    reject_disk_symlinks(&canonical_work_dir, &requested_relative, config_path)?;
 
-    let canonical_target = fs::canonicalize(&requested_absolute).map_err(|error| {
-        format!(
-            "cannot resolve changes config {}: {error}",
-            config_path.display()
-        )
-    })?;
-    let target_relative = canonical_target
-        .strip_prefix(&canonical_work_dir)
-        .map_err(|_| {
-            format!(
-                "changes config {} resolves outside the repository work tree",
-                config_path.display()
-            )
-        })?;
+    let path = repo_path_from_relative(&requested_relative, "changes config path")?;
+    Ok(vec![path])
+}
 
-    let mut paths = vec![
-        repo_path_from_relative(&requested_relative, "changes config path")?,
-        repo_path_from_relative(target_relative, "changes config target")?,
-    ];
-
-    let component_count = requested_relative.components().count();
-    let mut current_relative = PathBuf::new();
-    let mut current_absolute = canonical_work_dir.clone();
-    for (index, component) in requested_relative.components().enumerate() {
+fn reject_tree_symlinks(
+    tree: &gix::Tree<'_>,
+    relative: &Path,
+    label: &str,
+    config_path: &Path,
+) -> Result<(), String> {
+    let mut prefix = PathBuf::new();
+    for component in relative.components() {
         let Component::Normal(part) = component else {
             return Err("changes config path is not a normalized repository path".to_owned());
         };
-        current_relative.push(part);
-        current_absolute.push(part);
-        if index + 1 == component_count {
-            break;
+        prefix.push(part);
+        let entry = tree.lookup_entry_by_path(&prefix).map_err(|error| {
+            format!(
+                "cannot inspect changes config path {} in the {label} tree: {error}",
+                config_path.display()
+            )
+        })?;
+        if entry.is_some_and(|entry| entry.mode().is_link()) {
+            return Err(symlink_config_error(
+                &prefix,
+                &format!("the {label} tree"),
+                config_path,
+            ));
         }
+    }
+    Ok(())
+}
+
+fn reject_disk_symlinks(
+    canonical_work_dir: &Path,
+    relative: &Path,
+    config_path: &Path,
+) -> Result<(), String> {
+    let mut prefix = PathBuf::new();
+    let mut current_absolute = canonical_work_dir.to_path_buf();
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            return Err("changes config path is not a normalized repository path".to_owned());
+        };
+        prefix.push(part);
+        current_absolute.push(part);
         let metadata = fs::symlink_metadata(&current_absolute).map_err(|error| {
             format!(
-                "cannot inspect changes config path {}: {error}",
-                current_absolute.display()
+                "cannot resolve changes config {} at {}: {error}",
+                config_path.display(),
+                prefix.display()
             )
         })?;
         if metadata.file_type().is_symlink() {
-            paths.push(repo_path_from_relative(
-                &current_relative,
-                "changes config directory",
-            )?);
+            return Err(symlink_config_error(
+                &prefix,
+                "the repository work tree",
+                config_path,
+            ));
         }
     }
+    Ok(())
+}
 
-    paths.sort();
-    paths.dedup();
-    Ok(paths)
+fn symlink_config_error(component: &Path, location: &str, config_path: &Path) -> String {
+    format!(
+        "changes config {} uses symbolic link {} in {location}; symlinked config paths are not tracked and fail closed because they may resolve outside the repository work tree",
+        config_path.display(),
+        component.display()
+    )
 }
 
 fn lexical_config_path(

@@ -38,6 +38,8 @@ pub struct ChangesRequest {
     /// The scope to evaluate.
     pub scope: ScopeName,
     /// The changes configuration path used to detect config-file changes.
+    /// Relative paths are resolved against the repository work tree; the CLI
+    /// resolves its `--config` argument against the current directory first.
     pub config_path: PathBuf,
     /// An explicit base revision. Supplying `base` or `head` disables GitHub
     /// event resolution and computes a merge base locally.

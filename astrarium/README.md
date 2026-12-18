@@ -84,7 +84,10 @@ astrarium changes --scope helm --all --json
 
 The changes subcommand accepts its own `--config PATH` (default
 `.github/changes.toml`), independent of the suite manifest `--config` and
-`ASTRARIUM_CONFIG` used by the other commands.
+`ASTRARIUM_CONFIG` used by the other commands. Relative `--config` paths are
+resolved once against the current working directory; that resolved path is
+used both to load the configuration and to detect configuration changes
+relative to the repository work tree.
 
 #### Configuration
 
@@ -114,13 +117,13 @@ trailing `/**` matches paths beneath the directory.
 - `kustomizations` discovers directories containing `kustomization.yaml` or
   `kustomization.yml` in both trees. A changed path selects its deepest
   enclosing root as a target; a removed or moved root forces `run_full`.
-- A changed path matching `full_on` forces `run_full`. A change to the
-  resolved configuration file itself forces `run_full` with reason
-  `config_changed` for every scope. Both the requested repository-relative
-  path and any canonical target inside the work tree are tracked, so replacing
-  the config with a symlink or changing a symlinked target is detected; a
-  config or parent directory that resolves outside the work tree fails closed
-  as uncertain.
+- A changed path matching `full_on` forces `run_full`. For an ordinary
+  non-symlink configuration path, a change to that file forces `run_full` with
+  reason `config_changed` for every scope. If the requested config path or any
+  parent component is a symbolic link in the base or head tree or in the work
+  tree, or if resolution escapes the work tree or fails, config-change
+  tracking fails closed: evaluation returns `run_full` with an `uncertain`
+  reason instead of following arbitrary symlink targets.
 
 #### Output contract
 

@@ -1,5 +1,7 @@
 //! The changes command implementation.
 
+use std::path::{Path, PathBuf};
+
 use astrarium_selection::changes::{ChangesConfig, ChangesRequest, ScopeName, evaluate};
 use astrarium_suite::Revision;
 use miette::{IntoDiagnostic, Result, miette};
@@ -10,7 +12,8 @@ use super::render;
 
 /// Evaluates or lists repository change scopes.
 pub(crate) async fn run(args: &ChangesArgs) -> Result<()> {
-    let config = ChangesConfig::load(&args.changes_config).into_diagnostic()?;
+    let config_path = resolve_config_path(&args.changes_config)?;
+    let config = ChangesConfig::load(&config_path).into_diagnostic()?;
 
     if args.list_scopes {
         let names = config.scope_names();
@@ -46,7 +49,7 @@ pub(crate) async fn run(args: &ChangesArgs) -> Result<()> {
         .into_diagnostic()?;
     let request = ChangesRequest {
         scope,
-        config_path: args.changes_config.clone(),
+        config_path,
         base,
         head,
         github: args.github,
@@ -71,4 +74,16 @@ pub(crate) async fn run(args: &ChangesArgs) -> Result<()> {
         print!("{}", render::summary(&report));
     }
     Ok(())
+}
+
+/// Resolves the CLI config path once against the process working directory.
+///
+/// The resulting absolute path is used for both loading the configuration and
+/// repository-relative change detection.
+fn resolve_config_path(path: &Path) -> Result<PathBuf> {
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        Ok(std::env::current_dir().into_diagnostic()?.join(path))
+    }
 }
