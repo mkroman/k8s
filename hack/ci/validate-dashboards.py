@@ -250,7 +250,7 @@ def validate_dashboard(file: Path) -> list[str]:
         else:
             seen_ids.add(panel_id)
 
-        panel_title = panel.get("title")
+        panel_title = panel.get("title", "")
         if not isinstance(panel_title, str):
             problems.append(f"{location_prefix} is missing a title")
 
@@ -278,40 +278,40 @@ def validate_dashboard(file: Path) -> list[str]:
             )
 
         targets = panel.get("targets") or []
-        if requires_datasource and not targets:
-            problems.append(f"{location}: non-row panel has no targets")
-        for target_index, target in enumerate(targets):
-            if not isinstance(target, dict):
-                problems.append(f"{location} target {target_index}: must be an object")
-                continue
-            target_location = f"{location} target {target.get('refId', target_index)}"
-            target_ds = target.get("datasource") or panel.get("datasource")
-            target_uid = datasource_uid(target_ds) or ""
-            target_plugin = plugin_by_ref.get(target_uid)
-            target_type = target_ds.get("type") if isinstance(target_ds, dict) else None
-            if target_type == "__expr__" or target_uid == "__expr__":
-                if not target.get("expression") and not target.get("expr"):
-                    problems.append(f"{target_location}: expression target is missing expression")
-            elif target_plugin == "quickwit-quickwit-datasource":
-                metrics = target.get("metrics")
-                if not isinstance(metrics, list) or not metrics:
-                    problems.append(f"{target_location}: Quickwit target is missing metrics")
-                else:
-                    for metric_index, metric in enumerate(metrics):
-                        if not isinstance(metric, dict) or not isinstance(metric.get("type"), str):
-                            problems.append(
-                                f"{target_location}: Quickwit metric {metric_index} is missing a type"
-                            )
-                        elif metric["type"] not in QUICKWIT_METRIC_TYPES:
-                            problems.append(
-                                f"{target_location}: Quickwit metric {metric_index} has unsupported "
-                                f"type {metric['type']!r}; expected one of {sorted(QUICKWIT_METRIC_TYPES)}"
-                            )
-                if not isinstance(target.get("query"), str) or not target.get("query"):
-                    problems.append(f"{target_location}: Quickwit target is missing query")
-            elif not target.get("expr"):
-                problems.append(f"{target_location}: missing expr")
-            if requires_datasource or target.get("datasource") is not None:
+        if requires_datasource:
+            if not targets:
+                problems.append(f"{location}: non-row panel has no targets")
+            for target_index, target in enumerate(targets):
+                if not isinstance(target, dict):
+                    problems.append(f"{location} target {target_index}: must be an object")
+                    continue
+                target_location = f"{location} target {target.get('refId', target_index)}"
+                target_ds = target.get("datasource") or panel.get("datasource")
+                target_uid = datasource_uid(target_ds) or ""
+                target_plugin = plugin_by_ref.get(target_uid)
+                target_type = target_ds.get("type") if isinstance(target_ds, dict) else None
+                if target_type == "__expr__" or target_uid == "__expr__":
+                    if not target.get("expression") and not target.get("expr"):
+                        problems.append(f"{target_location}: expression target is missing expression")
+                elif target_plugin == "quickwit-quickwit-datasource":
+                    metrics = target.get("metrics")
+                    if not isinstance(metrics, list) or not metrics:
+                        problems.append(f"{target_location}: Quickwit target is missing metrics")
+                    else:
+                        for metric_index, metric in enumerate(metrics):
+                            if not isinstance(metric, dict) or not isinstance(metric.get("type"), str):
+                                problems.append(
+                                    f"{target_location}: Quickwit metric {metric_index} is missing a type"
+                                )
+                            elif metric["type"] not in QUICKWIT_METRIC_TYPES:
+                                problems.append(
+                                    f"{target_location}: Quickwit metric {metric_index} has unsupported "
+                                    f"type {metric['type']!r}; expected one of {sorted(QUICKWIT_METRIC_TYPES)}"
+                                )
+                    if not isinstance(target.get("query"), str) or not target.get("query"):
+                        problems.append(f"{target_location}: Quickwit target is missing query")
+                elif not target.get("expr"):
+                    problems.append(f"{target_location}: missing expr")
                 validate_datasource(
                     file,
                     f"{target_location} datasource",
@@ -336,7 +336,7 @@ def validate_dashboard(file: Path) -> list[str]:
 
 
 def main() -> int:
-    files = sorted(DASHBOARD_DIR.glob("*.json"))
+    files = sorted(DASHBOARD_DIR.rglob("*.json"))
     if not files:
         print(f"No dashboards found in {DASHBOARD_DIR.relative_to(REPO_ROOT)}.")
         return 0

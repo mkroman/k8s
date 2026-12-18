@@ -1,10 +1,11 @@
 {
   "uid": "traefik-access-logs",
-  "title": "Traefik access logs",
+  "title": "Traefik / Access logs",
   "tags": [
     "traefik",
     "quickwit",
-    "logs"
+    "logs",
+    "metrics"
   ],
   "timezone": "",
   "schemaVersion": 42,
@@ -16,22 +17,22 @@
   "templating": {
     "list": [
       {
-        "name": "datasource",
-        "label": "Prometheus",
-        "type": "datasource",
-        "query": "prometheus",
+        "allowCustomValue": true,
         "current": {
           "text": "default",
           "value": "default"
         },
         "hide": 0,
         "includeAll": false,
+        "label": "Prometheus",
         "multi": false,
+        "name": "datasource",
         "options": [],
+        "query": "prometheus",
         "refresh": 1,
         "regex": "",
         "skipUrlSync": false,
-        "allowCustomValue": true
+        "type": "datasource"
       },
       {
         "name": "logs_datasource",
@@ -189,10 +190,11 @@
   ],
   "links": [
     {
-      "title": "Traefik RED",
+      "title": "Traefik / Overview",
       "type": "link",
       "url": "/d/traefik-red",
       "keepTime": true
     }
-  ]
+  ],
+  "description": "Search Traefik access logs in Quickwit with a Prometheus RED header."
 }

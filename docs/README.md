@@ -8,7 +8,7 @@ owned by a single Helm chart README.
 | [Traefik access-log pipeline](traefik-access-log-pipeline.md) | The end-to-end path from Traefik to Quickwit, Traefik OTLP settings, privacy choices, buffering, and failure modes |
 | [Quickwit access-log schema](quickwit-access-log-schema.md) | The nested index mapping, OpenTelemetry alignment, units, retention, and query examples |
 | [Vector access-log pipeline](vector-access-log-pipeline.md) | OTLP routing, the VRL normalization contract, data-quality rules, disk buffering, and pipeline health alerts |
-| [Grafana monitoring](grafana-monitoring.md) | Traefik RED, log-pipeline health, access-log explorer, and CloudNativePG dashboards, datasources, and alert rules |
+| [Grafana monitoring](grafana-monitoring.md) | Folder-organized dashboards (observability, platform, networking, data, home), datasources, and alert rules |
 | [Metric label contract](metric-label-contract.md) | Reserved platform labels, avoiding exporter collisions, relabeling rules, and dashboard conventions for Prometheus/Thanos/Grafana |
 | [Vector and VRL best practices](vector-vrl-best-practices.md) | Knowledge base from official docs, production articles, success stories, and VRL optimization/refactoring research for maintainable/performant VRL and Vector configuration |
 
