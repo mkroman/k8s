@@ -294,6 +294,81 @@ fn plan_change_selection_writes_matrix_and_outputs() {
 }
 
 #[test]
+fn plan_matrix_omits_dependency_only_apps() {
+    let mut repository = Repo::new();
+    repository.commit(&[
+        ("prometheus/Chart.yaml", "v1"),
+        ("grafana/Chart.yaml", "v1"),
+    ]);
+    let head = repository.commit(&[("grafana/Chart.yaml", "v2")]);
+    let manifest = repository.write_manifest(
+        r#"
+[project]
+name = "test"
+root = "."
+base_branch = "missing"
+
+[argocd]
+install = "argocd"
+
+[telemetry]
+enabled = false
+
+[registry]
+enabled = false
+mirrors = []
+
+[[projects]]
+name = "demo"
+destinations = [{ namespace = "demo" }]
+
+[[namespaces]]
+name = "demo"
+
+[[apps]]
+name = "prometheus"
+namespace = "demo"
+project = "demo"
+source = "prometheus"
+renderer = "helm"
+
+[[apps]]
+name = "grafana"
+namespace = "demo"
+project = "demo"
+source = "grafana"
+renderer = "helm"
+requires = ["prometheus"]
+"#,
+    );
+
+    let stdout = binary()
+        .args(["plan", "--json", "--config"])
+        .arg(&manifest)
+        .env_remove("GITHUB_OUTPUT")
+        .env_remove("GITHUB_STEP_SUMMARY")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let plan: Value = serde_json::from_slice(&stdout).expect("plan JSON");
+    assert_eq!(plan["head"], head.to_string());
+    assert_eq!(
+        plan["matrix"],
+        serde_json::json!({"include": [{"app": "grafana"}]})
+    );
+    assert_eq!(plan["has_apps"], true);
+    let apps = plan["apps"].as_array().expect("apps array");
+    assert_eq!(apps.len(), 2);
+    assert_eq!(apps[0]["name"], "prometheus");
+    assert_eq!(apps[0]["reason"]["kind"], "dependency_of");
+    assert_eq!(apps[0]["reason"]["detail"], "grafana");
+    assert_eq!(apps[1]["name"], "grafana");
+    assert_eq!(apps[1]["reason"]["kind"], "changed");
+}
+
+#[test]
 fn plan_empty_selection_is_a_success() {
     let mut repository = Repo::new();
     repository.commit(&[("demo/Chart.yaml", "v1")]);
