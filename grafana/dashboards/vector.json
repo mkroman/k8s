@@ -1,0 +1,328 @@
+{
+  "uid": "vector-log-pipeline",
+  "title": "Log pipeline health",
+  "tags": [
+    "vector",
+    "quickwit",
+    "prometheus"
+  ],
+  "timezone": "",
+  "schemaVersion": 42,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+          "text": "default",
+          "value": "default"
+        },
+        "hide": 0,
+        "includeAll": false,
+        "multi": false,
+        "options": [],
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "allowCustomValue": true
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Vector targets up",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(up{job=~\"vector-(agent|aggregator)\"})",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "description": "Expected one aggregator and one target per agent pod."
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Traefik request rate",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(traefik_entrypoint_requests_total[$__rate_interval]))",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Access log send rate",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(vector_component_sent_events_total{job=\"vector-aggregator\",component_id=\"quickwit_traefik_access_logs\"}[$__rate_interval]))",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "description": "Events sent by the dedicated Traefik access-log sink."
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Quickwit targets up",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(up{job=\"quickwit\"})",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Vector component errors",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job, component_id) (rate(vector_component_errors_total[$__rate_interval]))",
+          "legendFormat": "{{job}} / {{component_id}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "description": "Non-zero values indicate sink, source, or transform failures."
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Events sent by component",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job, component_id) (rate(vector_component_sent_events_total[$__rate_interval]))",
+          "legendFormat": "{{job}} / {{component_id}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Disk buffer utilization",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 11
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (job, buffer_id, stage) (vector_buffer_size_bytes) / max by (job, buffer_id, stage) (vector_buffer_max_size_bytes)",
+          "legendFormat": "{{job}} / {{buffer_id}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "description": "Fraction of each disk-backed sink buffer in use. Alert thresholds are 80% and 95%."
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Discarded events",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 11
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job, component_id, intentional) (rate(vector_component_discarded_events_total[$__rate_interval]))",
+          "legendFormat": "{{job}} / {{component_id}} / intentional={{intentional}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "description": "Unintentional discards are alerted; intentional discards include the OTel metric blackhole."
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Traefik requests vs access logs sent",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 19
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(traefik_entrypoint_requests_total[$__rate_interval]))",
+          "legendFormat": "Traefik requests"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(vector_component_sent_events_total{job=\"vector-aggregator\",component_id=\"quickwit_traefik_access_logs\"}[$__rate_interval]))",
+          "legendFormat": "Access logs sent"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "description": "The two lines should track each other once the sink is healthy and its buffer is drained."
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Quickwit access-log indexing by status",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 19
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (docs_processed_status) (rate(quickwit_indexing_processed_docs_total{index=\"traefik-access_logs-v0_1\"}[$__rate_interval]))",
+          "legendFormat": "{{docs_processed_status}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "description": "Any non-valid status means the Vector document and Quickwit mapping have drifted."
+    }
+  ]
+}

@@ -230,6 +230,7 @@ apps:
   traefik:
     requires:
       - prometheus-operator
+      - vector-aggregator
   vector-agent:
     requires:
       - prometheus-operator
@@ -265,6 +266,10 @@ apps:
         name: vector-aggregator
       - apiVersion: monitoring.coreos.com/v1
         kind: PodMonitor
+        namespace: vector
+        name: vector-aggregator
+      - apiVersion: monitoring.coreos.com/v1
+        kind: PrometheusRule
         namespace: vector
         name: vector-aggregator
   # Disabled with the production Application; the catalog adapter rejects an

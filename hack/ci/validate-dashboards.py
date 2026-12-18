@@ -2,13 +2,17 @@
 """Validate Grafana dashboards managed from this repository.
 
 The dashboards under grafana/dashboards are provisioned by the Grafana chart's
-dashboard sidecar.  They must stay portable: panel datasources use the
-"$datasource" dashboard variable instead of a hard-coded datasource UID.
+dashboard sidecar.  They must stay portable: Prometheus panels use the "$datasource" dashboard
+variable instead of a hard-coded datasource UID. Dashboards that also query
+Quickwit may declare additional datasource variables (for example
+"$logs_datasource") whose current selection is scoped by a regex to a
+provisioned datasource name, never a datasource UID.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -17,7 +21,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DASHBOARD_DIR = REPO_ROOT / "grafana" / "dashboards"
 
 BUILTIN_DATASOURCES = {"-- Grafana --", "-- Mixed --", "-- Dashboard --"}
-DATASOURCE_VARIABLE = "$datasource"
+QUICKWIT_METRIC_TYPES = {"logs"}
+DATASOURCE_CONFIGMAP = REPO_ROOT / "grafana" / "templates" / "configmap.datasources.yaml"
 
 
 def datasource_uid(ref: Any) -> str | None:
@@ -34,22 +39,167 @@ def is_builtin(ref: Any) -> bool:
     return datasource_uid(ref) in BUILTIN_DATASOURCES
 
 
-def is_datasource_variable(ref: Any) -> bool:
-    return datasource_uid(ref) in {DATASOURCE_VARIABLE, "${datasource}"}
+def variable_refs(name: str) -> set[str]:
+    return {f"${name}", "${" + name + "}"}
 
 
 def error(file: Path, message: str) -> None:
     print(f"::error file={file.relative_to(REPO_ROOT)}::{message}")
 
 
-def validate_datasource(file: Path, location: str, ref: Any, problems: list[str]) -> None:
+def provisioned_datasources() -> list[dict[str, str]]:
+    """Parse name/uid entries from the datasources block of the ConfigMap."""
+    lines = DATASOURCE_CONFIGMAP.read_text(encoding="utf-8").splitlines()
+    in_datasources = False
+    entries: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    for line in lines:
+        stripped = line.strip()
+        if stripped == "datasources:":
+            in_datasources = True
+            continue
+        if not in_datasources:
+            continue
+        name_match = re.match(r"^\s*-\s+name:\s*([A-Za-z0-9._-]+)\s*$", line)
+        if name_match:
+            current = {"name": name_match.group(1)}
+            entries.append(current)
+            continue
+        uid_match = re.match(r"^\s+uid:\s*([A-Za-z0-9._-]+)\s*$", line)
+        if uid_match and current is not None:
+            current["uid"] = uid_match.group(1)
+    return entries
+
+
+def provisioned_datasource_names() -> set[str]:
+    """Names declared by the provisioned Grafana datasource ConfigMap."""
+    return {entry["name"] for entry in provisioned_datasources() if "name" in entry}
+
+
+def validate_datasource(
+    file: Path,
+    location: str,
+    ref: Any,
+    problems: list[str],
+    allowed_refs: set[str],
+    plugin_by_ref: dict[str, str],
+) -> None:
     if ref is None:
         return
-    if is_builtin(ref) or is_datasource_variable(ref):
+    if is_builtin(ref):
+        return
+    uid = datasource_uid(ref)
+    if uid in allowed_refs:
+        expected_plugin = plugin_by_ref.get(uid or "")
+        actual_type = ref.get("type") if isinstance(ref, dict) else None
+        if actual_type is not None and expected_plugin is not None and actual_type != expected_plugin:
+            problems.append(
+                f"{location}: datasource type {actual_type!r} does not match variable plugin {expected_plugin!r}"
+            )
         return
     problems.append(
-        f"{location}: datasource must use the {DATASOURCE_VARIABLE} variable or a built-in datasource, got {ref!r}"
+        f"{location}: datasource must use one of {sorted(allowed_refs)} or a built-in datasource, got {ref!r}"
     )
+
+
+def validate_datasource_variables(
+    variables: list[Any], problems: list[str]
+) -> tuple[set[str], dict[str, str]]:
+    """Validate datasource variables and return allowed refs and plugin map."""
+    datasource_vars = [
+        variable
+        for variable in variables
+        if isinstance(variable, dict) and variable.get("type") == "datasource"
+    ]
+    named_datasource = [
+        variable
+        for variable in variables
+        if isinstance(variable, dict) and variable.get("name") == "datasource"
+    ]
+    allowed_refs = set(variable_refs("datasource"))
+    plugin_by_ref: dict[str, str] = {}
+
+    if len(named_datasource) != 1 or named_datasource[0].get("type") != "datasource":
+        problems.append("templating must contain exactly one datasource variable named 'datasource'")
+    else:
+        variable = named_datasource[0]
+        if variable.get("query") != "prometheus":
+            problems.append("variable 'datasource' must select the 'prometheus' plugin")
+        current = variable.get("current") or {}
+        value = current.get("value")
+        if not value:
+            problems.append("variable 'datasource' must have a current value")
+        elif value != "default" and not str(value).startswith("$"):
+            problems.append(
+                "variable 'datasource' must use 'default' or a variable reference, "
+                f"not a hard-coded datasource UID ({value!r})"
+            )
+        plugin_by_ref["$datasource"] = "prometheus"
+        plugin_by_ref["${datasource}"] = "prometheus"
+
+    provisioned_entries = provisioned_datasources()
+    seen_names: set[str] = set()
+    seen_uids: set[str] = set()
+    for entry in provisioned_entries:
+        name = entry.get("name")
+        uid = entry.get("uid")
+        if not name or not uid:
+            problems.append(
+                "provisioned datasource entry must declare both name and uid: "
+                f"{entry!r}"
+            )
+            continue
+        if name in seen_names:
+            problems.append(f"duplicate provisioned datasource name: {name!r}")
+        if uid in seen_uids:
+            problems.append(f"duplicate provisioned datasource uid: {uid!r}")
+        seen_names.add(name)
+        seen_uids.add(uid)
+    provisioned_names = provisioned_datasource_names()
+    for variable in datasource_vars:
+        name = variable.get("name")
+        if not isinstance(name, str) or name == "datasource":
+            continue
+        plugin = variable.get("query")
+        if plugin != "quickwit-quickwit-datasource":
+            problems.append(
+                f"variable {name!r}: additional datasource variables must use "
+                f"'quickwit-quickwit-datasource', got {plugin!r}"
+            )
+            continue
+        current = variable.get("current") or {}
+        value = current.get("value")
+        if not isinstance(value, str) or not value:
+            problems.append(f"variable {name!r} must have a current datasource name")
+            continue
+        if value not in provisioned_names:
+            problems.append(
+                f"variable {name!r}: current value {value!r} is not declared in "
+                f"{DATASOURCE_CONFIGMAP.relative_to(REPO_ROOT)}"
+            )
+        regex = variable.get("regex")
+        if not isinstance(regex, str) or not regex.startswith("/") or not regex.endswith("/"):
+            problems.append(
+                f"variable {name!r}: must scope the provisioned datasource name with a /regex/"
+            )
+        else:
+            import re
+
+            try:
+                matches = re.fullmatch(regex[1:-1], value) is not None
+            except re.error as exc:
+                problems.append(f"variable {name!r}: invalid regex {regex!r}: {exc}")
+                matches = False
+            if not matches:
+                problems.append(
+                    f"variable {name!r}: current value {value!r} does not fully match regex {regex!r}"
+                )
+        refs = variable_refs(name)
+        allowed_refs.update(refs)
+        for ref in refs:
+            plugin_by_ref[ref] = plugin
+
+    return allowed_refs, plugin_by_ref
 
 
 def validate_dashboard(file: Path) -> list[str]:
@@ -77,26 +227,7 @@ def validate_dashboard(file: Path) -> list[str]:
         problems.append("remove the 'version' field; Grafana manages it")
 
     variables = (dashboard.get("templating") or {}).get("list") or []
-    datasource_vars = [
-        variable for variable in variables if isinstance(variable, dict) and variable.get("name") == "datasource"
-    ]
-    if len(datasource_vars) != 1:
-        problems.append("templating must contain exactly one variable named 'datasource'")
-    else:
-        variable = datasource_vars[0]
-        if variable.get("type") != "datasource":
-            problems.append("variable 'datasource' must have type 'datasource'")
-        if variable.get("query") != "prometheus":
-            problems.append("variable 'datasource' must select the 'prometheus' plugin")
-        current = variable.get("current") or {}
-        value = current.get("value")
-        if not value:
-            problems.append("variable 'datasource' must have a current value")
-        elif value != "default" and not str(value).startswith("$"):
-            problems.append(
-                "variable 'datasource' must use 'default' or a variable reference, "
-                f"not a hard-coded datasource UID ({value!r})"
-            )
+    allowed_refs, plugin_by_ref = validate_datasource_variables(variables, problems)
 
     panels = dashboard.get("panels")
     if not isinstance(panels, list) or not panels:
@@ -104,14 +235,15 @@ def validate_dashboard(file: Path) -> list[str]:
         return problems
 
     seen_ids: set[int] = set()
-    for index, panel in enumerate(panels):
+
+    def validate_panel(panel: object, location_prefix: str) -> None:
         if not isinstance(panel, dict):
-            problems.append(f"panels[{index}] must be an object")
-            continue
+            problems.append(f"{location_prefix} must be an object")
+            return
 
         panel_id = panel.get("id")
         if not isinstance(panel_id, int):
-            problems.append(f"panels[{index}] is missing an integer id")
+            problems.append(f"{location_prefix} is missing an integer id")
         elif panel_id in seen_ids:
             problems.append(f"duplicate panel id {panel_id}")
         else:
@@ -119,16 +251,28 @@ def validate_dashboard(file: Path) -> list[str]:
 
         panel_title = panel.get("title")
         if not isinstance(panel_title, str) or not panel_title:
-            problems.append(f"panels[{index}] is missing a title")
+            problems.append(f"{location_prefix} is missing a title")
 
         panel_type = panel.get("type")
         if panel_type == "table-old":
-            problems.append(f"panels[{index}] uses removed type 'table-old'; migrate it to 'table'")
+            problems.append(
+                f"{location_prefix} uses removed type 'table-old'; migrate it to 'table'"
+            )
 
-        location = f"panel {panel_id or index} ({panel_title or 'untitled'})"
+        location = (
+            f"panel {panel_id or location_prefix} "
+            f"({panel_title or 'untitled'})"
+        )
         if panel_type != "row" and panel.get("datasource") is None:
             problems.append(f"{location}: missing datasource")
-        validate_datasource(file, f"{location} datasource", panel.get("datasource"), problems)
+        validate_datasource(
+            file,
+            f"{location} datasource",
+            panel.get("datasource"),
+            problems,
+            allowed_refs,
+            plugin_by_ref,
+        )
 
         targets = panel.get("targets") or []
         if panel_type != "row" and not targets:
@@ -137,14 +281,47 @@ def validate_dashboard(file: Path) -> list[str]:
             if not isinstance(target, dict):
                 problems.append(f"{location} target {target_index}: must be an object")
                 continue
-            if not target.get("expr"):
-                problems.append(f"{location} target {target_index}: missing expr")
+            target_location = f"{location} target {target.get('refId', target_index)}"
+            target_ds = target.get("datasource") or panel.get("datasource")
+            target_plugin = plugin_by_ref.get(datasource_uid(target_ds) or "")
+            if target_plugin == "quickwit-quickwit-datasource":
+                metrics = target.get("metrics")
+                if not isinstance(metrics, list) or not metrics:
+                    problems.append(f"{target_location}: Quickwit target is missing metrics")
+                else:
+                    for metric_index, metric in enumerate(metrics):
+                        if not isinstance(metric, dict) or not isinstance(metric.get("type"), str):
+                            problems.append(
+                                f"{target_location}: Quickwit metric {metric_index} is missing a type"
+                            )
+                        elif metric["type"] not in QUICKWIT_METRIC_TYPES:
+                            problems.append(
+                                f"{target_location}: Quickwit metric {metric_index} has unsupported "
+                                f"type {metric['type']!r}; expected one of {sorted(QUICKWIT_METRIC_TYPES)}"
+                            )
+                if not isinstance(target.get("query"), str) or not target.get("query"):
+                    problems.append(f"{target_location}: Quickwit target is missing query")
+            elif not target.get("expr"):
+                problems.append(f"{target_location}: missing expr")
             validate_datasource(
                 file,
-                f"{location} target {target.get('refId', target_index)} datasource",
+                f"{target_location} datasource",
                 target.get("datasource"),
                 problems,
+                allowed_refs,
+                plugin_by_ref,
             )
+
+        nested_panels = panel.get("panels")
+        if nested_panels is not None:
+            if not isinstance(nested_panels, list):
+                problems.append(f"{location}: nested panels must be a list")
+            else:
+                for nested_index, nested_panel in enumerate(nested_panels):
+                    validate_panel(nested_panel, f"{location} nested[{nested_index}]")
+
+    for index, panel in enumerate(panels):
+        validate_panel(panel, f"panels[{index}]")
 
     return problems
 

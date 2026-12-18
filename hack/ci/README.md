@@ -15,7 +15,7 @@ locally so failures can be reproduced without pushing.
 | `validate-e2e-contract.sh` | Every Helm app that exposes `e2e` has the standard probe labels, hooks, image, and restricted security context. |
 | `validate-ci-images.sh` | The kind node image, compose images, and rendered upgrade-app images exist in the prefixed registry. Uses `docker buildx imagetools inspect`. |
 | `prepare-ci-images.sh` | Pulls host-side images through the prefixed registry and retags them with their original names for kind and compose. |
-| `validate-dashboards.py` | Grafana dashboard JSON: datasource references, variable convention, panel IDs, and removed panel types. |
+| `validate-dashboards.py` | Grafana dashboard JSON: declared datasource name/uid pairs, datasource references, variable convention, nested panel IDs, Quickwit query types, and removed panel types. |
 | `validate:vendored` | Every vendored manifest matches its lock, its references, and its owned globs. Runs `revendor check`, which is offline. |
 
 `kubeconform` runs with `-ignore-missing-schemas` because the repository

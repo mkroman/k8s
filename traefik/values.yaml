@@ -1,14 +1,72 @@
 traefik:
   accessLog:
-    enabled: false
+    # Send access logs directly to the Vector aggregator as OTLP. OTLP access
+    # logging disables stdout access logs by default, so these records do not
+    # duplicate into the Kubernetes container-log index. Do not enable
+    # dualOutput without filtering the container log path downstream.
+    enabled: true
     format: json
+    # Formatting and exporting happen on a separate goroutine so an exporter
+    # backlog does not block the request path.
+    bufferingSize: 10000
     otlp:
+      enabled: true
+      # Route on this resource attribute in Vector. It also distinguishes
+      # access logs from the Traefik process logs that still go to stdout.
+      serviceName: traefik-access
       http:
-        endpoint: http://vector-aggregator.vector.svc.cluster.local:4318/v1/logs
+        enabled: true
+        endpoint: http://vector-aggregator.vector.svc.cluster.local:4328/v1/logs
+    fields:
+      # Allowlist only the fields normalized into the access-log index. This
+      # drops TLS client subjects, counters, and non-allowlisted request
+      # headers at the source. Query parameters remain in RequestPath and are
+      # redacted in Vector before the document is indexed.
+      defaultMode: drop
+      names:
+        ClientAddr: keep
+        RequestMethod: keep
+        RequestHost: keep
+        RequestPort: keep
+        RequestPath: keep
+        RequestProtocol: keep
+        RequestScheme: keep
+        RequestContentSize: keep
+        DownstreamContentSize: keep
+        DownstreamStatus: keep
+        OriginStatus: keep
+        Duration: keep
+        RetryAttempts: keep
+        TLSVersion: keep
+        RouterName: keep
+        ServiceName: keep
+        entryPointName: keep
+        trace_id: keep
+        span_id: keep
+      headers:
+        # User-Agent is logged initially as user_agent.original. All other
+        # request headers are dropped.
+        defaultMode: drop
+        names:
+          User-Agent: keep
+      queryParameters:
+        # RequestPath retains the query string; Vector splits and stores it as
+        # url.query after redacting known credential/signature parameters.
+        defaultMode: keep
 
   deployment:
     # Deploy multiple replicas.
     replicas: 3
+
+  # Bound the ingress controller now that it also buffers access logs and
+  # exports them over OTLP to Vector.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
 
   experimental:
     otlpLogs: true
@@ -35,6 +93,11 @@ traefik:
       service:
         enabled: true
       disableAPICheck: true # Disable API check of e.g. ServiceMonitor CRDs.
+      # Router labels are bounded by the number of routes and are required for
+      # per-router error-rate and latency alerts.
+      addRoutersLabels: true
+      # The defaults (0.1, 0.3, 1.2, 5) are too coarse for P95 alerts.
+      buckets: "0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30"
       serviceMonitor:
         enabled: true
         additionalLabels:
@@ -46,14 +109,62 @@ traefik:
           metrics.uplink.io/monitor: prometheus
         rules:
           - alert: TraefikDown
-            expr: up{job="traefik"} == 0
+            expr: up{job="traefik"} == 0 or absent(up{job="traefik"})
             for: 5m
             labels:
               context: traefik
               severity: warning
             annotations:
-              summary: "Traefik Down"
-              description: "{{ $labels.pod }} on {{ $labels.nodename }} is down"
+              summary: "Traefik metrics target is down or absent"
+              description: "Prometheus cannot scrape a Traefik metrics target (job=traefik)."
+          - alert: TraefikHigh5xxRate
+            expr: |
+              (
+                sum by (router, service) (
+                  rate(traefik_router_requests_total{code=~"5.."}[5m])
+                )
+                /
+                sum by (router, service) (
+                  rate(traefik_router_requests_total[5m])
+                )
+              ) > 0.05
+              and on (router, service)
+              (
+                sum by (router, service) (
+                  rate(traefik_router_requests_total[5m])
+                ) > 0.02
+              )
+            for: 10m
+            labels:
+              context: traefik
+              severity: warning
+            annotations:
+              summary: "Traefik 5xx error rate above 5%"
+              description: >-
+                Router {{ $labels.router }} (service {{ $labels.service }}) returned
+                {{ $value | humanizePercentage }} 5xx responses over the last 5 minutes.
+          - alert: TraefikHighLatencyP95
+            expr: |
+              histogram_quantile(0.95,
+                sum by (le, router, service) (
+                  rate(traefik_router_request_duration_seconds_bucket[5m])
+                )
+              ) > 1
+              and on (router, service)
+              (
+                sum by (router, service) (
+                  rate(traefik_router_requests_total[5m])
+                ) > 0.02
+              )
+            for: 10m
+            labels:
+              context: traefik
+              severity: warning
+            annotations:
+              summary: "Traefik P95 request latency above 1s"
+              description: >-
+                Router {{ $labels.router }} (service {{ $labels.service }}) has a
+                P95 request duration of {{ $value | humanize }}s over the last 5 minutes.
 
   ports:
     web:

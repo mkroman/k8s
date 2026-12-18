@@ -1,29 +1,55 @@
 # Quickwit
 
 Quickwit stores logs and traces in B2-backed indexes. The Helm values in
-`values.yaml` manage the Kubernetes log index through the chart's bootstrap
-jobs (`bootstrap.enabled` + `seed.indexes`). Quickwit's OTLP log/trace indexes
-are auto-created and are not declared here.
+`values.yaml` manage the Kubernetes log and Traefik access-log indexes through
+local bootstrap templates driven by `seed.indexes`; the upstream chart's
+`bootstrap.enabled` must remain `false`. Quickwit's OTLP log/trace indexes are
+auto-created and are not declared here.
 
 The upstream bootstrap job is disabled because it derives its Job name from the
-index ID without sanitizing it; the Kubernetes logs index contains underscores,
-which are invalid in Kubernetes object names. `templates/configmap-bootstrap.yaml`
-and `templates/job-create-indices.yaml` render the equivalent ConfigMap and Job
-with an RFC 1123-safe Job name while keeping the index ID unchanged.
+index ID without sanitizing it; managed index IDs contain underscores, which
+are invalid in Kubernetes object names. `templates/configmap-bootstrap.yaml`
+and `templates/job-create-indices.yaml` render the equivalent ConfigMap and Jobs
+with RFC 1123-safe Job names while keeping the index IDs unchanged.
 
 ## Indexes
 
 | Index | Producer | Retention |
 | --- | --- | --- |
 | `vector-kubernetes_logs-v0_2` | Vector agent/aggregator JSON ingest | 30 days |
+| `traefik-access_logs-v0_1` | Vector aggregator normalized JSON ingest | 30 days |
 
-The `vector-kubernetes_logs-v0_2` mapping is managed here and created by the
-bootstrap job. The old `v0_1` index is left untouched for its existing
-retention period.
+Both mappings are managed here and created by the bootstrap jobs. The old
+Kubernetes logs `v0_1` index is left untouched for its existing retention
+period. The access-log index uses nested `object` fields aligned with
+OpenTelemetry names; see [`docs/quickwit-access-log-schema.md`](../docs/quickwit-access-log-schema.md)
+for the mapping decisions, query examples, and conformance notes. Quickwit
+index configuration (mapping, retention, and indexing settings) is immutable
+after creation; the bootstrap jobs describe-or-create and do not update an
+existing index, so changes require a new versioned index and cutover.
 
-Quickwit auto-creates its OTLP log and trace indexes on indexer startup. They
-are intentionally **not** declared in `values.yaml` and are not managed by this
-repository; use Quickwit's defaults for them.
+## Security and networking
+
+Quickwit pods run with a hardened context compatible with the restricted Pod
+Security Standard (non-root UID 1005, `RuntimeDefault` seccomp, no privilege
+escalation, all capabilities dropped), and `quickwit-prod` enforces that
+standard. The bootstrap Jobs additionally use a read-only root filesystem, a
+writable `/tmp` emptyDir, disabled service-account token mounts, quoted index
+arguments, and no longer inherit the B2 secret (`environmentFrom`); only the
+running Quickwit roles need storage credentials.
+
+`templates/networkpolicy.yaml` renders three ingress-only NetworkPolicies:
+
+- all Quickwit pods accept intra-namespace RPC/HTTP/gossip traffic and
+  Prometheus scrapes (`monitoring` namespace, port 7280 `/metrics`);
+- the indexer accepts TCP 7280 only from Vector aggregator pods in `vector`;
+- the searcher accepts TCP 7280 only from Grafana pods in `grafana`.
+
+Egress to Postgres/B2 and other cluster services is unchanged. The direct
+Quickwit OTLP endpoints above are intended for Vector, not arbitrary pods;
+applications should send OTLP to the Vector agent/aggregator. Quickwit's REST
+API remains unauthenticated inside that allowed set; see the pipeline docs for
+the plaintext/transport risk and storage verification checklist.
 
 ## OTLP endpoints
 
@@ -40,22 +66,23 @@ newline-delimited JSON to these paths.
 
 Quickwit 0.8.2 auto-creates the OTLP log and trace indexes when the OTLP
 endpoint starts. They are not declared in `values.yaml`; this repository does
-not own their mappings or retention. Vector simply posts to the OTLP endpoints
-and Quickwit routes the data to its own indexes.
+not own their mappings or retention. Vector posts to the OTLP endpoints and
+Quickwit routes the data to its own indexes.
 
 ## Grafana
 
 The Quickwit datasource `0.6.3` supports log and trace search. The
-`grafana/templates/configmap.datasources.yaml` manifest provisions both
+`grafana/templates/configmap.datasources.yaml` manifest provisions three
 datasources from GitOps:
 
 - `quickwit-prod` (logs, `vector-kubernetes_logs-v0_2`)
 - `quickwit-traces` (Quickwit's auto-created OTLP trace index)
+- `quickwit-traefik-access` (Traefik access logs, `traefik-access_logs-v0_1`)
 
-The two datasources are cross-linked through the plugin's
-`tracesDatasourceUid` / `logsDatasourceUid` fields. Add a separate datasource
-for Quickwit's auto-created OTLP log index if you want to browse OTel logs
-directly; the Kubernetes logs index has no normalized severity field yet.
+The log and trace datasources are cross-linked through the plugin's
+`tracesDatasourceUid` / `logsDatasourceUid` fields. The access-log datasource
+uses `url.path` as its display field because that schema has no duplicate
+`message` column.
 
 The Jaeger-compatible API is also available on the searcher for Quickwit's
 auto-created trace index:

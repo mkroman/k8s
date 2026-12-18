@@ -1,9 +1,28 @@
 quickwit:
   environment:
-    QW_DISABLE_TELEMETRY: 1
+    - name: QW_DISABLE_TELEMETRY
+      value: "1"
   environmentFrom:
     - secretRef:
         name: quickwit
+
+  # Harden all Quickwit pods for the restricted Pod Security Standard. The
+  # bootstrap Job adds a read-only root filesystem and a writable /tmp mount.
+  podSecurityContext:
+    fsGroup: 1005
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1005
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+
+  # Restrict ingress to Quickwit pods: intra-release traffic, Vector ingestion,
+  # Grafana queries, and Prometheus scraping. See templates/networkpolicy.yaml.
+  networkPolicy:
+    enabled: true
 
   searcher:
     replicaCount: 3
@@ -87,16 +106,15 @@ quickwit:
             of over 100 docs/sec for more than 30 minutes.  Current rate is {{ $value | humanize }}
             docs/sec.
 
-  # Create the Kubernetes log index with an explicit mapping and retention.
+  # Create the managed log indexes with explicit mappings and retention.
   # Quickwit's OTLP trace/log indexes are auto-created by Quickwit itself and
   # are intentionally not declared here.
   #
   # The upstream bootstrap Job names itself `<release>-index-<index_id>` without
-  # sanitizing the index ID. The Kubernetes logs index contains underscores
-  # (`vector-kubernetes_logs-v0_2`), which are invalid in object names, so we
-  # disable the upstream bootstrap and render the ConfigMap/Job ourselves in
-  # templates/configmap-bootstrap.yaml and templates/job-create-indices.yaml
-  # with an RFC 1123-safe Job name.
+  # sanitizing the index ID. Managed index IDs contain underscores, which are
+  # invalid in object names, so we disable the upstream bootstrap and render
+  # the ConfigMap/Jobs ourselves in templates/configmap-bootstrap.yaml and
+  # templates/job-create-indices.yaml with RFC 1123-safe Job names.
   bootstrap:
     enabled: false
     resources:
@@ -145,6 +163,190 @@ quickwit:
           timestamp_field: timestamp
         search_settings:
           default_search_fields: [message]
+        retention:
+          period: 30 days
+          schedule: hourly
+
+      # Traefik access logs normalized by Vector into a nested schema whose
+      # leaf paths match OpenTelemetry HTTP, URL, user-agent, client, server,
+      # TLS, resource, and metric conventions. The index is deliberately
+      # separate from Kubernetes container logs because it has a different
+      # schema and retention lifecycle.
+      #
+      # Quickwit object fields cannot contain arrays of objects. Every field
+      # emitted by Vector is a scalar, so the nested layout is lossless here.
+      - version: 0.7
+        index_id: traefik-access_logs-v0_1
+        doc_mapping:
+          mode: strict
+          field_mappings:
+            - name: timestamp
+              type: datetime
+              input_formats: [rfc3339, unix_timestamp]
+              output_format: rfc3339
+              fast: true
+              fast_precision: milliseconds
+
+            - name: service
+              type: object
+              field_mappings:
+                - name: name
+                  type: text
+                  tokenizer: raw
+                  fast: true
+
+            - name: k8s
+              type: object
+              field_mappings:
+                - name: namespace
+                  type: object
+                  field_mappings:
+                    - name: name
+                      type: text
+                      tokenizer: raw
+                      fast: true
+                - name: pod
+                  type: object
+                  field_mappings:
+                    - name: name
+                      type: text
+                      tokenizer: raw
+                      fast: true
+
+            - name: http
+              type: object
+              field_mappings:
+                - name: request
+                  type: object
+                  field_mappings:
+                    - name: method
+                      type: text
+                      tokenizer: raw
+                      fast: true
+                    - name: method_original
+                      type: text
+                      tokenizer: raw
+                    - name: body
+                      type: object
+                      field_mappings:
+                        - name: size
+                          type: u64
+                          fast: true
+                - name: response
+                  type: object
+                  field_mappings:
+                    - name: status_code
+                      type: u64
+                      fast: true
+                    - name: body
+                      type: object
+                      field_mappings:
+                        - name: size
+                          type: u64
+                          fast: true
+                - name: server
+                  type: object
+                  field_mappings:
+                    - name: request
+                      type: object
+                      field_mappings:
+                        # Seconds, following the stable OTel
+                        # http.server.request.duration metric name and unit.
+                        - name: duration
+                          type: f64
+                          fast: true
+
+            - name: server
+              type: object
+              field_mappings:
+                - name: address
+                  type: text
+                  tokenizer: raw
+                  fast: true
+                - name: port
+                  type: u64
+                  fast: true
+
+            - name: client
+              type: object
+              field_mappings:
+                - name: address
+                  type: ip
+
+            - name: url
+              type: object
+              field_mappings:
+                - name: path
+                  type: text
+                  tokenizer: default
+                - name: query
+                  type: text
+                  tokenizer: default
+                - name: scheme
+                  type: text
+                  tokenizer: raw
+
+            - name: user_agent
+              type: object
+              field_mappings:
+                - name: original
+                  type: text
+                  tokenizer: default
+
+            - name: network
+              type: object
+              field_mappings:
+                - name: protocol
+                  type: object
+                  field_mappings:
+                    - name: version
+                      type: text
+                      tokenizer: raw
+
+            - name: tls
+              type: object
+              field_mappings:
+                - name: protocol
+                  type: object
+                  field_mappings:
+                    - name: version
+                      type: text
+                      tokenizer: raw
+
+            - name: traefik
+              type: object
+              field_mappings:
+                - name: entrypoint
+                  type: text
+                  tokenizer: raw
+                  fast: true
+                - name: router
+                  type: text
+                  tokenizer: raw
+                  fast: true
+                - name: service
+                  type: text
+                  tokenizer: raw
+                  fast: true
+                - name: origin_status_code
+                  type: u64
+                  fast: true
+                - name: retry_attempts
+                  type: u64
+                  fast: true
+
+            - name: trace_id
+              type: text
+              tokenizer: raw
+            - name: span_id
+              type: text
+              tokenizer: raw
+
+          timestamp_field: timestamp
+        indexing_settings:
+          commit_timeout_secs: 10
+        search_settings:
+          default_search_fields: [url.path]
         retention:
           period: 30 days
           schedule: hourly

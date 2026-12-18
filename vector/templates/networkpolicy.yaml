@@ -53,12 +53,26 @@ spec:
         - protocol: TCP
           port: 6000
 
-    # OTLP clients. Quickwit is responsible for the destination indexes.
+    # Generic OTLP clients. Quickwit is responsible for the destination indexes.
     - ports:
         - protocol: TCP
           port: 4317
         - protocol: TCP
           port: 4318
+
+    # Traefik access logs use a dedicated listener so another pod cannot forge
+    # access-log records through the generic OTLP ingress and so access-log
+    # backpressure stays off the generic OTLP log path.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 4328
 
     # Prometheus and, when enabled, the e2e probe scrape aggregator metrics.
     - from:

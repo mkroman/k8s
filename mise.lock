@@ -108,19 +108,19 @@ url = "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellche
 url_api = "https://api.github.com/repos/koalaman/shellcheck/releases/assets/825569010"
 
 [[tools.vector]]
-version = "0.63.0"
+version = "0.64.0"
 backend = "aqua:vectordotdev/vector"
-specifiers = ["0.63.0"]
+specifiers = ["0.64.0"]
 
 [tools.vector."platforms.linux-x64"]
-checksum = "sha256:f55cdc13e8e1f6930ba7e812d7791e0aa443a4caf7e5d830eec4051030d4a52c"
-url = "https://github.com/vectordotdev/vector/releases/download/v0.63.0/vector-0.63.0-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/vectordotdev/vector/releases/assets/813884717"
+checksum = "sha256:d84f6c3bf3faa3e07ab9af4149ebf68428ec062d197851078070a87d3895615b"
+url = "https://github.com/vectordotdev/vector/releases/download/v0.64.0/vector-0.64.0-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/vectordotdev/vector/releases/assets/881159436"
 
 [tools.vector."platforms.macos-arm64"]
-checksum = "sha256:9ee68426941755b74c5033fdad27e87484d0c4da607c5f41b379660fa2e9db1f"
-url = "https://github.com/vectordotdev/vector/releases/download/v0.63.0/vector-0.63.0-arm64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/vectordotdev/vector/releases/assets/813884534"
+checksum = "sha256:2a17942206bbcf349865a92fe89765eaf2db1c106058d9b46754e23c0e74d68a"
+url = "https://github.com/vectordotdev/vector/releases/download/v0.64.0/vector-0.64.0-arm64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/vectordotdev/vector/releases/assets/881159139"
 
 [[tools.yq]]
 version = "4.54.3"

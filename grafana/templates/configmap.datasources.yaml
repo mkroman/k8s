@@ -39,4 +39,18 @@ data:
         jsonData:
           index: otel-traces-v0_7
           logsDatasourceUid: deus9irpizvgga
+
+      # Traefik access logs live in a dedicated index with a nested schema.
+      # The Quickwit plugin flattens _source, so url.path works as the display
+      # field and nested leaves remain queryable by their dotted paths.
+      - name: quickwit-traefik-access
+        uid: quickwit-traefik-access
+        orgId: {{ $orgId }}
+        type: quickwit-quickwit-datasource
+        access: proxy
+        url: http://quickwit-searcher.quickwit-prod.svc.cluster.local:7280/api/v1
+        jsonData:
+          index: traefik-access_logs-v0_1
+          logMessageField: url.path
+          tracesDatasourceUid: quickwit-traces
 {{- end }}

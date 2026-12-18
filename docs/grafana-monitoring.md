@@ -1,0 +1,191 @@
+# Grafana monitoring
+
+Grafana provisions observability for the access-log pipeline in three layers:
+Prometheus traffic/health metrics, Quickwit log search, and alert rules
+evaluated by Prometheus. The dashboards are versioned JSON under
+[`grafana/dashboards`](../grafana/dashboards) and rendered by the Grafana chart
+sidecar into org 2 in production. Kind disables the dashboard sidecar; its
+datasource sidecar still provisions datasources into org 1.
+
+## Datasources
+
+[`grafana/templates/configmap.datasources.yaml`](../grafana/templates/configmap.datasources.yaml)
+provisions all datasources pinned to the same org as the Grafana users:
+
+| Datasource | Plugin | Index | Purpose |
+| --- | --- | --- | --- |
+| `quickwit-prod` | `quickwit-quickwit-datasource` | `vector-kubernetes_logs-v0_2` | Existing container logs |
+| `quickwit-traces` | `quickwit-quickwit-datasource` | `otel-traces-v0_7` | Existing auto-created traces |
+| `quickwit-traefik-access` | `quickwit-quickwit-datasource` | `traefik-access_logs-v0_1` | New access-log dataset |
+
+The access-log datasource uses `logMessageField: url.path` because there is no
+duplicate `message` field in the schema. The Quickwit plugin flattens
+`_source`, so nested fields such as `http.response.status_code`,
+`traefik.router`, and `url.query` remain available in the log details and
+query editor. Its trace link points at `quickwit-traces`.
+
+## Dashboards
+
+All dashboards follow the repository convention: Prometheus panels use the
+dashboard variable `$datasource` (defaulting to the default Prometheus
+datasource), and no datasource UID is embedded in dashboard JSON.
+
+### Traefik RED (`traefik.json`, uid `traefik-red`)
+
+The primary traffic dashboard uses the RED method — Rate, Errors, Duration.
+
+- **Headline stats:** total request rate, 5xx ratio, P95 latency across all
+  routers, and service retries.
+- **Requests by router:** `traefik_router_requests_total` grouped by `router`.
+- **5xx ratio by router and service:** division of 5xx rate by total rate per
+  router/service. A route with no 5xx series renders as 0 instead of “No data”,
+  which makes healthy and failing routes comparable.
+- **Latency quantiles:** P50/P95/P99 from
+  `traefik_router_request_duration_seconds_bucket`, grouped by router/service.
+  The histogram buckets were widened from Traefik's four defaults to
+  `0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30` seconds so quantiles near the 1s
+  alert threshold are meaningful.
+- **Status codes and response bytes:** exact status-code distribution and
+  response throughput by router.
+
+Router labels are enabled in Traefik (`metrics.prometheus.addRoutersLabels:
+true`). Cardinality scales with routers times observed status/method/protocol
+label combinations, replicas, and histogram buckets; it is manageable in this
+small cluster and gives alerts per route rather than only aggregate
+entrypoint/service metrics. Monitor series count if route diversity grows.
+
+### Log pipeline health (`vector.json`, uid `vector-log-pipeline`)
+
+This dashboard combines Vector and Quickwit metrics to show whether access
+logs are flowing end to end:
+
+- Vector targets up and Quickwit targets up.
+- Traefik request rate, access-log send rate, and the two plotted together.
+- Vector component errors, sent events by component, and intentional versus
+  unintentional discarded events.
+- Disk-buffer utilization per `job`/`buffer_id`/`stage` (size divided by
+  configured maximum).
+- Quickwit `quickwit_indexing_processed_docs_total` for
+  `index="traefik-access_logs-v0_1"` split by `docs_processed_status`
+  (`valid`, `doc_mapper_error`, `json_parse_error`, `otlp_parse_error`,
+  `transform_error`). The metric counts parsed/mapped documents; publication
+  and searchability are verified by reading the index.
+
+A healthy state has the Traefik request and access-log send lines tracking
+each other, valid docs increasing, no errors, and buffers near zero outside a
+Quickwit outage.
+
+### Traefik access logs (`traefik-access-logs.json`, uid `traefik-access-logs`)
+
+An investigation dashboard with a small Prometheus header (request rate,
+5xx ratio, P95 latency) and a large Quickwit logs panel for the
+`traefik-access_logs-v0_1` index. The only dashboard template variable besides
+the Prometheus datasource is `logs_datasource`, scoped by a regex to the
+provisioned `quickwit-traefik-access` datasource name. The logs panel target
+uses the literal query `*`; the Quickwit plugin 0.6.3 Lucene-escapes string
+template-variable interpolation, so a free-form query textbox would break
+queries. Edit the query directly in the panel editor or Explore.
+
+Example Quickwit queries:
+
+```text
+http.response.status_code:>=500
+http.response.status_code:>=500 AND traefik.router:grafana@kubernetescrd
+traefik.router:grafana@kubernetescrd
+url.query:from
+url.query:REDACTED
+user_agent.original:Mozilla
+client.address:203.0.113.10
+http.server.request.duration:>1.0
+```
+
+The text fields use the default tokenizer with `record: basic`, so phrase
+queries (quoted multi-token strings) are not supported. The panel displays up
+to 200 records in descending time order and enables the log details view.
+
+## Alert rules
+
+Alerts are PrometheusRules selected by the repository's
+`metrics.uplink.io/monitor: prometheus` label and routed through the existing
+Alertmanager. Grafana dashboards visualize the underlying metrics; they do not
+own alert evaluation.
+
+### Traefik rules
+
+Defined in [`traefik/values.yaml`](../traefik/values.yaml) under
+`traefik.metrics.prometheus.prometheusRule`:
+
+| Alert | Condition | For |
+| --- | --- | --- |
+| `TraefikDown` | `up{job="traefik"} == 0 or absent(...)` | 5m |
+| `TraefikHigh5xxRate` | Per router/service, 5xx ratio > 5% and total request rate > 0.02 req/s | 10m |
+| `TraefikHighLatencyP95` | Per router/service, P95 request duration > 1s and total request rate > 0.02 req/s | 10m |
+
+The minimum traffic condition prevents a single failed request from producing
+a 100% error-rate or latency alert. Thresholds are tuning candidates after the
+first baseline period; the expressions intentionally stay per-route so one
+failing application does not hide behind healthy traffic.
+
+### Vector and Quickwit rules
+
+Defined in [`vector/values-aggregator.yaml`](../vector/values-aggregator.yaml)
+and rendered by
+[`vector/templates/prometheusrule.yaml`](../vector/templates/prometheusrule.yaml):
+
+| Alert | Condition |
+| --- | --- |
+| `VectorTargetDown` | `up` is 0 or absent for `vector-agent` or `vector-aggregator` for 5m |
+| `VectorComponentErrors` | Component errors recur continuously for 10m (5m lookback); one-off errors are intentionally handled by discard/loss alerts |
+| `VectorEventsDiscarded` | Non-intentional discards increase over 5m, held for 1m |
+| `TraefikAccessLogNormalizationDiscarded` | `normalize_traefik_access` intentional aborts increase over 5m, held for 1m |
+| `VectorBufferNearFull` / `VectorBufferCritical` | Buffer utilization > 80% for 10m / > 95% for 5m |
+| `TraefikAccessLogPipelineStalled` | Traefik traffic > 0 while the access sink's 2m send rate is 0 or absent, held for 8m (~10m total) |
+| `QuickwitAccessLogIndexErrors` | Any non-`valid` `docs_processed_status` (`doc_mapper_error`, `json_parse_error`, `otlp_parse_error`, `transform_error`) increases over 5m, held for 1m |
+| `QuickwitAccessLogIndexStalled` | Vector sends access logs while Quickwit's 2m valid processed-doc rate is 0 or absent, held for 8m (~10m total; confirms parsing/mapping, not split publication/searchability) |
+| `QuickwitDown` | `up{job="quickwit"}` is 0 or absent for 5m |
+
+Single-event loss alerts use a 1-minute hold so one rejected batch or abort
+remains visible long enough to fire within the 5-minute range window. Stalled
+alerts use a 2-minute rate window plus an 8-minute hold, giving roughly
+10-minute detection after sends stop. Processed-doc metrics do not prove splits
+were committed/uploaded/searchable; use a synthetic ingest-and-search check if
+search freshness becomes an SLO.
+
+The pipeline-health rules are enabled only on the `vector-aggregator` release,
+not `vector-agent`, and cover metrics from both roles. The
+`vector-aggregator` AppProject must allow `monitoring.coreos.com/PrometheusRule`.
+
+The existing `QuickwitSustainedHighThroughput` rule in
+[`quickwit/values.yaml`](../quickwit/values.yaml) remains enabled separately
+and also carries the Prometheus selector label.
+
+## Dashboard validation
+
+[`hack/ci/validate-dashboards.py`](../hack/ci/validate-dashboards.py) enforces:
+
+- Stable dashboard `uid`, title, panel IDs, no legacy `table-old` panels.
+- A required Prometheus `datasource` template variable with `current=default`
+  or a variable reference.
+- Additional datasource variables must use the
+  `quickwit-quickwit-datasource` plugin, select a datasource name declared in
+  `grafana/templates/configmap.datasources.yaml`, and have a `current` value
+  that **fully matches** the variable's `/regex/`. `default` is not accepted
+  for these variables.
+- Provisioned datasource entries must declare unique `name` and `uid` fields;
+  each Quickwit variable's current value must exactly match a provisioned
+  datasource name.
+- Panels (including panels nested inside row/collapsible groups) and targets
+  must reference a declared datasource variable (with a matching datasource
+  `type`) or a built-in datasource. Prometheus targets need `expr`; Quickwit
+  targets need a non-empty `query` and `metrics` entries with a supported
+  `type` (currently `logs`, e.g. `{"type":"logs","id":"1"}`).
+
+The dashboard validator runs unconditionally on every pull request and push to
+main in the manifest validation workflow.
+
+Run it directly or through mise:
+
+```bash
+python3 hack/ci/validate-dashboards.py
+mise run validate:dashboards
+```
