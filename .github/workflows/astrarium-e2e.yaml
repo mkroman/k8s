@@ -52,6 +52,7 @@ jobs:
     outputs:
       source: ${{ steps.detect.outputs.source }}
       smoke: ${{ steps.detect.outputs.smoke }}
+      base: ${{ steps.detect.outputs.base }}
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,15 +63,62 @@ jobs:
       id: detect
       env:
         EVENT_NAME: ${{ github.event_name }}
-        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        EVENT_BEFORE: ${{ github.event.before }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
         PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
       run: |
         set -euo pipefail
         source=false
         smoke=false
-        if [[ "${EVENT_NAME}" != "workflow_dispatch" &&
-          -n "${BASE_SHA}" && ! "${BASE_SHA}" =~ ^0+$ ]]; then
-          changed="$(git diff --name-only "${BASE_SHA}" HEAD)"
+        base=""
+        if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+          # A pull request checkout is usually GitHub's synthetic merge commit,
+          # whose first parent is the actual base branch commit. The event base
+          # SHA can lag behind the branch, so prefer HEAD^1; otherwise find the
+          # merge base with the current base branch, falling back to the event
+          # base SHA.
+          if git rev-parse --verify --quiet 'HEAD^2^{commit}' >/dev/null; then
+            base="$(git rev-parse --verify 'HEAD^1^{commit}')"
+          else
+            candidate=""
+            if [[ -n "${PR_BASE_REF}" ]] &&
+              git rev-parse --verify --quiet "refs/remotes/origin/${PR_BASE_REF}^{commit}" >/dev/null; then
+              candidate="refs/remotes/origin/${PR_BASE_REF}"
+            elif [[ -n "${PR_BASE_SHA}" && ! "${PR_BASE_SHA}" =~ ^0+$ ]] &&
+              git rev-parse --verify --quiet "${PR_BASE_SHA}^{commit}" >/dev/null; then
+              candidate="${PR_BASE_SHA}"
+            fi
+            if [[ -z "${candidate}" ]]; then
+              echo "::error::cannot determine a pull request base commit"
+              exit 1
+            fi
+            if ! base="$(git merge-base "${candidate}" HEAD)"; then
+              echo "::error::cannot find a merge base between ${candidate} and HEAD"
+              exit 1
+            fi
+          fi
+          if [[ -z "${base}" ]]; then
+            echo "::error::resolved an empty pull request base commit"
+            exit 1
+          fi
+        elif [[ "${EVENT_NAME}" == "push" ]]; then
+          if [[ -n "${EVENT_BEFORE}" && ! "${EVENT_BEFORE}" =~ ^0+$ ]]; then
+            if ! git rev-parse --verify --quiet "${EVENT_BEFORE}^{commit}" >/dev/null; then
+              echo "::error::push base commit ${EVENT_BEFORE} is not available in the checkout"
+              exit 1
+            fi
+            base="${EVENT_BEFORE}"
+          fi
+        elif [[ "${EVENT_NAME}" != "workflow_dispatch" ]]; then
+          echo "::error::unsupported event: ${EVENT_NAME}"
+          exit 1
+        fi
+        if [[ -n "${base}" ]]; then
+          if ! changed="$(git diff --name-only "${base}" HEAD)"; then
+            echo "::error::cannot diff ${base} against HEAD"
+            exit 1
+          fi
           if grep -qE '^(astrarium\.toml$|astrarium/(\.cargo/|(.*/)?build\.rs$|clippy\.toml$|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|rustfmt\.toml$|crates/))' <<<"${changed}"; then
             source=true
           fi
@@ -84,12 +132,16 @@ jobs:
             fi
           fi
         fi
-        echo "source=${source}" >>"${GITHUB_OUTPUT}"
-        echo "smoke=${smoke}" >>"${GITHUB_OUTPUT}"
+        {
+          echo "source=${source}"
+          echo "smoke=${smoke}"
+          echo "base=${base}"
+        } >>"${GITHUB_OUTPUT}"
 
   build:
     name: Build Astrarium
     needs: changes
+    if: needs.changes.outputs.source == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -98,7 +150,6 @@ jobs:
       with:
         persist-credentials: false
     - name: Install Rust
-      if: needs.changes.outputs.source == 'true'
       working-directory: astrarium
       run: |
         set -euo pipefail
@@ -108,7 +159,6 @@ jobs:
         rustc --version
         cargo --version
     - name: Cache Rust
-      if: needs.changes.outputs.source == 'true'
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: astrarium -> target
@@ -117,12 +167,10 @@ jobs:
         cache-on-failure: true
         save-if: ${{ github.ref == 'refs/heads/main' }}
     - name: Build release binary
-      if: needs.changes.outputs.source == 'true'
       working-directory: astrarium
       timeout-minutes: 12
       run: cargo build --locked --release
     - name: Upload binary
-      if: needs.changes.outputs.source == 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: astrarium-linux
@@ -133,6 +181,12 @@ jobs:
   plan:
     name: Plan app matrix
     needs: [changes, build]
+    # The build job is skipped when only app files changed; keep planning in
+    # that case, but not when changes or an actual source build failed.
+    if: >-
+      !cancelled() &&
+      needs.changes.result == 'success' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -142,6 +196,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       has_apps: ${{ steps.plan.outputs.has_apps }}
+      astrarium_version: ${{ steps.astrarium.outputs.version }}
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -178,7 +233,7 @@ jobs:
       env:
         INPUT_APP: ${{ inputs.app }}
         EVENT_NAME: ${{ github.event_name }}
-        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        BASE_SHA: ${{ needs.changes.outputs.base }}
         SMOKE: ${{ needs.changes.outputs.smoke }}
       run: |
         set -euo pipefail
@@ -211,8 +266,13 @@ jobs:
     name: Test ${{ matrix.app }}
     needs: [changes, build, plan]
     # Repository secrets are not available to fork pull requests. Run this
-    # authenticated job only for branches in this repository.
+    # authenticated job only for branches in this repository. The build job is
+    # skipped when only app files changed, so do not require it to succeed.
     if: >-
+      !cancelled() &&
+      needs.changes.result == 'success' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped') &&
+      needs.plan.result == 'success' &&
       needs.plan.outputs.has_apps == 'true' &&
       (github.event_name != 'pull_request' ||
        github.event.pull_request.head.repo.full_name == github.repository)
@@ -259,6 +319,8 @@ jobs:
       uses: $/.github/actions/setup-release-binary
       with:
         binary: astrarium
+        # Resolve once in the plan job so matrix jobs cannot skew mid-run.
+        version: ${{ needs.plan.outputs.astrarium_version }}
         token: ${{ github.token }}
     - name: Add released Astrarium to PATH
       if: needs.changes.outputs.source != 'true'

@@ -10,14 +10,28 @@ use std::path::{Path, PathBuf};
 use serde_json::Error as JsonError;
 use serde_json::Value;
 
-use astrarium_suite::plan::Plan;
+use astrarium_suite::plan::{Plan, PlannedApp, SelectionReason};
+
+const fn is_matrix_target(app: &PlannedApp) -> bool {
+    !matches!(app.reason, SelectionReason::DependencyOf(_))
+}
+
+/// Returns true when the plan has at least one app that runs as a matrix job.
+fn has_matrix_targets(plan: &Plan) -> bool {
+    plan.apps.iter().any(is_matrix_target)
+}
 
 /// Renders the GitHub Actions matrix.
+///
+/// Dependency-only entries are omitted: the job for the app that requires them
+/// deploys those prerequisites itself. The full dependency-ordered plan stays
+/// in the JSON `apps` array and the summary.
 #[must_use]
 pub(super) fn matrix(plan: &Plan) -> Value {
     let include: Vec<Value> = plan
         .apps
         .iter()
+        .filter(|app| is_matrix_target(app))
         .map(|app| serde_json::json!({"app": app.name.as_str()}))
         .collect();
     serde_json::json!({ "include": include })
@@ -31,7 +45,7 @@ pub(super) fn matrix(plan: &Plan) -> Value {
 pub(super) fn to_json(plan: &Plan) -> Result<Value, JsonError> {
     let mut value = serde_json::to_value(plan)?;
     value["matrix"] = matrix(plan);
-    value["has_apps"] = Value::Bool(plan.has_apps());
+    value["has_apps"] = Value::Bool(has_matrix_targets(plan));
     Ok(value)
 }
 
@@ -67,7 +81,7 @@ pub(super) fn summary(plan: &Plan) -> String {
 pub(super) fn github_output(plan: &Plan) -> String {
     let matrix =
         serde_json::to_string(&matrix(plan)).unwrap_or_else(|_| r#"{"include":[]}"#.to_owned());
-    format!("matrix={matrix}\nhas_apps={}\n", plan.has_apps())
+    format!("matrix={matrix}\nhas_apps={}\n", has_matrix_targets(plan))
 }
 
 /// Renders a GitHub Actions step summary in Markdown.
@@ -207,9 +221,73 @@ mod tests {
         let plan = sample_plan(Vec::new());
         assert_eq!(super::matrix(&plan), serde_json::json!({"include": []}));
         assert!(!plan.has_apps());
+        assert!(!super::has_matrix_targets(&plan));
         assert!(super::github_output(&plan).contains("has_apps=false"));
         assert!(super::github_output(&plan).contains(r#"matrix={"include":[]}"#));
+        assert_eq!(
+            super::to_json(&plan).expect("serialize plan JSON")["has_apps"],
+            serde_json::json!(false)
+        );
         assert!(super::step_summary(&plan).contains("No apps selected."));
+    }
+
+    #[test]
+    fn dependency_only_apps_are_excluded_from_the_matrix() {
+        let plan = sample_plan(vec![
+            sample_app(
+                "dependency",
+                SelectionReason::DependencyOf(AppName::new("changed").expect("valid app name")),
+            ),
+            sample_app(
+                "changed",
+                SelectionReason::Changed(vec![PathBuf::from("changed/Chart.yaml")]),
+            ),
+            sample_app("explicit", SelectionReason::Explicit),
+        ]);
+        assert_eq!(
+            super::matrix(&plan),
+            serde_json::json!({"include": [{"app": "changed"}, {"app": "explicit"}]})
+        );
+        assert!(super::has_matrix_targets(&plan));
+
+        let value = super::to_json(&plan).expect("serialize plan JSON");
+        assert_eq!(value["has_apps"], serde_json::json!(true));
+        assert_eq!(
+            value["matrix"],
+            serde_json::json!({"include": [{"app": "changed"}, {"app": "explicit"}]})
+        );
+        assert_eq!(value["apps"].as_array().map(Vec::len), Some(3));
+        assert_eq!(value["apps"][0]["name"], "dependency");
+        assert_eq!(value["apps"][0]["reason"]["kind"], "dependency_of");
+        assert_eq!(value["apps"][1]["name"], "changed");
+        assert_eq!(value["apps"][2]["name"], "explicit");
+
+        let output = super::github_output(&plan);
+        assert!(output.contains(r#"matrix={"include":[{"app":"changed"},{"app":"explicit"}]}"#));
+        assert!(output.contains("has_apps=true"));
+        let summary = super::step_summary(&plan);
+        assert!(summary.contains("| dependency | 0 | required by changed |"));
+        assert!(summary.contains("| changed | 0 | changed (changed/Chart.yaml) |"));
+        assert!(summary.contains("| explicit | 0 | explicit |"));
+        let text_summary = super::summary(&plan);
+        assert!(text_summary.contains("dependency (wave 0, required by changed)"));
+    }
+
+    #[test]
+    fn dependency_only_plan_has_no_matrix_targets() {
+        let plan = sample_plan(vec![sample_app(
+            "dependency",
+            SelectionReason::DependencyOf(AppName::new("changed").expect("valid app name")),
+        )]);
+        assert_eq!(super::matrix(&plan), serde_json::json!({"include": []}));
+        assert!(!super::has_matrix_targets(&plan));
+        assert_eq!(
+            super::to_json(&plan).expect("serialize plan JSON")["has_apps"],
+            serde_json::json!(false)
+        );
+        let output = super::github_output(&plan);
+        assert!(output.contains(r#"matrix={"include":[]}"#));
+        assert!(output.contains("has_apps=false"));
     }
 
     #[test]
