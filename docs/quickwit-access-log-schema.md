@@ -4,7 +4,10 @@
 [`quickwit/values.yaml`](../quickwit/values.yaml) and created by the chart's
 bootstrap Job. It stores 30 days of access logs, with hourly retention
 evaluation and a 10-second index commit timeout so recent requests become
-searchable promptly.
+searchable promptly. The short commit timeout trades query freshness for more
+small splits and merge/write amplification; monitor Quickwit split/merge
+health and raise it in a new index version if sustained traffic makes that
+overhead material.
 
 The mapping uses nested `object` fields whose leaf paths mirror
 OpenTelemetry semantic-convention names. The nested layout is a Quickwit
@@ -51,12 +54,16 @@ has known limitations.
 
 Optional fields are omitted rather than stored as null or empty objects.
 The access index uses `doc_mapping.mode: strict`: an unknown field is counted
-as an indexing error instead of being silently ignored, so Vector/Quickwit
-schema drift is visible to the `QuickwitAccessLogIndexErrors` alert. The
-Vector contract test checks that every field emitted by the normalizer exists
-as a mapping leaf. A schema change should create a new versioned index (for
-example `...-v0_2`) and a migration plan; the bootstrap Job does not mutate an
-existing index mapping.
+as `doc_mapper_error` (or `json_parse_error`/`otlp_parse_error` for payload
+failures) instead of being silently ignored, so Vector/Quickwit schema drift
+is visible to the `QuickwitAccessLogIndexErrors` alert, which matches every
+non-`valid` `docs_processed_status`. The Vector contract test checks that every
+field emitted by the normalizer exists as a mapping leaf with the expected
+scalar type, non-null value, and raw-token byte limit. A schema change should
+create a new versioned index (for example `...-v0_2`) and a migration plan;
+index configuration, including mapping, retention, and indexing settings, is
+immutable after creation, and the bootstrap Job uses describe-or-create and
+does not mutate an existing index.
 
 ### OpenTelemetry alignment
 
@@ -72,15 +79,15 @@ exists. The table lists the Quickwit path, type, source, and notes.
 | `http.request.method` | `text`, raw, fast | `RequestMethod` | Known OTel method or `_OTHER` |
 | `http.request.method_original` | `text`, raw | `RequestMethod` | Present only when different from the normalized method |
 | `http.request.body.size` | `u64`, fast | `RequestContentSize` | Bytes |
-| `http.response.status_code` | `u64`, fast | `DownstreamStatus` | Status returned to the client |
+| `http.response.status_code` | `u64`, fast | `DownstreamStatus` | Status returned to the client; must be 100–599 or the record aborts |
 | `http.response.body.size` | `u64`, fast | `DownstreamContentSize` | Bytes |
 | `http.server.request.duration` | `f64`, fast | `Duration` | Seconds; see below |
-| `server.address` | `text`, raw, fast | `RequestHost` | Lowercased host |
-| `server.port` | `u64`, fast | `RequestPort` | `80`/`443` fallback when Traefik reports `-` |
+| `server.address` | `text`, raw, fast | `RequestHost` | Lowercased host; IPv6 brackets stripped; ≤60 chars |
+| `server.port` | `u64`, fast | `RequestPort` | Valid 1–65535, otherwise `80`/`443` fallback; omitted when unknown scheme has no valid port |
 | `client.address` | `ip` | TCP peer from `ClientAddr` | IPv4 or IPv6 without port |
 | `url.path` | `text`, default | Path part of `RequestPath` | Default search field |
 | `url.query` | `text`, default | Query part of `RequestPath` | Without `?`; credential values redacted |
-| `url.scheme` | `text`, raw | `RequestScheme` | `http` or `https` |
+| `url.scheme` | `text`, raw | `RequestScheme` | Lowercased scheme (typically `http` or `https`) |
 | `user_agent.original` | `text`, default | `User-Agent` header | Full string; not parsed into derived fields |
 | `network.protocol.version` | `text`, raw | `RequestProtocol` | `1.0`, `1.1`, `2`, `3` |
 | `tls.protocol.version` | `text`, raw | `TLSVersion` | Absent for plain HTTP |
@@ -88,9 +95,9 @@ exists. The table lists the Quickwit path, type, source, and notes.
 | `traefik.router` | `text`, raw, fast | `RouterName` | Vendor-specific; primary grouping field |
 | `traefik.service` | `text`, raw, fast | `ServiceName` | Vendor-specific backend service |
 | `traefik.origin_status_code` | `u64`, fast | `OriginStatus` | Vendor-specific; omitted for `0` or values outside 100–599 |
-| `traefik.retry_attempts` | `u64`, fast | `RetryAttempts` | Vendor-specific |
-| `trace_id` | `text`, raw | Traefik `trace_id` | OTel log record field, when tracing is enabled |
-| `span_id` | `text`, raw | Traefik `span_id` | OTel log record field, when tracing is enabled |
+| `traefik.retry_attempts` | `u64`, fast | `RetryAttempts` | Vendor-specific; defaults to 0 and clamps negative values |
+| `trace_id` | `text`, raw | Traefik `trace_id` attribute | Promoted from the OTLP log attribute (native record trace ID also accepted as fallback), when tracing is enabled |
+| `span_id` | `text`, raw | Traefik `span_id` attribute | Promoted from the OTLP log attribute (native record span ID also accepted as fallback), when tracing is enabled |
 
 #### Conformance notes
 
@@ -152,6 +159,12 @@ rather than `ClientHost`, which can be influenced by `X-Forwarded-For`. If a
 trusted upstream proxy is introduced later, configure Traefik forwarded
 headers and revisit whether to add a separate `network.peer.address`.
 
+Quickwit's `raw` tokenizer drops tokens **255 UTF-8 bytes or longer**
+(`RemoveLongFilter::limit(255)` uses `<`). All raw-mapped fields are therefore
+capped at 60 characters in Vector, which is at most 240 UTF-8 bytes plus the
+11-byte `[TRUNCATED]` suffix (251 bytes worst case). The contract test asserts
+the byte bound on every emitted raw leaf.
+
 ## Queries
 
 Quickwit addresses nested leaves with dots. The text fields use the default
@@ -198,8 +211,13 @@ paths in the log details.
   storage on B2/S3 and should be an explicit capacity decision.
 - Timestamp used for split time ranges and retention is the Traefik request
   start time (`timestamp`), not the Vector ingestion time.
-- The bootstrap job creates the index if missing using the management API; it
-  does not update an existing mapping. Schema changes require a versioned
-  index.
+- Quickwit index configuration—including the mapping, retention period, and
+  indexing settings such as `commit_timeout_secs`—is fixed when the index is
+  created. Editing `quickwit/values.yaml` does not update an existing
+  `traefik-access_logs-v0_1`; the bootstrap job uses `index describe || index
+  create` and leaves existing indexes untouched. Changing any of those
+  settings requires a new versioned index, backfill/reindex, and cutover.
 - The index files live under the configured S3/B2 root; the indexer and
   searcher persistent volumes are working storage, not the durable copy.
+  Verify B2/S3 encryption, versioning/lifecycle, and least-privilege access
+  outside this repository, and protect/encrypt Vector's persistent volume.

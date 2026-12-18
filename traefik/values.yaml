@@ -58,6 +58,16 @@ traefik:
     # Deploy multiple replicas.
     replicas: 3
 
+  # Bound the ingress controller now that it also buffers access logs and
+  # exports them over OTLP to Vector.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
   experimental:
     otlpLogs: true
 

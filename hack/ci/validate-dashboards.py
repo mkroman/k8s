@@ -12,6 +12,7 @@ provisioned datasource name, never a datasource UID.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -20,8 +21,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DASHBOARD_DIR = REPO_ROOT / "grafana" / "dashboards"
 
 BUILTIN_DATASOURCES = {"-- Grafana --", "-- Mixed --", "-- Dashboard --"}
-DATASOURCE_VARIABLE = "$datasource"
-SUPPORTED_DATASOURCE_PLUGINS = {"prometheus", "quickwit-quickwit-datasource"}
+QUICKWIT_METRIC_TYPES = {"logs"}
 DATASOURCE_CONFIGMAP = REPO_ROOT / "grafana" / "templates" / "configmap.datasources.yaml"
 
 
@@ -47,12 +47,33 @@ def error(file: Path, message: str) -> None:
     print(f"::error file={file.relative_to(REPO_ROOT)}::{message}")
 
 
+def provisioned_datasources() -> list[dict[str, str]]:
+    """Parse name/uid entries from the datasources block of the ConfigMap."""
+    lines = DATASOURCE_CONFIGMAP.read_text(encoding="utf-8").splitlines()
+    in_datasources = False
+    entries: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    for line in lines:
+        stripped = line.strip()
+        if stripped == "datasources:":
+            in_datasources = True
+            continue
+        if not in_datasources:
+            continue
+        name_match = re.match(r"^\s*-\s+name:\s*([A-Za-z0-9._-]+)\s*$", line)
+        if name_match:
+            current = {"name": name_match.group(1)}
+            entries.append(current)
+            continue
+        uid_match = re.match(r"^\s+uid:\s*([A-Za-z0-9._-]+)\s*$", line)
+        if uid_match and current is not None:
+            current["uid"] = uid_match.group(1)
+    return entries
+
+
 def provisioned_datasource_names() -> set[str]:
     """Names declared by the provisioned Grafana datasource ConfigMap."""
-    text = DATASOURCE_CONFIGMAP.read_text(encoding="utf-8")
-    import re
-
-    return set(re.findall(r"^\s*- name:\s*([A-Za-z0-9._-]+)\s*$", text, flags=re.MULTILINE))
+    return {entry["name"] for entry in provisioned_datasources() if "name" in entry}
 
 
 def validate_datasource(
@@ -116,6 +137,24 @@ def validate_datasource_variables(
         plugin_by_ref["$datasource"] = "prometheus"
         plugin_by_ref["${datasource}"] = "prometheus"
 
+    provisioned_entries = provisioned_datasources()
+    seen_names: set[str] = set()
+    seen_uids: set[str] = set()
+    for entry in provisioned_entries:
+        name = entry.get("name")
+        uid = entry.get("uid")
+        if not name or not uid:
+            problems.append(
+                "provisioned datasource entry must declare both name and uid: "
+                f"{entry!r}"
+            )
+            continue
+        if name in seen_names:
+            problems.append(f"duplicate provisioned datasource name: {name!r}")
+        if uid in seen_uids:
+            problems.append(f"duplicate provisioned datasource uid: {uid!r}")
+        seen_names.add(name)
+        seen_uids.add(uid)
     provisioned_names = provisioned_datasource_names()
     for variable in datasource_vars:
         name = variable.get("name")
@@ -196,14 +235,15 @@ def validate_dashboard(file: Path) -> list[str]:
         return problems
 
     seen_ids: set[int] = set()
-    for index, panel in enumerate(panels):
+
+    def validate_panel(panel: object, location_prefix: str) -> None:
         if not isinstance(panel, dict):
-            problems.append(f"panels[{index}] must be an object")
-            continue
+            problems.append(f"{location_prefix} must be an object")
+            return
 
         panel_id = panel.get("id")
         if not isinstance(panel_id, int):
-            problems.append(f"panels[{index}] is missing an integer id")
+            problems.append(f"{location_prefix} is missing an integer id")
         elif panel_id in seen_ids:
             problems.append(f"duplicate panel id {panel_id}")
         else:
@@ -211,13 +251,18 @@ def validate_dashboard(file: Path) -> list[str]:
 
         panel_title = panel.get("title")
         if not isinstance(panel_title, str) or not panel_title:
-            problems.append(f"panels[{index}] is missing a title")
+            problems.append(f"{location_prefix} is missing a title")
 
         panel_type = panel.get("type")
         if panel_type == "table-old":
-            problems.append(f"panels[{index}] uses removed type 'table-old'; migrate it to 'table'")
+            problems.append(
+                f"{location_prefix} uses removed type 'table-old'; migrate it to 'table'"
+            )
 
-        location = f"panel {panel_id or index} ({panel_title or 'untitled'})"
+        location = (
+            f"panel {panel_id or location_prefix} "
+            f"({panel_title or 'untitled'})"
+        )
         if panel_type != "row" and panel.get("datasource") is None:
             problems.append(f"{location}: missing datasource")
         validate_datasource(
@@ -249,6 +294,11 @@ def validate_dashboard(file: Path) -> list[str]:
                             problems.append(
                                 f"{target_location}: Quickwit metric {metric_index} is missing a type"
                             )
+                        elif metric["type"] not in QUICKWIT_METRIC_TYPES:
+                            problems.append(
+                                f"{target_location}: Quickwit metric {metric_index} has unsupported "
+                                f"type {metric['type']!r}; expected one of {sorted(QUICKWIT_METRIC_TYPES)}"
+                            )
                 if not isinstance(target.get("query"), str) or not target.get("query"):
                     problems.append(f"{target_location}: Quickwit target is missing query")
             elif not target.get("expr"):
@@ -261,6 +311,17 @@ def validate_dashboard(file: Path) -> list[str]:
                 allowed_refs,
                 plugin_by_ref,
             )
+
+        nested_panels = panel.get("panels")
+        if nested_panels is not None:
+            if not isinstance(nested_panels, list):
+                problems.append(f"{location}: nested panels must be a list")
+            else:
+                for nested_index, nested_panel in enumerate(nested_panels):
+                    validate_panel(nested_panel, f"{location} nested[{nested_index}]")
+
+    for index, panel in enumerate(panels):
+        validate_panel(panel, f"panels[{index}]")
 
     return problems
 

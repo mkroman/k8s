@@ -230,6 +230,7 @@ apps:
   traefik:
     requires:
       - prometheus-operator
+      - vector-aggregator
   vector-agent:
     requires:
       - prometheus-operator

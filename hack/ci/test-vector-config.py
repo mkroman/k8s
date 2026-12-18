@@ -15,11 +15,18 @@ CI reads them from hack/e2e/apps.yaml.
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import os
+import re
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
@@ -35,6 +42,7 @@ VECTOR = shutil.which("vector")
 NAMESPACE = "vector"
 CONFIG_MAP_KEY = "vector.yaml"
 PROMETHEUS_API_VERSION = "monitoring.coreos.com/v1"
+PORT_NAME_PATTERN = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
 
 YamlDocument = dict[str, Any]
 
@@ -297,6 +305,14 @@ def check_container_security(container: YamlDocument, label: str) -> None:
         "ALL",
         f"{label}: capabilities.drop",
     )
+    for port in container.get("ports", []):
+        name = port.get("name")
+        require(
+            isinstance(name, str)
+            and 1 <= len(name) <= 15
+            and PORT_NAME_PATTERN.match(name) is not None,
+            f"{label}: invalid container port name {name!r}",
+        )
 
 
 def check_pod_security(workload: YamlDocument, label: str) -> None:
@@ -339,6 +355,31 @@ def check_network_policy(release: Release) -> None:
         release.environment.e2e_enabled,
         f"NetworkPolicy/{release.name}: e2e probe peer",
     )
+    if release.role.key == AGGREGATOR.key:
+        port_rules = [
+            rule
+            for rule in policy["spec"].get("ingress", [])
+            if any(port.get("port") == 4328 for port in rule.get("ports", []))
+        ]
+        require_equal(
+            len(port_rules),
+            1,
+            f"NetworkPolicy/{release.name}: exactly one 4328 ingress rule",
+        )
+        require_equal(
+            port_rules[0].get("from"),
+            [
+                {
+                    "namespaceSelector": {
+                        "matchLabels": {"kubernetes.io/metadata.name": "traefik"}
+                    },
+                    "podSelector": {
+                        "matchLabels": {"app.kubernetes.io/name": "traefik"}
+                    },
+                }
+            ],
+            f"NetworkPolicy/{release.name}: 4328 must admit only Traefik pods",
+        )
 
 
 def check_pod_monitor(release: Release) -> None:
@@ -424,17 +465,64 @@ def check_aggregator_contracts(release: Release) -> None:
     check_persistence(release)
 
     rule = release.manifests.find("PrometheusRule", release.name)
-    if release.environment.key == PRODUCTION.key:
-        require(rule is not None, f"{release.name}: missing PrometheusRule")
-        groups = rule.get("spec", {}).get("groups", [])
-        require(len(groups) == 1, f"{release.name}: PrometheusRule groups")
+    require(rule is not None, f"{release.name}: missing PrometheusRule")
+    groups = rule.get("spec", {}).get("groups", [])
+    require(len(groups) == 1, f"{release.name}: PrometheusRule groups")
+    rules = groups[0].get("rules", [])
+    require_equal(
+        len(rules),
+        10,
+        f"{release.name}: Vector/Quickwit alert count",
+    )
+    by_name = {
+        item.get("alert"): item for item in rules if isinstance(item, dict)
+    }
+    require(
+        {
+            "VectorTargetDown",
+            "VectorComponentErrors",
+            "VectorEventsDiscarded",
+            "TraefikAccessLogNormalizationDiscarded",
+            "VectorBufferNearFull",
+            "VectorBufferCritical",
+            "TraefikAccessLogPipelineStalled",
+            "QuickwitAccessLogIndexErrors",
+            "QuickwitAccessLogIndexStalled",
+            "QuickwitDown",
+        }
+        <= set(by_name),
+        f"{release.name}: expected alert rule names",
+    )
+    require(
+        'docs_processed_status!="valid"'
+        in str(by_name["QuickwitAccessLogIndexErrors"].get("expr")),
+        f"{release.name}: Quickwit index error alert must match every non-valid status",
+    )
+    for alert_name in (
+        "VectorEventsDiscarded",
+        "TraefikAccessLogNormalizationDiscarded",
+        "QuickwitAccessLogIndexErrors",
+    ):
         require_equal(
-            len(groups[0].get("rules", [])),
-            10,
-            f"{release.name}: Vector/Quickwit alert count",
+            str(by_name[alert_name].get("for")),
+            "1m",
+            f"{release.name}: {alert_name} hold duration",
         )
-    else:
-        require(rule is not None, f"{release.name}: missing PrometheusRule in kind")
+    for alert_name in ("TraefikAccessLogPipelineStalled", "QuickwitAccessLogIndexStalled"):
+        require_equal(
+            str(by_name[alert_name].get("for")),
+            "8m",
+            f"{release.name}: {alert_name} hold duration",
+        )
+        require(
+            "[2m]" in str(by_name[alert_name].get("expr")),
+            f"{release.name}: {alert_name} should use the 2m rate window",
+        )
+    require_equal(
+        str(by_name["VectorComponentErrors"].get("for")),
+        "10m",
+        f"{release.name}: VectorComponentErrors hold duration",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -473,7 +561,7 @@ def check_agent_config(config: YamlDocument) -> None:
     )
     require_equal(
         nested(config, "sources", "kubernetes_logs", "glob_minimum_cooldown_ms"),
-        10000,
+        30000,
         "agent Kubernetes log discovery cooldown",
     )
     require_equal(
@@ -489,6 +577,11 @@ def check_otlp_routing(config: YamlDocument) -> None:
         "http",
         "agent OTel log sink protocol",
     )
+    require_equal(
+        nested(config, "sinks", "aggregator_otel_logs", "acknowledgements", "enabled"),
+        True,
+        "agent OTel log sink acknowledgements",
+    )
     require(
         sink_uri(config, "aggregator_otel_logs", "uri").endswith(":4318/v1/logs"),
         "agent OTel log sink must target the aggregator OTLP logs endpoint",
@@ -497,6 +590,11 @@ def check_otlp_routing(config: YamlDocument) -> None:
         nested(config, "sinks", "aggregator_otel_traces", "protocol"),
         "http",
         "agent OTel trace sink protocol",
+    )
+    require_equal(
+        nested(config, "sinks", "aggregator_otel_traces", "acknowledgements", "enabled"),
+        True,
+        "agent OTel trace sink acknowledgements",
     )
     require(
         sink_uri(config, "aggregator_otel_traces", "uri").endswith(":4318/v1/traces"),
@@ -527,6 +625,11 @@ def check_aggregator_config(config: YamlDocument) -> None:
         "0.0.0.0:4328",
         "aggregator Traefik OTLP HTTP listener",
     )
+    require_equal(
+        nested(config, "sources", "traefik_otel", "grpc", "address"),
+        "127.0.0.1:4327",
+        "unused Traefik OTLP gRPC listener must stay on pod loopback",
+    )
     require(
         nested(config, "sources", "traefik_otel", "decoding") is None,
         "Traefik OTLP logs must use native decoding, not OTLP preservation",
@@ -541,6 +644,11 @@ def check_aggregator_config(config: YamlDocument) -> None:
         nested(config, "sinks", "quickwit_otel_logs", "protocol"),
         "http",
         "Quickwit OTel logs sink protocol",
+    )
+    require_equal(
+        nested(config, "sinks", "quickwit_otel_logs", "acknowledgements", "enabled"),
+        True,
+        "Quickwit OTel logs sink acknowledgements",
     )
     require(
         sink_uri(config, "quickwit_otel_logs", "uri").endswith(
@@ -559,10 +667,20 @@ def check_aggregator_config(config: YamlDocument) -> None:
         "custom",
         "Traefik access-log sink retry strategy",
     )
-    require_contains(
-        nested(config, "sinks", "quickwit_traefik_access_logs", "retry_strategy", "status_codes") or [],
-        404,
-        "Traefik access-log sink must retry 404 before the index exists",
+    retry_codes = set(
+        nested(
+            config,
+            "sinks",
+            "quickwit_traefik_access_logs",
+            "retry_strategy",
+            "status_codes",
+        )
+        or []
+    )
+    require_equal(
+        retry_codes,
+        {404, 408, 429} | set(range(500, 600)),
+        "Traefik access-log sink retry status codes",
     )
     require(
         nested(config, "sinks", "quickwit_traefik_access_logs", "request", "retry_attempts") is None,
@@ -609,6 +727,11 @@ def check_aggregator_config(config: YamlDocument) -> None:
         nested(config, "sinks", "quickwit_otel_traces", "protocol"),
         "http",
         "Quickwit OTel traces sink protocol",
+    )
+    require_equal(
+        nested(config, "sinks", "quickwit_otel_traces", "acknowledgements", "enabled"),
+        True,
+        "Quickwit OTel traces sink acknowledgements",
     )
     require(
         sink_uri(config, "quickwit_otel_traces", "uri").endswith(
@@ -660,9 +783,11 @@ def check_e2e_probe(agent_kind: Release, aggregator_kind: Release) -> None:
 # ---------------------------------------------------------------------------
 
 
-def collect_mapping_fields(fields: object, path: tuple[str, ...] = ()) -> tuple[list[str], list[dict[str, Any]]]:
+def collect_mapping_fields(
+    fields: object, path: tuple[str, ...] = ()
+) -> tuple[list[str], dict[str, dict[str, Any]]]:
     names: list[str] = []
-    leaves: list[dict[str, Any]] = []
+    leaves: dict[str, dict[str, Any]] = {}
     assert isinstance(fields, list)
     for field in fields:
         assert isinstance(field, dict)
@@ -670,11 +795,13 @@ def collect_mapping_fields(fields: object, path: tuple[str, ...] = ()) -> tuple[
         full_path = (*path, name)
         names.append(".".join(full_path))
         if field.get("type") == "object":
-            child_names, child_leaves = collect_mapping_fields(field.get("field_mappings") or [], full_path)
+            child_names, child_leaves = collect_mapping_fields(
+                field.get("field_mappings") or [], full_path
+            )
             names.extend(child_names)
-            leaves.extend(child_leaves)
+            leaves.update(child_leaves)
         else:
-            leaves.append(field)
+            leaves[".".join(full_path)] = field
     return names, leaves
 
 
@@ -687,6 +814,26 @@ def check_quickwit_values() -> None:
         nested(values[0], "quickwit", "environment"),
         [{"name": "QW_DISABLE_TELEMETRY", "value": "1"}],
         "Quickwit environment must use the upstream list form",
+    )
+    require_equal(
+        nested(values[0], "quickwit", "networkPolicy", "enabled"),
+        True,
+        "Quickwit network policy must be enabled",
+    )
+    require_equal(
+        nested(values[0], "quickwit", "podSecurityContext", "seccompProfile", "type"),
+        "RuntimeDefault",
+        "Quickwit pod seccomp profile",
+    )
+    require_equal(
+        nested(values[0], "quickwit", "securityContext", "allowPrivilegeEscalation"),
+        False,
+        "Quickwit container privilege escalation",
+    )
+    require_contains(
+        nested(values[0], "quickwit", "securityContext", "capabilities", "drop") or [],
+        "ALL",
+        "Quickwit container capabilities.drop",
     )
     by_id = {nested(index, "index_id"): index for index in indexes}
     require_equal(
@@ -715,7 +862,7 @@ def check_quickwit_values() -> None:
     require_equal(nested(mapping, "mode"), "strict", "access index mapping mode")
     all_names, leaves = collect_mapping_fields(mapping.get("field_mappings") or [])
     require(
-        all("." not in field["name"] for field in leaves),
+        all("." not in field["name"] for field in leaves.values()),
         "access index leaves must be declared through nested objects, not literal dotted names",
     )
     required_leaves = {
@@ -746,24 +893,25 @@ def check_quickwit_values() -> None:
         "span_id",
     }
     require(
-        required_leaves <= set(all_names),
-        f"access index mapping is missing leaves: {sorted(required_leaves - set(all_names))}",
+        required_leaves <= set(leaves),
+        f"access index mapping is missing leaves: {sorted(required_leaves - set(leaves))}",
     )
     require(
-        any(field.get("name") == "original" and field.get("type") == "text" for field in leaves),
+        any(
+            field.get("name") == "original" and field.get("type") == "text"
+            for field in leaves.values()
+        ),
         "user_agent.original must be a text field",
     )
     require(
-        not any(field.get("type") == "json" for field in leaves),
+        not any(field.get("type") == "json" for field in leaves.values()),
         "typed access-log fields must use object mappings, not opaque JSON fields",
     )
-    duration = next(
-        field for field in leaves if field.get("name") == "duration"
-    )
+    duration = leaves["http.server.request.duration"]
     require_equal(duration.get("type"), "f64", "http.server.request.duration type")
     require_equal(duration.get("fast"), True, "http.server.request.duration fast field")
 
-    for field in leaves:
+    for field in leaves.values():
         if field.get("indexed") is not False:
             continue
         require(
@@ -784,17 +932,66 @@ def check_quickwit_bootstrap_job(workdir: Path) -> None:
     )
     run([HELM, "dependency", "build"], cwd=chart)
     output = run(
-        [HELM, "template", "quickwit", str(chart), "--namespace", "quickwit-prod"]
+        [
+            HELM,
+            "template",
+            "quickwit",
+            str(chart),
+            "--namespace",
+            "quickwit-prod",
+            "--api-versions",
+            PROMETHEUS_API_VERSION,
+        ]
     )
     manifests = Manifests("quickwit", load_yaml_documents(output))
-    manifests.require(
-        "Job",
-        "quickwit-index-vector-kubernetes-logs-v0-2",
-    )
-    manifests.require(
-        "Job",
-        "quickwit-index-traefik-access-logs-v0-1",
-    )
+    for job_name, index_id in (
+        ("quickwit-index-vector-kubernetes-logs-v0-2", "vector-kubernetes_logs-v0_2"),
+        ("quickwit-index-traefik-access-logs-v0-1", "traefik-access_logs-v0_1"),
+    ):
+        job = manifests.require("Job", job_name)
+        pod = pod_spec(job)
+        require_equal(
+            pod.get("automountServiceAccountToken"),
+            False,
+            f"Quickwit bootstrap Job {job_name}: automountServiceAccountToken",
+        )
+        require_equal(
+            pod.get("securityContext", {}).get("seccompProfile", {}).get("type"),
+            "RuntimeDefault",
+            f"Quickwit bootstrap Job {job_name}: pod seccomp",
+        )
+        container = first_container(job, job_name)
+        security = container.get("securityContext", {})
+        require_equal(
+            security.get("allowPrivilegeEscalation"),
+            False,
+            f"Quickwit bootstrap Job {job_name}: allowPrivilegeEscalation",
+        )
+        require_equal(
+            security.get("readOnlyRootFilesystem"),
+            True,
+            f"Quickwit bootstrap Job {job_name}: readOnlyRootFilesystem",
+        )
+        require_contains(
+            security.get("capabilities", {}).get("drop", []),
+            "ALL",
+            f"Quickwit bootstrap Job {job_name}: capabilities.drop",
+        )
+        require(
+            container.get("envFrom") is None,
+            f"Quickwit bootstrap Job {job_name}: must not inherit the B2 secret",
+        )
+        require(
+            index_id in " ".join(container.get("command", [])),
+            f"Quickwit bootstrap Job {job_name}: missing index ID in command",
+        )
+        require(
+            any(
+                mount.get("mountPath") == "/tmp"
+                for mount in container.get("volumeMounts", [])
+            ),
+            f"Quickwit bootstrap Job {job_name}: missing writable /tmp",
+        )
     config_map = manifests.require("ConfigMap", "quickwit-bootstrap")
     for key in (
         "vector-kubernetes_logs-v0_2.yaml",
@@ -804,6 +1001,116 @@ def check_quickwit_bootstrap_job(workdir: Path) -> None:
             key in config_map["data"],
             "Quickwit bootstrap ConfigMap must key the index config by index ID",
         )
+
+    base_policy = manifests.require("NetworkPolicy", "quickwit-quickwit")
+    base_ingress = base_policy["spec"].get("ingress", [])
+    require(
+        any(
+            any(
+                port.get("port") == 7280 and port.get("protocol") == "TCP"
+                for port in rule.get("ports", [])
+            )
+            and rule.get("from") == [{"podSelector": {}}]
+            for rule in base_ingress
+        ),
+        "Quickwit NetworkPolicy must permit intra-namespace traffic",
+    )
+    require(
+        any(
+            any(
+                port.get("port") == 7280 and port.get("protocol") == "TCP"
+                for port in rule.get("ports", [])
+            )
+            and rule.get("from")
+            == [
+                {
+                    "namespaceSelector": {
+                        "matchLabels": {"kubernetes.io/metadata.name": "monitoring"}
+                    }
+                }
+            ]
+            for rule in base_ingress
+        ),
+        "Quickwit NetworkPolicy must permit Prometheus metrics scraping",
+    )
+    indexer_policy = manifests.require("NetworkPolicy", "quickwit-quickwit-indexer")
+    require_equal(
+        indexer_policy["spec"].get("podSelector", {}).get("matchLabels", {}).get(
+            "app.kubernetes.io/component"
+        ),
+        "indexer",
+        "Quickwit indexer NetworkPolicy selector",
+    )
+    require_equal(
+        indexer_policy["spec"].get("ingress", [{}])[0].get("from"),
+        [
+            {
+                "namespaceSelector": {
+                    "matchLabels": {"kubernetes.io/metadata.name": "vector"}
+                },
+                "podSelector": {
+                    "matchLabels": {
+                        "app.kubernetes.io/name": "vector",
+                        "app.kubernetes.io/instance": "vector-aggregator",
+                        "app.kubernetes.io/component": "Aggregator",
+                    }
+                },
+            }
+        ],
+        "Quickwit indexer NetworkPolicy must admit only the Vector aggregator",
+    )
+    searcher_policy = manifests.require("NetworkPolicy", "quickwit-quickwit-searcher")
+    require_equal(
+        searcher_policy["spec"].get("podSelector", {}).get("matchLabels", {}).get(
+            "app.kubernetes.io/component"
+        ),
+        "searcher",
+        "Quickwit searcher NetworkPolicy selector",
+    )
+    require_equal(
+        searcher_policy["spec"].get("ingress", [{}])[0].get("from"),
+        [
+            {
+                "namespaceSelector": {
+                    "matchLabels": {"kubernetes.io/metadata.name": "grafana"}
+                },
+                "podSelector": {"matchLabels": {"app.kubernetes.io/name": "grafana"}},
+            }
+        ],
+        "Quickwit searcher NetworkPolicy must admit only Grafana",
+    )
+
+    for kind, name in (
+        ("Deployment", "quickwit-control-plane"),
+        ("Deployment", "quickwit-janitor"),
+        ("Deployment", "quickwit-metastore"),
+        ("StatefulSet", "quickwit-indexer"),
+        ("StatefulSet", "quickwit-searcher"),
+    ):
+        workload = manifests.require(kind, name)
+        pod = pod_spec(workload)
+        require_equal(
+            pod.get("securityContext", {}).get("seccompProfile", {}).get("type"),
+            "RuntimeDefault",
+            f"{kind}/{name}: pod seccomp profile",
+        )
+        for container in pod.get("containers", []):
+            security = container.get("securityContext", {})
+            require_equal(
+                security.get("runAsNonRoot"),
+                True,
+                f"{kind}/{name}: runAsNonRoot",
+            )
+            require_equal(
+                security.get("allowPrivilegeEscalation"),
+                False,
+                f"{kind}/{name}: allowPrivilegeEscalation",
+            )
+            require_contains(
+                security.get("capabilities", {}).get("drop", []),
+                "ALL",
+                f"{kind}/{name}: capabilities.drop",
+            )
 
 
 def check_app_projects() -> None:
@@ -836,6 +1143,20 @@ def check_app_projects() -> None:
         ),
         "AppProject/vector-aggregator must allow PrometheusRule",
     )
+    quickwit_project = projects.require("AppProject", "quickwit")
+    require_equal(
+        quickwit_project["spec"].get("namespaceResourceBlacklist"),
+        [],
+        "AppProject/quickwit must allow NetworkPolicy",
+    )
+    quickwit_namespace = projects.require("Namespace", "quickwit-prod")
+    require_equal(
+        quickwit_namespace.get("metadata", {}).get("labels", {}).get(
+            "pod-security.kubernetes.io/enforce"
+        ),
+        "restricted",
+        "Namespace/quickwit-prod must enforce the restricted Pod Security Standard",
+    )
     e2e_values = load_yaml_file(REPO_ROOT / "hack" / "e2e" / "apps.yaml")
     e2e_vector = nested(e2e_values[0], "apps", "vector-aggregator", "resources") or []
     require(
@@ -846,6 +1167,14 @@ def check_app_projects() -> None:
             for item in e2e_vector
         ),
         "Vector aggregator e2e resource assertions must include its PrometheusRule",
+    )
+    traefik_requires = (
+        nested(e2e_values[0], "apps", "traefik", "requires") or []
+    )
+    require_contains(
+        traefik_requires,
+        "vector-aggregator",
+        "Traefik e2e must deploy the Vector aggregator prerequisite",
     )
 
 
@@ -981,8 +1310,16 @@ def check_traefik_normalization(config: YamlDocument, workdir: Path) -> None:
         nested(normalized, "traefik", "router"), "grafana@kubernetescrd", "traefik.router"
     )
     require_equal(nested(normalized, "traefik", "entrypoint"), "websecure", "traefik.entrypoint")
-    require_equal(nested(normalized, "trace_id"), fixture["trace_id"], "trace_id")
-    require_equal(nested(normalized, "span_id"), fixture["span_id"], "span_id")
+    require_equal(
+        nested(normalized, "trace_id"),
+        fixture["attributes"]["trace_id"],
+        "trace_id",
+    )
+    require_equal(
+        nested(normalized, "span_id"),
+        fixture["attributes"]["span_id"],
+        "span_id",
+    )
 
     # Optional fields and non-canonical input: IPv6 peer, unknown method,
     # query-less path, missing TLS/trace/User-Agent/Kubernetes metadata.
@@ -1004,7 +1341,7 @@ def check_traefik_normalization(config: YamlDocument, workdir: Path) -> None:
     ):
         del edge["attributes"][key]
     for key in ("trace_id", "span_id"):
-        del edge[key]
+        edge.pop(key, None)
     del edge["resources"]["k8s.namespace.name"]
     del edge["resources"]["k8s.pod.name"]
 
@@ -1041,14 +1378,100 @@ def check_traefik_normalization(config: YamlDocument, workdir: Path) -> None:
             f"optional field {'.'.join(path)} must be omitted when absent",
         )
 
-    # Query redaction normalizes key case, percent-encoding, bracket suffixes,
-    # and semicolon separators. Lowercase known methods are not canonical OTel
-    # values and become _OTHER.
+    # Host/port edge cases: bracket stripping, invalid/negative port fallback,
+    # negative retry count, unknown scheme (no null port), and raw-field caps.
+    host_port = json.loads(json.dumps(fixture))
+    host_port["attributes"]["RequestHost"] = "[2001:db8::1]"
+    host_port["attributes"]["RequestPort"] = "-1"
+    host_port["attributes"]["RetryAttempts"] = -3
+    host_port_out = vector_vrl(host_port, source, workdir, "traefik-access-host-port")
+    require_equal(
+        nested(host_port_out, "server", "address"),
+        "2001:db8::1",
+        "bracketed IPv6 server.address",
+    )
+    require_equal(
+        nested(host_port_out, "server", "port"),
+        443,
+        "invalid negative RequestPort falls back to scheme default",
+    )
+    require_equal(
+        nested(host_port_out, "traefik", "retry_attempts"),
+        0,
+        "negative RetryAttempts clamps to zero",
+    )
+
+    unknown_scheme = json.loads(json.dumps(fixture))
+    unknown_scheme["attributes"]["RequestScheme"] = "FTP"
+    unknown_scheme["attributes"]["RequestPort"] = "-"
+    unknown_scheme["attributes"]["RequestHost"] = "example.invalid"
+    unknown_scheme_out = vector_vrl(
+        unknown_scheme, source, workdir, "traefik-access-unknown-scheme"
+    )
+    require_equal(
+        nested(unknown_scheme_out, "url", "scheme"), "ftp", "lowercased scheme"
+    )
+    require_equal(
+        nested(unknown_scheme_out, "server", "address"),
+        "example.invalid",
+        "unknown-scheme server.address",
+    )
+    require(
+        nested(unknown_scheme_out, "server", "port") is None,
+        "unknown scheme with invalid port must omit server.port instead of emitting null",
+    )
+
+    long_fields = json.loads(json.dumps(fixture))
+    long_fields["attributes"]["RouterName"] = "r" * 300
+    long_fields["attributes"]["ServiceName"] = "😀" * 100
+    long_fields["attributes"]["entryPointName"] = "e" * 300
+    long_fields["attributes"]["RequestHost"] = "h" * 300
+    long_out = vector_vrl(long_fields, source, workdir, "traefik-access-long")
+    for field_path in (
+        ("server", "address"),
+        ("traefik", "entrypoint"),
+        ("traefik", "router"),
+        ("traefik", "service"),
+    ):
+        value = nested(long_out, *field_path)
+        require(isinstance(value, str), f"{field_path} long value type")
+        require(
+            value.endswith("[TRUNCATED]"),
+            f"{field_path} long value must be truncated",
+        )
+        require(
+            len(value.encode("utf-8")) < 255,
+            f"{field_path} truncated value must fit Quickwit raw token limit",
+        )
+
+    # Query redaction normalizes key case, percent-encoding, bracket/numeric
+    # suffixes, and separator/camelCase variants. Lowercase known methods are
+    # not canonical OTel values and become _OTHER.
     redaction = json.loads(json.dumps(fixture))
     redaction["attributes"]["RequestMethod"] = "get"
+    redaction_segments = [
+        "Token=SECRET1",
+        "%74oken=SECRET2",
+        "foo=1",
+        "api-key=SECRET3",
+        "token[]=SECRET4",
+        "view=full",
+        "refresh_token=SECRET5",
+        "accessToken=SECRET6",
+        "refreshToken=SECRET7",
+        "clientSecret=SECRET8",
+        "secretKey=SECRET9",
+        "privateKey=SECRET10",
+        "access-token=SECRET11",
+        "token+[]=SECRET12",
+        "token%20[0]=SECRET13",
+        "token.0=SECRET14",
+        "x-api-key=SECRET15",
+        "x-auth-token=SECRET16",
+        "oauth_token=SECRET17",
+    ]
     redaction["attributes"]["RequestPath"] = (
-        "/p?Token=SECRET1&%74oken=SECRET2&foo=1;api-key=SECRET3"
-        "&token[]=SECRET4&view=full&refresh_token=SECRET5"
+        "/p?" + "&".join(redaction_segments[:3]) + ";" + "&".join(redaction_segments[3:])
     )
     redaction_out = vector_vrl(redaction, source, workdir, "traefik-access-redaction")
     require_equal(
@@ -1057,10 +1480,30 @@ def check_traefik_normalization(config: YamlDocument, workdir: Path) -> None:
     require_equal(
         nested(redaction_out, "http", "request", "method_original"), "get", "lowercase original"
     )
+    expected_queries = [
+        "Token=REDACTED",
+        "%74oken=REDACTED",
+        "foo=1",
+        "api-key=REDACTED",
+        "token[]=REDACTED",
+        "view=full",
+        "refresh_token=REDACTED",
+        "accessToken=REDACTED",
+        "refreshToken=REDACTED",
+        "clientSecret=REDACTED",
+        "secretKey=REDACTED",
+        "privateKey=REDACTED",
+        "access-token=REDACTED",
+        "token+[]=REDACTED",
+        "token%20[0]=REDACTED",
+        "token.0=REDACTED",
+        "x-api-key=REDACTED",
+        "x-auth-token=REDACTED",
+        "oauth_token=REDACTED",
+    ]
     require_equal(
         nested(redaction_out, "url", "query"),
-        "Token=REDACTED&%74oken=REDACTED&foo=1&api-key=REDACTED"
-        "&token[]=REDACTED&view=full&refresh_token=REDACTED",
+        "&".join(expected_queries),
         "adversarial query redaction",
     )
     require(
@@ -1068,31 +1511,76 @@ def check_traefik_normalization(config: YamlDocument, workdir: Path) -> None:
         "redaction secrets must not survive in normalized output",
     )
 
-    # Every emitted nested key must exist in the managed Quickwit mapping.
+    # Every emitted leaf must exist in the managed Quickwit mapping with the
+    # right type, no nulls, and a token within Quickwit's raw-tokenizer limit.
     quickwit_values = load_yaml_file(QUICKWIT_CHART / "values.yaml")
     indexes = nested(quickwit_values[0], "quickwit", "seed", "indexes") or []
     access_index = next(
         index for index in indexes if nested(index, "index_id") == "traefik-access_logs-v0_1"
     )
-    mapping_names, _ = collect_mapping_fields(
+    _, mapping_leaves = collect_mapping_fields(
         nested(access_index, "doc_mapping", "field_mappings") or []
     )
 
-    def flatten_keys(value: object, prefix: tuple[str, ...] = ()) -> set[str]:
-        keys: set[str] = set()
+    def flatten_values(value: object, prefix: tuple[str, ...] = ()) -> dict[str, object]:
+        values: dict[str, object] = {}
         assert isinstance(value, dict)
         for key, child in value.items():
             path = (*prefix, key)
             if isinstance(child, dict):
-                keys |= flatten_keys(child, path)
+                values.update(flatten_values(child, path))
             else:
-                keys.add(".".join(path))
-        return keys
+                values[".".join(path)] = child
+        return values
 
-    for label, output in (("base", normalized), ("edge", edge_out), ("redaction", redaction_out)):
-        emitted = flatten_keys(output)
-        unmapped = emitted - set(mapping_names)
-        require(not unmapped, f"{label} normalized output has unmapped fields: {sorted(unmapped)}")
+    def check_mapped_value(label: str, path: str, value: object, field: dict[str, Any]) -> None:
+        require(value is not None, f"{label}: {path} must not be null")
+        field_type = field.get("type")
+        if field_type == "u64":
+            require(
+                isinstance(value, int) and not isinstance(value, bool) and value >= 0,
+                f"{label}: {path} must be a non-negative integer, got {value!r}",
+            )
+        elif field_type == "f64":
+            require(
+                isinstance(value, (int, float)) and not isinstance(value, bool),
+                f"{label}: {path} must be numeric, got {value!r}",
+            )
+        elif field_type == "text":
+            require(isinstance(value, str), f"{label}: {path} must be a string")
+            if field.get("tokenizer") == "raw":
+                require(
+                    len(value.encode("utf-8")) < 255,
+                    f"{label}: {path} exceeds Quickwit raw tokenizer byte limit",
+                )
+        elif field_type == "ip":
+            require(isinstance(value, str), f"{label}: {path} must be an IP string")
+            try:
+                ipaddress.ip_address(value)
+            except ValueError:
+                fail(f"{label}: {path} is not a valid IP address: {value!r}")
+        elif field_type == "datetime":
+            require(isinstance(value, str), f"{label}: {path} must be a timestamp string")
+        else:
+            fail(f"{label}: unsupported mapping type {field_type!r} for {path}")
+
+    outputs = {
+        "base": normalized,
+        "edge": edge_out,
+        "host_port": host_port_out,
+        "unknown_scheme": unknown_scheme_out,
+        "long": long_out,
+        "redaction": redaction_out,
+    }
+    for label, output in outputs.items():
+        emitted = flatten_values(output)
+        unmapped = set(emitted) - set(mapping_leaves)
+        require(
+            not unmapped,
+            f"{label} normalized output has unmapped fields: {sorted(unmapped)}",
+        )
+        for path, value in emitted.items():
+            check_mapped_value(label, path, value, mapping_leaves[path])
 
 
 def check_traefik_topology_tests(config: VectorConfig, workdir: Path) -> None:
@@ -1160,6 +1648,40 @@ def check_traefik_topology_tests(config: VectorConfig, workdir: Path) -> None:
                 ],
                 "no_outputs_from": ["normalize_traefik_access"],
             },
+            {
+                "name": "out-of-range status aborts and drops the event",
+                "inputs": [
+                    {
+                        "insert_at": "normalize_traefik_access",
+                        "type": "log",
+                        "log_fields": {
+                            **fixture,
+                            "attributes": {
+                                **fixture["attributes"],
+                                "DownstreamStatus": 0,
+                            },
+                        },
+                    }
+                ],
+                "no_outputs_from": ["normalize_traefik_access"],
+            },
+            {
+                "name": "negative request size aborts and drops the event",
+                "inputs": [
+                    {
+                        "insert_at": "normalize_traefik_access",
+                        "type": "log",
+                        "log_fields": {
+                            **fixture,
+                            "attributes": {
+                                **fixture["attributes"],
+                                "RequestContentSize": -5,
+                            },
+                        },
+                    }
+                ],
+                "no_outputs_from": ["normalize_traefik_access"],
+            },
         ]
     }
     config_path = workdir / "aggregator-topology.yaml"
@@ -1167,6 +1689,191 @@ def check_traefik_topology_tests(config: VectorConfig, workdir: Path) -> None:
     tests_path = workdir / "aggregator-topology-tests.yaml"
     tests_path.write_text(yaml.safe_dump(tests, sort_keys=False), encoding="utf-8")
     run([VECTOR, "test", str(config_path), str(tests_path)])
+
+
+def _pb_varint(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        if value:
+            out.append(byte | 0x80)
+        else:
+            out.append(byte)
+            return bytes(out)
+
+
+def _pb_bytes(field: int, data: bytes) -> bytes:
+    return _pb_varint((field << 3) | 2) + _pb_varint(len(data)) + data
+
+
+def _pb_any_string(value: str) -> bytes:
+    return _pb_bytes(1, value.encode("utf-8"))
+
+
+def _pb_any_int(value: int) -> bytes:
+    return _pb_varint((3 << 3) | 0) + _pb_varint(value)
+
+
+def _pb_key_value(key: str, value: object) -> bytes:
+    encoded = _pb_any_int(value) if isinstance(value, int) else _pb_any_string(str(value))
+    return _pb_bytes(1, key.encode("utf-8")) + _pb_bytes(2, encoded)
+
+
+def build_otlp_logs_payload(event: dict[str, Any]) -> bytes:
+    attributes = b"".join(
+        _pb_bytes(6, _pb_key_value(key, value))
+        for key, value in event["attributes"].items()
+    )
+    resource = b"".join(
+        _pb_bytes(1, _pb_key_value(key, value))
+        for key, value in event["resources"].items()
+    )
+    timestamp_ns = 1_700_000_000_000_000_000
+    log_record = (
+        _pb_varint((1 << 3) | 1)
+        + struct.pack("<Q", timestamp_ns)
+        + _pb_varint((11 << 3) | 1)
+        + struct.pack("<Q", timestamp_ns)
+        + attributes
+        + _pb_bytes(5, _pb_any_string("{}"))
+    )
+    scope_logs = _pb_bytes(2, log_record)
+    resource_logs = _pb_bytes(1, resource) + _pb_bytes(2, scope_logs)
+    return _pb_bytes(1, resource_logs)
+
+
+def free_local_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def check_otlp_source_decode(config: VectorConfig, workdir: Path) -> None:
+    assert VECTOR is not None
+    fixture = json.loads(
+        (REPO_ROOT / "hack" / "ci" / "testdata" / "traefik-access-otel-event.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    source = nested(config.document, "transforms", "normalize_traefik_access", "source")
+    require(isinstance(source, str), "Traefik normalizer VRL source is missing")
+    http_port = free_local_port()
+    grpc_port = free_local_port()
+    output_path = workdir / "otlp-source-output.jsonl"
+    local_config = {
+        "data_dir": str(workdir / "otlp-source-data"),
+        "api": {"enabled": False},
+        "sources": {
+            "traefik_otel": {
+                "type": "opentelemetry",
+                "grpc": {"address": f"127.0.0.1:{grpc_port}"},
+                "http": {"address": f"127.0.0.1:{http_port}"},
+            }
+        },
+        "transforms": {
+            "normalize_traefik_access": {
+                "type": "remap",
+                "inputs": ["traefik_otel.logs"],
+                "drop_on_error": True,
+                "drop_on_abort": True,
+                "source": source,
+            }
+        },
+        "sinks": {
+            "out": {
+                "type": "file",
+                "inputs": ["normalize_traefik_access"],
+                "path": str(output_path),
+                "encoding": {"codec": "json"},
+            }
+        },
+    }
+    config_path = workdir / "otlp-source-config.yaml"
+    config_path.write_text(yaml.safe_dump(local_config, sort_keys=False), encoding="utf-8")
+    env = dict(os.environ, VECTOR_LOG="error")
+    process = subprocess.Popen(
+        [VECTOR, "--config", str(config_path)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    try:
+        ready = False
+        for _ in range(100):
+            if process.poll() is not None:
+                break
+            try:
+                with socket.create_connection(("127.0.0.1", http_port), timeout=0.2):
+                    ready = True
+                    break
+            except OSError:
+                time.sleep(0.1)
+        if not ready:
+            process.terminate()
+            try:
+                _, stderr = process.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                _, stderr = process.communicate(timeout=5)
+            fail(f"OTLP source did not start: {stderr.strip()}")
+
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{http_port}/v1/logs",
+            data=build_otlp_logs_payload(fixture),
+            method="POST",
+            headers={"Content-Type": "application/x-protobuf"},
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            require_equal(response.status, 200, "OTLP source HTTP status")
+
+        line = ""
+        for _ in range(100):
+            if output_path.exists() and output_path.stat().st_size > 0:
+                line = output_path.read_text(encoding="utf-8").splitlines()[0]
+                break
+            time.sleep(0.1)
+        require(line, "OTLP source test produced no normalized output")
+        normalized = json.loads(line)
+        require_equal(
+            nested(normalized, "http", "request", "method"),
+            "GET",
+            "OTLP source decoded method",
+        )
+        require_equal(
+            nested(normalized, "url", "query"),
+            "from=now-6h&token=REDACTED&view=full",
+            "OTLP source decoded query redaction",
+        )
+        require_equal(
+            nested(normalized, "server", "address"),
+            "grafana.infra.rwx.im",
+            "OTLP source decoded server.address",
+        )
+        require_equal(
+            nested(normalized, "server", "port"),
+            443,
+            "OTLP source decoded server.port",
+        )
+        require_equal(
+            nested(normalized, "trace_id"),
+            fixture["attributes"]["trace_id"],
+            "OTLP source decoded trace_id",
+        )
+        require_equal(
+            nested(normalized, "span_id"),
+            fixture["attributes"]["span_id"],
+            "OTLP source decoded span_id",
+        )
+    finally:
+        process.terminate()
+        try:
+            process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate(timeout=5)
 
 
 def check_buffer_headroom(config: YamlDocument) -> None:
@@ -1226,6 +1933,19 @@ def check_traefik_values() -> None:
         nested(access_log, "fields", "queryParameters", "defaultMode"),
         "keep",
         "query parameter mode",
+    )
+    require_equal(
+        nested(values[0], "traefik", "experimental", "otlpLogs"),
+        True,
+        "Traefik experimental OTLP logs feature gate",
+    )
+    resources = nested(values[0], "traefik", "resources")
+    require(
+        nested(resources, "requests", "cpu")
+        and nested(resources, "requests", "memory")
+        and nested(resources, "limits", "cpu")
+        and nested(resources, "limits", "memory"),
+        "Traefik resource requests and limits must be set",
     )
     kept_fields = nested(access_log, "fields", "names") or {}
     for field in (
@@ -1325,6 +2045,7 @@ def main() -> int:
         check_aggregator_config(aggregator_config.document)
         check_traefik_normalization(aggregator_config.document, workdir)
         check_traefik_topology_tests(aggregator_config, workdir)
+        check_otlp_source_decode(aggregator_config, workdir)
         check_buffer_headroom(aggregator_config.document)
         check_traefik_values()
 

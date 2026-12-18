@@ -24,10 +24,13 @@ flowchart LR
     P --> G
 ```
 
-The existing Kubernetes container-log and OTLP trace paths are unchanged.
-Traefik access logs are a separate, schema-managed dataset rather than
-additional documents in the generic Kubernetes-log or auto-created OTel-log
-indexes.
+Kubernetes container logs and generic OTLP logs/traces keep their existing
+Quickwit index endpoints, while the same release updates agent operational
+settings (metric expiry, log discovery cooldown, flat OTLP sink configuration)
+and existing OTLP sinks (native log decoding, acknowledgements, and 3 GiB
+buffers). Traefik access logs are a separate, schema-managed dataset rather
+than additional documents in the generic Kubernetes-log or auto-created
+OTel-log indexes.
 
 ## Source-of-truth files
 

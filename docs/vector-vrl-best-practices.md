@@ -743,15 +743,23 @@ Adopted from this research:
   block.
 - **Bounded agent metric cardinality.** The agent sets
   `expire_metrics_secs: 600`: long enough for the 30s scrape and 5m alert
-  windows, short enough to drop stale per-file/pod series from short-lived
+  lookbacks, short enough to drop stale per-file/pod series from short-lived
   pods.
 - **Earlier short-lived pod discovery.** The agent sets
-  `kubernetes_logs.glob_minimum_cooldown_ms: 10000` instead of the 60s default
-  so new pod log files are picked up sooner.
-- **Native topology tests.** CI now also runs Vector `[[tests]]` against the
-  rendered aggregator config, covering canonical normalization, a required
-  field abort (`drop_on_abort`), and a runtime conversion error
-  (`drop_on_error`).
+  `kubernetes_logs.glob_minimum_cooldown_ms: 30000` instead of the 60s default
+  so new pod log files are picked up sooner without the overhead of a 10s
+  filesystem/checksum scan interval.
+- **Native topology and OTLP source tests.** CI now also runs Vector
+  `[[tests]]` against the rendered aggregator config (canonical
+  normalization, required-field abort, runtime conversion errors, invalid
+  numeric/status aborts) and starts a temporary Vector process with the
+  rendered OTLP source to verify protobuf decoding through the normalizer.
+- **OTLP acknowledgements and Quickwit isolation.** All four OTLP sinks restore
+  `acknowledgements.enabled: true`; Quickwit ingress is restricted by
+  NetworkPolicy to the Vector aggregator (indexer), Grafana (searcher), and
+  Prometheus metrics, and Quickwit pods/bootstrap Jobs are hardened under the
+  restricted Pod Security Standard. Plaintext in-cluster transport and
+  unauthenticated Quickwit REST remain documented accepted risks.
 
 Remaining follow-ups and deliberate trade-offs:
 
@@ -766,7 +774,7 @@ Remaining follow-ups and deliberate trade-offs:
    `reroute_dropped: true` is added later, monitor the `.dropped` output with
    its own metric/alert because routed errors stop incrementing
    `component_errors_total` on 0.64+. Until then, current error/discard alerts
-   are the right signals.
+   cover loss directly.
 3. **Durability and HA remain bounded by topology.** A single aggregator
    replica and StatefulSet PVC survive pod restarts but not replica/PVC loss,
    and a full disk makes Vector fail closed. The current alert set watches
@@ -775,10 +783,11 @@ Remaining follow-ups and deliberate trade-offs:
    access-log durability becomes a strict SLO.
 4. **Review trust boundaries and transformation placement periodically.**
    In-cluster OTLP and Quickwit HTTP links are plaintext under NetworkPolicy
-   isolation; the official hardening guide recommends end-to-end TLS even
-   internally. Revisit if the cluster threat model changes (see residual
-   risks in the pipeline docs), and revisit whether Quickwit or another
-   backend can natively parse/route some VRL work later (as Binance did).
+   isolation (documented as accepted risk); the official hardening guide
+   recommends end-to-end TLS even internally. Revisit if the cluster threat
+   model changes (see residual risks in the pipeline docs), and revisit
+   whether Quickwit or another backend can natively parse/route some VRL work
+   later (as Binance did).
 
 ## Source list
 

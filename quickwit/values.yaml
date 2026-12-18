@@ -6,6 +6,24 @@ quickwit:
     - secretRef:
         name: quickwit
 
+  # Harden all Quickwit pods for the restricted Pod Security Standard. The
+  # bootstrap Job adds a read-only root filesystem and a writable /tmp mount.
+  podSecurityContext:
+    fsGroup: 1005
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1005
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+
+  # Restrict ingress to Quickwit pods: intra-release traffic, Vector ingestion,
+  # Grafana queries, and Prometheus scraping. See templates/networkpolicy.yaml.
+  networkPolicy:
+    enabled: true
+
   searcher:
     replicaCount: 3
 

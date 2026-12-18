@@ -301,6 +301,7 @@ projects:
       - namespace: quickwit-prod
     sourceRepos:
       - https://github.com/mkroman/k8s
+    namespaceResourceBlacklist: []
 
   - name: redis
     description: "Redis Sentinel high-availability deployment"
@@ -583,6 +584,13 @@ namespaces:
       pod-security.kubernetes.io/warn-version: latest
   - name: prometheus-operator
   - name: quickwit-prod
+    labels:
+      pod-security.kubernetes.io/enforce: restricted
+      pod-security.kubernetes.io/enforce-version: latest
+      pod-security.kubernetes.io/audit: restricted
+      pod-security.kubernetes.io/audit-version: latest
+      pod-security.kubernetes.io/warn: restricted
+      pod-security.kubernetes.io/warn-version: latest
   - name: renovate
   - name: rwx-redis-prod
   - name: rwx-openwebui-prod
@@ -932,10 +940,6 @@ applications:
           - values-prod.yaml
 
   - name: traefik
-    annotations:
-      # Quickwit is wave 2 and creates the access-log index in a PostSync
-      # hook; wait so Traefik does not send to a missing index on first sync.
-      argocd.argoproj.io/sync-wave: "3"
     project: traefik
     destination:
       namespace: traefik

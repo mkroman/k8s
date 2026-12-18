@@ -75,10 +75,12 @@ OTEL_RESOURCE_ATTRIBUTES=service.name=my-service,service.version=1.2.3,deploymen
 The aggregator is an `Aggregator` StatefulSet with a 20 GiB PVC and disk
 buffers for all four Quickwit sinks (8 GiB Kubernetes logs, 3 GiB other OTLP
 logs, 3 GiB OTLP traces, 2 GiB Traefik access logs). In-flight logs and traces
-survive an aggregator restart. Retries use Vector's unlimited default so an
-outage fills the buffers and applies backpressure rather than dropping batches
-after a short retry cap; the Traefik sink also retries 404 while its index is
-bootstrapping. The PVC template stays 20 GiB because StatefulSet
+survive an aggregator restart, and acknowledgements are enabled on the four
+Quickwit-backed and agent-to-aggregator OTLP sinks. Retries use Vector's
+unlimited default so an outage fills the buffers and applies backpressure
+rather than dropping batches after a short retry cap; the Traefik sink also
+retries 404, 408, 429, and every 500–599 response while its index is
+bootstrapping or failing. The PVC template stays 20 GiB because StatefulSet
 `volumeClaimTemplates` are immutable; the 16 GiB of buffers leave 4 GiB of
 headroom.
 
@@ -91,7 +93,11 @@ Both releases create ingress-only NetworkPolicies:
 - Aggregator: only agent pods may reach `:6000`; generic OTLP clients may
   reach `:4317`/`:4318`; only Traefik pods in the `traefik` namespace may
   reach the dedicated access-log listener `:4328`; Prometheus may reach
-  `:9090`. The Vector API on `:8686` is not exposed to pod traffic.
+  `:9090`. The unused Traefik OTLP gRPC listener binds only to pod loopback
+  (`127.0.0.1:4327`) and is not exposed. The Vector API on `:8686` is not
+  exposed to pod traffic. Quickwit's own NetworkPolicy restricts its indexer to
+  the Vector aggregator and its searcher to Grafana; see
+  [`quickwit/README.md`](../quickwit/README.md).
 
 Containers run with a read-only root filesystem, no privilege escalation, all
 Linux capabilities dropped, and the `RuntimeDefault` seccomp profile. The
@@ -119,9 +125,10 @@ rendered by the aggregator release only (see
 The agent sets `expire_metrics_secs: 600` so high-cardinality
 `kubernetes_logs` series from short-lived pods do not accumulate in Vector
 memory or Prometheus forever. The expiry stays well above the 30s scrape
-interval and the 5m alert windows. It also sets
-`kubernetes_logs.glob_minimum_cooldown_ms: 10000` (down from the 60s default)
-so newly created short-lived pod log files are discovered sooner.
+interval and the 5m alert lookbacks. It also sets
+`kubernetes_logs.glob_minimum_cooldown_ms: 30000` (down from the 60s default)
+so newly created short-lived pod log files are discovered sooner without the
+overhead of a 10s filesystem/checksum scan interval.
 
 The alert definitions and thresholds are in
 [`docs/grafana-monitoring.md`](../docs/grafana-monitoring.md). Vector routing,

@@ -67,7 +67,9 @@ logs are flowing end to end:
   configured maximum).
 - Quickwit `quickwit_indexing_processed_docs_total` for
   `index="traefik-access_logs-v0_1"` split by `docs_processed_status`
-  (`valid`, `schema_error`, `parse_error`, `transform_error`).
+  (`valid`, `doc_mapper_error`, `json_parse_error`, `otlp_parse_error`,
+  `transform_error`). The metric counts parsed/mapped documents; publication
+  and searchability are verified by reading the index.
 
 A healthy state has the Traefik request and access-log send lines tracking
 each other, valid docs increasing, no errors, and buffers near zero outside a
@@ -115,7 +117,7 @@ Defined in [`traefik/values.yaml`](../traefik/values.yaml) under
 
 | Alert | Condition | For |
 | --- | --- | --- |
-| `TraefikDown` | `up{job="traefik"} == 0` | 5m |
+| `TraefikDown` | `up{job="traefik"} == 0 or absent(...)` | 5m |
 | `TraefikHigh5xxRate` | Per router/service, 5xx ratio > 5% and total request rate > 0.02 req/s | 10m |
 | `TraefikHighLatencyP95` | Per router/service, P95 request duration > 1s and total request rate > 0.02 req/s | 10m |
 
@@ -133,14 +135,21 @@ and rendered by
 | Alert | Condition |
 | --- | --- |
 | `VectorTargetDown` | `up` is 0 or absent for `vector-agent` or `vector-aggregator` for 5m |
-| `VectorComponentErrors` | Component errors persist for 10m |
-| `VectorEventsDiscarded` | Non-intentional discards increase for 5m |
-| `TraefikAccessLogNormalizationDiscarded` | `normalize_traefik_access` intentional aborts increase for 5m |
+| `VectorComponentErrors` | Component errors recur continuously for 10m (5m lookback); one-off errors are intentionally handled by discard/loss alerts |
+| `VectorEventsDiscarded` | Non-intentional discards increase over 5m, held for 1m |
+| `TraefikAccessLogNormalizationDiscarded` | `normalize_traefik_access` intentional aborts increase over 5m, held for 1m |
 | `VectorBufferNearFull` / `VectorBufferCritical` | Buffer utilization > 80% for 10m / > 95% for 5m |
-| `TraefikAccessLogPipelineStalled` | Traefik traffic > 0 while the access sink's send rate is 0 or absent for 10m |
-| `QuickwitAccessLogIndexErrors` | Non-valid processed-doc status increases over 5m, held for 5m |
-| `QuickwitAccessLogIndexStalled` | Vector sends access logs while Quickwit's valid processed rate is 0 or absent for 10m |
+| `TraefikAccessLogPipelineStalled` | Traefik traffic > 0 while the access sink's 2m send rate is 0 or absent, held for 8m (~10m total) |
+| `QuickwitAccessLogIndexErrors` | Any non-`valid` `docs_processed_status` (`doc_mapper_error`, `json_parse_error`, `otlp_parse_error`, `transform_error`) increases over 5m, held for 1m |
+| `QuickwitAccessLogIndexStalled` | Vector sends access logs while Quickwit's 2m valid processed-doc rate is 0 or absent, held for 8m (~10m total; confirms parsing/mapping, not split publication/searchability) |
 | `QuickwitDown` | `up{job="quickwit"}` is 0 or absent for 5m |
+
+Single-event loss alerts use a 1-minute hold so one rejected batch or abort
+remains visible long enough to fire within the 5-minute range window. Stalled
+alerts use a 2-minute rate window plus an 8-minute hold, giving roughly
+10-minute detection after sends stop. Processed-doc metrics do not prove splits
+were committed/uploaded/searchable; use a synthetic ingest-and-search check if
+search freshness becomes an SLO.
 
 The pipeline-health rules are enabled only on the `vector-aggregator` release,
 not `vector-agent`, and cover metrics from both roles. The
@@ -162,10 +171,14 @@ and also carries the Prometheus selector label.
   `grafana/templates/configmap.datasources.yaml`, and have a `current` value
   that **fully matches** the variable's `/regex/`. `default` is not accepted
   for these variables.
-- Panels and targets must reference a declared datasource variable (with a
-  matching datasource `type`) or a built-in datasource. Prometheus targets
-  need `expr`; Quickwit targets need a non-empty `query` and `metrics` entries
-  with a string `type` (for example `{"type":"logs","id":"1"}`).
+- Provisioned datasource entries must declare unique `name` and `uid` fields;
+  each Quickwit variable's current value must exactly match a provisioned
+  datasource name.
+- Panels (including panels nested inside row/collapsible groups) and targets
+  must reference a declared datasource variable (with a matching datasource
+  `type`) or a built-in datasource. Prometheus targets need `expr`; Quickwit
+  targets need a non-empty `query` and `metrics` entries with a supported
+  `type` (currently `logs`, e.g. `{"type":"logs","id":"1"}`).
 
 The dashboard validator runs unconditionally on every pull request and push to
 main in the manifest validation workflow.

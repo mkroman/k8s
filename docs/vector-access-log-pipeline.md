@@ -3,8 +3,11 @@
 The aggregator configuration lives in
 [`vector/values-aggregator.yaml`](../vector/values-aggregator.yaml). It adds a
 dedicated Traefik OTLP source, a VRL normalizer, a Quickwit sink, and pipeline
-health alerts without changing the agent or the existing Kubernetes-log and
-generic OTLP sinks.
+health alerts. The same release also updates agent operational settings
+(metric expiry, Kubernetes log discovery cooldown, and flat OTLP sink syntax)
+and the existing OTLP paths (native log decoding, restored acknowledgements,
+and 3 GiB generic OTLP buffers); Kubernetes container logs and generic OTLP
+logs/traces keep their existing index endpoints.
 
 ## Routing and source isolation
 
@@ -14,8 +17,10 @@ Traefik sends access logs to a **dedicated OTLP/HTTP source on port 4328**:
 sources:
   traefik_otel:
     type: opentelemetry
+    # Vector requires both protocol blocks; Traefik only uses HTTP 4328, so
+    # the unused gRPC listener stays on pod loopback.
     grpc:
-      address: 0.0.0.0:4327
+      address: 127.0.0.1:4327
     http:
       address: 0.0.0.0:4328
 ```
@@ -70,13 +75,16 @@ HTTP/OTLP fields for null before conversion:
 - `DownstreamStatus`, `RequestContentSize`, `DownstreamContentSize`, `Duration`
 - resource `service.name`
 
-Missing or null required fields abort and drop the record. Optional fields are
-omitted when absent, null, or empty. `RequestHost`, `RouterName`,
-`ServiceName`, `entryPointName`, `ClientAddr`, `OriginStatus`, `RequestPort`,
-`TLSVersion`, trace/span IDs, User-Agent, and Kubernetes metadata are all
-optional during normalization. In particular, unmatched routes (404s),
-middleware short-circuits, and hostless HTTP/1.0 requests normalize rather
-than disappearing.
+Missing or null required fields abort and drop the record. Required numeric
+values are range-checked before mapping to Quickwit's unsigned fields:
+`DownstreamStatus` must be `100–599`, body sizes must be non-negative, and
+`Duration` must be non-negative. Invalid values abort and are visible through
+the discard alert. Optional fields are omitted when absent, null, or empty.
+`RequestHost`, `RouterName`, `ServiceName`, `entryPointName`, `ClientAddr`,
+`OriginStatus`, `RequestPort`, `TLSVersion`, trace/span IDs, User-Agent, and
+Kubernetes metadata are all optional during normalization. In particular,
+unmatched routes (404s), middleware short-circuits, and hostless HTTP/1.0
+requests normalize rather than disappearing.
 
 ### OTel method semantics
 
@@ -104,9 +112,12 @@ no dashboard conversion; values are stored and displayed in seconds.
 ### Server address and port
 
 `RequestHost` maps to lowercased `server.address`; it is omitted when absent
-or `-`. Traefik reports `RequestPort: "-"` when the Host header omits an
-explicit port. In that case the normalizer falls back to `443` for
-`https` and `80` for `http`, so `server.port` is useful for typical requests.
+or `-`, and surrounding IPv6 brackets are removed so `[2001:db8::1]` and
+`[2001:db8::1]:443` both become `2001:db8::1`. Traefik reports
+`RequestPort: "-"` when the Host header omits an explicit port. Valid ports
+are `1–65535`; missing or invalid values fall back to `443` for `https` and
+`80` for `http`. For unknown schemes with no valid port, `server.port` is
+omitted (never emitted as null); `server.address` is still emitted if present.
 
 ### Client address
 
@@ -122,7 +133,8 @@ fail the record.
 Traefik initializes `OriginStatus` to `0` when Traefik itself responds
 (unmatched route, redirect, middleware error). A valid origin status is only
 stored when it is in the HTTP range 100–599; `0` and invalid values omit
-`traefik.origin_status_code`.
+`traefik.origin_status_code`. `RetryAttempts` defaults to `0` and negative
+values are clamped to `0`.
 
 ### Query redaction
 
@@ -131,9 +143,13 @@ query is present, Vector splits it on `&` and `;`, splits each segment at the
 first `=`, and normalizes the parameter key before matching the deny-list:
 
 - percent-decoding (`%74oken` → `token`)
-- `+` to space and whitespace stripping
+- `+` to space and whitespace removal
 - lowercasing (handles `Token`, `ACCESS_TOKEN`, `X-Amz-Signature`, etc.)
-- stripping bracket suffixes (`token[]`, `token[0]`)
+- stripping bracket/array and numeric suffixes (`token[]`, `token[0]`,
+  `token.0`)
+- removing `-`, `_`, and `.` separators for matching, so `access_token`,
+  `access-token`, and `accessToken` all compare as `accesstoken`; leading
+  `x-` variants such as `x-api-key` and `x-auth-token` are listed explicitly
 
 Sensitive values are replaced with `REDACTED` while the raw key spelling,
 parameter order, and other values are preserved; separators are normalized to
@@ -143,7 +159,9 @@ parameter order, and other values are preserved; separators are normalized to
 credential names: `access_token`, `id_token`, `refresh_token`,
 `client_secret`, `token`, `password`, `passwd`, `secret`, `secret_key`,
 `api_key`, `api-key`, `apikey`, `key`, `session`, `session_id`, `sessionid`,
-`jwt`, `authorization`, `private_key`, `code`, and `auth`.
+`jwt`, `authorization`, `private_key`, `code`, `auth`, plus `auth_token`,
+`oauth_token`, `oauth2_token`, `x-auth-token`, `x-api-token`, `x-api-key`,
+`session_token`, and `security_token`.
 
 If no query is present, `url.query` is omitted. This is a deny-list, not a
 data-loss-prevention proof: an unusual proprietary secret parameter name can
@@ -170,10 +188,21 @@ is stored as the top-level `service.name` field.
 ### Length limits
 
 Untrusted free-form fields are bounded before indexing to limit log-volume
-and storage amplification: path 4096 characters, query 8192 (after redaction),
-User-Agent 1024, server address/router/service/entrypoint 512, original method
-64, trace/span IDs 64, TLS version 32. Truncation uses a `[TRUNCATED]` suffix
-where space allows. The sink also caps batches at 8 MiB and 1000 events.
+and storage amplification. `truncate` limits the content length before
+appending the 11-byte `[TRUNCATED]` suffix:
+
+- default-tokenized text: path 4096 characters, query 8192 after redaction,
+  User-Agent 1024;
+- raw/indexed text: `server.address`, `service.name`, Kubernetes
+  namespace/pod, `url.scheme`, `network.protocol.version`,
+  `http.request.method_original`, `traefik.entrypoint`/`router`/`service`, and
+  trace/span IDs are capped at 60 characters. Sixty UTF-8 characters are at
+  most 240 bytes, so even after the suffix the value is at most 251
+  bytes—below Quickwit's 255-byte raw-tokenizer drop limit (which discards
+  tokens 255 bytes or longer);
+- TLS version is capped at 32 characters.
+
+The sink also caps batches at 8 MiB and 1000 events.
 
 ## VRL implementation choices
 
@@ -184,25 +213,30 @@ The VRL uses built-in functions and direct scalar reads:
 - `starts_with`, `split`, `is_ipv4`, and `is_ipv6` validate/extract the peer
   address without a regex IP parser.
 - Query redaction uses `split`, `map_values` with a closure, `decode_percent`,
-  `strip_whitespace`, `downcase`, `replace`, `includes`, and `join!`.
+  `downcase`, `replace`, `includes`, and `join`.
 - `truncate` bounds free-form strings; `to_int`/`to_float` convert numeric
-  fields after explicit null checks.
+  fields after explicit null checks and range validation.
 - Optional attributes are only read after null checks; no whole
   `.attributes` map is copied into a local variable.
-- Regex use is limited to stripping `.0` from HTTP/2/3 versions and removing
-  bracket suffixes from query keys.
+- Regex use is limited to stripping `.0` from HTTP/2/3 versions, stripping
+  IPv6 brackets from `RequestHost`, and canonicalizing query keys (stripping
+  bracket/numeric suffixes and `-`, `_`, `.`, and whitespace).
 - `. = out` replaces the event once; the original OTLP envelope is never
   emitted.
 
 The program is exercised against fixtures in
 [`hack/ci/test-vector-config.py`](../hack/ci/test-vector-config.py), including
-missing routing/host fields, `OriginStatus: 0`, `RequestPort: "-"`, bracketed
-IPv6, lowercase/unknown methods, missing optional fields, and adversarial
-query redaction. Every normalized output leaf is checked against the Quickwit
-mapping. Native Vector `[[tests]]` also run through the rendered aggregator
-topology to verify a canonical event normalizes, and that both a missing
-required attribute (`drop_on_abort`) and a runtime conversion error
-(`drop_on_error`) produce no default output.
+missing routing/host fields, `OriginStatus: 0`, `RequestPort: "-"` and invalid
+ports, bracketed IPv6 hosts/peers, unknown schemes, long/unicode raw fields,
+lowercase/unknown methods, missing optional fields, and adversarial query
+redaction variants. Every emitted leaf is checked against the Quickwit
+mapping for path, non-null value, scalar type, and raw-token byte limit.
+Native Vector `[[tests]]` also run through the rendered aggregator topology to
+verify a canonical event normalizes, and that missing required fields, runtime
+conversion errors, out-of-range statuses, and negative sizes produce no
+default output (`drop_on_abort`/`drop_on_error`). A live test starts Vector
+with the rendered OTLP source/normalizer, posts an OTLP protobuf log payload
+to the HTTP listener, and verifies the decoded and normalized output.
 
 ## Quickwit sink and buffering
 
@@ -223,7 +257,7 @@ sinks:
       max_bytes: 8388608 # 8 MiB
     retry_strategy:
       type: custom
-      status_codes: [404, 408, 429, 500, 501, 502, 503, 504, 505]
+      # 404, 408, 429, and every 500–599 response are listed in values.
     acknowledgements:
       enabled: true
     buffer:
@@ -241,9 +275,10 @@ Design decisions:
 - **Retries stay unlimited** (Vector's default). An explicit
   `request.retry_attempts: 10` would exhaust after roughly two minutes and
   discard batches during a Quickwit outage, defeating the disk buffer.
-- **404 is retried** along with 408, 429, and 5xx, so a rollout before the
-  Quickwit index exists does not discard records. A 400-class schema error is
-  not retried forever.
+- **404 is retried** along with 408, 429, and every 500–599 response, so a
+  rollout before the Quickwit index exists or a transient server/storage
+  failure does not discard records. A 400-class schema error is not retried
+  forever.
 - **Acknowledgements with a disk buffer** mean Vector keeps events until they
   are either durably persisted in the sink's disk buffer or accepted by
   Quickwit. The OTLP source may be acknowledged once the event is in the disk
@@ -268,20 +303,20 @@ allows `monitoring.coreos.com/PrometheusRule`.
 
 | Alert | Signal |
 | --- | --- |
-| `VectorTargetDown` | `up` is 0 or absent for `vector-agent`/`vector-aggregator` |
-| `VectorComponentErrors` | Component errors persist for 10 minutes |
-| `VectorEventsDiscarded` | Non-intentional discards increase for 5 minutes |
-| `TraefikAccessLogNormalizationDiscarded` | The normalizer aborts/discards events (`intentional="true"`) |
+| `VectorTargetDown` | `up` is 0 or absent for `vector-agent`/`vector-aggregator` for 5 minutes |
+| `VectorComponentErrors` | Component errors recur continuously for 10 minutes (5-minute lookback; one-off errors excluded) |
+| `VectorEventsDiscarded` | Non-intentional discards increase in 5 minutes, held 1 minute |
+| `TraefikAccessLogNormalizationDiscarded` | The normalizer aborts/discards events (`intentional="true"`) in 5 minutes, held 1 minute |
 | `VectorBufferNearFull` | A disk buffer exceeds 80% for 10 minutes |
 | `VectorBufferCritical` | A disk buffer exceeds 95% for 5 minutes |
-| `TraefikAccessLogPipelineStalled` | Traefik traffic > 0 while the access sink's send rate is 0/absent for 10 minutes |
-| `QuickwitAccessLogIndexErrors` | Non-valid processed-doc status increases over 5 minutes, held for 5 minutes |
-| `QuickwitAccessLogIndexStalled` | Vector sends access logs while Quickwit's valid processed rate is 0/absent for 10 minutes |
+| `TraefikAccessLogPipelineStalled` | Traefik traffic > 0 while the access sink's send rate is 0/absent for a 2-minute window, held 8 minutes (~10 minutes total) |
+| `QuickwitAccessLogIndexErrors` | Any non-`valid` `docs_processed_status` (`doc_mapper_error`, `json_parse_error`, `otlp_parse_error`, `transform_error`) increases over 5 minutes, held 1 minute |
+| `QuickwitAccessLogIndexStalled` | Vector sends access logs while Quickwit's valid processed rate over 2 minutes is 0/absent, held 8 minutes (~10 minutes total; proves parsing/mapping, not split publication/searchability) |
 | `QuickwitDown` | Quickwit target is 0 or absent for 5 minutes |
 
 Stalled and target-down expressions default missing metric series to zero with
 `or on() vector(0)` / `absent()`, so they also fire when the metric is missing
-rather than only when it is present with value zero. Component-level alerts
-require errors to persist before firing, while the normalization-discard and
-non-intentional discard alerts cover event loss directly. See
-[Grafana monitoring](grafana-monitoring.md) for dashboards and thresholds.
+rather than only when it is present with value zero. One-shot loss alerts use
+a 1-minute hold so a single rejected batch or abort can still fire within the
+5-minute range window. See [Grafana monitoring](grafana-monitoring.md) for
+dashboards and thresholds.

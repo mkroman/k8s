@@ -114,19 +114,26 @@ dataset.
 ### Failure behavior
 
 - Traefik's OTLP client batches in memory and retries; a Traefik process crash
-  can lose the final in-memory batch. This is the main trade-off versus stdout
-  access logs, which kubelet persists before collection.
+  can lose the final in-memory batch, and its bounded OTel SDK batch queue can
+  also shed records if an exporter backlog cannot drain. This is the main
+  trade-off versus stdout access logs, which kubelet persists before
+  collection.
 - Vector's dedicated Traefik source uses native OTLP decoding. The
   `quickwit_traefik_access_logs` HTTP sink enables acknowledgements and a disk
   buffer, so Vector acknowledges an OTLP request after events are either
   persisted to that buffer or accepted by Quickwit. A 404 response while the
-  index is being bootstrapped, 408/429, and 5xx responses are retried;
+  index is being bootstrapped, 408, 429, and every 500–599 response are retried;
   retries use Vector's effectively unlimited default rather than a short
   attempt cap. A long Quickwit outage fills the 2 GiB access buffer and then
   applies backpressure to Traefik's OTLP requests instead of dropping batches.
 - Quickwit's indexer has a persistent volume and a 10-second commit timeout for
-  this index. A successful ingest request means Quickwit accepted the batch;
-  publishing to B2 happens asynchronously through split commits.
+  this index. A successful ingest HTTP response means Quickwit accepted the
+  request for processing; individual schema/parse failures are reported
+  asynchronously through `docs_processed_status` and the index-errors alert,
+  and publishing to B2 happens asynchronously through split commits. Verify a
+  test record becomes searchable rather than treating HTTP 2xx alone as proof
+  of indexing. The 10-second commit trades more small splits and merge work
+  for query freshness; monitor split/merge behavior if traffic grows.
 - The access-log sink has its own 2 GiB disk buffer. The aggregator PVC stays
   at 20 GiB (changing `volumeClaimTemplates` on an existing StatefulSet is
   immutable); buffers are budgeted at 8 GiB Kubernetes logs, 3 GiB other OTLP
@@ -141,20 +148,34 @@ Vector, and filter them out of the generic Kubernetes-log sink before writing
 the same normalized document schema. That fallback has higher container-log
 volume and needs duplicate filtering, so it is not the default.
 
-Quickwit's REST API is not authenticated by this repository and any pod that
-can reach the Quickwit services can query or write the index. Grafana access
-depends on the sealed OAuth configuration in `grafana-env`. Keep Quickwit
-cluster-internal, review Grafana access before enabling it externally, and
-treat the access-log index, Vector PVC, and B2 bucket as sensitive data stores.
+Quickwit's REST API is not authenticated by this repository. Its NetworkPolicy
+admits only intra-release Quickwit traffic, the Vector aggregator to the
+indexer, Grafana to the searcher, and Prometheus scrapes on the metrics port;
+this limits exposure but does not authenticate callers. Grafana access depends
+on the sealed OAuth configuration in `grafana-env` and datasource permissions
+in org 2—any org viewer can query the raw access-log fields, so review Grafana
+membership before enabling external access. Treat the access-log index, Vector
+PVC, and B2 bucket as sensitive data stores, and verify B2 server-side
+encryption, object versioning/lifecycle policy, and least-privilege storage
+credentials outside this repository.
+
+The in-cluster Traefik→Vector OTLP/HTTP hop, Vector→Quickwit HTTP hop, and
+Grafana→Quickwit HTTP hop are plaintext. NetworkPolicies restrict destinations
+but provide neither confidentiality nor authentication against a compromised
+pod or host; this is an explicitly accepted risk for the isolated home-lab
+cluster. If the threat model changes, add TLS/mTLS (for example with
+cert-manager) for the OTLP exporter/listener and Quickwit endpoints, or route
+through an authenticated proxy/mesh.
 
 ## Validation and rollout
 
-The Traefik Application has `argocd.argoproj.io/sync-wave: "3"` while
-Quickwit is wave `"2"`, so Quickwit's PostSync bootstrap hooks run first on a
-fresh sync. The access-log sink also retries HTTP 404 while an index is being
-created, and its disk buffer holds records during the gap. The bootstrap Jobs
-are Helm hooks with `hook-succeeded` deletion; they normally disappear after a
-successful sync. Verify the persisted `quickwit-bootstrap` ConfigMap and use
+Traefik and Quickwit are independent Applications without cross-Application
+sync-wave ordering. PostSync bootstrap hooks run after the sync phase waves, so
+Traefik can start before the access-log index exists; the access-log sink
+retries HTTP 404 while an index is being created and its disk buffer holds
+records during the gap. The bootstrap Jobs are Helm hooks with
+`hook-succeeded` deletion; they normally disappear after a successful sync.
+Verify the persisted `quickwit-bootstrap` ConfigMap and use
 `quickwit index describe`/the index API rather than expecting the Jobs to
 remain.
 
@@ -162,8 +183,8 @@ remain.
    the Quickwit index API with `quickwit index describe`) and that the access
    index mapping matches the nested schema.
 2. Because `accessLog.enabled` and the OTLP flags are explicit, verify the
-   Traefik Deployment args include `--accesslog.otlp=true` and
-   `--accesslog.otlp.http=true`.
+   Traefik Deployment args include `--experimental.otlpLogs=true`,
+   `--accesslog.otlp=true`, and `--accesslog.otlp.http=true`.
 3. Request an internal route and verify within the 10-second commit window:
    - a document exists in `traefik-access_logs-v0_1`;
    - its nested fields match the schema documentation;
@@ -177,6 +198,9 @@ repositories registered from `hack/e2e/apps.yaml` (see `hack/ci/README.md`):
 
 ```bash
 mise install --locked
+helm repo add quickwit https://helm.quickwit.io --force-update
+helm repo add vector https://helm.vector.dev --force-update
+helm repo update
 mise run validate:vector
 python3 hack/ci/validate-dashboards.py
 ```

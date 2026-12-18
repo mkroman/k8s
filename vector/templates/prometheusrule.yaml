@@ -1,5 +1,5 @@
 {{- $prometheusRule := .Values.vector.prometheusRule | default dict }}
-{{- if $prometheusRule.enabled }}
+{{- if and $prometheusRule.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1") }}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:

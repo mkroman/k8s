@@ -207,7 +207,7 @@
         },
         "overrides": []
       },
-      "description": "Only routers with 5xx responses appear. The numerator defaults to zero when no 5xx series exists."
+      "description": "All routers with request data appear; routers without a 5xx series are shown as 0."
     },
     {
       "id": 7,

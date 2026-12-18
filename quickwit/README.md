@@ -23,7 +23,33 @@ Both mappings are managed here and created by the bootstrap jobs. The old
 Kubernetes logs `v0_1` index is left untouched for its existing retention
 period. The access-log index uses nested `object` fields aligned with
 OpenTelemetry names; see [`docs/quickwit-access-log-schema.md`](../docs/quickwit-access-log-schema.md)
-for the mapping decisions, query examples, and conformance notes.
+for the mapping decisions, query examples, and conformance notes. Quickwit
+index configuration (mapping, retention, and indexing settings) is immutable
+after creation; the bootstrap jobs describe-or-create and do not update an
+existing index, so changes require a new versioned index and cutover.
+
+## Security and networking
+
+Quickwit pods run with a hardened context compatible with the restricted Pod
+Security Standard (non-root UID 1005, `RuntimeDefault` seccomp, no privilege
+escalation, all capabilities dropped), and `quickwit-prod` enforces that
+standard. The bootstrap Jobs additionally use a read-only root filesystem, a
+writable `/tmp` emptyDir, disabled service-account token mounts, quoted index
+arguments, and no longer inherit the B2 secret (`environmentFrom`); only the
+running Quickwit roles need storage credentials.
+
+`templates/networkpolicy.yaml` renders three ingress-only NetworkPolicies:
+
+- all Quickwit pods accept intra-namespace RPC/HTTP/gossip traffic and
+  Prometheus scrapes (`monitoring` namespace, port 7280 `/metrics`);
+- the indexer accepts TCP 7280 only from Vector aggregator pods in `vector`;
+- the searcher accepts TCP 7280 only from Grafana pods in `grafana`.
+
+Egress to Postgres/B2 and other cluster services is unchanged. The direct
+Quickwit OTLP endpoints above are intended for Vector, not arbitrary pods;
+applications should send OTLP to the Vector agent/aggregator. Quickwit's REST
+API remains unauthenticated inside that allowed set; see the pipeline docs for
+the plaintext/transport risk and storage verification checklist.
 
 ## OTLP endpoints
 

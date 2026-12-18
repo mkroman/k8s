@@ -4,12 +4,16 @@ Bootstrap Job for Quickwit indexes.
 The upstream chart derives the Job name from the index ID without sanitizing
 it. Index IDs may contain underscores, which are invalid in Kubernetes object
 names, so we render the Job here with the index ID normalized to an RFC 1123
-subdomain. The rest of the template follows the upstream chart so the Job
-keeps the same image, environment, mounts, and hook behaviour.
+subdomain. This version keeps the upstream image, node-config/index mounts,
+and hook behaviour, while hardening the Job (read-only root with /tmp,
+restricted security context, no service-account token) and omitting the B2
+environment secret that the CLI does not need because QW_CLUSTER_ENDPOINT is
+provided directly by the chart environment.
 */ -}}
 {{- $quickwit := .Subcharts.quickwit -}}
 {{- range $index := $quickwit.Values.seed.indexes }}
 {{- $indexId := $index.index_id -}}
+{{- $indexConfig := printf "%s.yaml" $indexId -}}
 {{- $safeIndexId := $indexId | replace "_" "-" | lower | trimSuffix "-" | trimSuffix "." -}}
 {{- $jobName := printf "%s-index-%s" (include "quickwit.fullname" $quickwit | trunc 47) $safeIndexId | trunc 63 | trimSuffix "-" -}}
 ---
@@ -43,6 +47,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      automountServiceAccountToken: false
       serviceAccountName: {{ include "quickwit.serviceAccountName" $quickwit }}
       securityContext:
         {{- toYaml $quickwit.Values.podSecurityContext | nindent 8 }}
@@ -55,23 +60,21 @@ spec:
         - name: {{ $quickwit.Chart.Name }}
           securityContext:
             {{- toYaml $quickwit.Values.securityContext | nindent 12 }}
+            readOnlyRootFilesystem: true
           image: {{ include "quickwit.image" $quickwit | quote }}
           imagePullPolicy: {{ $quickwit.Values.image.pullPolicy }}
           {{- if $quickwit.Values.bootstrap.indexes.command }}
           command: {{- toYaml $quickwit.Values.bootstrap.indexes.command | nindent 12 }}
           {{- else }}
-          command: ["/bin/bash","-c","quickwit index describe --index {{ $indexId }} --endpoint ${QW_CLUSTER_ENDPOINT} || quickwit index create --index-config {{ $indexId }}.yaml --endpoint ${QW_CLUSTER_ENDPOINT}"]
+          command: ["/bin/bash","-c","quickwit index describe --index {{ $indexId | squote }} --endpoint '${QW_CLUSTER_ENDPOINT}' || quickwit index create --index-config {{ $indexConfig | squote }} --endpoint '${QW_CLUSTER_ENDPOINT}'"]
           {{- end }}
           env:
             {{- include "quickwit.environment" $quickwit | nindent 12 }}
             {{- with (include "quickwit.extraEnv" $quickwit.Values.bootstrap.extraEnv) }}
             {{- . | nindent 12 }}
             {{- end }}
-          {{- if or $quickwit.Values.environmentFrom $quickwit.Values.bootstrap.extraEnvFrom }}
+          {{- if $quickwit.Values.bootstrap.extraEnvFrom }}
           envFrom:
-            {{- with $quickwit.Values.environmentFrom }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
             {{- with $quickwit.Values.bootstrap.extraEnvFrom }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -83,6 +86,8 @@ spec:
             - name: index
               mountPath: /quickwit/{{ $indexId }}.yaml
               subPath: {{ $indexId }}.yaml
+            - name: tmp
+              mountPath: /tmp
             {{- with concat ($quickwit.Values.volumeMounts | default list) ($quickwit.Values.bootstrap.indexes.extraVolumeMounts | default list) }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -101,6 +106,8 @@ spec:
             items:
               - key: {{ $indexId }}.yaml
                 path: {{ $indexId }}.yaml
+        - name: tmp
+          emptyDir: {}
         {{- with concat ($quickwit.Values.volumes | default list) ($quickwit.Values.bootstrap.indexes.extraVolumes | default list) }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

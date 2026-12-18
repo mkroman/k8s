@@ -97,15 +97,17 @@ vector:
           summary: "Vector component {{ $labels.component_id }} is reporting errors"
           description: >-
             {{ $labels.job }} component {{ $labels.component_id }} reported errors
-            continuously over the last 5 minutes. Check the Vector logs and the
-            Quickwit endpoint before the disk buffer fills.
+            continuously for 10 minutes (5-minute lookback). One-off errors do not
+            satisfy this hold; check discarded-event and normalization alerts for
+            isolated loss. Check the Vector logs and Quickwit endpoint before the
+            disk buffer fills.
 
       - alert: VectorEventsDiscarded
         expr: |
           sum by (job, component_id) (
             increase(vector_component_discarded_events_total{intentional="false"}[5m])
           ) > 0
-        for: 5m
+        for: 1m
         labels:
           context: vector
           severity: warning
@@ -122,7 +124,7 @@ vector:
             component_id="normalize_traefik_access",
             intentional="true"
           }[5m]) > 0
-        for: 5m
+        for: 1m
         labels:
           context: vector
           severity: warning
@@ -190,11 +192,11 @@ vector:
               sum(rate(vector_component_sent_events_total{
                 job="vector-aggregator",
                 component_id="quickwit_traefik_access_logs"
-              }[5m]))
+              }[2m]))
               or on() vector(0)
             ) == 0
           )
-        for: 10m
+        for: 8m
         labels:
           context: vector
           severity: warning
@@ -211,10 +213,10 @@ vector:
           sum by (index, docs_processed_status) (
             increase(quickwit_indexing_processed_docs_total{
               index="traefik-access_logs-v0_1",
-              docs_processed_status=~"schema_error|parse_error|transform_error"
+              docs_processed_status!="valid"
             }[5m])
           ) > 0
-        for: 5m
+        for: 1m
         labels:
           context: quickwit
           severity: warning
@@ -242,11 +244,11 @@ vector:
               sum(rate(quickwit_indexing_processed_docs_total{
                 index="traefik-access_logs-v0_1",
                 docs_processed_status="valid"
-              }[5m]))
+              }[2m]))
               or on() vector(0)
             ) == 0
           )
-        for: 10m
+        for: 8m
         labels:
           context: quickwit
           severity: warning
@@ -254,9 +256,10 @@ vector:
           summary: "Vector is sending access logs but Quickwit is not indexing them"
           description: >-
             The Vector sink is sending events to traefik-access_logs-v0_1, but
-            Quickwit reports no valid processed documents for 10 minutes. Check
-            ingest connectivity, ingester health, and Quickwit logs. A missing
-            series is treated as zero.
+            Quickwit reports no valid processed documents for about 10 minutes
+            (2-minute rate window plus 8-minute hold). This confirms parsing/mapping,
+            not split publication/searchability; check ingest connectivity, ingester
+            health, and Quickwit logs. A missing series is treated as zero.
 
       - alert: QuickwitDown
         expr: up{job="quickwit"} == 0 or absent(up{job="quickwit"})
@@ -285,7 +288,7 @@ vector:
     - name: otlp-http
       containerPort: 4318
       protocol: TCP
-    - name: traefik-otlp-http
+    - name: traefik-otlp
       containerPort: 4328
       protocol: TCP
     - name: api
@@ -308,7 +311,7 @@ vector:
         port: 4317
         protocol: TCP
         targetPort: 4317
-      - name: traefik-otlp-http
+      - name: traefik-otlp
         port: 4328
         protocol: TCP
         targetPort: 4328
@@ -329,9 +332,9 @@ vector:
 
     sources:
       # Generic OTLP ingress for applications and collectors. Logs use native
-      # decoding (no `.resources`/`.attributes` envelope) so other pipelines can
-      # consume them; Vector 0.64's OTLP sink converts them back for Quickwit.
-      # Traces retain OTLP shape because Quickwit's trace sink expects it.
+      # decoding so transforms see typed `.attributes`/`.resources`; Vector
+      # 0.64's OTLP sink converts them back for Quickwit. Traces retain the
+      # preserved OTLP envelope because Quickwit's trace sink expects it.
       otel:
         type: opentelemetry
         grpc:
@@ -349,8 +352,11 @@ vector:
       # to `.attributes`/`.resources` for the VRL normalizer.
       traefik_otel:
         type: opentelemetry
+        # Vector's OpenTelemetry source requires both protocol blocks. Traefik
+        # only uses OTLP/HTTP on 4328; keep the unused gRPC listener on pod
+        # loopback so it is not reachable from other pods or exposed by policy.
         grpc:
-          address: 0.0.0.0:4327
+          address: 127.0.0.1:4327
         http:
           address: 0.0.0.0:4328
 
@@ -401,17 +407,25 @@ vector:
           protocol_parts = split(string!(.attributes.RequestProtocol), "/", limit: 2)
           if length(protocol_parts) != 2 { abort "invalid RequestProtocol" }
           # OTel examples use 1.0, 1.1, 2, 3 rather than 2.0/3.0.
-          protocol_version = replace(string!(protocol_parts[1]), r'^([23])\.0$', "$1")
-          scheme = string!(.attributes.RequestScheme)
+          protocol_version = truncate(replace(string!(protocol_parts[1]), r'^([23])\.0$', "$1"), limit: 60, suffix: "[TRUNCATED]")
+          if protocol_version == "" { abort "invalid RequestProtocol" }
+          scheme = truncate(downcase(string!(.attributes.RequestScheme)), limit: 60, suffix: "[TRUNCATED]")
+          if scheme == "" { abort "missing RequestScheme" }
 
           # RequestHost is optional; omit empty and Traefik's "-" placeholder.
+          # Quickwit's raw tokenizer drops tokens at 255 UTF-8 bytes, so raw
+          # indexed fields are capped at 60 characters (max 240 UTF-8 bytes
+          # plus the 11-byte suffix = 251 bytes).
           host = downcase(to_string(.attributes.RequestHost) ?? "")
           if host == "-" { host = "" }
-          host = truncate(host, limit: 512, suffix: "[TRUNCATED]")
+          host = replace(host, r'^\[([^\]]*)\](?::\d+)?$', "$1")
+          host = truncate(host, limit: 60, suffix: "[TRUNCATED]")
 
           # RequestPort falls back to the scheme default when absent or invalid.
+          # Never emit a null or out-of-range u64 into the strict Quickwit mapping.
           default_port = if scheme == "https" { 443 } else if scheme == "http" { 80 } else { null }
-          port = to_int(to_string(.attributes.RequestPort) ?? "") ?? default_port
+          parsed_port = to_int(to_string(.attributes.RequestPort) ?? "") ?? 0
+          port = if parsed_port >= 1 && parsed_port <= 65535 { parsed_port } else { default_port }
 
           # ClientAddr is "IP:port", with bracketed IPv6 ("[ip]:port").
           client_ip = ""
@@ -424,61 +438,81 @@ vector:
             if is_ipv4(candidate) { client_ip = candidate }
           }
 
+          # Numeric fields are validated against the strict Quickwit mapping.
+          downstream_status = to_int(.attributes.DownstreamStatus) ?? 0
+          if downstream_status < 100 || downstream_status > 599 {
+            abort "invalid DownstreamStatus"
+          }
+          request_size = to_int(.attributes.RequestContentSize) ?? -1
+          if request_size < 0 { abort "invalid RequestContentSize" }
+          response_size = to_int(.attributes.DownstreamContentSize) ?? -1
+          if response_size < 0 { abort "invalid DownstreamContentSize" }
+          duration_ns = to_float(.attributes.Duration) ?? -1.0
+          if !(duration_ns >= 0.0) { abort "invalid Duration" }
+          duration_seconds = duration_ns / 1_000_000_000
+
           # Traefik uses 0 when its own handler responds; only valid HTTP codes are kept.
           origin_status = to_int(.attributes.OriginStatus) ?? 0
           if origin_status < 100 || origin_status > 599 {
             origin_status = null
           }
 
-          tls_version = truncate(to_string(.attributes.TLSVersion) ?? "", limit: 32)
+          retry_attempts = to_int(.attributes.RetryAttempts) ?? 0
+          if retry_attempts < 0 { retry_attempts = 0 }
+
+          tls_version = truncate(to_string(.attributes.TLSVersion) ?? "", limit: 32, suffix: "[TRUNCATED]")
 
           trace_id = to_string(.attributes.trace_id) ?? ""
           if trace_id == "" { trace_id = to_string(.trace_id) ?? "" }
-          trace_id = truncate(trace_id, limit: 64)
+          trace_id = truncate(trace_id, limit: 60, suffix: "[TRUNCATED]")
 
           span_id = to_string(.attributes.span_id) ?? ""
           if span_id == "" { span_id = to_string(.span_id) ?? "" }
-          span_id = truncate(span_id, limit: 64)
+          span_id = truncate(span_id, limit: 60, suffix: "[TRUNCATED]")
 
           user_agent = truncate(
             to_string(.attributes."request_User-Agent") ?? "",
             limit: 1024,
             suffix: "[TRUNCATED]"
           )
-          entrypoint = truncate(to_string(.attributes.entryPointName) ?? "", limit: 512, suffix: "[TRUNCATED]")
-          router = truncate(to_string(.attributes.RouterName) ?? "", limit: 512, suffix: "[TRUNCATED]")
-          service = truncate(to_string(.attributes.ServiceName) ?? "", limit: 512, suffix: "[TRUNCATED]")
+          entrypoint = truncate(to_string(.attributes.entryPointName) ?? "", limit: 60, suffix: "[TRUNCATED]")
+          router = truncate(to_string(.attributes.RouterName) ?? "", limit: 60, suffix: "[TRUNCATED]")
+          service = truncate(to_string(.attributes.ServiceName) ?? "", limit: 60, suffix: "[TRUNCATED]")
+          service_name = truncate(string!(.resources."service.name"), limit: 60, suffix: "[TRUNCATED]")
 
-          namespace = to_string(.resources."k8s.namespace.name") ?? ""
-          pod = to_string(.resources."k8s.pod.name") ?? ""
+          namespace = truncate(to_string(.resources."k8s.namespace.name") ?? "", limit: 60, suffix: "[TRUNCATED]")
+          pod = truncate(to_string(.resources."k8s.pod.name") ?? "", limit: 60, suffix: "[TRUNCATED]")
 
           out = {
             "timestamp": .timestamp,
-            "service": {"name": string!(.resources."service.name")},
+            "service": {"name": service_name},
             "http": {
               "request": {
                 "method": method,
-                "body": {"size": to_int!(.attributes.RequestContentSize)}
+                "body": {"size": request_size}
               },
               "response": {
-                "status_code": to_int!(.attributes.DownstreamStatus),
-                "body": {"size": to_int!(.attributes.DownstreamContentSize)}
+                "status_code": downstream_status,
+                "body": {"size": response_size}
               },
               "server": {
                 # Seconds, matching the stable OTel http.server.request.duration metric.
-                "request": {"duration": to_float!(.attributes.Duration) / 1_000_000_000}
+                "request": {"duration": duration_seconds}
               }
             },
-            "server": {"port": port},
             "url": {"path": path, "scheme": scheme},
             "network": {"protocol": {"version": protocol_version}},
-            "traefik": {"retry_attempts": to_int(.attributes.RetryAttempts) ?? 0}
+            "traefik": {"retry_attempts": retry_attempts}
           }
 
-          if raw_method != method {
-            out.http.request.method_original = truncate(raw_method, limit: 64, suffix: "[TRUNCATED]")
+          if host != "" || port != null {
+            out.server = {}
+            if host != "" { out.server.address = host }
+            if port != null { out.server.port = port }
           }
-          if host != "" { out.server.address = host }
+          if raw_method != method {
+            out.http.request.method_original = truncate(raw_method, limit: 60, suffix: "[TRUNCATED]")
+          }
           if origin_status != null { out.traefik.origin_status_code = origin_status }
           if entrypoint != "" { out.traefik.entrypoint = entrypoint }
           if router != "" { out.traefik.router = router }
@@ -496,23 +530,28 @@ vector:
 
           if query != "" {
             # Preserve non-sensitive parameters and their raw values, but normalize
-            # parameter keys (case, percent-encoding, bracket suffixes) before matching
-            # the sensitive-key deny-list.
+            # keys before matching the deny-list: lowercase, percent-decode, strip
+            # array/bracket and numeric suffixes, then drop separators/case so
+            # camelCase, kebab-case, snake_case, and x- prefixed names match.
             sensitive_keys = [
-              "x-amz-signature", "x-amz-credential", "x-amz-security-token",
-              "awsaccesskeyid", "signature", "sig", "x-goog-signature",
-              "access_token", "id_token", "refresh_token", "client_secret",
-              "token", "password", "passwd", "secret", "secret_key",
-              "api_key", "api-key", "apikey", "key", "session", "session_id",
-              "sessionid", "jwt", "authorization", "private_key", "code", "auth"
+              "xamzsignature", "xamzcredential", "xamzsecuritytoken",
+              "awsaccesskeyid", "signature", "sig", "xgoogsignature",
+              "accesstoken", "idtoken", "refreshtoken", "clientsecret",
+              "token", "password", "passwd", "secret", "secretkey",
+              "apikey", "key", "session", "sessionid",
+              "jwt", "authorization", "privatekey", "code", "auth",
+              "authtoken", "oauthtoken", "oauth2token", "xauthtoken",
+              "xapitoken", "xapikey", "sessiontoken", "securitytoken"
             ]
             redacted_segments = map_values(split(query, r'[&;]')) -> |segment| {
               parts = split(segment, "=", limit: 2)
               if length(parts) == 2 {
                 raw_key = string!(parts[0])
-                decoded_key = downcase(strip_whitespace(decode_percent(replace(raw_key, "+", " "))))
-                normalized_key = replace(decoded_key, r'\[.*\]$', "")
-                if includes(sensitive_keys, normalized_key) {
+                decoded_key = downcase(decode_percent(replace(raw_key, "+", " ")))
+                without_brackets = replace(decoded_key, r'\[.*$', "")
+                without_index = replace(without_brackets, r'\.\d+$', "")
+                canonical_key = replace(without_index, r'[-_.\s]', "")
+                if includes(sensitive_keys, canonical_key) {
                   raw_key + "=REDACTED"
                 } else {
                   segment
@@ -598,6 +637,100 @@ vector:
             - 503
             - 504
             - 505
+            - 506
+            - 507
+            - 508
+            - 509
+            - 510
+            - 511
+            - 512
+            - 513
+            - 514
+            - 515
+            - 516
+            - 517
+            - 518
+            - 519
+            - 520
+            - 521
+            - 522
+            - 523
+            - 524
+            - 525
+            - 526
+            - 527
+            - 528
+            - 529
+            - 530
+            - 531
+            - 532
+            - 533
+            - 534
+            - 535
+            - 536
+            - 537
+            - 538
+            - 539
+            - 540
+            - 541
+            - 542
+            - 543
+            - 544
+            - 545
+            - 546
+            - 547
+            - 548
+            - 549
+            - 550
+            - 551
+            - 552
+            - 553
+            - 554
+            - 555
+            - 556
+            - 557
+            - 558
+            - 559
+            - 560
+            - 561
+            - 562
+            - 563
+            - 564
+            - 565
+            - 566
+            - 567
+            - 568
+            - 569
+            - 570
+            - 571
+            - 572
+            - 573
+            - 574
+            - 575
+            - 576
+            - 577
+            - 578
+            - 579
+            - 580
+            - 581
+            - 582
+            - 583
+            - 584
+            - 585
+            - 586
+            - 587
+            - 588
+            - 589
+            - 590
+            - 591
+            - 592
+            - 593
+            - 594
+            - 595
+            - 596
+            - 597
+            - 598
+            - 599
         acknowledgements:
           enabled: true
         buffer:
@@ -606,8 +739,7 @@ vector:
           when_full: block
 
       # Other OTel logs are stored separately from Kubernetes container logs.
-      # Native log events are converted to OTLP by the sink; acknowledgements
-      # are not supported on this sink and are intentionally not set.
+      # Native log events are converted to OTLP by the sink.
       quickwit_otel_logs:
         type: opentelemetry
         inputs: [otel.logs]
@@ -616,6 +748,8 @@ vector:
         encoding:
           codec: otlp
         compression: none
+        acknowledgements:
+          enabled: true
         batch:
           max_events: 1000
           timeout_secs: 1
@@ -634,10 +768,12 @@ vector:
         encoding:
           codec: otlp
         compression: none
+        acknowledgements:
+          enabled: true
         batch:
           max_events: 1000
           timeout_secs: 2
-          max_bytes: 8388608 # 8 MiB, below Quickwit's 20 MiB gRPC limit
+          max_bytes: 8388608 # 8 MiB
         buffer:
           type: disk
           max_size: 3221225472 # 3 GiB
