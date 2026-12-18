@@ -572,9 +572,9 @@ vector:
         inputs: [internal_metrics]
         address: 0.0.0.0:9090
 
-      # Quickwit 0.8.2 does not support OTLP metrics. Keep metrics in
-      # Prometheus and explicitly discard the OTel metrics output so Vector
-      # does not warn about an unconsumed source.
+      # Quickwit 0.9.3 does not expose an OTLP metrics ingestion endpoint.
+      # Keep metrics in Prometheus and explicitly discard the OTel metrics
+      # output so Vector does not warn about an unconsumed source.
       drop_otel_metrics:
         type: blackhole
         inputs: [otel.metrics]
@@ -766,8 +766,9 @@ vector:
           max_size: 3221225472 # 3 GiB
           when_full: block
 
-      # OTel traces. Quickwit 0.8.2 owns and auto-creates its OTLP trace index;
-      # we deliberately do not declare or manage that index here.
+      # OTel traces. Quickwit owns and auto-creates its OTLP trace index
+      # (otel-traces-v0_9 in Quickwit 0.9); we deliberately do not declare or
+      # manage that index here.
       quickwit_otel_traces:
         type: opentelemetry
         inputs: [otel.traces]

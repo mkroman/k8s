@@ -174,7 +174,8 @@ vector:
         # aggregator source listens without TLS, so the scheme is explicit.
         address: "http://vector-aggregator.vector.svc.cluster.local:6000"
 
-      # Quickwit 0.8.2 has no OTLP metrics support. Metrics stay in Prometheus.
+      # Quickwit 0.9.3 has no OTLP metrics ingestion endpoint. Metrics stay in
+      # Prometheus.
       drop_otel_metrics:
         type: blackhole
         inputs: [otel.metrics]
