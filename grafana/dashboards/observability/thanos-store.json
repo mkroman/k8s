@@ -4220,7 +4220,8 @@
   "refresh": "10s",
   "schemaVersion": 40,
   "tags": [
-    "prometheus"
+    "thanos",
+    "metrics"
   ],
   "templating": {
     "list": [

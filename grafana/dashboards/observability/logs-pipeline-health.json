@@ -2,9 +2,11 @@
   "uid": "vector-log-pipeline",
   "title": "Logs / Pipeline health",
   "tags": [
-    "prometheus",
+    "quickwit",
+    "traefik",
+    "vector",
     "logs",
-    "quickwit"
+    "metrics"
   ],
   "timezone": "",
   "schemaVersion": 42,

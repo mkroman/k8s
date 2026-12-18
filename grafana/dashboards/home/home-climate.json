@@ -388,6 +388,7 @@
   "uid": "debx8e090jk00f",
   "description": "Home climate overview from Zigbee2MQTT temperature and humidity sensors.",
   "tags": [
-    "prometheus"
+    "home",
+    "metrics"
   ]
 }

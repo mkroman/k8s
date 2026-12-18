@@ -328,8 +328,8 @@
   "refresh": "30s",
   "schemaVersion": 39,
   "tags": [
-    "prometheus",
-    "quickwit"
+    "quickwit",
+    "metrics"
   ],
   "templating": {
     "list": [

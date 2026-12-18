@@ -1217,7 +1217,8 @@
   "refresh": "",
   "schemaVersion": 42,
   "tags": [
-    "prometheus"
+    "grafana",
+    "metrics"
   ],
   "templating": {
     "list": [

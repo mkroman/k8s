@@ -8641,7 +8641,8 @@
   "refresh": "30s",
   "schemaVersion": 42,
   "tags": [
-    "prometheus"
+    "cloudnativepg",
+    "metrics"
   ],
   "templating": {
     "list": [

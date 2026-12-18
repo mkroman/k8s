@@ -44,12 +44,14 @@ folders.
 | `data/` | CloudNativePG / Overview, Redis / Overview, NATS / Server, NATS / JetStream |
 | `home/` | Home / Climate |
 
-Tags are limited to cross-cutting search dimensions: `prometheus`, `quickwit`,
-and `logs`. The Argo CD, Longhorn, NATS, Quickwit, Redis, Thanos, Grafana, and
-Home dashboards were imported from the live instance and normalized to the
-portable `$datasource` convention; the Longhorn dashboard is the upstream
-example from grafana.com/17626. The legacy manual `Traefik` and old
-`Redis / Overview` dashboards were removed in favor of the managed versions.
+Tags combine component names (`argocd`, `cloudnativepg`, `traefik`, etc.) with
+cross-cutting capability tags `metrics` and `logs`; implementation or
+methodology tags such as `red` are not used. The Argo CD, Longhorn, NATS,
+Quickwit, Redis, Thanos, Grafana, and Home dashboards were imported from the
+live instance and normalized to the portable `$datasource` convention; the
+Longhorn dashboard is the upstream example from grafana.com/17626. The legacy
+manual `Traefik` and old `Redis / Overview` dashboards were removed in favor of
+the managed versions.
 
 ### CloudNativePG (`data/cloudnative-pg-overview.json`, uid `cloudnative-pg`)
 

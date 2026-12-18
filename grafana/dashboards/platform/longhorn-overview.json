@@ -2760,7 +2760,8 @@
   "refresh": "5s",
   "schemaVersion": 26,
   "tags": [
-    "prometheus"
+    "longhorn",
+    "metrics"
   ],
   "templating": {
     "list": [

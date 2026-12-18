@@ -4142,7 +4142,8 @@
   "refresh": "",
   "schemaVersion": 42,
   "tags": [
-    "prometheus"
+    "argocd",
+    "metrics"
   ],
   "templating": {
     "list": [

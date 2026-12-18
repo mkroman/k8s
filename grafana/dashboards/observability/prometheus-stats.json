@@ -1411,7 +1411,8 @@
   "refresh": "1m",
   "schemaVersion": 42,
   "tags": [
-    "prometheus"
+    "prometheus",
+    "metrics"
   ],
   "templating": {
     "list": [

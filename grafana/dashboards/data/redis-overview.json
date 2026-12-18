@@ -3120,7 +3120,8 @@
   "refresh": "1m",
   "schemaVersion": 42,
   "tags": [
-    "prometheus"
+    "redis",
+    "metrics"
   ],
   "templating": {
     "list": [

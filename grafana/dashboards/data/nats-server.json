@@ -991,7 +991,8 @@
   "refresh": false,
   "schemaVersion": 41,
   "tags": [
-    "prometheus"
+    "nats",
+    "metrics"
   ],
   "templating": {
     "list": [

@@ -2,9 +2,10 @@
   "uid": "traefik-access-logs",
   "title": "Traefik / Access logs",
   "tags": [
-    "prometheus",
+    "traefik",
     "quickwit",
-    "logs"
+    "logs",
+    "metrics"
   ],
   "timezone": "",
   "schemaVersion": 42,

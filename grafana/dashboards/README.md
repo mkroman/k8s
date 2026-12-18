@@ -63,13 +63,18 @@ declared in `grafana/templates/configmap.datasources.yaml` and fully match a
 
 ## Tags
 
-Tags are limited to cross-cutting search dimensions:
+Every dashboard carries:
 
-- `prometheus` for dashboards backed by Prometheus/Thanos metrics
-- `quickwit` for Quickwit-backed or Quickwit-focused dashboards
-- `logs` for log search and log-pipeline dashboards
+- **Component tags** naming the software it monitors or relies on:
+  `argocd`, `cloudnativepg`, `grafana`, `home`, `longhorn`, `nats`,
+  `prometheus`, `quickwit`, `redis`, `thanos`, `traefik`, `vector`
+- **Capability tags** for cross-cutting search:
+  - `logs` for log search and log-pipeline dashboards
+  - `metrics` for metric-backed dashboards
 
-Service and folder names belong in the title/folder, not in tags. Every
+Do not add methodology or implementation tags such as `red`, `thanos-mixin`,
+`indexer`, `metastore`, or `searcher`; the folder and title already identify
+the domain and view. Keep tags stable when titles or folders change. Every
 dashboard has a short description explaining its purpose.
 
 ## Updating a dashboard

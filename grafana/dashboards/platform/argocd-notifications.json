@@ -198,7 +198,8 @@
   ],
   "schemaVersion": 21,
   "tags": [
-    "prometheus"
+    "argocd",
+    "metrics"
   ],
   "templating": {
     "list": [
