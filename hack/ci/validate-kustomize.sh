@@ -105,6 +105,7 @@ main() {
   printf '::group::app-of-apps sync policy\n'
   if ! "${SCRIPT_DIR}/validate-app-of-apps.sh" "${overlay_output}"; then
     printf '::error title=validate-kustomize::app-of-apps sync policy check failed.\n'
+    printf '::endgroup::\n'
     return 1
   fi
   printf '::endgroup::\n'

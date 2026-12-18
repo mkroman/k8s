@@ -123,7 +123,7 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
   ready, or refused; exit 1 is an error.
 - `mise run validate:vendored` runs `revendor check` offline over the catalog,
   locks, files, and references. It is required in CI and must pass on every
-  pull request.
+  pull request; CI skips the work when no vendored input changed.
 - `.github/workflows/revendor-updates.yaml` runs daily and opens one pull
   request per update unit (an ungrouped component or a configured group in
   `revendor/catalog.toml`) through `revendor publish` using the fine-grained
@@ -156,8 +156,9 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
 
 ## Checks
 
-Install the pinned CI tools with `mise install --locked`. `kubectl` and
-`yamllint` are not managed by mise and must be installed separately.
+Install the pinned CI tools (including `kustomize`) with
+`mise install --locked`. `yamllint` is not managed by mise and must be
+installed separately.
 
 Astrarium workspace checks (from `astrarium/`):
 
@@ -200,8 +201,11 @@ git diff --check
   not validated; when you change one, check it with
   `helm template <chart> -f <chart>/<file>`.
 - `mise run lint` runs jactionlint, zizmor, ShellCheck and YAML lint. CI also
-  runs `renovate-config-validator --strict renovate.json`. Pin workflow actions
-  to commit SHAs.
+  runs `renovate-config-validator --strict renovate.json` when its inputs
+  change. Pin workflow actions to commit SHAs.
+- CI path-gates validation and automation work with
+  `hack/ci/detect-changes.sh`; jobs still report their checks when skipped, and
+  manual runs or uncertain diffs run everything.
 - Tools are pinned in `mise.toml`; checksums and download URLs live in
   `mise.lock`. After changing a tool, refresh them with `mise lock`, never by
   hand. The mise CLI version lives in the `jdx/mise-action` `version` inputs
