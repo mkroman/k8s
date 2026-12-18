@@ -3,8 +3,13 @@
 use std::process::Command;
 
 use miette::Result;
+
 /// Runs a deduplicated list of validation tasks in order.
-pub(super) fn validate_tasks(tasks: &[String]) -> Result<()> {
+///
+/// # Errors
+///
+/// Returns an error when a task cannot be started or exits unsuccessfully.
+pub(super) fn validate_tasks(tasks: &[&str]) -> Result<()> {
     for task in tasks {
         println!("running mise run {task}");
         let status = Command::new("mise")

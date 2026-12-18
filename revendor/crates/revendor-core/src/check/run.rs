@@ -104,8 +104,9 @@ mod tests {
 
     use tempfile::TempDir;
 
-    use crate::catalog::{Catalog, Component, Settings};
+    use crate::catalog::{Catalog, Component, Managers, Settings};
     use crate::digest;
+    use crate::error::CoreError;
     use crate::lock::{DigestKind, LOCK_FORMAT, Lock};
 
     fn component() -> Component {
@@ -166,7 +167,7 @@ source = { kind = "release-asset", asset = "demo.yaml" }
             settings: Settings::default(),
             components: vec![component()],
             groups: Vec::new(),
-            managers: crate::catalog::Managers::default(),
+            managers: Managers::default(),
             declarations: Vec::new(),
         }
     }
@@ -257,6 +258,9 @@ source = { kind = "release-asset", asset = "demo.yaml" }
         let mut catalog = catalog();
         catalog.components[0].owned = vec!["demo/[bad".to_owned()];
         let error = super::check(directory.path(), &catalog).expect_err("invalid owned glob");
-        assert!(matches!(error, crate::error::CoreError::InvalidGlob { .. }));
+        assert!(
+            matches!(error, CoreError::InvalidGlob { .. }),
+            "expected an invalid glob error, got {error:?}"
+        );
     }
 }

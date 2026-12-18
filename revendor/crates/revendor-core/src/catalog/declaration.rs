@@ -189,7 +189,8 @@ fn valid_image_repository(image: &str) -> bool {
     if segments.len() < 2 || segments.iter().any(|segment| segment.is_empty()) {
         return false;
     }
-    for (index, segment) in segments.iter().enumerate() {
+    let numbered_segments = segments.iter().enumerate();
+    for (index, segment) in numbered_segments {
         if *segment == "." || *segment == ".." {
             return false;
         }
@@ -223,7 +224,7 @@ fn valid_image_repository(image: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{Declaration, ProofConfig};
-    use crate::catalog::CatalogError;
+    use crate::catalog::{CatalogError, DependencyBump};
     use crate::error::CoreError;
 
     const DECLARATION: &str = r#"
@@ -258,10 +259,7 @@ dependency = "demo"
         );
         let declaration = parse(&text);
         assert_eq!(declaration.dependency_id(), Some("demo"));
-        assert_eq!(
-            declaration.max_bump,
-            Some(crate::catalog::DependencyBump::Patch)
-        );
+        assert_eq!(declaration.max_bump, Some(DependencyBump::Patch));
         declaration.validate().expect("declaration validates");
     }
 
@@ -344,7 +342,10 @@ dependency = "demo"
         ));
 
         let bad_duration = parse(&format!("{DECLARATION}\nmin_age = \"soon\"\n"));
-        assert!(bad_duration.validate().is_err());
+        assert!(
+            bad_duration.validate().is_err(),
+            "an invalid duration must be rejected"
+        );
 
         let bad_name = parse(&format!("{DECLARATION}\ndependency = \"Bad_Name\"\n"));
         assert!(matches!(
@@ -379,7 +380,10 @@ dependency = "demo"
             release: None,
             values: Vec::new(),
         };
-        assert!(unsafe_chart.validate().is_err());
+        assert!(
+            unsafe_chart.validate().is_err(),
+            "a chart path escaping the repository must be rejected"
+        );
 
         let empty_values = ProofConfig::HelmRender {
             chart: "charts/demo".to_owned(),
@@ -504,14 +508,20 @@ dependency = "demo"
 
     #[test]
     fn rejects_unknown_fields_on_declaration_types() {
-        assert!(toml::from_str::<Declaration>(&format!("{DECLARATION}\nextra = true\n")).is_err());
+        assert!(
+            toml::from_str::<Declaration>(&format!("{DECLARATION}\nextra = true\n")).is_err(),
+            "unknown declaration fields must be rejected"
+        );
         assert!(
             toml::from_str::<ProofConfig>(
                 "kind = \"helm.render\"\nchart = \"charts/demo\"\nextra = true\n"
             )
             .is_err()
         );
-        assert!(toml::from_str::<ProofConfig>("kind = \"unknown\"\n").is_err());
+        assert!(
+            toml::from_str::<ProofConfig>("kind = \"unknown\"\n").is_err(),
+            "unknown proof kinds must be rejected"
+        );
     }
 
     #[test]

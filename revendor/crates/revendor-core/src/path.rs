@@ -1,10 +1,10 @@
 //! Repository-relative paths: containment, I/O, and matching.
 
 use std::fs;
-use std::io::{ErrorKind, Write as _};
+use std::io::ErrorKind;
 use std::path::{Component as PathComponent, Path, PathBuf};
 
-use globset::{GlobBuilder, GlobMatcher};
+use globset::{Error as GlobError, GlobBuilder, GlobMatcher};
 use tempfile::{Builder as TempFileBuilder, PersistError};
 
 use crate::error::{CoreError, Result};
@@ -111,6 +111,8 @@ pub fn read_text(root: &Path, relative: &str) -> Result<String> {
 /// Returns [`CoreError::UnsafePath`] for an escaping path and
 /// [`CoreError::Write`] when the file or its directory cannot be written.
 pub fn write_file(root: &Path, relative: &str, bytes: &[u8]) -> Result<()> {
+    use std::io::Write as _;
+
     let path = safe_join(root, relative)?;
     let parent = path
         .parent()
@@ -186,7 +188,7 @@ pub fn delete_file(root: &Path, relative: &str) -> Result<()> {
 /// Returns the final path segment of a repository-relative path.
 #[must_use]
 pub fn basename(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
+    path.rsplit_once('/').map_or(path, |(_, name)| name)
 }
 
 /// Compiles a shell-style glob for repository-relative paths.
@@ -207,7 +209,7 @@ pub fn compile_glob(pattern: &str) -> Result<GlobMatcher> {
 }
 
 /// Compiles a path glob, exposing the glob parser error.
-pub(crate) fn try_compile_glob(pattern: &str) -> std::result::Result<GlobMatcher, globset::Error> {
+pub(crate) fn try_compile_glob(pattern: &str) -> std::result::Result<GlobMatcher, GlobError> {
     GlobBuilder::new(pattern)
         .literal_separator(true)
         .backslash_escape(false)
@@ -250,48 +252,59 @@ pub fn glob_match(pattern: &str, value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{compile_glob, glob_match, write_file};
     use crate::error::CoreError;
 
     #[test]
     fn glob_match_preserves_path_glob_semantics() {
-        assert!(glob_match("**/foo", "foo"));
-        assert!(glob_match("**/foo", "a/foo"));
-        assert!(glob_match("**/foo", "a/b/foo"));
-        assert!(!glob_match("**/foo", "a/foobar"));
+        assert!(super::glob_match("**/foo", "foo"));
+        assert!(super::glob_match("**/foo", "a/foo"));
+        assert!(super::glob_match("**/foo", "a/b/foo"));
+        assert!(!super::glob_match("**/foo", "a/foobar"));
 
-        assert!(glob_match("foo/**", "foo/bar"));
-        assert!(glob_match("foo/**", "foo/bar/baz"));
-        assert!(!glob_match("foo/**", "foo"));
+        assert!(super::glob_match("foo/**", "foo/bar"));
+        assert!(super::glob_match("foo/**", "foo/bar/baz"));
+        assert!(!super::glob_match("foo/**", "foo"));
 
-        assert!(glob_match("a/**/b", "a/b"));
-        assert!(glob_match("a/**/b", "a/x/b"));
-        assert!(glob_match("a/**/b", "a/x/y/b"));
+        assert!(super::glob_match("a/**/b", "a/b"));
+        assert!(super::glob_match("a/**/b", "a/x/b"));
+        assert!(super::glob_match("a/**/b", "a/x/y/b"));
 
-        assert!(glob_match("**", "a/b/c"));
-        assert!(glob_match("*", "values.yaml"));
-        assert!(!glob_match("*", "apps/values.yaml"));
-        assert!(glob_match("apps/?/values.yaml", "apps/a/values.yaml"));
-        assert!(!glob_match("apps/?/values.yaml", "apps/ab/values.yaml"));
-        assert!(!glob_match("apps/?/values.yaml", "apps//values.yaml"));
+        assert!(super::glob_match("**", "a/b/c"));
+        assert!(super::glob_match("*", "values.yaml"));
+        assert!(!super::glob_match("*", "apps/values.yaml"));
+        assert!(super::glob_match(
+            "apps/?/values.yaml",
+            "apps/a/values.yaml"
+        ));
+        assert!(!super::glob_match(
+            "apps/?/values.yaml",
+            "apps/ab/values.yaml"
+        ));
+        assert!(!super::glob_match(
+            "apps/?/values.yaml",
+            "apps//values.yaml"
+        ));
     }
 
     #[test]
     fn glob_match_handles_dotfiles_and_literal_backslashes() {
-        assert!(glob_match("*", ".gitignore"));
-        assert!(glob_match("**/.*", ".gitignore"));
-        assert!(glob_match("**/.*", "apps/.gitignore"));
-        assert!(glob_match("apps/?", "apps/a"));
-        assert!(glob_match(r"a\b", r"a\b"));
-        assert!(!glob_match(r"a\b", "ab"));
+        assert!(super::glob_match("*", ".gitignore"));
+        assert!(super::glob_match("**/.*", ".gitignore"));
+        assert!(super::glob_match("**/.*", "apps/.gitignore"));
+        assert!(super::glob_match("apps/?", "apps/a"));
+        assert!(super::glob_match(r"a\b", r"a\b"));
+        assert!(!super::glob_match(r"a\b", "ab"));
     }
 
     #[test]
     fn invalid_glob_patterns_return_a_typed_error_and_do_not_match() {
         for pattern in ["[", "{a,b"] {
-            let error = compile_glob(pattern).expect_err("invalid glob");
-            assert!(matches!(error, CoreError::InvalidGlob { .. }));
-            assert!(!glob_match(pattern, pattern));
+            let error = super::compile_glob(pattern).expect_err("invalid glob");
+            assert!(
+                matches!(&error, CoreError::InvalidGlob { .. }),
+                "invalid glob {pattern:?} must return a typed error, got {error:?}"
+            );
+            assert!(!super::glob_match(pattern, pattern));
         }
     }
 
@@ -299,12 +312,12 @@ mod tests {
     fn write_file_creates_and_overwrites_atomically_without_leftovers() {
         let directory = tempfile::tempdir().expect("temp dir");
         let root = directory.path();
-        write_file(root, "nested/manifest.yaml", b"first\n").expect("write");
+        super::write_file(root, "nested/manifest.yaml", b"first\n").expect("write");
         assert_eq!(
             std::fs::read(root.join("nested/manifest.yaml")).expect("read"),
             b"first\n"
         );
-        write_file(root, "nested/manifest.yaml", b"second\n").expect("overwrite");
+        super::write_file(root, "nested/manifest.yaml", b"second\n").expect("overwrite");
         assert_eq!(
             std::fs::read(root.join("nested/manifest.yaml")).expect("read"),
             b"second\n"
@@ -327,8 +340,12 @@ mod tests {
         let directory = tempfile::tempdir().expect("temp dir");
         let root = directory.path();
         std::fs::create_dir(root.join("manifest.yaml")).expect("directory at target");
-        let error = write_file(root, "manifest.yaml", b"contents").expect_err("cannot replace dir");
-        assert!(matches!(error, CoreError::Write { .. }));
+        let error =
+            super::write_file(root, "manifest.yaml", b"contents").expect_err("cannot replace dir");
+        assert!(
+            matches!(&error, CoreError::Write { .. }),
+            "writing over a directory must return a write error, got {error:?}"
+        );
         assert!(root.join("manifest.yaml").is_dir());
         let leftovers: Vec<_> = std::fs::read_dir(root)
             .expect("read dir")
@@ -358,7 +375,7 @@ mod tests {
         std::fs::write(&target, b"old\n").expect("seed");
         std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640))
             .expect("set permissions");
-        write_file(root, "manifest.yaml", b"new\n").expect("overwrite");
+        super::write_file(root, "manifest.yaml", b"new\n").expect("overwrite");
         let mode = std::fs::metadata(&target)
             .expect("metadata")
             .permissions()

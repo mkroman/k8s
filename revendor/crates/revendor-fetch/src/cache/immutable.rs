@@ -6,7 +6,6 @@ use std::future::Future;
 use std::sync::Arc;
 
 use tokio::sync::{Mutex, OnceCell};
-use tracing::warn;
 
 use crate::error::CacheError;
 use crate::key::{CacheKey, ContentDigest};
@@ -69,7 +68,7 @@ impl ImmutableCache {
         match self.memory.get(key).await {
             Ok(Some(object)) => return verified(key, object),
             Ok(None) => {}
-            Err(error) => warn!(%error, "memory cache read failed"),
+            Err(error) => tracing::warn!(%error, "memory cache read failed"),
         }
         if policy == CachePolicy::Immutable
             && let Some(persistent) = &self.persistent
@@ -80,12 +79,12 @@ impl ImmutableCache {
                     if object.len() <= self.limits.max_memory_entry_bytes
                         && let Err(error) = self.memory.put(key, object.as_ref()).await
                     {
-                        warn!(%error, "memory cache fill failed");
+                        tracing::warn!(%error, "memory cache fill failed");
                     }
                     return Some(object);
                 }
                 Ok(None) => {}
-                Err(error) => warn!(%error, "persistent cache read failed"),
+                Err(error) => tracing::warn!(%error, "persistent cache read failed"),
             }
         }
         None
@@ -95,13 +94,13 @@ impl ImmutableCache {
         if object.len() <= self.limits.max_memory_entry_bytes
             && let Err(error) = self.memory.put(key, object).await
         {
-            warn!(%error, "memory cache write failed");
+            tracing::warn!(%error, "memory cache write failed");
         }
         if policy == CachePolicy::Immutable
             && let Some(persistent) = &self.persistent
             && let Err(error) = persistent.put(key, object).await
         {
-            warn!(%error, "persistent cache write failed");
+            tracing::warn!(%error, "persistent cache write failed");
         }
     }
 
@@ -170,10 +169,11 @@ impl Default for ImmutableCache {
 }
 
 /// Rejects a cached object whose bytes do not match its recorded digest.
+#[must_use]
 fn verified(key: &CacheKey, object: CachedObject) -> Option<Arc<CachedObject>> {
     let digest = ContentDigest::sha256(&object.bytes);
     if digest != object.digest {
-        warn!(
+        tracing::warn!(
             key = %key.fingerprint(),
             expected = %object.digest,
             actual = %digest,

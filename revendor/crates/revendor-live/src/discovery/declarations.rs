@@ -12,14 +12,17 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
+use revendor_core::path;
 use revendor_core::{Catalog, Declaration, OccurrenceLocator, OccurrenceValue, Representation};
 
-use super::observed::infer_version;
-use super::{
-    Collector, DependencySourceSpec, DependencySpec, DiscoveryError, read_repository_text,
-};
-use crate::validation::is_control_or_line_break;
+use crate::validation;
 use crate::yaml::{YamlDocument, YamlPath};
+
+use super::collector::{self, Collector, DependencySpec};
+use super::error::DiscoveryError;
+use super::model::{DependencySourceSpec, DiscoveredOccurrence};
+use super::observed;
+use super::scan;
 
 pub(super) fn discover(
     root: &Path,
@@ -62,10 +65,9 @@ fn process_declaration(
         ));
     }
     if declaration.path.is_empty()
-        || declaration
-            .path
-            .iter()
-            .any(|segment| segment.is_empty() || segment.chars().any(is_control_or_line_break))
+        || declaration.path.iter().any(|segment| {
+            segment.is_empty() || segment.chars().any(validation::is_control_or_line_break)
+        })
     {
         return Err(DiscoveryError::diagnostic(
             &declaration.file,
@@ -80,7 +82,7 @@ fn process_declaration(
     let preferred_name = declaration
         .dependency
         .clone()
-        .unwrap_or_else(|| super::slugify(repository));
+        .unwrap_or_else(|| collector::slugify(repository));
     let spec = DependencySpec {
         identity: format!("github:{}", repository.to_ascii_lowercase()),
         preferred_name,
@@ -92,7 +94,7 @@ fn process_declaration(
     let locator_value = OccurrenceLocator::YamlScalar {
         path: declaration.path.clone(),
     };
-    let Some(version) = infer_version(&raw) else {
+    let Some(version) = observed::infer_version(&raw) else {
         collector.ensure_locator_available(&declaration.file, &locator_value)?;
         return Err(DiscoveryError::diagnostic(
             &declaration.file,
@@ -100,7 +102,7 @@ fn process_declaration(
             "declaration scalar must be a strict SemVer version with an optional lowercase v prefix",
         ));
     };
-    let occurrence = super::DiscoveredOccurrence {
+    let occurrence = DiscoveredOccurrence {
         file: declaration.file.clone(),
         adapter: adapter.to_owned(),
         adapter_version: 1,
@@ -124,7 +126,7 @@ fn read_declaration_value(
     path: &YamlPath,
     locator: &str,
 ) -> Result<String, DiscoveryError> {
-    let source = read_repository_text(root, &declaration.file, locator)?;
+    let source = scan::read_repository_text(root, &declaration.file, locator)?;
     let document = YamlDocument::parse(&source).map_err(|error| {
         DiscoveryError::diagnostic(
             &declaration.file,
@@ -147,7 +149,7 @@ fn read_declaration_value(
             "declaration scalar must not be empty",
         ));
     }
-    if raw.trim() != raw || raw.chars().any(is_control_or_line_break) {
+    if raw.trim() != raw || raw.chars().any(validation::is_control_or_line_break) {
         return Err(DiscoveryError::diagnostic(
             &declaration.file,
             locator,
@@ -165,7 +167,7 @@ fn unwalked_declaration_diagnostic(
 ) -> DiscoveryError {
     let file = &declaration.file;
     let diagnostic = |message: String| DiscoveryError::diagnostic(file, locator, message);
-    let skipped = super::skipped_directories(catalog);
+    let skipped = scan::skipped_directories(catalog);
     if let Some(directory) = file.split('/').find(|segment| *segment == ".git") {
         return diagnostic(format!(
             "declaration file is under skipped directory {directory:?}"
@@ -178,7 +180,7 @@ fn unwalked_declaration_diagnostic(
             ));
         }
     }
-    if let Err(error) = revendor_core::path::safe_join(root, file) {
+    if let Err(error) = path::safe_join(root, file) {
         return diagnostic(format!("declaration file path is invalid: {error}"));
     }
     let mut current = root.to_path_buf();
@@ -218,7 +220,7 @@ fn unwalked_declaration_diagnostic(
 }
 
 fn declaration_adapter(declaration: &Declaration) -> &'static str {
-    if revendor_core::path::basename(&declaration.file) == "Chart.yaml"
+    if path::basename(&declaration.file) == "Chart.yaml"
         && declaration.path.len() == 1
         && declaration.path[0] == "appVersion"
     {

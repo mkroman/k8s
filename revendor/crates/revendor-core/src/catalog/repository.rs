@@ -105,7 +105,7 @@ impl RepositoryId {
 
 impl Display for RepositoryId {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
-        formatter.write_str(&self.canonical())
+        write!(formatter, "{}:{}", self.platform, self.locator)
     }
 }
 

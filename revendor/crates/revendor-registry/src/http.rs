@@ -5,7 +5,7 @@ use std::net::IpAddr;
 use reqwest::header::{HeaderMap, LINK, RETRY_AFTER};
 use url::Url;
 
-use crate::error::{RegistryError, Result, sanitize_url};
+use crate::error::{self, RegistryError, Result};
 
 /// Validates a configurable registry base URL.
 ///
@@ -13,7 +13,7 @@ use crate::error::{RegistryError, Result, sanitize_url};
 /// hosts so tests can run a local mock server.
 pub(crate) fn parse_base_url(input: &str) -> Result<Url> {
     let url = Url::parse(input).map_err(|_| RegistryError::InvalidBaseUrl {
-        url: sanitize_url(input),
+        url: error::sanitize_url(input),
         reason: "not a valid URL".to_owned(),
     })?;
     if !url.username().is_empty() || url.password().is_some() {
@@ -29,7 +29,8 @@ pub(crate) fn parse_base_url(input: &str) -> Result<Url> {
         return Err(invalid_base(input, "URL has no host"));
     };
     let scheme = url.scheme();
-    if scheme != "https" && !(scheme == "http" && is_loopback_host(host)) {
+    let secure = scheme == "https" || (scheme == "http" && is_loopback_host(host));
+    if !secure {
         return Err(invalid_base(
             input,
             "base URL must use HTTPS; plain HTTP is only allowed for loopback hosts",
@@ -44,21 +45,20 @@ pub(crate) fn parse_base_url(input: &str) -> Result<Url> {
 /// Builds an invalid-base-URL error with a sanitized URL.
 fn invalid_base(input: &str, reason: &str) -> RegistryError {
     RegistryError::InvalidBaseUrl {
-        url: sanitize_url(input),
+        url: error::sanitize_url(input),
         reason: reason.to_owned(),
     }
 }
 
 /// Returns whether `host` names the local loopback interface.
+#[must_use]
 pub(crate) fn is_loopback_host(host: &str) -> bool {
     let host = host
         .strip_prefix('[')
         .and_then(|inner| inner.strip_suffix(']'))
         .unwrap_or(host);
-    host.eq_ignore_ascii_case("localhost")
-        || host
-            .parse::<IpAddr>()
-            .is_ok_and(|address| address.is_loopback())
+    let address: Option<IpAddr> = host.parse().ok();
+    host.eq_ignore_ascii_case("localhost") || address.is_some_and(|address| address.is_loopback())
 }
 
 /// Builds a `/v2/<repository>/<suffix>` endpoint URL with optional query pairs.
@@ -73,7 +73,7 @@ pub(crate) fn endpoint(
         let mut path = url
             .path_segments_mut()
             .map_err(|()| RegistryError::InvalidBaseUrl {
-                url: sanitize_url(base.as_str()),
+                url: error::sanitize_url(base.as_str()),
                 reason: "URL cannot be used as a base".to_owned(),
             })?;
         path.clear();
@@ -205,17 +205,15 @@ fn has_next_rel(params: &str) -> std::result::Result<bool, String> {
 /// Parses a numeric `Retry-After` delay in seconds.
 ///
 /// HTTP-date values are currently ignored and return `None`.
+#[must_use]
 pub(crate) fn retry_after(headers: &HeaderMap) -> Option<u64> {
-    headers
-        .get(RETRY_AFTER)?
-        .to_str()
-        .ok()?
-        .trim()
-        .parse::<u64>()
-        .ok()
+    let value = headers.get(RETRY_AFTER)?.to_str().ok()?.trim();
+    let seconds: u64 = value.parse().ok()?;
+    Some(seconds)
 }
 
 /// Splits `input` at the first `delimiter` outside double quotes.
+#[must_use]
 pub(crate) fn split_unquoted_once(input: &str, delimiter: char) -> (&str, &str) {
     let mut in_quotes = false;
     let mut escaped = false;
@@ -237,6 +235,7 @@ pub(crate) fn split_unquoted_once(input: &str, delimiter: char) -> (&str, &str) 
 }
 
 /// Removes surrounding double quotes and unescapes quoted pairs.
+#[must_use]
 pub(crate) fn unquote(value: &str) -> String {
     let value = value.trim();
     let Some(inner) = value
@@ -260,6 +259,7 @@ pub(crate) fn unquote(value: &str) -> String {
 }
 
 /// Returns whether two URLs share a scheme, host and effective port.
+#[must_use]
 pub(crate) fn same_origin(left: &Url, right: &Url) -> bool {
     left.scheme() == right.scheme()
         && left
@@ -276,15 +276,12 @@ mod tests {
     use reqwest::header::{HeaderMap, HeaderValue, LINK};
     use url::Url;
 
-    use super::{
-        endpoint, next_link, parse_base_url, retry_after, same_origin, split_unquoted_once, unquote,
-    };
     use crate::error::RegistryError;
 
     #[test]
     fn builds_encoded_v2_endpoints() -> Result<(), Box<dyn Error>> {
         let base = Url::parse("https://registry.example/")?;
-        let url = endpoint(
+        let url = super::endpoint(
             &base,
             "owner/app",
             &["manifests", "sha256:abc"],
@@ -294,7 +291,7 @@ mod tests {
             url.as_str(),
             "https://registry.example/v2/owner/app/manifests/sha256:abc?n=100"
         );
-        let tags = endpoint(&base, "library/nginx", &["tags", "list"], &[("n", "100")])?;
+        let tags = super::endpoint(&base, "library/nginx", &["tags", "list"], &[("n", "100")])?;
         assert_eq!(
             tags.as_str(),
             "https://registry.example/v2/library/nginx/tags/list?n=100"
@@ -304,11 +301,26 @@ mod tests {
 
     #[test]
     fn validates_base_urls() {
-        assert!(parse_base_url("https://registry.example").is_ok());
-        assert!(parse_base_url("https://registry.example/").is_ok());
-        assert!(parse_base_url("http://127.0.0.1:5000").is_ok());
-        assert!(parse_base_url("http://localhost:5000/").is_ok());
-        assert!(parse_base_url("http://[::1]:5000").is_ok());
+        assert!(
+            super::parse_base_url("https://registry.example").is_ok(),
+            "an HTTPS origin without a path should be accepted"
+        );
+        assert!(
+            super::parse_base_url("https://registry.example/").is_ok(),
+            "an HTTPS origin with a trailing slash should be accepted"
+        );
+        assert!(
+            super::parse_base_url("http://127.0.0.1:5000").is_ok(),
+            "plain HTTP on IPv4 loopback should be accepted"
+        );
+        assert!(
+            super::parse_base_url("http://localhost:5000/").is_ok(),
+            "plain HTTP on localhost should be accepted"
+        );
+        assert!(
+            super::parse_base_url("http://[::1]:5000").is_ok(),
+            "plain HTTP on IPv6 loopback should be accepted"
+        );
         for invalid in [
             "http://registry.example",
             "https://user:pass@registry.example",
@@ -318,7 +330,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    parse_base_url(invalid),
+                    super::parse_base_url(invalid),
                     Err(RegistryError::InvalidBaseUrl { .. })
                 ),
                 "base URL {invalid:?} must be rejected"
@@ -337,8 +349,8 @@ mod tests {
                 "<https://registry.example/v2/owner/app/tags/list?n=100&last=b>; rel=\"next\"",
             ),
         );
-        let next =
-            next_link(&headers, &current, &base, "owner/app")?.ok_or("expected next link")?;
+        let next = super::next_link(&headers, &current, &base, "owner/app")?
+            .ok_or("expected next link")?;
         assert_eq!(
             next.as_str(),
             "https://registry.example/v2/owner/app/tags/list?n=100&last=b"
@@ -349,7 +361,7 @@ mod tests {
             LINK,
             HeaderValue::from_static("</v2/owner/app/tags/list?last=c>; rel=next"),
         );
-        let next = next_link(&relative, &current, &base, "owner/app")?
+        let next = super::next_link(&relative, &current, &base, "owner/app")?
             .ok_or("expected relative next link")?;
         assert_eq!(
             next.as_str(),
@@ -372,7 +384,7 @@ mod tests {
             headers.insert(LINK, HeaderValue::from_str(value)?);
             assert!(
                 matches!(
-                    next_link(&headers, &current, &base, "owner/app"),
+                    super::next_link(&headers, &current, &base, "owner/app"),
                     Err(RegistryError::PaginationLink { .. })
                 ),
                 "Link header {value:?} must be rejected"
@@ -391,18 +403,18 @@ mod tests {
             HeaderValue::from_static("</v2/owner/app/tags/list?last=a>; rel=\"prev\""),
         );
         assert!(
-            next_link(&headers, &current, &base, "owner/app")?.is_none(),
+            super::next_link(&headers, &current, &base, "owner/app")?.is_none(),
             "only rel=next should be followed"
         );
         headers.insert("retry-after", HeaderValue::from_static(" 12 "));
-        assert_eq!(retry_after(&headers), Some(12));
+        assert_eq!(super::retry_after(&headers), Some(12));
         headers.insert("retry-after", HeaderValue::from_static("not-a-number"));
-        assert_eq!(retry_after(&headers), None);
+        assert_eq!(super::retry_after(&headers), None);
         headers.insert(
             "retry-after",
             HeaderValue::from_static("Wed, 21 Oct 2015 07:28:00 GMT"),
         );
-        assert_eq!(retry_after(&headers), None);
+        assert_eq!(super::retry_after(&headers), None);
         Ok(())
     }
 
@@ -417,7 +429,7 @@ mod tests {
         ] {
             let mut headers = HeaderMap::new();
             headers.insert(LINK, HeaderValue::from_str(header)?);
-            let next = next_link(&headers, &current, &base, "owner/app")?;
+            let next = super::next_link(&headers, &current, &base, "owner/app")?;
             if header.contains("rel=\"prev\"") {
                 assert!(
                     next.is_none(),
@@ -437,14 +449,23 @@ mod tests {
     fn checks_origins_and_quotes() -> Result<(), Box<dyn Error>> {
         let left = Url::parse("https://registry.example:443/v2")?;
         let right = Url::parse("https://REGISTRY.example/v2?x=1")?;
-        assert!(same_origin(&left, &right));
+        assert!(
+            super::same_origin(&left, &right),
+            "hosts should compare case-insensitively and ignore the default port"
+        );
         let other = Url::parse("https://registry.example:8443/v2")?;
-        assert!(!same_origin(&left, &other));
+        assert!(
+            !super::same_origin(&left, &other),
+            "different effective ports should not share an origin"
+        );
 
-        assert_eq!(unquote("\"next\""), "next");
-        assert_eq!(unquote("next"), "next");
-        assert_eq!(unquote("\"a\\\"b\""), "a\"b");
-        assert_eq!(split_unquoted_once("a, \"b,c\"", ','), ("a", ", \"b,c\""));
+        assert_eq!(super::unquote("\"next\""), "next");
+        assert_eq!(super::unquote("next"), "next");
+        assert_eq!(super::unquote("\"a\\\"b\""), "a\"b");
+        assert_eq!(
+            super::split_unquoted_once("a, \"b,c\"", ','),
+            ("a", ", \"b,c\"")
+        );
         Ok(())
     }
 }

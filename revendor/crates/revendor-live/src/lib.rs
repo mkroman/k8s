@@ -5,6 +5,12 @@
 //! Every edit is a set of non-overlapping span replacements over one
 //! immutable source snapshot, and adapters reparse the result to verify that
 //! only the intended scalar values changed.
+//!
+//! Public modules expose the semantic adapters (`adapters`), repository
+//! discovery (`discovery`), lossless edits (`edit`), errors (`error`), YAML
+//! location and editing (`yaml`), OCI references (`oci`), version formats
+//! (`version`), digests (`digest`), recipes (`recipe`), and validation
+//! (`validation`).
 
 pub mod adapters;
 pub mod digest;
@@ -39,6 +45,6 @@ pub use oci::{
 pub use recipe::{RecipeError, recipe_hash};
 pub use version::{VersionFormat, VersionFormatError, compare_semver, parse_semver};
 pub use yaml::{
-    BlockScalarNode, BlockScalarStyle, Chomping, MappingNode, ResolvedNode, ScalarNode,
-    ScalarStyle, SequenceNode, YamlDocument, YamlError, YamlPath, verify_scalar,
+    BlockScalarNode, BlockScalarStyle, Chomping, MappingNode, ResolvedNode, ScalarEntry,
+    ScalarNode, ScalarStyle, SequenceNode, YamlDocument, YamlError, YamlPath, verify_scalar,
 };

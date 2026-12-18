@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use revendor_core::digest::sha256_hex;
+use revendor_core::digest;
 use revendor_core::{DependencyBump, DependencySettings, ProofConfig};
 use serde::Serialize;
 use thiserror::Error;
@@ -78,29 +78,29 @@ pub fn recipe_hash(
         declarations,
     };
     let bytes = serde_json::to_vec(&recipe)?;
-    Ok(format!("sha256:{}", sha256_hex(&bytes)))
+    Ok(format!("sha256:{}", digest::sha256_hex(&bytes)))
 }
 
 #[derive(Serialize)]
-struct Recipe<'a> {
-    name: &'a str,
-    source: &'a DependencySourceSpec,
+struct Recipe<'dependency> {
+    name: &'dependency str,
+    source: &'dependency DependencySourceSpec,
     max_bump: DependencyBump,
-    min_age: &'a str,
-    ready_after: &'a str,
-    requires_images: Vec<&'a str>,
-    proofs: Vec<&'a ProofConfig>,
-    declarations: Vec<HashedDeclaration<'a>>,
+    min_age: &'dependency str,
+    ready_after: &'dependency str,
+    requires_images: Vec<&'dependency str>,
+    proofs: Vec<&'dependency ProofConfig>,
+    declarations: Vec<HashedDeclaration<'dependency>>,
 }
 
 #[derive(Serialize)]
-struct HashedDeclaration<'a> {
-    file: &'a str,
-    path: &'a [String],
+struct HashedDeclaration<'dependency> {
+    file: &'dependency str,
+    path: &'dependency [String],
 }
 
-impl<'a> From<&'a DiscoveredDeclaration> for HashedDeclaration<'a> {
-    fn from(declaration: &'a DiscoveredDeclaration) -> Self {
+impl<'dependency> From<&'dependency DiscoveredDeclaration> for HashedDeclaration<'dependency> {
+    fn from(declaration: &'dependency DiscoveredDeclaration) -> Self {
         Self {
             file: &declaration.file,
             path: &declaration.path,
@@ -115,13 +115,12 @@ mod tests {
         ProofConfig, Representation,
     };
 
-    use super::recipe_hash;
     use crate::discovery::{
         DependencySourceSpec, DiscoveredDeclaration, DiscoveredDependency, DiscoveredOccurrence,
     };
 
     fn recipe(dependency: &DiscoveredDependency, defaults: &DependencySettings) -> String {
-        recipe_hash(dependency, defaults).expect("recipe hash")
+        super::recipe_hash(dependency, defaults).expect("recipe hash")
     }
 
     fn sample_dependency() -> DiscoveredDependency {

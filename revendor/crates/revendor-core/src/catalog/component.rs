@@ -280,7 +280,8 @@ fn default_commit_template() -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::catalog::{Component, Settings, SourcePlatform};
+    use crate::catalog::{Component, ComponentError, Settings, SourcePlatform};
+    use crate::error::CoreError;
 
     const MINIMAL: &str = r#"
 name = "demo"
@@ -367,8 +368,8 @@ source = { kind = "release-asset", asset = "demo.yaml" }
             assert!(
                 matches!(
                     invalid.validate(),
-                    Err(crate::error::CoreError::Component(
-                        crate::catalog::ComponentError::InvalidOwnedPattern { .. }
+                    Err(CoreError::Component(
+                        ComponentError::InvalidOwnedPattern { .. }
                     ))
                 ),
                 "owned pattern {pattern:?} must be rejected with a typed error"

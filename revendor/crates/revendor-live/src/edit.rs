@@ -1,7 +1,5 @@
 //! Immutable source snapshots and span-based edits.
 
-use std::sync::Arc;
-
 use thiserror::Error;
 
 /// A half-open byte range in UTF-8 source text.
@@ -88,11 +86,26 @@ pub enum EditError {
 /// A set of non-overlapping edits over one immutable source snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditSet {
-    source: Arc<str>,
+    source: String,
     edits: Vec<SpanEdit>,
 }
 
 impl EditSet {
+    /// Creates an edit set, kept as a compatibility alias for [`Self::try_new`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::InvalidSpan`] or [`EditError::Overlap`] for invalid
+    /// span edits.
+    #[deprecated(note = "use EditSet::try_new instead")]
+    pub fn new(
+        source: impl Into<std::sync::Arc<str>>,
+        edits: impl IntoIterator<Item = SpanEdit>,
+    ) -> Result<Self, EditError> {
+        let source: std::sync::Arc<str> = source.into();
+        Self::try_new(source.as_ref().to_owned(), edits)
+    }
+
     /// Creates an edit set after rejecting out-of-bounds or overlapping spans.
     ///
     /// # Errors
@@ -100,11 +113,11 @@ impl EditSet {
     /// Returns [`EditError::InvalidSpan`] for a span outside the source or
     /// inside a UTF-8 code point, and [`EditError::Overlap`] when two spans
     /// overlap or conflict at the same offset.
-    pub fn new(
-        source: impl Into<Arc<str>>,
+    pub fn try_new(
+        source: impl Into<String>,
         edits: impl IntoIterator<Item = SpanEdit>,
     ) -> Result<Self, EditError> {
-        let source: Arc<str> = source.into();
+        let source: String = source.into();
         let mut edits: Vec<SpanEdit> = edits.into_iter().collect();
         for edit in &edits {
             validate_span(&source, edit.span)?;

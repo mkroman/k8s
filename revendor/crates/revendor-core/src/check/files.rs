@@ -34,7 +34,7 @@ pub(super) fn list_pattern(
             path: path.clone(),
             source,
         })?;
-        let Some(name) = entry.file_name().to_str().map(ToOwned::to_owned) else {
+        let Some(name) = entry.file_name().into_string().ok() else {
             continue;
         };
         let file = format!("{directory}/{name}");

@@ -6,7 +6,7 @@ use std::str::FromStr;
 use thiserror::Error;
 
 use crate::digest::{Digest, DigestError};
-use crate::validation::{contains_expression, is_single_line_token};
+use crate::validation;
 
 /// A validated OCI image tag.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -27,7 +27,7 @@ impl ImageTag {
         if value.is_empty() {
             return Err(ImageTagError::Empty);
         }
-        if contains_expression(value) {
+        if validation::contains_expression(value) {
             return Err(ImageTagError::Expression {
                 value: value.to_owned(),
             });
@@ -135,12 +135,12 @@ impl OciReference {
         if value.is_empty() {
             return Err(OciReferenceError::Empty);
         }
-        if value.trim() != value || !is_single_line_token(value) {
+        if value.trim() != value || !validation::is_single_line_token(value) {
             return Err(OciReferenceError::Whitespace {
                 value: value.to_owned(),
             });
         }
-        if contains_expression(value) {
+        if validation::contains_expression(value) {
             return Err(OciReferenceError::Expression {
                 value: value.to_owned(),
             });

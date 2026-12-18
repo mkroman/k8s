@@ -5,17 +5,14 @@
 //! because other jobs or steps can still inherit the wider value and it is the
 //! caller's choice which scope to update.
 
+use crate::adapters::staging;
+use crate::adapters::yaml;
 use crate::digest::Digest;
 use crate::edit::{EditOutcome, SpanEdit};
 use crate::error::LiveError;
 use crate::oci::{ImageTag, ImageUpdate, OciReference};
-use crate::validation::valid_env_name;
-use crate::yaml::{Mapping, Node, ScalarNode, YamlDocument};
-
-use super::{
-    apply_verified, child, expect_mapping, expect_sequence, parse_yaml, scalar_edit,
-    scalar_from_node, stage_edits, updated_image, yaml_diagnostic,
-};
+use crate::validation;
+use crate::yaml::{Mapping, Node, NodeKind, ScalarNode, YamlDocument};
 
 /// A request to update an image reference in workflow `env` variables.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,18 +83,18 @@ pub enum WorkflowEnvLayout {
 }
 
 impl WorkflowEnvLayout {
-    fn names(&self) -> Vec<String> {
+    fn names(&self) -> Vec<&str> {
         match self {
-            Self::Single { image_env } => vec![image_env.clone()],
+            Self::Single { image_env } => vec![image_env],
             Self::SplitImageDigest {
                 image_env,
                 digest_env,
-            } => vec![image_env.clone(), digest_env.clone()],
+            } => vec![image_env, digest_env],
             Self::SplitRepositoryTagDigest {
                 repository_env,
                 tag_env,
                 digest_env,
-            } => vec![repository_env.clone(), tag_env.clone(), digest_env.clone()],
+            } => vec![repository_env, tag_env, digest_env],
         }
     }
 }
@@ -132,11 +129,11 @@ pub fn workflow_image_env(
 ) -> Result<EditOutcome<WorkflowImageEnvObserved>, LiveError> {
     let file = &request.file;
     validate_layout(file, &request.layout)?;
-    let document = parse_yaml(file, "workflow env", source)?;
+    let document = yaml::parse_yaml(file, "workflow env", source)?;
     let target = locate_env(&document, file, &request.scope)?;
     let resolved = resolve_scalars(file, &target.env_locator, target.node, &request.layout)?;
     let current = assemble_reference(file, &target.env_locator, &resolved)?;
-    let after = updated_image(file, &target.env_locator, &current, &request.update)?;
+    let after = staging::updated_image(file, &target.env_locator, &current, &request.update)?;
     let (edits, expected) = plan_layout_edits(
         &document,
         file,
@@ -146,8 +143,8 @@ pub fn workflow_image_env(
         &after,
         &request.update,
     )?;
-    let edit_set = stage_edits(file, &target.env_locator, source, edits)?;
-    let edited = apply_verified(file, &target.env_locator, &edit_set)?;
+    let edit_set = staging::stage_edits(file, &target.env_locator, source, edits)?;
+    let edited = staging::apply_verified(file, &target.env_locator, &edit_set)?;
     verify_edited(
         file,
         &request.scope,
@@ -169,7 +166,7 @@ pub fn workflow_image_env(
 fn validate_layout(file: &str, layout: &WorkflowEnvLayout) -> Result<(), LiveError> {
     let names = layout.names();
     for name in &names {
-        if !valid_env_name(name) {
+        if !validation::valid_env_name(name) {
             return Err(LiveError::new(
                 file,
                 "env",
@@ -191,8 +188,8 @@ fn validate_layout(file: &str, layout: &WorkflowEnvLayout) -> Result<(), LiveErr
     Ok(())
 }
 
-struct LocatedEnv<'a> {
-    node: &'a Node,
+struct LocatedEnv<'node> {
+    node: &'node Node,
     scope_locator: String,
     env_locator: String,
 }
@@ -207,21 +204,21 @@ fn locate_job<'a>(
     name: &str,
 ) -> Result<(&'a Node, String), LiveError> {
     let root = workflow_root(document);
-    let jobs = child(root, file, "workflow", "jobs", "jobs")?;
+    let jobs = yaml::child(root, file, "workflow", "jobs", "jobs")?;
     let job_locator = format!("jobs.{name}");
-    let job = child(jobs, file, "jobs", &job_locator, name)?;
+    let job = yaml::child(jobs, file, "jobs", &job_locator, name)?;
     Ok((job, job_locator))
 }
 
-fn locate_env<'a>(
-    document: &'a YamlDocument<'_>,
+fn locate_env<'node>(
+    document: &'node YamlDocument<'_>,
     file: &str,
     scope: &WorkflowEnvScope,
-) -> Result<LocatedEnv<'a>, LiveError> {
+) -> Result<LocatedEnv<'node>, LiveError> {
     let root = workflow_root(document);
     match scope {
         WorkflowEnvScope::Workflow => {
-            let node = child(root, file, "workflow", "env", "env")?;
+            let node = yaml::child(root, file, "workflow", "env", "env")?;
             Ok(LocatedEnv {
                 node,
                 scope_locator: "workflow".to_owned(),
@@ -231,7 +228,7 @@ fn locate_env<'a>(
         WorkflowEnvScope::Job { job } => {
             let (job, job_locator) = locate_job(document, file, job)?;
             let env_locator = format!("{job_locator}.env");
-            let node = child(job, file, &job_locator, &env_locator, "env")?;
+            let node = yaml::child(job, file, &job_locator, &env_locator, "env")?;
             Ok(LocatedEnv {
                 node,
                 scope_locator: job_locator,
@@ -242,7 +239,7 @@ fn locate_env<'a>(
             let (job_node, job_locator) = locate_job(document, file, job)?;
             let (step_node, step_locator) = locate_step(job_node, file, &job_locator, step)?;
             let env_locator = format!("{step_locator}.env");
-            let node = child(step_node, file, &step_locator, &env_locator, "env")?;
+            let node = yaml::child(step_node, file, &step_locator, &env_locator, "env")?;
             Ok(LocatedEnv {
                 node,
                 scope_locator: step_locator,
@@ -260,15 +257,15 @@ fn step_field_matches(
     requested: &str,
 ) -> Result<bool, LiveError> {
     if field == "name"
-        && let crate::yaml::NodeKind::Scalar(data) = &node.kind
-        && crate::validation::contains_expression(&data.value)
+        && let NodeKind::Scalar(data) = &node.kind
+        && validation::contains_expression(&data.value)
     {
         // Step names in real workflows commonly contain expressions. Such a
         // name cannot match a literal requested step name and must not block
         // selecting another step in the same job.
         return Ok(false);
     }
-    let scalar = scalar_from_node(node, file, locator)?;
+    let scalar = yaml::scalar_from_node(node, file, locator)?;
     Ok(scalar.value == requested)
 }
 
@@ -279,12 +276,12 @@ fn locate_step<'a>(
     requested: &str,
 ) -> Result<(&'a Node, String), LiveError> {
     let steps_locator = format!("{job_locator}.steps");
-    let steps_node = child(job, file, job_locator, &steps_locator, "steps")?;
-    let steps = expect_sequence(steps_node, file, &steps_locator)?;
+    let steps_node = yaml::child(job, file, job_locator, &steps_locator, "steps")?;
+    let steps = yaml::expect_sequence(steps_node, file, &steps_locator)?;
     let mut matching_steps: Vec<(&'a Node, String)> = Vec::new();
     for (index, step) in steps.items.iter().enumerate() {
         let step_index_locator = format!("{steps_locator}[{index}]");
-        let mapping = expect_mapping(step, file, &step_index_locator)?;
+        let mapping = yaml::expect_mapping(step, file, &step_index_locator)?;
         let mut is_match = false;
         for field in ["id", "name"] {
             let Some(entry) = mapping.entry(field) else {
@@ -359,7 +356,7 @@ fn required_scalar(
             "merge key <<",
         ));
     }
-    let scalar = scalar_from_node(&entry.value, file, &locator)?;
+    let scalar = yaml::scalar_from_node(&entry.value, file, &locator)?;
     Ok((scalar, locator))
 }
 
@@ -369,7 +366,7 @@ fn resolve_scalars(
     env_node: &Node,
     layout: &WorkflowEnvLayout,
 ) -> Result<ResolvedScalars, LiveError> {
-    let mapping = expect_mapping(env_node, file, env_locator)?;
+    let mapping = yaml::expect_mapping(env_node, file, env_locator)?;
     match layout {
         WorkflowEnvLayout::Single { image_env } => {
             let (image, image_locator) = required_scalar(mapping, file, env_locator, image_env)?;
@@ -508,19 +505,19 @@ struct PlannedEnvEdit {
     replacement: String,
 }
 
-struct EnvPlan<'doc, 'src> {
-    document: &'doc YamlDocument<'src>,
-    file: &'doc str,
-    env_locator: &'doc str,
+struct EnvPlan<'document, 'source> {
+    document: &'document YamlDocument<'source>,
+    file: &'document str,
+    env_locator: &'document str,
     edits: Vec<SpanEdit>,
     expected: Vec<PlannedEnvEdit>,
 }
 
-impl<'doc, 'src> EnvPlan<'doc, 'src> {
+impl<'document, 'source> EnvPlan<'document, 'source> {
     const fn new(
-        document: &'doc YamlDocument<'src>,
-        file: &'doc str,
-        env_locator: &'doc str,
+        document: &'document YamlDocument<'source>,
+        file: &'document str,
+        env_locator: &'document str,
     ) -> Self {
         Self {
             document,
@@ -537,7 +534,7 @@ impl<'doc, 'src> EnvPlan<'doc, 'src> {
         scalar: &ScalarNode,
         new_value: String,
     ) -> Result<(), LiveError> {
-        if let Some(edit) = scalar_edit(
+        if let Some(edit) = yaml::scalar_edit(
             self.document,
             self.file,
             &scalar_locator(self.env_locator, var_name),
@@ -701,8 +698,8 @@ fn verify_edited(
     expected: &[PlannedEnvEdit],
     fallback_locator: &str,
 ) -> Result<(), LiveError> {
-    let document = parse_yaml(file, fallback_locator, edited).map_err(|error| {
-        yaml_diagnostic(
+    let document = yaml::parse_yaml(file, fallback_locator, edited).map_err(|error| {
+        yaml::yaml_diagnostic(
             file,
             fallback_locator,
             "post-edit valid workflow YAML",
@@ -717,7 +714,7 @@ fn verify_edited(
             error.actual,
         )
     })?;
-    let env_mapping = expect_mapping(target.node, file, &target.env_locator)?;
+    let env_mapping = yaml::expect_mapping(target.node, file, &target.env_locator)?;
     for planned in expected {
         let locator = scalar_locator(&target.env_locator, &planned.var_name);
         let Some(entry) = env_mapping.entry(&planned.var_name) else {
@@ -728,7 +725,7 @@ fn verify_edited(
                 "missing",
             ));
         };
-        let scalar = scalar_from_node(&entry.value, file, &locator)?;
+        let scalar = yaml::scalar_from_node(&entry.value, file, &locator)?;
         if scalar.value != planned.replacement {
             return Err(LiveError::new(
                 file,
@@ -743,7 +740,7 @@ fn verify_edited(
 
 #[cfg(test)]
 mod tests {
-    use super::{WorkflowEnvLayout, WorkflowEnvScope, WorkflowImageEnvRequest, workflow_image_env};
+    use super::{WorkflowEnvLayout, WorkflowEnvScope, WorkflowImageEnvRequest};
     use crate::digest::Digest;
     use crate::error::LiveError;
     use crate::oci::{ImageTag, ImageUpdate};
@@ -800,7 +797,7 @@ jobs:
             },
             update: ImageUpdate::tag_and_digest(tag("45.35.0"), digest(DIGEST_NEW)),
         };
-        let outcome = workflow_image_env(source, &request).expect("workflow edit");
+        let outcome = super::workflow_image_env(source, &request).expect("workflow edit");
         assert_eq!(
             outcome.observed.before.render_full(),
             format!("ghcr.io/renovatebot/renovate:45.34.1@{DIGEST_OLD}")
@@ -843,7 +840,7 @@ jobs:
             },
             update: ImageUpdate::tag_and_digest(tag("1.2.3"), digest(DIGEST_NEW)),
         };
-        let outcome = workflow_image_env(source, &request).expect("workflow edit");
+        let outcome = super::workflow_image_env(source, &request).expect("workflow edit");
         assert_eq!(outcome.apply().expect("apply"), expected);
         assert_eq!(
             outcome.observed.before.render_full(),
@@ -885,7 +882,7 @@ jobs:
             },
             update: ImageUpdate::tag_only(tag("8.24.0")),
         };
-        let outcome = workflow_image_env(source, &request).expect("step edit");
+        let outcome = super::workflow_image_env(source, &request).expect("step edit");
         assert_eq!(outcome.apply().expect("apply"), expected);
         assert_eq!(outcome.observed.scope_locator, "jobs.kind.steps[1]");
     }
@@ -924,7 +921,7 @@ jobs:
             },
             update: ImageUpdate::tag_only(tag("8.24.0")),
         };
-        let outcome = workflow_image_env(source, &by_name).expect("step by name");
+        let outcome = super::workflow_image_env(source, &by_name).expect("step by name");
         assert_eq!(outcome.apply().expect("apply"), expected);
         assert_eq!(outcome.observed.scope_locator, "jobs.kind.steps[1]");
 
@@ -939,7 +936,8 @@ jobs:
             update: ImageUpdate::tag_only(tag("8.2.0")),
             ..by_name
         };
-        let outcome = workflow_image_env(source, &by_id).expect("duplicate id scoped by job");
+        let outcome =
+            super::workflow_image_env(source, &by_id).expect("duplicate id scoped by job");
         assert_eq!(
             outcome.apply().expect("apply"),
             source.replace("curlimages/curl:8.1.0", "curlimages/curl:8.2.0")
@@ -969,7 +967,7 @@ env:
             },
             update: ImageUpdate::tag_and_digest(tag("1.38.0"), digest(DIGEST_NEW)),
         };
-        let outcome = workflow_image_env(source, &request).expect("layout edit");
+        let outcome = super::workflow_image_env(source, &request).expect("layout edit");
         assert_eq!(outcome.apply().expect("apply"), expected);
         assert_eq!(
             outcome.observed.before.render_repository(),
@@ -989,7 +987,7 @@ env:
             },
             update: ImageUpdate::tag_only(tag("1.1.0")),
         };
-        let outcome = workflow_image_env(source, &request).expect("crlf edit");
+        let outcome = super::workflow_image_env(source, &request).expect("crlf edit");
         assert_eq!(outcome.apply().expect("apply"), expected);
     }
 
@@ -1016,7 +1014,7 @@ jobs:
         env:
           IMAGE: ghcr.io/org/app:1.0.0
 ";
-        let error = workflow_image_env(
+        let error = super::workflow_image_env(
             duplicate_ids_in_job,
             &base_request(
                 WorkflowEnvScope::Step {
@@ -1032,7 +1030,7 @@ jobs:
         assert!(error.actual.contains("2 matching steps"));
 
         let missing_job = "jobs:\n  a:\n    steps:\n      - name: build\n        env:\n          IMAGE: ghcr.io/org/app:1.0.0\n";
-        let error = workflow_image_env(
+        let error = super::workflow_image_env(
             missing_job,
             &base_request(
                 WorkflowEnvScope::Step {
@@ -1049,7 +1047,7 @@ jobs:
 
         let missing = "jobs:\n  a:\n    steps:\n      - id: other\n        env:\n          IMAGE: ghcr.io/org/app:1.0.0\n";
         assert!(
-            workflow_image_env(
+            super::workflow_image_env(
                 missing,
                 &base_request(
                     WorkflowEnvScope::Step {
@@ -1065,7 +1063,7 @@ jobs:
         );
 
         let expression = "env:\n  IMAGE: ghcr.io/org/app:${{ github.sha }}\n";
-        let error = workflow_image_env(
+        let error = super::workflow_image_env(
             expression,
             &base_request(
                 WorkflowEnvScope::Workflow,
@@ -1078,7 +1076,7 @@ jobs:
         assert!(error.actual.contains("expression"));
 
         let non_scalar = "env:\n  IMAGE:\n    - ghcr.io/org/app:1.0.0\n";
-        let error = workflow_image_env(
+        let error = super::workflow_image_env(
             non_scalar,
             &base_request(
                 WorkflowEnvScope::Workflow,
@@ -1096,7 +1094,7 @@ base: &base
 env:
   <<: *base
 ";
-        let error = workflow_image_env(
+        let error = super::workflow_image_env(
             merge,
             &base_request(
                 WorkflowEnvScope::Workflow,
@@ -1110,7 +1108,7 @@ env:
 
         let split =
             format!("env:\n  IMAGE: ghcr.io/org/app:1.0.0@{DIGEST_OLD}\n  DIGEST: {DIGEST_NEW}\n");
-        let error = workflow_image_env(
+        let error = super::workflow_image_env(
             &split,
             &base_request(
                 WorkflowEnvScope::Workflow,
@@ -1124,7 +1122,7 @@ env:
         assert!(error.expected.contains("without an embedded digest"));
 
         let missing_digest = "env:\n  IMAGE: ghcr.io/org/app:1.0.0\n  DIGEST: not-a-digest\n";
-        let error = workflow_image_env(
+        let error = super::workflow_image_env(
             missing_digest,
             &base_request(
                 WorkflowEnvScope::Workflow,
@@ -1154,7 +1152,7 @@ jobs:
       - run: echo $IMAGE
 ";
         let expected = source.replace("ghcr.io/org/app:1.0.0", "ghcr.io/org/app:1.1.0");
-        let outcome = workflow_image_env(
+        let outcome = super::workflow_image_env(
             source,
             &WorkflowImageEnvRequest {
                 file: ".github/workflows/ci.yaml".to_owned(),
@@ -1187,7 +1185,7 @@ jobs:
         run: echo $IMAGE
 ";
         let expected = source.replace("ghcr.io/org/app:1.0.0", "ghcr.io/org/app:1.1.0");
-        let outcome = workflow_image_env(
+        let outcome = super::workflow_image_env(
             source,
             &WorkflowImageEnvRequest {
                 file: ".github/workflows/ci.yaml".to_owned(),
@@ -1211,7 +1209,7 @@ jobs:
     fn rejects_invalid_layout_env_names() {
         let source = "env:\n  IMAGE: ghcr.io/org/app:1.0.0\n";
         for name in ["", "1IMAGE", "CURL-IMAGE", "BAD IMAGE", "IMAGE\n"] {
-            let error = workflow_image_env(
+            let error = super::workflow_image_env(
                 source,
                 &base_request(
                     WorkflowEnvScope::Workflow,
@@ -1231,7 +1229,7 @@ jobs:
     #[test]
     fn diagnostics_carry_file_locator_expected_and_actual() {
         let source = "env:\n  OTHER: value\n";
-        let error: LiveError = workflow_image_env(
+        let error: LiveError = super::workflow_image_env(
             source,
             &base_request(
                 WorkflowEnvScope::Workflow,

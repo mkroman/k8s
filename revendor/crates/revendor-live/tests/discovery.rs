@@ -9,12 +9,12 @@ use revendor_core::{
     DependencyLock, DependencyOccurrenceLock, DependencySource, Managers, OccurrenceLocator,
     PinPolicy, ProofConfig, Representation, Settings, WorkflowEnvLayout, WorkflowScope,
 };
+use revendor_live::adapters;
+use revendor_live::discovery as live_discovery;
 use revendor_live::{
     DependencySourceSpec, DiscoveredDependency, Discovery, DiscoveryError, ImageTag, ImageUpdate,
     WorkflowEnvLayout as EditWorkflowEnvLayout, WorkflowEnvScope, WorkflowImageEnvRequest,
-    discover, workflow_image_env,
 };
-use tempfile::tempdir;
 
 fn digest(fill: char) -> String {
     format!("sha256:{}", fill.to_string().repeat(64))
@@ -73,7 +73,7 @@ fn source_tags(repository: &str, tag: &str) -> DependencySource {
 
 #[test]
 fn discovers_declarations_with_metadata_and_observed_versions() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     write(
         root,
@@ -109,7 +109,7 @@ fn discovers_declarations_with_metadata_and_observed_versions() {
         None,
     );
     let catalog = make_catalog(Managers::default(), vec![connect.clone(), immich]);
-    let discovery = discover(root, &catalog).expect("discover declarations");
+    let discovery = live_discovery::discover(root, &catalog).expect("discover declarations");
     assert_eq!(
         discovery
             .dependencies
@@ -179,7 +179,7 @@ fn discovers_declarations_with_metadata_and_observed_versions() {
 
 #[test]
 fn aggregates_declarations_with_the_same_source_and_explicit_name() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     write(root, "a/values.yaml", "tool:\n  version: 1.0.0\n");
     write(root, "b/values.yaml", "tool:\n  version: 2.0.0\n");
@@ -196,7 +196,7 @@ fn aggregates_declarations_with_the_same_source_and_explicit_name() {
         Some("demo-tool"),
     );
     let catalog = make_catalog(Managers::default(), vec![first, second]);
-    let discovery = discover(root, &catalog).expect("aggregate declarations");
+    let discovery = live_discovery::discover(root, &catalog).expect("aggregate declarations");
     assert_eq!(discovery.dependencies.len(), 1);
     let dependency = &discovery.dependencies[0];
     assert_eq!(dependency.name, "demo-tool");
@@ -209,7 +209,7 @@ fn aggregates_declarations_with_the_same_source_and_explicit_name() {
 #[test]
 #[allow(clippy::too_many_lines)]
 fn discovers_helm_values_images_and_aggregates_by_canonical_repository() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     write(
         root,
@@ -256,7 +256,7 @@ templatedImage: ghcr.io/${{ github.repository_owner }}/app:1.0.0
 ",
     );
     let catalog = make_catalog(Managers::default(), Vec::new());
-    let discovery = discover(root, &catalog).expect("discover values images");
+    let discovery = live_discovery::discover(root, &catalog).expect("discover values images");
     let names: Vec<_> = discovery
         .dependencies
         .iter()
@@ -342,12 +342,15 @@ templatedImage: ghcr.io/${{ github.repository_owner }}/app:1.0.0
         Some("sha256:66a6306db78bf2dbf3487f293aa8d6990d8e506fdffab9cc43fe422becf886e4")
     );
 
-    assert_eq!(discover(root, &catalog).expect("second run"), discovery);
+    assert_eq!(
+        live_discovery::discover(root, &catalog).expect("second run"),
+        discovery
+    );
 }
 
 #[test]
 fn helm_values_skips_flow_anchors_aliases_and_sequences() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     write(
         root,
@@ -362,7 +365,7 @@ realImage: ghcr.io/org/real:v1.0.0
 ",
     );
     let catalog = make_catalog(Managers::default(), Vec::new());
-    let discovery = discover(root, &catalog).expect("discover values");
+    let discovery = live_discovery::discover(root, &catalog).expect("discover values");
     assert_eq!(discovery.dependencies.len(), 1);
     assert_eq!(discovery.dependencies[0].name, "ghcr-io-org-real");
     assert_eq!(discovery.dependencies[0].occurrences.len(), 1);
@@ -370,7 +373,7 @@ realImage: ghcr.io/org/real:v1.0.0
 
 #[test]
 fn discovers_artifacthub_images_with_crlf_comments_and_mapping_shape() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     let chart = "\
 apiVersion: v2\r
@@ -402,7 +405,7 @@ annotations:
 ",
     );
     let catalog = make_catalog(Managers::default(), Vec::new());
-    let discovery = discover(root, &catalog).expect("discover artifacthub");
+    let discovery = live_discovery::discover(root, &catalog).expect("discover artifacthub");
     let names: Vec<_> = discovery
         .dependencies
         .iter()
@@ -475,7 +478,7 @@ annotations:
 
 #[test]
 fn rejects_malformed_artifacthub_annotation_with_file_context() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     write(
         root,
@@ -483,7 +486,7 @@ fn rejects_malformed_artifacthub_annotation_with_file_context() {
         "apiVersion: v2\nannotations:\n  artifacthub.io/images: \"not a block\"\n",
     );
     let catalog = make_catalog(Managers::default(), Vec::new());
-    let error = discover(root, &catalog).expect_err("plain annotation rejected");
+    let error = live_discovery::discover(root, &catalog).expect_err("plain annotation rejected");
     assert!(matches!(error, DiscoveryError::Diagnostic { .. }));
     let text = error.to_string();
     assert!(text.contains("bad/Chart.yaml"), "{text}");
@@ -494,7 +497,7 @@ fn rejects_malformed_artifacthub_annotation_with_file_context() {
         "bad/Chart.yaml",
         "apiVersion: v2\nannotations:\n  artifacthub.io/images: |\n    - name: [bad\n",
     );
-    let error = discover(root, &catalog).expect_err("invalid inner YAML rejected");
+    let error = live_discovery::discover(root, &catalog).expect_err("invalid inner YAML rejected");
     let text = error.to_string();
     assert!(text.contains("bad/Chart.yaml"), "{text}");
     assert!(text.contains("Artifact Hub"), "{text}");
@@ -503,7 +506,7 @@ fn rejects_malformed_artifacthub_annotation_with_file_context() {
 #[test]
 #[allow(clippy::too_many_lines)]
 fn discovers_workflow_inline_and_split_image_env_variants() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     let renovate_digest = digest('b');
     let busybox_digest = digest('c');
@@ -550,7 +553,7 @@ jobs:
         &workflow,
     );
     let catalog = make_catalog(Managers::default(), Vec::new());
-    let discovery = discover(root, &catalog).expect("discover workflow");
+    let discovery = live_discovery::discover(root, &catalog).expect("discover workflow");
     let names: Vec<_> = discovery
         .dependencies
         .iter()
@@ -704,7 +707,7 @@ jobs:
 
 #[test]
 fn workflow_skips_ambiguous_and_unnamed_step_scopes() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     write(
         root,
@@ -728,7 +731,7 @@ jobs:
 ",
     );
     let catalog = make_catalog(Managers::default(), Vec::new());
-    let discovery = discover(root, &catalog).expect("discover workflow");
+    let discovery = live_discovery::discover(root, &catalog).expect("discover workflow");
     assert_eq!(discovery.dependencies.len(), 1);
     assert_eq!(discovery.dependencies[0].name, "ghcr-io-org-unique");
     assert_eq!(
@@ -747,7 +750,7 @@ jobs:
 
 #[test]
 fn respects_manager_selection_and_excluded_paths() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     write(
         root,
@@ -797,7 +800,7 @@ annotations:
         },
         vec![declaration.clone(), ignored_declaration.clone()],
     );
-    let discovery = discover(root, &helm_only).expect("helm only");
+    let discovery = live_discovery::discover(root, &helm_only).expect("helm only");
     assert_eq!(
         discovery
             .dependencies
@@ -814,7 +817,7 @@ annotations:
         },
         vec![declaration, ignored_declaration],
     );
-    let discovery = discover(root, &actions_only).expect("actions only");
+    let discovery = live_discovery::discover(root, &actions_only).expect("actions only");
     assert_eq!(
         discovery
             .dependencies
@@ -831,7 +834,7 @@ annotations:
         },
         Vec::new(),
     );
-    let discovery = discover(root, &excluded_values).expect("excluded values");
+    let discovery = live_discovery::discover(root, &excluded_values).expect("excluded values");
     let names: Vec<_> = discovery
         .dependencies
         .iter()
@@ -844,7 +847,7 @@ annotations:
 
 #[test]
 fn reports_declaration_path_and_shape_diagnostics() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     let catalog = make_catalog(
         Managers::default(),
@@ -855,7 +858,7 @@ fn reports_declaration_path_and_shape_diagnostics() {
             None,
         )],
     );
-    let error = discover(root, &catalog).expect_err("missing declaration file");
+    let error = live_discovery::discover(root, &catalog).expect_err("missing declaration file");
     let text = error.to_string();
     assert!(text.contains("missing/values.yaml"), "{text}");
     assert!(text.contains("version"), "{text}");
@@ -870,7 +873,7 @@ fn reports_declaration_path_and_shape_diagnostics() {
             None,
         )],
     );
-    let error = discover(root, &catalog).expect_err("missing scalar path");
+    let error = live_discovery::discover(root, &catalog).expect_err("missing scalar path");
     let text = error.to_string();
     assert!(text.contains("app/values.yaml"), "{text}");
     assert!(text.contains("app.version"), "{text}");
@@ -880,14 +883,14 @@ fn reports_declaration_path_and_shape_diagnostics() {
         "app/values.yaml",
         "app:\n  version:\n    nested: 1.0.0\n",
     );
-    let error = discover(root, &catalog).expect_err("non-scalar path");
+    let error = live_discovery::discover(root, &catalog).expect_err("non-scalar path");
     let text = error.to_string();
     assert!(text.contains("app/values.yaml"), "{text}");
     assert!(text.contains("app.version"), "{text}");
     assert!(text.contains("literal scalar"), "{text}");
 
     write(root, "app/values.yaml", "app:\n  version: \"\"\n");
-    let error = discover(root, &catalog).expect_err("empty scalar");
+    let error = live_discovery::discover(root, &catalog).expect_err("empty scalar");
     let text = error.to_string();
     assert!(text.contains("app/values.yaml"), "{text}");
     assert!(text.contains("empty"), "{text}");
@@ -895,7 +898,7 @@ fn reports_declaration_path_and_shape_diagnostics() {
 
 #[test]
 fn rejects_conflicting_locators_and_dependency_id_collisions() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     write(root, "demo/values.yaml", "image: ghcr.io/org/app:v1.0.0\n");
     let conflict_catalog = make_catalog(
@@ -907,7 +910,7 @@ fn rejects_conflicting_locators_and_dependency_id_collisions() {
             Some("demo"),
         )],
     );
-    let error = discover(root, &conflict_catalog).expect_err("conflicting locator");
+    let error = live_discovery::discover(root, &conflict_catalog).expect_err("conflicting locator");
     assert!(
         matches!(error, DiscoveryError::LocatorConflict { .. }),
         "{error}"
@@ -916,7 +919,7 @@ fn rejects_conflicting_locators_and_dependency_id_collisions() {
     assert!(text.contains("demo/values.yaml"), "{text}");
     assert!(text.contains("yaml-scalar"), "{text}");
 
-    let collision_dir = tempdir().expect("tempdir");
+    let collision_dir = tempfile::tempdir().expect("tempdir");
     let collision_root = collision_dir.path();
     write(
         collision_root,
@@ -929,7 +932,8 @@ fn rejects_conflicting_locators_and_dependency_id_collisions() {
         "image: ghcr.io/org-app:v1.0.0\n",
     );
     let collision_catalog = make_catalog(Managers::default(), Vec::new());
-    let error = discover(collision_root, &collision_catalog).expect_err("slug collision");
+    let error =
+        live_discovery::discover(collision_root, &collision_catalog).expect_err("slug collision");
     assert!(
         matches!(
             error,
@@ -941,7 +945,7 @@ fn rejects_conflicting_locators_and_dependency_id_collisions() {
 
 #[test]
 fn serializes_discovery_as_json_and_round_trips() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     write(root, "app/values.yaml", "image: ghcr.io/org/app:v1.0.0\n");
     write(root, "decl/values.yaml", "app:\n  version: 1.2.3\n");
@@ -959,7 +963,7 @@ fn serializes_discovery_as_json_and_round_trips() {
             Some("declared-app"),
         )],
     );
-    let discovery = discover(root, &catalog).expect("discover");
+    let discovery = live_discovery::discover(root, &catalog).expect("discover");
     let json = serde_json::to_string_pretty(&discovery).expect("serialize discovery");
     assert!(json.contains("\"kind\": \"oci.image\""));
     assert!(json.contains("\"kind\": \"declaration\""));
@@ -1030,7 +1034,7 @@ fn lock_for_dependency(dependency: &DiscoveredDependency) -> DependencyLock {
 #[test]
 #[allow(clippy::too_many_lines)]
 fn discovery_occurrences_validate_as_dependency_locks() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     write(
         root,
@@ -1097,7 +1101,7 @@ jobs:
             ),
         ],
     );
-    let discovery = discover(root, &catalog).expect("discover validation fixture");
+    let discovery = live_discovery::discover(root, &catalog).expect("discover validation fixture");
     assert_ne!(discovery.dependencies.len(), 0);
     let mut version_lock = None;
     let mut image_lock = None;
@@ -1144,7 +1148,7 @@ jobs:
 
 #[test]
 fn rejects_conflicting_aggregated_declaration_policies() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     write(root, "a/values.yaml", "app:\n  version: 1.0.0\n");
     write(root, "b/values.yaml", "app:\n  version: 2.0.0\n");
@@ -1163,7 +1167,8 @@ fn rejects_conflicting_aggregated_declaration_policies() {
     let first = base("a/values.yaml");
     let second = base("b/values.yaml");
     let catalog = make_catalog(Managers::default(), vec![first.clone(), second.clone()]);
-    let discovery = discover(root, &catalog).expect("matching declaration policies aggregate");
+    let discovery =
+        live_discovery::discover(root, &catalog).expect("matching declaration policies aggregate");
     assert_eq!(discovery.dependencies.len(), 1);
     assert_eq!(
         discovery.dependencies[0].max_bump,
@@ -1181,7 +1186,8 @@ fn rejects_conflicting_aggregated_declaration_policies() {
             _ => unreachable!(),
         }
         let catalog = make_catalog(Managers::default(), vec![first.clone(), conflicting]);
-        let error = discover(root, &catalog).expect_err("conflicting policy rejected");
+        let error =
+            live_discovery::discover(root, &catalog).expect_err("conflicting policy rejected");
         assert!(
             matches!(error, DiscoveryError::Diagnostic { .. }),
             "{error}"
@@ -1194,7 +1200,7 @@ fn rejects_conflicting_aggregated_declaration_policies() {
 
 #[test]
 fn rejects_invalid_declaration_semver_and_line_separators() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     let catalog = make_catalog(
         Managers::default(),
@@ -1219,7 +1225,8 @@ fn rejects_invalid_declaration_semver_and_line_separators() {
             "app/values.yaml",
             &format!("app:\n  version: {yaml_value}\n"),
         );
-        let error = discover(root, &catalog).expect_err("invalid declaration scalar rejected");
+        let error = live_discovery::discover(root, &catalog)
+            .expect_err("invalid declaration scalar rejected");
         assert!(
             matches!(error, DiscoveryError::Diagnostic { .. }),
             "{error}"
@@ -1232,7 +1239,7 @@ fn rejects_invalid_declaration_semver_and_line_separators() {
 
 #[test]
 fn rejects_declaration_paths_that_are_skipped_missing_or_not_regular() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     write(root, "revendor/values.yaml", "app:\n  version: 1.0.0\n");
     write(root, "locks/values.yaml", "app:\n  version: 1.0.0\n");
@@ -1254,7 +1261,7 @@ fn rejects_declaration_paths_that_are_skipped_missing_or_not_regular() {
     );
     catalog.settings.lock_dir = "locks".to_owned();
     catalog.settings.dependency_lock_dir = "dependency-locks".to_owned();
-    let discovery = discover(root, &catalog).expect("excluded declaration skipped");
+    let discovery = live_discovery::discover(root, &catalog).expect("excluded declaration skipped");
     assert_eq!(discovery.dependencies.len(), 0);
 
     for (file, expected) in [
@@ -1274,7 +1281,8 @@ fn rejects_declaration_paths_that_are_skipped_missing_or_not_regular() {
         );
         catalog.settings.lock_dir = "locks".to_owned();
         catalog.settings.dependency_lock_dir = "dependency-locks".to_owned();
-        let error = discover(root, &catalog).expect_err("unwalked declaration rejected");
+        let error =
+            live_discovery::discover(root, &catalog).expect_err("unwalked declaration rejected");
         let text = error.to_string();
         assert!(text.contains(file), "{file}: {text}");
         assert!(text.contains(expected), "{file}: {text}");
@@ -1284,14 +1292,15 @@ fn rejects_declaration_paths_that_are_skipped_missing_or_not_regular() {
 #[cfg(unix)]
 #[test]
 fn rejects_symlink_declarations_without_reading_outside_root() {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs as unix_fs;
 
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
-    let outside = tempdir().expect("outside");
+    let outside = tempfile::tempdir().expect("outside");
     write(outside.path(), "values.yaml", "app:\n  version: 9.9.9\n");
-    symlink(outside.path().join("values.yaml"), root.join("linked.yaml")).expect("file symlink");
-    symlink(outside.path(), root.join("linked-dir")).expect("directory symlink");
+    unix_fs::symlink(outside.path().join("values.yaml"), root.join("linked.yaml"))
+        .expect("file symlink");
+    unix_fs::symlink(outside.path(), root.join("linked-dir")).expect("directory symlink");
 
     for file in ["linked.yaml", "linked-dir/values.yaml"] {
         let catalog = make_catalog(
@@ -1303,7 +1312,8 @@ fn rejects_symlink_declarations_without_reading_outside_root() {
                 None,
             )],
         );
-        let error = discover(root, &catalog).expect_err("symlink declaration rejected");
+        let error =
+            live_discovery::discover(root, &catalog).expect_err("symlink declaration rejected");
         let text = error.to_string();
         assert!(text.contains(file), "{file}: {text}");
         assert!(text.contains("symlink"), "{file}: {text}");
@@ -1316,17 +1326,17 @@ fn rejects_symlink_declarations_without_reading_outside_root() {
 fn walk_skips_symlinks_and_non_utf8_files() {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs as unix_fs;
 
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
-    let outside = tempdir().expect("outside");
+    let outside = tempfile::tempdir().expect("outside");
     write(
         outside.path(),
         "values.yaml",
         "probeImage: ghcr.io/org/outside:v1.0.0\n",
     );
-    symlink(
+    unix_fs::symlink(
         outside.path().join("values.yaml"),
         root.join("values-symlink.yaml"),
     )
@@ -1340,7 +1350,8 @@ fn walk_skips_symlinks_and_non_utf8_files() {
         "probeImage: ghcr.io/org/good:v1.0.0\n",
     );
     let catalog = make_catalog(Managers::default(), Vec::new());
-    let discovery = discover(root, &catalog).expect("discover skips non-utf8 and symlinks");
+    let discovery =
+        live_discovery::discover(root, &catalog).expect("discover skips non-utf8 and symlinks");
     assert_eq!(
         discovery
             .dependencies
@@ -1354,7 +1365,7 @@ fn walk_skips_symlinks_and_non_utf8_files() {
 #[test]
 #[allow(clippy::too_many_lines)]
 fn workflow_discovers_workflow_job_and_step_occurrences_independently() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     write(
         root,
@@ -1396,7 +1407,7 @@ jobs:
 ",
     );
     let catalog = make_catalog(Managers::default(), Vec::new());
-    let discovery = discover(root, &catalog).expect("discover overridden workflow");
+    let discovery = live_discovery::discover(root, &catalog).expect("discover overridden workflow");
     assert_eq!(
         discovery
             .dependencies
@@ -1483,7 +1494,7 @@ jobs:
 #[test]
 #[allow(clippy::too_many_lines)]
 fn workflow_scope_overrides_are_discovered_and_editable_without_rewriting_narrower_scope() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     let source = "\
 name: Overrides
@@ -1511,7 +1522,7 @@ jobs:
 ";
     write(root, ".github/workflows/ci.yaml", source);
     let catalog = make_catalog(Managers::default(), Vec::new());
-    let discovery = discover(root, &catalog).expect("discover workflow overrides");
+    let discovery = live_discovery::discover(root, &catalog).expect("discover workflow overrides");
 
     let app = discovery
         .dependencies
@@ -1555,7 +1566,7 @@ jobs:
     }));
 
     let tag = |value| ImageTag::parse(value).expect("tag");
-    let workflow_edit = workflow_image_env(
+    let workflow_edit = adapters::workflow_image_env(
         source,
         &WorkflowImageEnvRequest {
             file: ".github/workflows/ci.yaml".to_owned(),
@@ -1574,7 +1585,7 @@ jobs:
     );
     assert!(edited.contains("IMAGE: ghcr.io/org/app:2.0.0"));
 
-    let job_edit = workflow_image_env(
+    let job_edit = adapters::workflow_image_env(
         source,
         &WorkflowImageEnvRequest {
             file: ".github/workflows/ci.yaml".to_owned(),
@@ -1598,7 +1609,7 @@ jobs:
 
 #[test]
 fn workflow_skips_invalid_env_names_and_unrelated_inline_refs() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     write(
         root,
@@ -1615,7 +1626,8 @@ env:
 ",
     );
     let catalog = make_catalog(Managers::default(), Vec::new());
-    let discovery = discover(root, &catalog).expect("discover valid env names only");
+    let discovery =
+        live_discovery::discover(root, &catalog).expect("discover valid env names only");
     assert_eq!(
         discovery
             .dependencies
@@ -1637,7 +1649,7 @@ env:
 
 #[test]
 fn artifacthub_scans_metadata_annotations_and_rejects_invalid_entries() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     write(
         root,
@@ -1653,7 +1665,8 @@ metadata:
 ",
     );
     let catalog = make_catalog(Managers::default(), Vec::new());
-    let discovery = discover(root, &catalog).expect("discover metadata annotations");
+    let discovery =
+        live_discovery::discover(root, &catalog).expect("discover metadata annotations");
     assert_eq!(discovery.dependencies.len(), 1);
     let occurrence = &discovery.dependencies[0].occurrences[0];
     assert_eq!(
@@ -1718,10 +1731,11 @@ annotations:
         ),
     ];
     for (chart, expected) in cases {
-        let case_dir = tempdir().expect("case tempdir");
+        let case_dir = tempfile::tempdir().expect("case tempdir");
         write(case_dir.path(), "app/Chart.yaml", chart);
         let catalog = make_catalog(Managers::default(), Vec::new());
-        let error = discover(case_dir.path(), &catalog).expect_err("invalid annotation rejected");
+        let error = live_discovery::discover(case_dir.path(), &catalog)
+            .expect_err("invalid annotation rejected");
         let text = error.to_string();
         assert!(text.contains("app/Chart.yaml"), "{expected}: {text}");
         assert!(text.contains(expected), "{expected}: {text}");
@@ -1730,7 +1744,7 @@ annotations:
 
 #[test]
 fn helm_values_recognizes_image_name_and_skips_image_proxy_and_structural_keys() {
-    let directory = tempdir().expect("tempdir");
+    let directory = tempfile::tempdir().expect("tempdir");
     let root = directory.path();
     write(
         root,
@@ -1748,7 +1762,7 @@ probeImage: ghcr.io/org/probe:v1.3.0
 ",
     );
     let catalog = make_catalog(Managers::default(), Vec::new());
-    let discovery = discover(root, &catalog).expect("discover values");
+    let discovery = live_discovery::discover(root, &catalog).expect("discover values");
     assert_eq!(
         discovery
             .dependencies

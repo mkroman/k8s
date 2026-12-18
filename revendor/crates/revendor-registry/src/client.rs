@@ -9,16 +9,15 @@ use std::time::Duration;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap};
 use reqwest::redirect::Policy;
 use reqwest::{Client as ReqwestClient, Response, StatusCode};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 use url::Url;
-use zeroize::Zeroize as _;
 
 use crate::auth::{self, BearerChallenge};
-use crate::error::{RegistryError, Result, sanitize_url, sanitize_value};
-use crate::http::{self, endpoint, parse_base_url};
-use crate::types::{OciDigest, RegistryRepository, ResolvedManifest, TagList, validate_tag};
+use crate::error::{self, RegistryError, Result};
+use crate::http;
+use crate::types::{self, OciDigest, RegistryRepository, ResolvedManifest, TagList};
 
 /// User agent sent with every registry request.
 const USER_AGENT: &str = concat!("revendor/", env!("CARGO_PKG_VERSION"));
@@ -52,8 +51,8 @@ const DOCKER_CONTENT_DIGEST: &str = "docker-content-digest";
 /// The client reads repository tags and resolves tags or digests to manifest
 /// digests. It never downloads image layers or blobs. Requests are sent over
 /// HTTPS using the repository's canonical registry host, or over the base URL
-/// configured with [`RegistryClient::with_base_url`] (intended for local test
-/// servers). Automatic redirects are disabled.
+/// configured with [`RegistryClient::try_new_with_base_url`] (intended for
+/// local test servers). Automatic redirects are disabled.
 ///
 /// Public requests start anonymously. When a registry replies with `401` and a
 /// `Bearer` challenge, the client fetches a token from the challenge's realm,
@@ -89,11 +88,12 @@ struct TokenKey {
 }
 
 impl TokenKey {
-    fn from_challenge(challenge: &BearerChallenge, scope: String) -> Self {
+    #[must_use]
+    fn from_challenge(challenge: &BearerChallenge, scope: &str) -> Self {
         Self {
             realm: challenge.realm.clone(),
             service: challenge.service.clone(),
-            scope,
+            scope: scope.to_owned(),
         }
     }
 }
@@ -125,6 +125,7 @@ struct TokenCache {
 }
 
 impl TokenCache {
+    #[must_use]
     fn new() -> Self {
         Self::default()
     }
@@ -170,6 +171,7 @@ impl TokenCache {
         )
     }
 
+    #[must_use]
     async fn get(&self, key: &TokenKey) -> Option<CachedToken> {
         self.tokens.lock().await.get(key).cloned()
     }
@@ -236,8 +238,22 @@ impl RegistryClient {
     ///
     /// Returns [`RegistryError`] when the HTTP client cannot be constructed,
     /// for example when the TLS backend cannot be initialised.
-    pub fn new() -> Result<Self> {
+    pub fn try_new() -> Result<Self> {
         Self::build(None)
+    }
+
+    /// Builds a client using each repository's own registry over HTTPS, kept
+    /// for backwards compatibility.
+    ///
+    /// Prefer [`RegistryClient::try_new`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError`] when the HTTP client cannot be constructed,
+    /// for example when the TLS backend cannot be initialised.
+    #[deprecated(note = "use RegistryClient::try_new instead")]
+    pub fn new() -> Result<Self> {
+        Self::try_new()
     }
 
     /// Builds a client that sends every request to `base_url`.
@@ -250,10 +266,24 @@ impl RegistryClient {
     ///
     /// Returns [`RegistryError`] when `base_url` is invalid or the HTTP client
     /// cannot be constructed.
-    pub fn with_base_url(base_url: impl Into<String>) -> Result<Self> {
-        let input: String = base_url.into();
-        let url = parse_base_url(&input)?;
+    pub fn try_new_with_base_url(base_url: &str) -> Result<Self> {
+        let url = http::parse_base_url(base_url)?;
         Self::build(Some(url))
+    }
+
+    /// Builds a client that sends every request to `base_url`, kept for
+    /// backwards compatibility.
+    ///
+    /// Prefer [`RegistryClient::try_new_with_base_url`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError`] when `base_url` is invalid or the HTTP client
+    /// cannot be constructed.
+    #[deprecated(note = "use RegistryClient::try_new_with_base_url instead")]
+    pub fn with_base_url(base_url: impl Into<String>) -> Result<Self> {
+        let base_url: String = base_url.into();
+        Self::try_new_with_base_url(&base_url)
     }
 
     /// Builds a client with a fixed HTTP configuration.
@@ -328,7 +358,7 @@ impl RegistryClient {
             });
         }
         let base = self.base_url_for(repository)?;
-        let mut url = endpoint(
+        let mut url = http::endpoint(
             &base,
             repository.repository(),
             &["tags", "list"],
@@ -351,7 +381,7 @@ impl RegistryClient {
             {
                 return Err(RegistryError::TagListNameMismatch {
                     expected: repository.repository().to_owned(),
-                    actual: sanitize_value(name),
+                    actual: error::sanitize_value(name),
                 });
             }
             let page_tags = parsed.tags.ok_or_else(|| RegistryError::MalformedTagList {
@@ -359,7 +389,7 @@ impl RegistryClient {
                 reason: "response did not include a tags array".to_owned(),
             })?;
             for tag in &page_tags {
-                validate_tag(tag)?;
+                types::validate_tag(tag)?;
             }
             tags.extend(page_tags);
             pages = pages.saturating_add(1);
@@ -399,7 +429,7 @@ impl RegistryClient {
         repository: &RegistryRepository,
         tag: &str,
     ) -> Result<ResolvedManifest> {
-        validate_tag(tag)?;
+        types::validate_tag(tag)?;
         self.resolve_manifest(repository, tag, None).await
     }
 
@@ -451,7 +481,7 @@ impl RegistryClient {
         }
         let value = format!("https://{}/", repository.registry());
         Url::parse(&value).map_err(|_| RegistryError::InvalidBaseUrl {
-            url: sanitize_url(&value),
+            url: error::sanitize_url(&value),
             reason: "registry cannot be used as an HTTPS URL".to_owned(),
         })
     }
@@ -464,7 +494,7 @@ impl RegistryClient {
         expected_digest: Option<&OciDigest>,
     ) -> Result<ResolvedManifest> {
         let base = self.base_url_for(repository)?;
-        let url = endpoint(
+        let url = http::endpoint(
             &base,
             repository.repository(),
             &["manifests", reference],
@@ -517,6 +547,8 @@ impl RegistryClient {
         url: &Url,
         accept: &str,
     ) -> Result<Response> {
+        use secrecy::ExposeSecret as _;
+
         let default_scope = format!("repository:{}:pull", repository.repository());
         let mut token = self
             .tokens
@@ -533,13 +565,10 @@ impl RegistryClient {
                 return Ok(response);
             }
             let challenge = auth::bearer_challenge(response.headers(), repository.repository())?;
-            let scope = challenge
-                .scope
-                .clone()
-                .unwrap_or_else(|| default_scope.clone());
-            let key = TokenKey::from_challenge(&challenge, scope.clone());
+            let scope = challenge.scope.as_deref().unwrap_or(default_scope.as_str());
+            let key = TokenKey::from_challenge(&challenge, scope);
             let fresh = self
-                .token_for_challenge(repository, &challenge, &scope, &key, token.as_ref())
+                .token_for_challenge(repository, &challenge, scope, &key, token.as_ref())
                 .await?;
             self.tokens
                 .remember_route(repository.registry(), &default_scope, key)
@@ -577,6 +606,9 @@ impl RegistryClient {
         challenge: &BearerChallenge,
         scope: &str,
     ) -> Result<SecretString> {
+        use secrecy::ExposeSecret as _;
+        use zeroize::Zeroize as _;
+
         let url = auth::token_url(repository.repository(), challenge, scope)?;
         let mut request = self.http.get(url.clone()).header(ACCEPT, TAGS_ACCEPT);
         if let Some(credentials) = &self.credentials {
@@ -615,7 +647,7 @@ impl RegistryClient {
                     .filter(|token| !token.expose_secret().is_empty())
             })
             .ok_or_else(|| RegistryError::MissingToken {
-                url: sanitize_url(url.as_str()),
+                url: error::sanitize_url(url.as_str()),
             })
     }
 }
@@ -672,17 +704,18 @@ fn digest_header(
             value: "<non-UTF-8>".to_owned(),
         })?;
     let value = text.trim();
-    let digest = value
-        .parse::<OciDigest>()
+    let digest: OciDigest = value
+        .parse()
         .map_err(|_| RegistryError::InvalidDigestHeader {
             repository: repository.repository().to_owned(),
             reference: reference.to_owned(),
-            value: sanitize_value(value),
+            value: error::sanitize_value(value),
         })?;
     Ok(Some(digest))
 }
 
 /// Extracts the media type essence from a `Content-Type` header.
+#[must_use]
 fn response_media_type(headers: &HeaderMap) -> Option<String> {
     let value = headers.get(CONTENT_TYPE)?.to_str().ok()?;
     let essence = value.split(';').next()?.trim();
@@ -726,7 +759,7 @@ fn status_error(
     url: &Url,
 ) -> RegistryError {
     let code = status.as_u16();
-    let sanitized = sanitize_url(url.as_str());
+    let sanitized = error::sanitize_url(url.as_str());
     let repository_name = repository.repository().to_owned();
     match code {
         404 => RegistryError::NotFound {
@@ -773,7 +806,7 @@ mod tests {
         assert!(!debug.contains("s3cret"), "{debug}");
         assert!(debug.contains("<redacted>"), "{debug}");
 
-        let client = RegistryClient::new()?.with_basic_auth("robot", "s3cret");
+        let client = RegistryClient::try_new()?.with_basic_auth("robot", "s3cret");
         let debug = format!("{client:?}");
         assert!(!debug.contains("robot"), "{debug}");
         assert!(!debug.contains("s3cret"), "{debug}");
@@ -786,7 +819,7 @@ mod tests {
         for url in ["http://registry.example", "https://registry.example/v2"] {
             assert!(
                 matches!(
-                    RegistryClient::with_base_url(url),
+                    RegistryClient::try_new_with_base_url(url),
                     Err(RegistryError::InvalidBaseUrl { .. })
                 ),
                 "base URL {url:?} must be rejected"
@@ -800,7 +833,7 @@ mod tests {
         fn assert_send<F: Future + Send>(_: F) {}
 
         assert_send_sync::<RegistryClient>();
-        let client = RegistryClient::new()?;
+        let client = RegistryClient::try_new()?;
         let repository = RegistryRepository::parse("ghcr.io/owner/app")?;
         let digest = OciDigest::parse(&format!("sha256:{}", "a".repeat(64)))?;
         assert_send(client.list_tags(&repository, 1));

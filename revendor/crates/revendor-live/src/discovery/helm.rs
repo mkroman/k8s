@@ -4,17 +4,19 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use revendor_core::path::basename;
+use revendor_core::path;
 use revendor_core::{Catalog, OccurrenceLocator, Representation};
 
-use super::observed::{observed_image, pin_policy};
-use super::tree;
-use super::{
-    Collector, DiscoveredOccurrence, DiscoveryError, oci_dependency, read_repository_text,
-};
 use crate::oci::OciReference;
-use crate::validation::is_control_or_line_break;
+use crate::validation;
 use crate::yaml::{BlockScalarStyle, NodeKind, ResolvedNode, YamlDocument, YamlError, YamlPath};
+
+use super::collector::{self, Collector};
+use super::error::DiscoveryError;
+use super::model::DiscoveredOccurrence;
+use super::observed;
+use super::scan;
+use super::tree;
 
 const ARTIFACT_HUB_PATHS: [&[&str]; 2] = [
     &["annotations", "artifacthub.io/images"],
@@ -33,7 +35,7 @@ pub(super) fn discover(
         if catalog.managers.is_path_excluded(file) {
             continue;
         }
-        let name = basename(file);
+        let name = path::basename(file);
         if name == "Chart.yaml" {
             discover_artifacthub(root, file, collector)?;
         } else if is_values_file(name) {
@@ -55,7 +57,7 @@ fn discover_artifacthub(
     file: &str,
     collector: &mut Collector,
 ) -> Result<(), DiscoveryError> {
-    let source = read_repository_text(root, file, "<document>")?;
+    let source = scan::read_repository_text(root, file, "<document>")?;
     let document = YamlDocument::parse(&source).map_err(|error| {
         DiscoveryError::diagnostic(
             file,
@@ -222,7 +224,7 @@ fn validate_artifacthub_entry_name(
 ) -> Result<(), DiscoveryError> {
     if entry_name.is_empty()
         || entry_name.trim() != entry_name
-        || entry_name.chars().any(is_control_or_line_break)
+        || entry_name.chars().any(validation::is_control_or_line_break)
     {
         return Err(DiscoveryError::diagnostic(
             file,
@@ -252,7 +254,7 @@ fn emit_artifacthub_entry(
     let Ok(reference) = OciReference::parse(image) else {
         return Ok(());
     };
-    let Some(pin) = pin_policy(&reference) else {
+    let Some(pin) = observed::pin_policy(&reference) else {
         return Ok(());
     };
     let artifact = valid_token(entry_name).then(|| entry_name.to_owned());
@@ -270,9 +272,9 @@ fn emit_artifacthub_entry(
         representation: Representation::Image,
         pin: Some(pin),
         artifact,
-        observed: observed_image(&reference, image.to_owned()),
+        observed: observed::observed_image(&reference, image.to_owned()),
     };
-    collector.add_occurrence(&oci_dependency(&reference), occurrence)
+    collector.add_occurrence(&collector::oci_dependency(&reference), occurrence)
 }
 
 fn valid_token(value: &str) -> bool {
@@ -287,7 +289,7 @@ fn discover_values_images(
     file: &str,
     collector: &mut Collector,
 ) -> Result<(), DiscoveryError> {
-    let source = read_repository_text(root, file, "<document>")?;
+    let source = scan::read_repository_text(root, file, "<document>")?;
     let document = YamlDocument::parse(&source).map_err(|error| {
         DiscoveryError::diagnostic(
             file,
@@ -295,14 +297,14 @@ fn discover_values_images(
             format!("invalid YAML in values file: {error}"),
         )
     })?;
-    for (path, scalar) in document.scalar_entries() {
-        if !interesting_image_path(&path) {
+    for entry in document.scalar_entries() {
+        if !interesting_image_path(&entry.path) {
             continue;
         }
-        let Ok(reference) = OciReference::parse(&scalar.value) else {
+        let Ok(reference) = OciReference::parse(&entry.scalar.value) else {
             continue;
         };
-        let Some(pin) = pin_policy(&reference) else {
+        let Some(pin) = observed::pin_policy(&reference) else {
             continue;
         };
         let occurrence = DiscoveredOccurrence {
@@ -310,14 +312,14 @@ fn discover_values_images(
             adapter: VALUES_IMAGE_ADAPTER.to_owned(),
             adapter_version: 1,
             locator: OccurrenceLocator::YamlScalar {
-                path: path.segments().to_vec(),
+                path: entry.path.segments().to_vec(),
             },
             representation: Representation::Image,
             pin: Some(pin),
             artifact: None,
-            observed: observed_image(&reference, scalar.value),
+            observed: observed::observed_image(&reference, entry.scalar.value),
         };
-        collector.add_occurrence(&oci_dependency(&reference), occurrence)?;
+        collector.add_occurrence(&collector::oci_dependency(&reference), occurrence)?;
     }
     Ok(())
 }
@@ -336,10 +338,9 @@ fn interesting_image_path(path: &YamlPath) -> bool {
     let Some(last) = segments.last() else {
         return false;
     };
-    if segments
-        .iter()
-        .any(|segment| segment.is_empty() || segment.chars().any(is_control_or_line_break))
-    {
+    if segments.iter().any(|segment| {
+        segment.is_empty() || segment.chars().any(validation::is_control_or_line_break)
+    }) {
         return false;
     }
     let lower = last.to_ascii_lowercase();

@@ -1,8 +1,9 @@
 //! Errors raised while talking to OCI registries.
 
-use std::fmt::{Debug, Formatter, Result as FmtResult, Write as _};
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 
 use reqwest::Error as ReqwestError;
+use serde_json::Error as JsonError;
 use thiserror::Error;
 use url::{ParseError, Url};
 
@@ -165,7 +166,7 @@ pub enum RegistryError {
         repository: String,
         /// Underlying JSON decode error.
         #[source]
-        source: serde_json::Error,
+        source: JsonError,
     },
     /// An HTTP request failed before a complete response was received.
     #[error("HTTP request failed: {0}")]
@@ -366,6 +367,7 @@ const MAX_VALUE_CHARS: usize = 96;
 /// Credential-like `userinfo@` prefixes, query strings, fragments, control
 /// characters and excessive length are removed so secrets such as
 /// `user:secret@host/repo` never reach logs or errors verbatim.
+#[must_use]
 pub(crate) fn sanitize_value(input: &str) -> String {
     let cleaned: String = input
         .chars()
@@ -384,7 +386,7 @@ pub(crate) fn sanitize_value(input: &str) -> String {
         bounded.push(character);
     }
     if characters.next().is_some() {
-        let _ = bounded.write_str("...");
+        bounded.push_str("...");
     }
     bounded
 }
@@ -403,6 +405,7 @@ impl From<ReqwestError> for RegistryError {
 /// Bearer challenges, pagination cursors and accidental embedded credentials
 /// must not reach logs or error messages, so every URL included in an error
 /// passes through this function first.
+#[must_use]
 pub(crate) fn sanitize_url(url: &str) -> String {
     if url.contains("://")
         && let Ok(mut parsed) = Url::parse(url)
@@ -418,6 +421,7 @@ pub(crate) fn sanitize_url(url: &str) -> String {
 }
 
 /// Best-effort redaction for strings that are not valid URLs.
+#[must_use]
 fn sanitize_unparsed(input: &str) -> String {
     let without_fragment = input.split('#').next().unwrap_or(input);
     let without_query = without_fragment
@@ -438,20 +442,20 @@ fn sanitize_unparsed(input: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{RegistryError, sanitize_url, sanitize_value};
+    use super::RegistryError;
 
     #[test]
     fn strips_credentials_query_and_fragment_from_urls() {
         assert_eq!(
-            sanitize_url("https://user:secret@example.com/v2/?token=secret#frag"),
+            super::sanitize_url("https://user:secret@example.com/v2/?token=secret#frag"),
             "https://example.com/v2/"
         );
         assert_eq!(
-            sanitize_url("https://registry.example/v2/library/nginx/tags/list?n=100&last=a"),
+            super::sanitize_url("https://registry.example/v2/library/nginx/tags/list?n=100&last=a"),
             "https://registry.example/v2/library/nginx/tags/list"
         );
         assert_eq!(
-            sanitize_url("https://example.invalid/path?signature=secret"),
+            super::sanitize_url("https://example.invalid/path?signature=secret"),
             "https://example.invalid/path"
         );
     }
@@ -459,15 +463,15 @@ mod tests {
     #[test]
     fn redacts_unparseable_inputs() {
         assert_eq!(
-            sanitize_url("http://user:secret@example.com/v2?x=1"),
+            super::sanitize_url("http://user:secret@example.com/v2?x=1"),
             "http://example.com/v2"
         );
         assert_eq!(
-            sanitize_url("user:secret@registry.example/repo"),
+            super::sanitize_url("user:secret@registry.example/repo"),
             "registry.example/repo"
         );
         assert_eq!(
-            sanitize_url("user:secret@https://registry.example/repo"),
+            super::sanitize_url("user:secret@https://registry.example/repo"),
             "https://registry.example/repo"
         );
     }
@@ -475,14 +479,17 @@ mod tests {
     #[test]
     fn sanitizes_values_and_bounds_length() {
         assert_eq!(
-            sanitize_value("user:secret@registry.example/repo?token=secret#frag"),
+            super::sanitize_value("user:secret@registry.example/repo?token=secret#frag"),
             "registry.example/repo"
         );
-        assert_eq!(sanitize_value("sha256:abc"), "sha256:abc");
+        assert_eq!(super::sanitize_value("sha256:abc"), "sha256:abc");
         let long = "a".repeat(200);
-        let sanitized = sanitize_value(&long);
+        let sanitized = super::sanitize_value(&long);
         assert_eq!(sanitized.chars().count(), 99);
-        assert!(sanitized.ends_with("..."));
+        assert!(
+            sanitized.ends_with("..."),
+            "sanitized value should end with an ellipsis: {sanitized}"
+        );
     }
 
     #[test]
@@ -490,7 +497,7 @@ mod tests {
         let error = RegistryError::Http {
             status: 500,
             repository: "library/nginx".to_owned(),
-            url: sanitize_url("https://user:secret@example.com/v2?token=secret"),
+            url: super::sanitize_url("https://user:secret@example.com/v2?token=secret"),
         };
         let message = error.to_string();
         assert!(!message.contains("secret"), "{message}");

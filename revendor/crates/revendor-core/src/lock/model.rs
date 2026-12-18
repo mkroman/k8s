@@ -82,14 +82,13 @@ impl Lock {
     /// Returns [`CoreError`] when the file cannot be read or parsed, or when
     /// the lock does not describe `component`.
     pub fn load(path: &Path, component: &str) -> CoreResult<Self> {
-        let text = std::fs::read_to_string(path).map_err(|source| CoreError::Read {
-            path: path.to_path_buf(),
+        let path = path.to_path_buf();
+        let text = std::fs::read_to_string(&path).map_err(|source| CoreError::Read {
+            path: path.clone(),
             source,
         })?;
-        let lock: Self = toml::from_str(&text).map_err(|source| CoreError::TomlRead {
-            path: path.to_path_buf(),
-            source,
-        })?;
+        let lock: Self =
+            toml::from_str(&text).map_err(|source| CoreError::TomlRead { path, source })?;
         lock.validate(component)?;
         Ok(lock)
     }

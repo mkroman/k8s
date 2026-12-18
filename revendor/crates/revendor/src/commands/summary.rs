@@ -33,6 +33,7 @@ pub(super) fn print_summary(plan: &ChangeSet) {
     }
 }
 
+#[must_use]
 const fn change_kind(change: &FileChange) -> &'static str {
     match change {
         FileChange::Write { .. } => "write",

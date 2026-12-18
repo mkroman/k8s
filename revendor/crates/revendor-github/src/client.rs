@@ -6,7 +6,7 @@ use std::process::Command;
 use reqwest::redirect::Policy;
 use reqwest::{Client as ReqwestClient, RequestBuilder};
 use revendor_fetch::CacheHandle;
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use zeroize::Zeroizing;
 
 use crate::error::Result;
@@ -73,12 +73,15 @@ impl Client {
     }
 
     /// Returns the token, if one was configured.
+    #[must_use]
     const fn token(&self) -> Option<&SecretString> {
         self.token.as_ref()
     }
 
     /// Adds authentication to an API request when a token is configured.
     pub(crate) fn authenticated(&self, request: RequestBuilder) -> RequestBuilder {
+        use secrecy::ExposeSecret as _;
+
         match self.token() {
             Some(token) => request.bearer_auth(token.expose_secret()),
             None => request,

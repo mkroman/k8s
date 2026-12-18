@@ -1,10 +1,9 @@
 //! Line-oriented image reference file adapter.
 
-use crate::edit::{EditOutcome, SpanEdit};
+use crate::adapters::staging;
+use crate::edit::{EditOutcome, Span, SpanEdit};
 use crate::error::LiveError;
 use crate::oci::{ImageUpdate, OciReference};
-
-use super::{apply_verified, stage_edits, updated_image};
 
 /// A request to update one active image reference line in a text file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +60,7 @@ pub fn image_ref_file(
         )
     })?;
     let locator = format!("line {}", line.number);
-    let after = updated_image(file, &locator, &current, &request.update)?;
+    let after = staging::updated_image(file, &locator, &current, &request.update)?;
     let replacement = match request.update {
         ImageUpdate::TagOnly { .. } => after.render_tag_only().map_err(|error| {
             LiveError::new(
@@ -81,13 +80,13 @@ pub fn image_ref_file(
             )
         })?,
     };
-    let span = crate::edit::Span::new(line.start + token.start, line.start + token.end);
+    let span = Span::new(line.start + token.start, line.start + token.end);
     let mut edits = Vec::new();
     if token.text != replacement {
         edits.push(SpanEdit::new(span, replacement.clone()));
     }
-    let edit_set = stage_edits(file, &locator, source, edits)?;
-    let edited = apply_verified(file, &locator, &edit_set)?;
+    let edit_set = staging::stage_edits(file, &locator, source, edits)?;
+    let edited = staging::apply_verified(file, &locator, &edit_set)?;
     verify_line(file, &locator, &edited, line.number, &replacement)?;
     Ok(EditOutcome {
         observed: ImageRefFileObserved {
@@ -101,17 +100,17 @@ pub fn image_ref_file(
 }
 
 #[derive(Debug, Clone, Copy)]
-struct SourceLine<'a> {
+struct SourceLine<'source> {
     number: usize,
     start: usize,
-    text: &'a str,
+    text: &'source str,
 }
 
 #[derive(Debug, Clone, Copy)]
-struct LineToken<'a> {
+struct LineToken<'source> {
     start: usize,
     end: usize,
-    text: &'a str,
+    text: &'source str,
 }
 
 fn split_lines(source: &str) -> Vec<SourceLine<'_>> {
@@ -268,7 +267,7 @@ fn verify_line(
 
 #[cfg(test)]
 mod tests {
-    use super::{ImageRefFileRequest, image_ref_file};
+    use super::ImageRefFileRequest;
     use crate::digest::Digest;
     use crate::oci::{ImageTag, ImageUpdate};
 
@@ -299,24 +298,24 @@ kindest/node:v1.37.0
             line: None,
             update: ImageUpdate::tag_only(tag("v1.38.0")),
         };
-        let outcome = image_ref_file(source, &request).expect("file edit");
+        let outcome = super::image_ref_file(source, &request).expect("file edit");
         assert_eq!(outcome.observed.line, 4);
         assert_eq!(outcome.observed.locator, "line 4");
         assert_eq!(outcome.apply().expect("apply"), expected);
 
         let crlf = "# pinned\r\nkindest/node:v1.37.0 # inline comment\r\n";
         let expected = "# pinned\r\nkindest/node:v1.38.0 # inline comment\r\n";
-        let outcome = image_ref_file(crlf, &request).expect("crlf edit");
+        let outcome = super::image_ref_file(crlf, &request).expect("crlf edit");
         assert_eq!(outcome.apply().expect("apply"), expected);
 
         let no_final_newline = "kindest/node:v1.37.0";
         let expected = "kindest/node:v1.38.0";
-        let outcome = image_ref_file(no_final_newline, &request).expect("no newline");
+        let outcome = super::image_ref_file(no_final_newline, &request).expect("no newline");
         assert_eq!(outcome.apply().expect("apply"), expected);
 
         let spaced = "  kindest/node:v1.37.0   # keep me\n";
         let expected = "  kindest/node:v1.38.0   # keep me\n";
-        let outcome = image_ref_file(spaced, &request).expect("spaced");
+        let outcome = super::image_ref_file(spaced, &request).expect("spaced");
         assert_eq!(outcome.apply().expect("apply"), expected);
     }
 
@@ -328,7 +327,7 @@ kindest/node:v1.37.0
             line: None,
             update: ImageUpdate::tag_and_digest(tag("v1.1.0"), digest(DIGEST_NEW)),
         };
-        let outcome = image_ref_file(source, &request).expect("tag+digest");
+        let outcome = super::image_ref_file(source, &request).expect("tag+digest");
         assert_eq!(
             outcome.apply().expect("apply"),
             format!("registry.example.com:5000/team/app:v1.1.0@{DIGEST_NEW}\n")
@@ -340,7 +339,7 @@ kindest/node:v1.37.0
             line: None,
             update: ImageUpdate::digest_only(digest(DIGEST_NEW)),
         };
-        let outcome = image_ref_file(&digest_source, &request).expect("digest-only");
+        let outcome = super::image_ref_file(&digest_source, &request).expect("digest-only");
         assert_eq!(
             outcome.apply().expect("apply"),
             format!("registry.example.com/team/app@{DIGEST_NEW}\n")
@@ -355,7 +354,7 @@ kindest/node:v1.37.0
             line: Some(3),
             update: ImageUpdate::tag_only(tag("v2.1")),
         };
-        let outcome = image_ref_file(source, &request).expect("line 3");
+        let outcome = super::image_ref_file(source, &request).expect("line 3");
         assert_eq!(outcome.observed.line, 3);
         assert_eq!(
             outcome.apply().expect("apply"),
@@ -367,7 +366,7 @@ kindest/node:v1.37.0
             line: None,
             update: ImageUpdate::tag_only(tag("v2.1")),
         };
-        let error = image_ref_file(source, &ambiguous).expect_err("ambiguous lines");
+        let error = super::image_ref_file(source, &ambiguous).expect_err("ambiguous lines");
         assert!(error.actual.contains("2 active lines"));
     }
 
@@ -379,11 +378,11 @@ kindest/node:v1.37.0
             update: ImageUpdate::tag_only(tag("v2.1")),
         };
         let empty = "# only a comment\n\n";
-        let error = image_ref_file(empty, &request).expect_err("no active lines");
+        let error = super::image_ref_file(empty, &request).expect_err("no active lines");
         assert_eq!(error.actual, "no active lines");
 
         let bad_ref = "kindest/node:${TAG}\n";
-        let error = image_ref_file(bad_ref, &request).expect_err("expression ref");
+        let error = super::image_ref_file(bad_ref, &request).expect_err("expression ref");
         assert!(error.actual.contains("expression"));
 
         let comment_line = ImageRefFileRequest {
@@ -391,7 +390,7 @@ kindest/node:v1.37.0
             line: Some(1),
             update: ImageUpdate::tag_only(tag("v2.1")),
         };
-        let error = image_ref_file("# comment\napp:v1\n", &comment_line)
+        let error = super::image_ref_file("# comment\napp:v1\n", &comment_line)
             .expect_err("explicit comment line rejected");
         assert_eq!(error.actual, "blank or comment line");
 
@@ -399,7 +398,7 @@ kindest/node:v1.37.0
             line: Some(9),
             ..request
         };
-        assert!(image_ref_file("app:v1\n", &out_of_range).is_err());
+        assert!(super::image_ref_file("app:v1\n", &out_of_range).is_err());
 
         let digest_denied = format!("app:v1@{DIGEST_OLD}\n");
         let request = ImageRefFileRequest {
@@ -407,7 +406,7 @@ kindest/node:v1.37.0
             line: None,
             update: ImageUpdate::tag_only(tag("v2")),
         };
-        let error = image_ref_file(&digest_denied, &request).expect_err("digest denied");
+        let error = super::image_ref_file(&digest_denied, &request).expect_err("digest denied");
         assert!(
             error
                 .actual

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use revendor_core::catalog::Component;
-use revendor_core::changeset;
+use revendor_core::changeset::{self, PreparedReleaseNote};
 use revendor_core::release::{ReleaseInfo, ReleaseNote};
 use revendor_core::version;
 use semver::Version;
@@ -19,6 +19,16 @@ pub(in crate::commands) struct CollectedReleaseNotes {
     pub(in crate::commands) rendered_notes: Vec<Option<String>>,
 }
 
+/// A release selected for inclusion in an update's notes.
+struct SelectedRelease {
+    version: Version,
+    release: ReleaseInfo,
+}
+
+/// Collects release notes between the current and target versions.
+///
+/// Upstream failures are reported as warnings and produce no notes.
+#[must_use]
 pub(in crate::commands) async fn release_notes(
     context: &Context,
     component: &Component,
@@ -42,7 +52,7 @@ pub(in crate::commands) async fn release_notes(
             return CollectedReleaseNotes::default();
         }
     };
-    let mut selected: Vec<(Version, ReleaseInfo)> = releases
+    let mut selected: Vec<SelectedRelease> = releases
         .into_iter()
         .filter(|release| !release.draft && !release.prerelease)
         .filter_map(|release| {
@@ -53,40 +63,41 @@ pub(in crate::commands) async fn release_notes(
             if current.is_some_and(|current| &version <= current) {
                 return None;
             }
-            Some((version, release))
+            Some(SelectedRelease { version, release })
         })
         .collect();
-    if !selected.iter().any(|(version, _)| version == target) {
+    if !selected.iter().any(|selected| &selected.version == target) {
         let tag = format!("{}{target}", component.tag_prefix);
         if let Ok(release) = source.release(&repository, &tag).await
             && let Some(version) = version::parse_tag(&release.tag, &component.tag_prefix)
         {
-            selected.push((version, release));
+            selected.push(SelectedRelease { version, release });
         }
     }
-    selected.sort_by(|left, right| right.0.cmp(&left.0));
-    let mut notes = Vec::with_capacity(selected.len());
-    let mut prepared = Vec::with_capacity(selected.len());
-    let mut issue_numbers = BTreeSet::new();
-    for (version, release) in selected {
+    selected.sort_by(|left, right| right.version.cmp(&left.version));
+    let mut notes: Vec<ReleaseNote> = Vec::with_capacity(selected.len());
+    let mut prepared: Vec<Option<PreparedReleaseNote>> = Vec::with_capacity(selected.len());
+    let mut issue_numbers: BTreeSet<u64> = BTreeSet::new();
+    for SelectedRelease { version, release } in selected {
         let body = release.body.filter(|body| !body.trim().is_empty());
         let prepared_note = body.as_deref().map(|body| {
             let prepared = changeset::prepare_release_note_body(body, &component.repository);
             issue_numbers.extend(prepared.issues().iter().copied());
             prepared
         });
+        let url = format!(
+            "https://github.com/{}/releases/tag/{}",
+            component.repository, release.tag
+        );
         notes.push(ReleaseNote {
             version: version.to_string(),
-            tag: release.tag.clone(),
-            url: format!(
-                "https://github.com/{}/releases/tag/{}",
-                component.repository, release.tag
-            ),
+            tag: release.tag,
+            url,
             body,
         });
         prepared.push(prepared_note);
     }
-    let verified_issues = if issue_numbers.is_empty() {
+    let verified_issues: BTreeSet<u64> = if issue_numbers.is_empty() {
         BTreeSet::new()
     } else {
         match source
@@ -100,7 +111,7 @@ pub(in crate::commands) async fn release_notes(
             }
         }
     };
-    let rendered_notes = prepared
+    let rendered_notes: Vec<Option<String>> = prepared
         .into_iter()
         .map(|prepared| {
             prepared.map(|prepared| prepared.finish(&component.repository, &verified_issues))

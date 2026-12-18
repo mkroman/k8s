@@ -1,5 +1,7 @@
 //! Process-wide state shared by the command implementations.
 
+use std::ffi::OsStr;
+use std::fs::{self, Metadata};
 use std::io::ErrorKind;
 use std::path::{Component as PathComponent, Path, PathBuf};
 use std::process::Command;
@@ -39,6 +41,11 @@ pub(crate) struct Context {
 
 impl Context {
     /// Loads the catalog and builds the upstream clients.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the catalog cannot be loaded, the cache cannot be
+    /// opened or the GitHub client cannot be created.
     pub(crate) fn load(cli: &Cli) -> Result<Self> {
         use miette::IntoDiagnostic as _;
 
@@ -107,6 +114,10 @@ impl Context {
     }
 
     /// Looks up a catalog component by name.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the catalog has no component with `name`.
     pub(crate) fn component(&self, name: &str) -> Result<&Component> {
         self.catalog
             .component(name)
@@ -114,6 +125,10 @@ impl Context {
     }
 
     /// Returns the planning base commit, defaulting to the local `HEAD`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `git rev-parse HEAD` cannot be run or fails.
     pub(crate) fn base(&self) -> Result<String> {
         if let Some(base) = &self.base {
             return Ok(base.clone());
@@ -132,6 +147,11 @@ impl Context {
     }
 
     /// Loads a component's lock, when it has one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the lock path escapes the repository or the lock
+    /// cannot be loaded.
     pub(crate) fn lock(&self, name: &str) -> Result<Option<Lock>> {
         use miette::IntoDiagnostic as _;
 
@@ -144,6 +164,11 @@ impl Context {
     }
 
     /// Loads a dependency's lock, when it has one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the lock path is unsafe or not a regular file, or
+    /// when the lock cannot be loaded.
     pub(crate) fn dependency_lock(&self, name: &str) -> Result<Option<DependencyLock>> {
         use miette::IntoDiagnostic as _;
 
@@ -164,16 +189,19 @@ impl Context {
 /// Resolves a repository-relative path without following symlinks.
 ///
 /// Returns `Ok(None)` when the path or one of its components does not exist.
+///
+/// # Errors
+///
 /// Returns an error when any component is a symlink, an intermediate component
 /// is not a directory, or the canonical path escapes `root`.
 pub(crate) fn resolve_repo_path_without_symlinks(
     root: &Path,
     relative: &str,
-) -> Result<Option<(PathBuf, std::fs::Metadata)>> {
+) -> Result<Option<(PathBuf, Metadata)>> {
     use miette::IntoDiagnostic as _;
 
     path::safe_join(root, relative).into_diagnostic()?;
-    let components: Vec<_> = Path::new(relative)
+    let components: Vec<&OsStr> = Path::new(relative)
         .components()
         .filter_map(|component| match component {
             PathComponent::Normal(part) => Some(part),
@@ -189,7 +217,7 @@ pub(crate) fn resolve_repo_path_without_symlinks(
     let mut current = root.to_path_buf();
     for (index, part) in components.iter().enumerate() {
         current.push(part);
-        let metadata = match std::fs::symlink_metadata(&current) {
+        let metadata = match fs::symlink_metadata(&current) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => {
@@ -208,9 +236,9 @@ pub(crate) fn resolve_repo_path_without_symlinks(
             ));
         }
         if index == last_index {
-            let canonical_root = std::fs::canonicalize(root)
+            let canonical_root = fs::canonicalize(root)
                 .map_err(|error| miette::miette!("cannot canonicalize repository root: {error}"))?;
-            let canonical_path = std::fs::canonicalize(&current).map_err(|error| {
+            let canonical_path = fs::canonicalize(&current).map_err(|error| {
                 miette::miette!("cannot canonicalize dependency lock path {relative}: {error}")
             })?;
             if !canonical_path.starts_with(&canonical_root) {
@@ -237,6 +265,10 @@ pub(crate) fn resolve_repo_path_without_symlinks(
 ///
 /// `--no-cache` wins over `--cache-dir`: the persistent store is not opened at
 /// all when caching is explicitly disabled.
+///
+/// # Errors
+///
+/// Returns an error when the persistent cache directory cannot be opened.
 fn cache_handle(cli: &Cli) -> Result<CacheHandle> {
     use miette::IntoDiagnostic as _;
 

@@ -9,7 +9,7 @@ use tempfile::TempDir;
 
 use super::{BuildOptions, UpdateSpec, Upstream};
 use crate::catalog::{Catalog, Component};
-use crate::changeset::{self, ChangeSet, ChangeSetError, FileChange, Unit, target_marker};
+use crate::changeset::{self, ChangeSet, ChangeSetError, FileChange, Unit};
 use crate::digest;
 use crate::error::{CoreError, Result};
 use crate::lock::{DigestKind, LOCK_FORMAT, Lock};
@@ -358,7 +358,7 @@ source = { kind = "release-asset", asset = "beta.yaml" }
     assert!(text.contains("beta-v1.1.0.yaml"));
     assert!(changeset.pr_body.contains("alpha"));
     assert!(changeset.pr_body.contains("beta"));
-    let marker = target_marker(&changeset.unit, [("beta", "1.1.0"), ("alpha", "1.1.0")]);
+    let marker = changeset::target_marker(&changeset.unit, [("beta", "1.1.0"), ("alpha", "1.1.0")]);
     assert!(changeset.pr_body.contains(&marker));
     assert_eq!(changeset.pr_body.matches("mise run lint:yaml").count(), 1);
     changeset::apply(root, &changeset).expect("apply");

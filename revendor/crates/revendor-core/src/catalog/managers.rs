@@ -40,7 +40,7 @@ impl Managers {
     /// leading dot-separated segment is matched against the `enable` patterns.
     #[must_use]
     pub fn is_enabled(&self, manager: &str) -> bool {
-        let manager_id = manager.split('.').next().unwrap_or(manager);
+        let manager_id = manager.split_once('.').map_or(manager, |(id, _)| id);
         self.enable.is_empty()
             || self
                 .enable
@@ -125,7 +125,7 @@ pub(crate) fn valid_dotted_id(value: &str) -> bool {
 mod tests {
     use super::Managers;
     use crate::catalog::CatalogError;
-    use crate::path::glob_match as path_glob_match;
+    use crate::path;
 
     #[test]
     fn empty_selection_enables_every_manager() {
@@ -164,27 +164,27 @@ mod tests {
 
     #[test]
     fn path_globs_handle_globstar_and_single_segment_wildcards() {
-        assert!(path_glob_match("**/foo", "foo"));
-        assert!(path_glob_match("**/foo", "a/foo"));
-        assert!(path_glob_match("**/foo", "a/b/foo"));
-        assert!(!path_glob_match("**/foo", "a/foobar"));
-        assert!(path_glob_match("foo/**", "foo/bar"));
-        assert!(path_glob_match("foo/**", "foo/bar/baz"));
-        assert!(!path_glob_match("foo/**", "foo"));
-        assert!(path_glob_match("a/**/b", "a/b"));
-        assert!(path_glob_match("a/**/b", "a/x/b"));
-        assert!(path_glob_match("a/**/b", "a/x/y/b"));
-        assert!(path_glob_match("**", "a/b/c"));
-        assert!(path_glob_match(
+        assert!(path::glob_match("**/foo", "foo"));
+        assert!(path::glob_match("**/foo", "a/foo"));
+        assert!(path::glob_match("**/foo", "a/b/foo"));
+        assert!(!path::glob_match("**/foo", "a/foobar"));
+        assert!(path::glob_match("foo/**", "foo/bar"));
+        assert!(path::glob_match("foo/**", "foo/bar/baz"));
+        assert!(!path::glob_match("foo/**", "foo"));
+        assert!(path::glob_match("a/**/b", "a/b"));
+        assert!(path::glob_match("a/**/b", "a/x/b"));
+        assert!(path::glob_match("a/**/b", "a/x/y/b"));
+        assert!(path::glob_match("**", "a/b/c"));
+        assert!(path::glob_match(
             "apps/*/values.yaml",
             "apps/demo/values.yaml"
         ));
-        assert!(!path_glob_match(
+        assert!(!path::glob_match(
             "apps/*/values.yaml",
             "apps/nested/demo/values.yaml"
         ));
-        assert!(path_glob_match("apps/?/values.yaml", "apps/a/values.yaml"));
-        assert!(!path_glob_match(
+        assert!(path::glob_match("apps/?/values.yaml", "apps/a/values.yaml"));
+        assert!(!path::glob_match(
             "apps/?/values.yaml",
             "apps/ab/values.yaml"
         ));
@@ -207,7 +207,10 @@ mod tests {
                 "apps/?/values.yaml".to_owned(),
             ],
         };
-        assert!(valid.validate().is_ok());
+        assert!(
+            valid.validate().is_ok(),
+            "valid manager and exclusion patterns must validate"
+        );
 
         for enable in [
             vec![String::new()],
@@ -273,7 +276,10 @@ mod tests {
             enable: vec!["helm-values".to_owned()],
             exclude_paths: vec!["helm-values".to_owned()],
         };
-        assert!(same_pattern_in_both_lists.validate().is_ok());
+        assert!(
+            same_pattern_in_both_lists.validate().is_ok(),
+            "the same pattern may appear once in each list"
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Observed values inferred from literal versions and OCI references.
 
 use revendor_core::{OccurrenceValue, PinPolicy};
+use semver::Version;
 
 use crate::oci::OciReference;
 
@@ -11,7 +12,7 @@ pub(super) fn infer_version(value: &str) -> Option<String> {
     if candidate.is_empty() {
         return None;
     }
-    semver::Version::parse(candidate).ok()?;
+    Version::parse(candidate).ok()?;
     Some(candidate.to_owned())
 }
 

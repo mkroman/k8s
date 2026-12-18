@@ -219,6 +219,7 @@ impl Client {
 ///
 /// A full commit id can never resolve to different bytes, so those entries are
 /// immutable. Tags and branches are re-resolved for every run.
+#[must_use]
 fn file_cache_entry(source: &RepositoryId, path: &str, rev: &str) -> (CacheKey, CachePolicy) {
     let policy = if is_full_commit_id(rev) {
         CachePolicy::Immutable
@@ -236,6 +237,7 @@ fn file_cache_entry(source: &RepositoryId, path: &str, rev: &str) -> (CacheKey, 
 }
 
 /// Returns whether `rev` is a full 40-character hexadecimal commit id.
+#[must_use]
 fn is_full_commit_id(rev: &str) -> bool {
     rev.len() == 40 && rev.bytes().all(|byte| byte.is_ascii_hexdigit())
 }

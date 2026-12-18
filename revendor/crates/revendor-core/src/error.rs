@@ -3,6 +3,7 @@
 use std::io::Error as IoError;
 use std::path::PathBuf;
 
+use globset::Error as GlobError;
 use serde_json::Error as JsonError;
 use thiserror::Error;
 use toml::de::Error as TomlDeError;
@@ -91,7 +92,7 @@ pub enum CoreError {
         pattern: String,
         /// Underlying glob parser error.
         #[source]
-        source: globset::Error,
+        source: GlobError,
     },
     /// An I/O operation failed without a more specific context.
     #[error("I/O error: {0}")]

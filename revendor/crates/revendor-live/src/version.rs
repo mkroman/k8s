@@ -2,11 +2,12 @@
 
 use std::cmp::Ordering;
 use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::str::FromStr;
 
 use semver::Version;
 use thiserror::Error;
 
-use crate::validation::contains_expression;
+use crate::validation;
 
 /// The sole placeholder accepted in a version format template.
 const VERSION_PLACEHOLDER: &str = "{version}";
@@ -23,6 +24,16 @@ pub struct VersionFormat {
 }
 
 impl VersionFormat {
+    /// Parses a format, kept as a compatibility alias for [`Self::try_new`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VersionFormatError`] when the template is invalid.
+    #[deprecated(note = "use VersionFormat::try_new instead")]
+    pub fn new(template: impl Into<String>) -> Result<Self, VersionFormatError> {
+        Self::try_new(template)
+    }
+
     /// Parses a format such as `v{version}` or `{version}-alpine`.
     ///
     /// # Errors
@@ -30,28 +41,18 @@ impl VersionFormat {
     /// Returns [`VersionFormatError`] when the template lacks exactly one
     /// `{version}` placeholder, contains other braces or template syntax, or
     /// has whitespace/control characters in its literal parts.
-    pub fn new(template: impl Into<String>) -> Result<Self, VersionFormatError> {
+    pub fn try_new(template: impl Into<String>) -> Result<Self, VersionFormatError> {
         let template: String = template.into();
-        let first = template.find(VERSION_PLACEHOLDER);
-        let last = template.rfind(VERSION_PLACEHOLDER);
-        match (first, last) {
-            (Some(index), Some(last_index)) if index == last_index => {}
-            _ => {
-                return Err(VersionFormatError::PlaceholderCount { template });
-            }
+        let Some(index) = template.find(VERSION_PLACEHOLDER) else {
+            return Err(VersionFormatError::PlaceholderCount { template });
+        };
+        if template.rfind(VERSION_PLACEHOLDER) != Some(index) {
+            return Err(VersionFormatError::PlaceholderCount { template });
         }
-        let index = template.find(VERSION_PLACEHOLDER).ok_or_else(|| {
-            VersionFormatError::PlaceholderCount {
-                template: template.clone(),
-            }
-        })?;
         let prefix = template[..index].to_owned();
         let suffix = template[index + VERSION_PLACEHOLDER.len()..].to_owned();
         validate_literal(&template, &prefix)?;
         validate_literal(&template, &suffix)?;
-        if template.contains('$') {
-            return Err(VersionFormatError::UnsupportedSyntax { template });
-        }
         Ok(Self {
             template,
             prefix,
@@ -142,6 +143,14 @@ impl Display for VersionFormat {
     }
 }
 
+impl FromStr for VersionFormat {
+    type Err = VersionFormatError;
+
+    fn from_str(template: &str) -> Result<Self, Self::Err> {
+        Self::try_new(template)
+    }
+}
+
 fn validate_literal(template: &str, literal: &str) -> Result<(), VersionFormatError> {
     if literal.contains('{')
         || literal.contains('}')
@@ -165,7 +174,7 @@ fn validate_version_token(token: &str) -> Result<(), VersionFormatError> {
     if token.is_empty() {
         return Err(invalid("version token is empty"));
     }
-    if contains_expression(token) {
+    if validation::contains_expression(token) {
         return Err(invalid("version token contains a template expression"));
     }
     if token
@@ -255,17 +264,17 @@ pub enum VersionFormatError {
 mod tests {
     use std::cmp::Ordering;
 
-    use super::{VersionFormat, compare_semver, parse_semver};
+    use super::VersionFormat;
 
     #[test]
     fn parses_and_renders_literal_prefixes_and_suffixes() {
-        let format = VersionFormat::new("v{version}").expect("format");
+        let format = VersionFormat::try_new("v{version}").expect("format");
         assert_eq!(format.prefix(), "v");
         assert_eq!(format.suffix(), "");
         assert_eq!(format.parse_value("v3.4.3").expect("token"), "3.4.3");
         assert_eq!(format.render("3.4.4").expect("rendered"), "v3.4.4");
 
-        let suffixed = VersionFormat::new("{version}-alpine").expect("format");
+        let suffixed = VersionFormat::try_new("{version}-alpine").expect("format");
         assert_eq!(
             suffixed.parse_value("1.2.3-alpine").expect("token"),
             "1.2.3"
@@ -286,7 +295,7 @@ mod tests {
             "v{version} ",
         ] {
             assert!(
-                VersionFormat::new(template).is_err(),
+                VersionFormat::try_new(template).is_err(),
                 "{template:?} must be rejected"
             );
         }
@@ -294,7 +303,7 @@ mod tests {
 
     #[test]
     fn rejects_expression_and_invalid_version_tokens() {
-        let format = VersionFormat::new("v{version}").expect("format");
+        let format = VersionFormat::try_new("v{version}").expect("format");
         assert!(format.render("${TAG}").is_err());
         assert!(format.render("${{ github.ref }}").is_err());
         assert!(format.render("1.2.3 extra").is_err());
@@ -304,15 +313,18 @@ mod tests {
 
     #[test]
     fn validates_and_compares_strict_semver() {
-        assert_eq!(parse_semver("1.2.3").expect("semver").to_string(), "1.2.3");
-        assert!(parse_semver("1.2").is_err());
-        assert!(parse_semver("01.2.3").is_err());
         assert_eq!(
-            compare_semver("1.2.3", "1.10.0").expect("compare"),
+            super::parse_semver("1.2.3").expect("semver").to_string(),
+            "1.2.3"
+        );
+        assert!(super::parse_semver("1.2").is_err());
+        assert!(super::parse_semver("01.2.3").is_err());
+        assert_eq!(
+            super::compare_semver("1.2.3", "1.10.0").expect("compare"),
             Ordering::Less
         );
         assert_eq!(
-            compare_semver("2.0.0-rc.1", "2.0.0").expect("compare"),
+            super::compare_semver("2.0.0-rc.1", "2.0.0").expect("compare"),
             Ordering::Less
         );
     }

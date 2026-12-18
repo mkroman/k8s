@@ -4,8 +4,11 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+use revendor_core::Catalog;
 use revendor_core::digest;
 use revendor_core::lock::{DigestKind, LOCK_FORMAT, Lock};
+use revendor_live::{DependencySourceSpec, DiscoveredDependency};
+use serde_json::Value;
 use tempfile::TempDir;
 
 const CATALOG: &str = r#"
@@ -114,7 +117,7 @@ result = "ok"
 }
 
 fn matching_lock(root: &Path) -> String {
-    let catalog = revendor_core::Catalog::load(root, "catalog.toml").expect("catalog loads");
+    let catalog = Catalog::load(root, "catalog.toml").expect("catalog loads");
     let discovery = revendor_live::discover(root, &catalog).expect("discovery succeeds");
     let dependency = discovery
         .dependencies
@@ -128,11 +131,11 @@ fn matching_lock(root: &Path) -> String {
 }
 
 fn orphan_dependency_lock(root: &Path) -> String {
-    let catalog = revendor_core::Catalog::load(root, "catalog.toml").expect("catalog loads");
-    let dependency = revendor_live::DiscoveredDependency {
+    let catalog = Catalog::load(root, "catalog.toml").expect("catalog loads");
+    let dependency = DiscoveredDependency {
         name: "ghost".to_owned(),
         description: None,
-        source: revendor_live::DependencySourceSpec::GitHubRelease {
+        source: DependencySourceSpec::GitHubRelease {
             repository: "owner/ghost".to_owned(),
             tag: "v{version}".to_owned(),
         },
@@ -196,14 +199,23 @@ fn assert_success(output: &Output) {
     );
 }
 
+fn assert_failure(output: &Output) {
+    assert!(
+        !output.status.success(),
+        "revendor unexpectedly succeeded: status={} stdout={:?} stderr={:?}",
+        output.status,
+        stdout(output),
+        stderr(output)
+    );
+}
+
 #[test]
 fn discover_supports_global_json_and_prints_human_summary() {
     let directory = fixture();
     for arguments in [["discover", "--json"], ["--json", "discover"]] {
         let output = run_revendor(directory.path(), &arguments);
         assert_success(&output);
-        let value: serde_json::Value =
-            serde_json::from_slice(&output.stdout).expect("discover JSON");
+        let value: Value = serde_json::from_slice(&output.stdout).expect("discover JSON");
         assert_eq!(value["dependencies"][0]["name"], "demo");
         assert_eq!(
             value["dependencies"][0]["occurrences"][0]["adapter"],
@@ -218,19 +230,44 @@ fn discover_supports_global_json_and_prints_human_summary() {
     let output = run_revendor(directory.path(), &["discover"]);
     assert_success(&output);
     let rendered = stdout(&output);
-    assert!(rendered.contains("dependency demo"));
-    assert!(rendered.contains("source: declaration github.release owner/demo (tag v{version})"));
-    assert!(rendered.contains("policy: max_bump=patch min_age=1h ready_after=5m"));
+    assert!(rendered.contains("dependency demo"), "{rendered}");
+    assert!(
+        rendered.contains("source: declaration github.release owner/demo (tag v{version})"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("policy: max_bump=patch min_age=1h ready_after=5m"),
+        "{rendered}"
+    );
     assert!(
         rendered
-            .contains("proofs: helm.render chart=charts/demo release=demo values=[values.yaml]")
+            .contains("proofs: helm.render chart=charts/demo release=demo values=[values.yaml]"),
+        "{rendered}"
     );
-    assert!(rendered.contains("requires_images: ghcr.io/owner/demo"));
-    assert!(rendered.contains("file: apps/demo/values.yaml"));
-    assert!(rendered.contains("locator: yaml-scalar image.tag"));
-    assert!(rendered.contains("adapter: helm.values.version@1"));
-    assert!(rendered.contains("representation: version pin: none"));
-    assert!(rendered.contains("observed: raw=1.2.3 version=1.2.3 tag=- digest=-"));
+    assert!(
+        rendered.contains("requires_images: ghcr.io/owner/demo"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("file: apps/demo/values.yaml"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("locator: yaml-scalar image.tag"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("adapter: helm.values.version@1"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("representation: version pin: none"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("observed: raw=1.2.3 version=1.2.3 tag=- digest=-"),
+        "{rendered}"
+    );
 }
 
 #[test]
@@ -261,7 +298,7 @@ source = { kind = "github.release", repository = "owner/demo", tag = "v{version}
 
     let output = run_revendor(directory.path(), &["discover", "--json"]);
     assert_success(&output);
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout).expect("discover JSON");
+    let value: Value = serde_json::from_slice(&output.stdout).expect("discover JSON");
     assert_eq!(value, serde_json::json!({ "dependencies": [] }));
 }
 
@@ -273,8 +310,7 @@ fn explain_prints_json_wrapper_human_policy_and_lock_details() {
     for arguments in [["explain", "demo", "--json"], ["--json", "explain", "demo"]] {
         let output = run_revendor(directory.path(), &arguments);
         assert_success(&output);
-        let value: serde_json::Value =
-            serde_json::from_slice(&output.stdout).expect("explain JSON");
+        let value: Value = serde_json::from_slice(&output.stdout).expect("explain JSON");
         assert_eq!(value["dependency"]["name"], "demo");
         assert_eq!(
             value["dependency"]["declarations"][0]["file"],
@@ -288,43 +324,81 @@ fn explain_prints_json_wrapper_human_policy_and_lock_details() {
     let output = run_revendor(directory.path(), &["explain", "demo"]);
     assert_success(&output);
     let rendered = stdout(&output);
-    assert!(rendered.contains("dependency demo"));
-    assert!(rendered.contains("source: declaration github.release owner/demo (tag v{version})"));
-    assert!(rendered.contains("policy defaults: max_bump=minor min_age=0s ready_after=10m"));
-    assert!(rendered.contains("policy overrides: max_bump=patch min_age=1h ready_after=5m"));
-    assert!(rendered.contains("policy effective: max_bump=patch min_age=1h ready_after=5m"));
+    assert!(rendered.contains("dependency demo"), "{rendered}");
+    assert!(
+        rendered.contains("source: declaration github.release owner/demo (tag v{version})"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("policy defaults: max_bump=minor min_age=0s ready_after=10m"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("policy overrides: max_bump=patch min_age=1h ready_after=5m"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("policy effective: max_bump=patch min_age=1h ready_after=5m"),
+        "{rendered}"
+    );
     assert!(
         rendered
-            .contains("proofs: helm.render chart=charts/demo release=demo values=[values.yaml]")
+            .contains("proofs: helm.render chart=charts/demo release=demo values=[values.yaml]"),
+        "{rendered}"
     );
-    assert!(rendered.contains("requires_images: ghcr.io/owner/demo"));
-    assert!(rendered.contains("locator: yaml-scalar image.tag"));
-    assert!(rendered.contains("representation: version pin: none"));
-    assert!(rendered.contains("lock: present (revendor/dependency-locks/demo.toml)"));
-    assert!(rendered.contains("version: 1.2.3 (tag v1.2.3)"));
-    assert!(rendered.contains(&format!(
-        "- app: ghcr.io/owner/demo:v1.2.3@sha256:{} kind=-",
-        "b".repeat(64)
-    )));
-    assert!(rendered.contains("- helm.render basis=chart result=ok"));
+    assert!(
+        rendered.contains("requires_images: ghcr.io/owner/demo"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("locator: yaml-scalar image.tag"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("representation: version pin: none"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("lock: present (revendor/dependency-locks/demo.toml)"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("version: 1.2.3 (tag v1.2.3)"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains(&format!(
+            "- app: ghcr.io/owner/demo:v1.2.3@sha256:{} kind=-",
+            "b".repeat(64)
+        )),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("- helm.render basis=chart result=ok"),
+        "{rendered}"
+    );
 
     fs::remove_file(directory.path().join("revendor/dependency-locks/demo.toml"))
         .expect("remove lock");
     let output = run_revendor(directory.path(), &["explain", "demo"]);
     assert_success(&output);
-    assert!(stdout(&output).contains("lock: missing (revendor/dependency-locks/demo.toml)"));
+    let missing = stdout(&output);
+    assert!(
+        missing.contains("lock: missing (revendor/dependency-locks/demo.toml)"),
+        "{missing}"
+    );
 
     let output = run_revendor(directory.path(), &["explain", "demo", "--json"]);
     assert_success(&output);
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout).expect("explain JSON");
-    assert!(value["lock"].is_null());
+    let value: Value = serde_json::from_slice(&output.stdout).expect("explain JSON");
+    assert!(value["lock"].is_null(), "lock should be absent: {value}");
 }
 
 #[test]
 fn explain_unknown_target_lists_available_dependencies() {
     let directory = fixture();
     let output = run_revendor(directory.path(), &["explain", "missing"]);
-    assert!(!output.status.success());
+    assert_failure(&output);
     let error = stderr(&output);
     assert!(error.contains("unknown dependency \"missing\""), "{error}");
     assert!(error.contains("available dependencies: demo"), "{error}");
@@ -353,7 +427,7 @@ source = { kind = "github.release", repository = "owner/demo", tag = "v{version}
     );
 
     let output = run_revendor(directory.path(), &["explain", "missing"]);
-    assert!(!output.status.success());
+    assert_failure(&output);
     let error = stderr(&output);
     assert!(error.contains("unknown dependency \"missing\""), "{error}");
     assert!(
@@ -453,7 +527,7 @@ fn check_rejects_dependency_lock_dir_equal_to_component_lock_dir() {
     );
 
     let output = run_revendor(directory.path(), &["check"]);
-    assert!(!output.status.success());
+    assert_failure(&output);
     let error = stderr(&output);
     assert!(
         error.contains("must differ from component lock_dir"),
@@ -508,7 +582,7 @@ fn check_declaration_only_catalog_rejects_orphan_and_malformed_component_locks()
         &orphan_component_lock("orphan"),
     );
     let output = run_revendor(directory.path(), &["check"]);
-    assert!(!output.status.success());
+    assert_failure(&output);
     let error = stderr(&output);
     assert!(error.contains("component=orphan"), "{error}");
     assert!(
@@ -524,7 +598,7 @@ fn check_declaration_only_catalog_rejects_orphan_and_malformed_component_locks()
         "not valid toml [[[",
     );
     let output = run_revendor(directory.path(), &["check"]);
-    assert!(!output.status.success());
+    assert_failure(&output);
     let error = stderr(&output);
     assert!(error.contains("component=malformed"), "{error}");
     assert!(error.contains("invalid TOML"), "{error}");
@@ -561,7 +635,11 @@ fn check_accepts_matching_lock_and_ignores_unaccepted_discovered_occurrences() {
     write_lock(directory.path(), "demo", &matching_lock(directory.path()));
     let output = run_revendor(directory.path(), &["check"]);
     assert_success(&output);
-    assert!(stdout(&output).contains("1 live dependencies, 1 dependency lock(s)"));
+    let rendered = stdout(&output);
+    assert!(
+        rendered.contains("1 live dependencies, 1 dependency lock(s)"),
+        "{rendered}"
+    );
     assert_eq!(stderr(&output), "");
 }
 
@@ -575,12 +653,13 @@ fn check_reports_lock_drift_and_missing_locked_occurrences() {
         "image:\n  tag: \"1.2.4\"\n",
     );
     let output = run_revendor(directory.path(), &["check"]);
-    assert!(!output.status.success());
+    assert_failure(&output);
     let error = stderr(&output);
     assert!(error.contains("dependency=demo"), "{error}");
     assert!(error.contains("drifted from discovery"), "{error}");
     assert!(error.contains("observed.raw"), "{error}");
-    assert!(stdout(&output).contains("issue(s) found"));
+    let rendered = stdout(&output);
+    assert!(rendered.contains("issue(s) found"), "{rendered}");
 
     write(
         directory.path(),
@@ -594,7 +673,7 @@ fn check_reports_lock_drift_and_missing_locked_occurrences() {
             .replace("apps/demo/values.yaml", "apps/missing/values.yaml"),
     );
     let output = run_revendor(directory.path(), &["check"]);
-    assert!(!output.status.success());
+    assert_failure(&output);
     let error = stderr(&output);
     assert!(
         error.contains("missing from discovered occurrences"),
@@ -648,21 +727,22 @@ fn check_reports_live_discovery_errors_as_issues() {
         "image:\n  tag: [unterminated\n",
     );
     let output = run_revendor(directory.path(), &["check"]);
-    assert!(!output.status.success());
+    assert_failure(&output);
     let error = stderr(&output);
     assert!(
         error.contains("live dependency discovery failed"),
         "{error}"
     );
     assert!(error.contains("apps/demo/values.yaml"), "{error}");
-    assert!(stdout(&output).contains("issue(s) found"));
+    let rendered = stdout(&output);
+    assert!(rendered.contains("issue(s) found"), "{rendered}");
 }
 
 #[test]
 fn check_reports_missing_declaration_lock_orphan_and_invalid_lock() {
     let directory = fixture();
     let output = run_revendor(directory.path(), &["check"]);
-    assert!(!output.status.success());
+    assert_failure(&output);
     let error = stderr(&output);
     assert!(error.contains("no dependency lock"), "{error}");
     assert!(
@@ -682,7 +762,7 @@ fn check_reports_missing_declaration_lock_orphan_and_invalid_lock() {
         &orphan_dependency_lock(directory.path()),
     );
     let output = run_revendor(directory.path(), &["check"]);
-    assert!(!output.status.success());
+    assert_failure(&output);
     let error = stderr(&output);
     assert!(error.contains("dependency=ghost"), "{error}");
     assert!(
@@ -698,7 +778,7 @@ fn check_reports_missing_declaration_lock_orphan_and_invalid_lock() {
     .expect("remove ghost lock");
     write_lock(directory.path(), "demo", "not valid toml [[[");
     let output = run_revendor(directory.path(), &["check"]);
-    assert!(!output.status.success());
+    assert_failure(&output);
     let error = stderr(&output);
     assert!(error.contains("dependency=demo"), "{error}");
     assert!(error.contains("dependency lock \"demo\""), "{error}");
@@ -745,7 +825,7 @@ fn check_rejects_malformed_recipe_hash() {
         &lock_with_recipe_hash("sha256:xyz"),
     );
     let output = run_revendor(directory.path(), &["check"]);
-    assert!(!output.status.success());
+    assert_failure(&output);
     let error = stderr(&output);
     assert!(error.contains("dependency=demo"), "{error}");
     assert!(error.contains("recipe_hash"), "{error}");
@@ -781,7 +861,8 @@ fn check_and_explain_reject_symlinked_dependency_lock_file_outside_root() {
     let error = stderr(&output);
     assert!(error.contains("symlink"), "{error}");
     assert!(!error.contains("EXTERNAL_MARKER"), "{error}");
-    assert!(!stdout(&output).contains("EXTERNAL_MARKER"));
+    let rendered = stdout(&output);
+    assert!(!rendered.contains("EXTERNAL_MARKER"), "{rendered}");
 
     let explain_cases: [&[&str]; 2] = [&["explain", "demo"], &["explain", "demo", "--json"]];
     for arguments in explain_cases {
@@ -793,7 +874,8 @@ fn check_and_explain_reject_symlinked_dependency_lock_file_outside_root() {
         let error = stderr(&output);
         assert!(error.contains("symlink"), "{error}");
         assert!(!error.contains("EXTERNAL_MARKER"), "{error}");
-        assert!(!stdout(&output).contains("EXTERNAL_MARKER"));
+        let rendered = stdout(&output);
+        assert!(!rendered.contains("EXTERNAL_MARKER"), "{rendered}");
     }
 }
 
@@ -823,7 +905,8 @@ fn check_and_explain_reject_symlinked_dependency_lock_directory_outside_root() {
     let error = stderr(&output);
     assert!(error.contains("symlink"), "{error}");
     assert!(!error.contains("EXTERNAL_MARKER"), "{error}");
-    assert!(!stdout(&output).contains("EXTERNAL_MARKER"));
+    let rendered = stdout(&output);
+    assert!(!rendered.contains("EXTERNAL_MARKER"), "{rendered}");
 
     let explain_cases: [&[&str]; 2] = [&["explain", "demo"], &["explain", "demo", "--json"]];
     for arguments in explain_cases {
@@ -835,6 +918,7 @@ fn check_and_explain_reject_symlinked_dependency_lock_directory_outside_root() {
         let error = stderr(&output);
         assert!(error.contains("symlink"), "{error}");
         assert!(!error.contains("EXTERNAL_MARKER"), "{error}");
-        assert!(!stdout(&output).contains("EXTERNAL_MARKER"));
+        let rendered = stdout(&output);
+        assert!(!rendered.contains("EXTERNAL_MARKER"), "{rendered}");
     }
 }

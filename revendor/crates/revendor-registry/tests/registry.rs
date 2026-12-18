@@ -2,9 +2,8 @@
 
 use std::collections::HashMap;
 use std::error::Error;
-use std::fmt::Write as _;
 use std::io;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use revendor_registry::{OciDigest, RegistryClient, RegistryError, RegistryRepository, TagList};
@@ -162,7 +161,7 @@ fn parse_request(buffer: &[u8]) -> Option<RecordedRequest> {
     let mut request_line = lines.next()?.split_whitespace();
     let method = request_line.next()?.to_owned();
     let target = request_line.next()?;
-    let mut headers = HashMap::new();
+    let mut headers: HashMap<String, String> = HashMap::new();
     for line in lines {
         if line.is_empty() {
             break;
@@ -172,7 +171,7 @@ fn parse_request(buffer: &[u8]) -> Option<RecordedRequest> {
         }
     }
     let url = Url::parse(&format!("http://mock.invalid{target}")).ok()?;
-    let query = url
+    let query: Vec<(String, String)> = url
         .query_pairs()
         .map(|(key, value)| (key.into_owned(), value.into_owned()))
         .collect();
@@ -185,6 +184,8 @@ fn parse_request(buffer: &[u8]) -> Option<RecordedRequest> {
 }
 
 async fn write_response(stream: &mut TcpStream, response: &MockResponse) -> io::Result<()> {
+    use std::fmt::Write as _;
+
     let reason = match response.status {
         200 => "OK",
         401 => "Unauthorized",
@@ -205,6 +206,39 @@ async fn write_response(stream: &mut TcpStream, response: &MockResponse) -> io::
     stream.write_all(head.as_bytes()).await?;
     stream.write_all(&response.body).await?;
     stream.flush().await
+}
+
+fn assert_manifest_accept(request: &RecordedRequest) -> Result<(), Box<dyn Error>> {
+    let accept = request
+        .header("accept")
+        .ok_or_else(|| io::Error::other("missing Accept header"))?;
+    for media_type in [
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.docker.distribution.manifest.list.v2+json",
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+    ] {
+        assert!(accept.contains(media_type), "{accept}");
+    }
+    Ok(())
+}
+
+fn assert_token_request(request: &RecordedRequest) {
+    assert_eq!(
+        request.header("accept"),
+        Some("application/json"),
+        "the token request should accept JSON"
+    );
+    assert_eq!(
+        request.query_value("service"),
+        Some("mock-registry"),
+        "the challenge service should be forwarded to the token endpoint"
+    );
+    assert_eq!(
+        request.query_value("scope"),
+        Some("repository:library/nginx:pull"),
+        "the challenge scope should be forwarded to the token endpoint"
+    );
 }
 
 #[tokio::test]
@@ -238,8 +272,8 @@ async fn resolves_tag_with_bearer_token_and_caches_it() -> Result<(), Box<dyn Er
         unexpected(&request.path)
     })
     .await;
-    let client =
-        RegistryClient::with_base_url(server.base_url())?.with_basic_auth("robot", "s3cret");
+    let client = RegistryClient::try_new_with_base_url(server.base_url())?
+        .with_basic_auth("robot", "s3cret");
     let debug = format!("{client:?}");
     assert!(!debug.contains("robot"), "{debug}");
     assert!(!debug.contains("s3cret"), "{debug}");
@@ -255,46 +289,47 @@ async fn resolves_tag_with_bearer_token_and_caches_it() -> Result<(), Box<dyn Er
 
     let second = client.resolve_tag(&repository, "v1.2.3").await?;
     assert_eq!(second, first);
-    assert_eq!(token_requests.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        token_requests.load(Ordering::SeqCst),
+        1,
+        "the bearer token should be fetched once and then cached"
+    );
 
     let requests = server.requests();
-    assert_eq!(requests.len(), 4);
-    assert!(requests.iter().all(|request| request.method == "GET"));
+    assert_eq!(
+        requests.len(),
+        4,
+        "each resolution should fetch the manifest once, with one extra challenge and token request"
+    );
+    assert!(
+        requests.iter().all(|request| request.method == "GET"),
+        "every registry request should use GET"
+    );
     assert_eq!(
         requests
             .iter()
             .filter(|request| request.path == "/token")
             .count(),
-        1
+        1,
+        "the token endpoint should be called once"
     );
     let manifest_requests: Vec<_> = requests
         .iter()
         .filter(|request| request.path.ends_with("/manifests/v1.2.3"))
         .collect();
-    assert_eq!(manifest_requests.len(), 3);
+    assert_eq!(
+        manifest_requests.len(),
+        3,
+        "the manifest should be requested for the challenge, retry, and cache miss"
+    );
     for request in &manifest_requests {
-        let accept = request
-            .header("accept")
-            .ok_or_else(|| io::Error::other("missing Accept header"))?;
-        for media_type in [
-            "application/vnd.oci.image.index.v1+json",
-            "application/vnd.docker.distribution.manifest.list.v2+json",
-            "application/vnd.oci.image.manifest.v1+json",
-            "application/vnd.docker.distribution.manifest.v2+json",
-        ] {
-            assert!(accept.contains(media_type), "{accept}");
-        }
+        assert_manifest_accept(request)?;
     }
     let token_request = requests
         .iter()
         .find(|request| request.path == "/token")
         .ok_or_else(|| io::Error::other("missing token request"))?;
-    assert_eq!(token_request.header("accept"), Some("application/json"));
-    assert_eq!(token_request.query_value("service"), Some("mock-registry"));
-    assert_eq!(
-        token_request.query_value("scope"),
-        Some("repository:library/nginx:pull")
-    );
+    assert_token_request(token_request);
     Ok(())
 }
 
@@ -318,7 +353,7 @@ async fn lists_tags_across_link_pages_and_reports_capped_incomplete() -> Result<
         }
     })
     .await;
-    let client = RegistryClient::with_base_url(server.base_url())?;
+    let client = RegistryClient::try_new_with_base_url(server.base_url())?;
     let repository = RegistryRepository::parse("ghcr.io/owner/app")?;
 
     let complete = client.list_tags(&repository, 5).await?;
@@ -331,17 +366,37 @@ async fn lists_tags_across_link_pages_and_reports_capped_incomplete() -> Result<
     );
     let capped = client.list_tags(&repository, 1).await?;
     assert_eq!(capped.tags, vec!["b".to_owned(), "a".to_owned()]);
-    assert!(!capped.complete);
+    assert!(
+        !capped.complete,
+        "a capped tag listing must report itself as incomplete"
+    );
 
     let requests = server.requests();
-    assert_eq!(requests.len(), 3);
-    assert_eq!(requests[0].query_value("n"), Some("100"));
-    assert_eq!(requests[1].query_value("last"), Some("b"));
-    assert_eq!(requests[2].query_value("last"), None);
+    assert_eq!(
+        requests.len(),
+        3,
+        "the complete listing and capped listing should each fetch their pages"
+    );
+    assert_eq!(
+        requests[0].query_value("n"),
+        Some("100"),
+        "the first page should request 100 tags"
+    );
+    assert_eq!(
+        requests[1].query_value("last"),
+        Some("b"),
+        "the next page should continue after the last returned tag"
+    );
+    assert_eq!(
+        requests[2].query_value("last"),
+        None,
+        "the capped listing should restart from the first page"
+    );
     assert!(
         requests
             .iter()
-            .all(|request| request.header("accept") == Some("application/json"))
+            .all(|request| request.header("accept") == Some("application/json")),
+        "every tag listing request should accept JSON"
     );
     Ok(())
 }
@@ -359,14 +414,17 @@ async fn rejects_unsafe_links_and_maps_status_errors() -> Result<(), Box<dyn Err
         _ => unexpected(&request.path),
     })
     .await;
-    let client = RegistryClient::with_base_url(server.base_url())?;
+    let client = RegistryClient::try_new_with_base_url(server.base_url())?;
 
     let evil = RegistryRepository::parse("ghcr.io/owner/evil")?;
     let error = client
         .list_tags(&evil, 2)
         .await
         .expect_err("foreign link must fail");
-    assert!(matches!(error, RegistryError::PaginationLink { .. }));
+    assert!(
+        matches!(error, RegistryError::PaginationLink { .. }),
+        "a foreign pagination link must be rejected"
+    );
     assert_eq!(
         server.requests().len(),
         1,
@@ -374,15 +432,22 @@ async fn rejects_unsafe_links_and_maps_status_errors() -> Result<(), Box<dyn Err
     );
 
     let missing = RegistryRepository::parse("ghcr.io/owner/missing")?;
-    assert!(matches!(
-        client.list_tags(&missing, 2).await,
-        Err(RegistryError::NotFound { .. })
-    ));
+    assert!(
+        matches!(
+            client.list_tags(&missing, 2).await,
+            Err(RegistryError::NotFound { .. })
+        ),
+        "a 404 response should map to a typed not-found error"
+    );
 
     let limited = RegistryRepository::parse("ghcr.io/owner/limited")?;
     match client.list_tags(&limited, 2).await {
         Err(RegistryError::RateLimited { retry_after, .. }) => {
-            assert_eq!(retry_after, Some(9));
+            assert_eq!(
+                retry_after,
+                Some(9),
+                "a numeric Retry-After header should be preserved"
+            );
         }
         other => panic!("expected RateLimited, got {other:?}"),
     }
@@ -424,7 +489,7 @@ async fn validates_tag_list_responses_fail_closed() -> Result<(), Box<dyn Error>
         _ => unexpected(&request.path),
     })
     .await;
-    let client = RegistryClient::with_base_url(server.base_url())?;
+    let client = RegistryClient::try_new_with_base_url(server.base_url())?;
 
     let invalid = RegistryRepository::parse("ghcr.io/owner/invalid")?;
     let error = client
@@ -454,10 +519,13 @@ async fn validates_tag_list_responses_fail_closed() -> Result<(), Box<dyn Error>
     }
 
     let nonarray = RegistryRepository::parse("ghcr.io/owner/nonarray")?;
-    assert!(matches!(
-        client.list_tags(&nonarray, 2).await,
-        Err(RegistryError::Json { .. })
-    ));
+    assert!(
+        matches!(
+            client.list_tags(&nonarray, 2).await,
+            Err(RegistryError::Json { .. })
+        ),
+        "a non-array tags field must fail JSON decoding"
+    );
 
     let mismatch = RegistryRepository::parse("ghcr.io/owner/mismatch")?;
     match client.list_tags(&mismatch, 2).await {
@@ -492,7 +560,7 @@ async fn prefers_body_media_type_and_falls_back_to_content_type() -> Result<(), 
         _ => unexpected(&request.path),
     })
     .await;
-    let client = RegistryClient::with_base_url(server.base_url())?;
+    let client = RegistryClient::try_new_with_base_url(server.base_url())?;
     let repository = RegistryRepository::parse("ghcr.io/owner/app")?;
 
     let index = client.resolve_tag(&repository, "index").await?;
@@ -534,7 +602,7 @@ async fn rejects_digest_mismatches_and_verifies_requested_digests() -> Result<()
         unexpected(&request.path)
     })
     .await;
-    let client = RegistryClient::with_base_url(server.base_url())?;
+    let client = RegistryClient::try_new_with_base_url(server.base_url())?;
     let repository = RegistryRepository::parse("ghcr.io/owner/app")?;
 
     let error = client
@@ -563,7 +631,7 @@ async fn rejects_digest_mismatches_and_verifies_requested_digests() -> Result<()
         Some("application/vnd.oci.image.index.v1+json")
     );
 
-    let other = other_digest.parse::<OciDigest>()?;
+    let other: OciDigest = other_digest.parse()?;
     let error = client.resolve_digest(&repository, &other).await;
     assert!(
         matches!(error, Err(RegistryError::DigestMismatch { .. })),
@@ -591,19 +659,23 @@ async fn retries_once_and_does_not_leak_tokens() -> Result<(), Box<dyn Error>> {
         unexpected(&request.path)
     })
     .await;
-    let client = RegistryClient::with_base_url(server.base_url())?;
+    let client = RegistryClient::try_new_with_base_url(server.base_url())?;
     let repository = RegistryRepository::parse("ghcr.io/owner/app")?;
     let error = client
         .resolve_tag(&repository, "v1")
         .await
         .expect_err("second 401 must fail");
-    assert!(matches!(
-        &error,
-        RegistryError::AccessDenied { status: 401, .. }
-    ));
+    assert!(
+        matches!(&error, RegistryError::AccessDenied { status: 401, .. }),
+        "a second 401 response should map to access denied"
+    );
     let message = error.to_string();
     assert!(!message.contains("tok-super-secret"), "{message}");
-    assert_eq!(token_requests.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        token_requests.load(Ordering::SeqCst),
+        1,
+        "the client must not retry the token endpoint after a second 401"
+    );
     let manifest_requests = server
         .requests()
         .into_iter()
@@ -617,7 +689,7 @@ async fn retries_once_and_does_not_leak_tokens() -> Result<(), Box<dyn Error>> {
 async fn refreshes_stale_cached_token_after_401_and_parses_compound_challenge()
 -> Result<(), Box<dyn Error>> {
     let token_requests = Arc::new(AtomicUsize::new(0));
-    let expired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let expired = Arc::new(AtomicBool::new(false));
     let token_counter = Arc::clone(&token_requests);
     let current_counter = Arc::clone(&token_requests);
     let expired_flag = Arc::clone(&expired);
@@ -648,7 +720,7 @@ async fn refreshes_stale_cached_token_after_401_and_parses_compound_challenge()
         unexpected(&request.path)
     })
     .await;
-    let client = RegistryClient::with_base_url(server.base_url())?;
+    let client = RegistryClient::try_new_with_base_url(server.base_url())?;
     let repository = RegistryRepository::parse("ghcr.io/owner/app")?;
 
     client.resolve_tag(&repository, "v1").await?;
@@ -697,17 +769,17 @@ async fn token_endpoint_errors_redact_basic_credentials() -> Result<(), Box<dyn 
         unexpected(&request.path)
     })
     .await;
-    let client =
-        RegistryClient::with_base_url(server.base_url())?.with_basic_auth("robot", "s3cret");
+    let client = RegistryClient::try_new_with_base_url(server.base_url())?
+        .with_basic_auth("robot", "s3cret");
     let repository = RegistryRepository::parse("ghcr.io/owner/app")?;
     let error = client
         .resolve_tag(&repository, "v1")
         .await
         .expect_err("token endpoint denial must fail");
-    assert!(matches!(
-        &error,
-        RegistryError::AccessDenied { status: 403, .. }
-    ));
+    assert!(
+        matches!(&error, RegistryError::AccessDenied { status: 403, .. }),
+        "a token endpoint 403 should map to access denied"
+    );
     for rendered in [error.to_string(), format!("{error:?}")] {
         assert!(!rendered.contains("robot"), "{rendered}");
         assert!(!rendered.contains("s3cret"), "{rendered}");
@@ -741,7 +813,7 @@ async fn concurrent_challenges_share_one_token_refresh() -> Result<(), Box<dyn E
         unexpected(&request.path)
     })
     .await;
-    let client = RegistryClient::with_base_url(server.base_url())?;
+    let client = RegistryClient::try_new_with_base_url(server.base_url())?;
     let repository = RegistryRepository::parse("ghcr.io/owner/app")?;
     let (left, right) = tokio::join!(
         client.resolve_tag(&repository, "v1"),

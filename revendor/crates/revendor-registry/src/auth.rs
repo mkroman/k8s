@@ -6,7 +6,7 @@ use reqwest::header::{HeaderMap, WWW_AUTHENTICATE};
 use url::Url;
 
 use crate::error::{RegistryError, Result};
-use crate::http::is_loopback_host;
+use crate::http;
 
 /// A parsed `Bearer` authentication challenge.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,22 +113,19 @@ fn parse_bearer(value: &str) -> std::result::Result<Option<BearerChallenge>, Str
             continue;
         }
         let Some(realm) = params
-            .get("realm")
-            .map(|value| value.trim())
+            .remove("realm")
+            .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty())
-            .map(str::to_owned)
         else {
             problem = Some("Bearer challenge is missing realm".to_owned());
             continue;
         };
         let service = params
-            .get("service")
-            .filter(|value| !value.trim().is_empty())
-            .cloned();
+            .remove("service")
+            .filter(|value| !value.trim().is_empty());
         let scope = params
-            .get("scope")
-            .filter(|value| !value.trim().is_empty())
-            .cloned();
+            .remove("scope")
+            .filter(|value| !value.trim().is_empty());
         return Ok(Some(BearerChallenge {
             realm,
             service,
@@ -145,14 +142,17 @@ struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
+    #[must_use]
     const fn new(input: &'a str) -> Self {
         Self { input, position: 0 }
     }
 
+    #[must_use]
     const fn is_end(&self) -> bool {
         self.position >= self.input.len()
     }
 
+    #[must_use]
     fn peek(&self) -> Option<u8> {
         self.input.as_bytes().get(self.position).copied()
     }
@@ -188,6 +188,7 @@ impl<'a> Cursor<'a> {
         }
     }
 
+    #[must_use]
     fn read_token(&mut self) -> String {
         let start = self.position;
         while self.peek().is_some_and(is_token_byte) {
@@ -231,6 +232,7 @@ impl<'a> Cursor<'a> {
 }
 
 /// Returns whether `byte` is an RFC token character.
+#[must_use]
 const fn is_token_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric()
         || matches!(
@@ -282,7 +284,8 @@ pub(crate) fn token_url(repository: &str, challenge: &BearerChallenge, scope: &s
             reason: "Bearer realm has no host".to_owned(),
         });
     };
-    let secure = url.scheme() == "https" || (url.scheme() == "http" && is_loopback_host(host));
+    let secure =
+        url.scheme() == "https" || (url.scheme() == "http" && http::is_loopback_host(host));
     if !secure {
         return Err(RegistryError::AuthChallenge {
             repository: repository.to_owned(),
@@ -305,7 +308,7 @@ mod tests {
 
     use reqwest::header::{HeaderMap, HeaderValue, WWW_AUTHENTICATE};
 
-    use super::{BearerChallenge, bearer_challenge, token_url};
+    use super::BearerChallenge;
     use crate::error::RegistryError;
 
     #[test]
@@ -317,7 +320,7 @@ mod tests {
                 "Bearer realm=\"https://auth.example/token\",service=\"registry.example\",scope=\"repository:owner/app:pull\"",
             ),
         );
-        let challenge = bearer_challenge(&headers, "owner/app")?;
+        let challenge = super::bearer_challenge(&headers, "owner/app")?;
         assert_eq!(challenge.realm, "https://auth.example/token");
         assert_eq!(challenge.service.as_deref(), Some("registry.example"));
         assert_eq!(
@@ -330,7 +333,7 @@ mod tests {
             WWW_AUTHENTICATE,
             HeaderValue::from_static("bearer realm=https://auth.example/token"),
         );
-        let challenge = bearer_challenge(&unquoted, "owner/app")?;
+        let challenge = super::bearer_challenge(&unquoted, "owner/app")?;
         assert_eq!(challenge.realm, "https://auth.example/token");
         assert_eq!(challenge.service, None);
         assert_eq!(challenge.scope, None);
@@ -346,7 +349,7 @@ mod tests {
         ] {
             let mut headers = HeaderMap::new();
             headers.insert(WWW_AUTHENTICATE, HeaderValue::from_str(header)?);
-            let challenge = bearer_challenge(&headers, "owner/app")?;
+            let challenge = super::bearer_challenge(&headers, "owner/app")?;
             assert_eq!(challenge.realm, "https://auth.example/token", "{header}");
             assert_eq!(
                 challenge.service.as_deref(),
@@ -367,7 +370,7 @@ mod tests {
                 "Bearer service=\"registry.example\", Bearer realm=\"https://auth.example/token\"",
             ),
         );
-        let challenge = bearer_challenge(&skipped_malformed, "owner/app")?;
+        let challenge = super::bearer_challenge(&skipped_malformed, "owner/app")?;
         assert_eq!(challenge.realm, "https://auth.example/token");
         Ok(())
     }
@@ -388,7 +391,7 @@ mod tests {
             );
             assert!(
                 matches!(
-                    bearer_challenge(&headers, "owner/app"),
+                    super::bearer_challenge(&headers, "owner/app"),
                     Err(RegistryError::AuthChallenge { .. })
                 ),
                 "header {value:?} must be rejected"
@@ -403,7 +406,7 @@ mod tests {
             service: Some("registry.example".to_owned()),
             scope: None,
         };
-        let url = token_url("owner/app", &challenge, "repository:owner/app:pull")?;
+        let url = super::token_url("owner/app", &challenge, "repository:owner/app:pull")?;
         assert_eq!(url.host_str(), Some("auth.example"));
         assert_eq!(url.path(), "/token");
         let query: Vec<(String, String)> = url
@@ -431,7 +434,7 @@ mod tests {
             };
             assert!(
                 matches!(
-                    token_url("owner/app", &challenge, "repository:owner/app:pull"),
+                    super::token_url("owner/app", &challenge, "repository:owner/app:pull"),
                     Err(RegistryError::AuthChallenge { .. })
                 ),
                 "realm {realm:?} must be rejected"
@@ -443,7 +446,10 @@ mod tests {
             service: None,
             scope: None,
         };
-        assert!(token_url("owner/app", &loopback, "repository:owner/app:pull").is_ok());
+        assert!(
+            super::token_url("owner/app", &loopback, "repository:owner/app:pull").is_ok(),
+            "a plain HTTP loopback realm should be accepted"
+        );
         Ok(())
     }
 }

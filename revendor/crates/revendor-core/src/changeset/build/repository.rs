@@ -4,8 +4,10 @@
 //! checked here before a single byte is written. [`stage`] collects the writes
 //! and deletes in apply order; [`crate::changeset::apply`] performs them.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{Error as IoError, ErrorKind};
 use std::path::Path;
 
 use semver::Version;
@@ -44,7 +46,7 @@ impl<'repository> Overlay<'repository> {
                 Some(bytes) => Ok(bytes.clone()),
                 None => Err(CoreError::Read {
                     path: path::safe_join(self.root, relative)?,
-                    source: std::io::Error::from(std::io::ErrorKind::NotFound),
+                    source: IoError::from(ErrorKind::NotFound),
                 }),
             };
         }
@@ -54,7 +56,7 @@ impl<'repository> Overlay<'repository> {
     fn read_text(&self, relative: &str) -> Result<String> {
         String::from_utf8(self.read_bytes(relative)?).map_err(|source| CoreError::Read {
             path: self.root.join(relative),
-            source: std::io::Error::new(std::io::ErrorKind::InvalidData, source),
+            source: IoError::new(ErrorKind::InvalidData, source),
         })
     }
 
@@ -80,7 +82,7 @@ impl<'repository> Overlay<'repository> {
             let full = path::safe_join(self.root, entry_path)?;
             let current = match fs::read(&full) {
                 Ok(bytes) => Some(bytes),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) if error.kind() == ErrorKind::NotFound => None,
                 Err(source) => return Err(CoreError::Read { path: full, source }),
             };
             match (entry, current) {
@@ -229,8 +231,8 @@ fn apply_edits(
     let mut edited: BTreeMap<String, String> = BTreeMap::new();
     for edit in &component.edits {
         let content = match edited.get(&edit.path) {
-            Some(content) => content.clone(),
-            None => view.read_text(&edit.path)?,
+            Some(content) => Cow::Borrowed(content.as_str()),
+            None => Cow::Owned(view.read_text(&edit.path)?),
         };
         let find = template::render(&edit.find, current_version, version);
         let replace = template::render(&edit.replace, current_version, version);

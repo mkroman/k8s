@@ -7,6 +7,7 @@ use thiserror::Error;
 /// Every adapter error names the file, the YAML locator or source location,
 /// what shape was expected, and the value or syntax that was actually observed.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[must_use]
 #[error("{file}: {locator}: expected {expected}, found {actual}")]
 pub struct LiveError {
     /// Repository-relative path of the file being edited.
@@ -21,7 +22,6 @@ pub struct LiveError {
 
 impl LiveError {
     /// Builds a diagnostic from its four required fields.
-    #[must_use]
     pub fn new(
         file: impl Into<String>,
         locator: impl Into<String>,

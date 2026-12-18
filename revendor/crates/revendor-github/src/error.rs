@@ -170,6 +170,7 @@ impl From<GithubError> for SourceError {
 /// Signed download URLs and API pagination parameters are not safe to put in
 /// logs or error messages, so every URL that reaches an error passes through
 /// this function first.
+#[must_use]
 pub(crate) fn sanitize_url(url: &str) -> String {
     Url::parse(url).map_or_else(
         |_| url.split(['?', '#']).next().unwrap_or(url).to_owned(),

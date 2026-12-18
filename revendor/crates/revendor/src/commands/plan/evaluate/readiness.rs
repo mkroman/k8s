@@ -19,6 +19,12 @@ pub(super) enum Readiness {
     NotReady(String),
 }
 
+/// Checks whether a candidate release is ready to be planned.
+///
+/// # Errors
+///
+/// Returns an error when parsing catalog durations, resolving a commit or
+/// checking a preflight tag fails.
 pub(super) async fn readiness(
     context: &Context,
     source: &dyn SourceClient,

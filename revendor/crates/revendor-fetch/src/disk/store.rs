@@ -78,6 +78,7 @@ impl DiskStore {
     }
 
     /// Returns the directory that holds every entry.
+    #[must_use]
     fn entries_dir(&self) -> PathBuf {
         self.root.join(ENTRIES_DIR)
     }

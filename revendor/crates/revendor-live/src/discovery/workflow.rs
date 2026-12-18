@@ -13,16 +13,17 @@ use revendor_core::{
     Catalog, OccurrenceLocator, PinPolicy, Representation, WorkflowEnvLayout, WorkflowScope,
 };
 
-use super::observed::{observed_image, observed_parts, pin_policy};
-use super::tree;
-use super::{
-    Collector, DependencySpec, DiscoveredOccurrence, DiscoveryError, oci_dependency,
-    read_repository_text,
-};
 use crate::digest::Digest;
 use crate::oci::{ImageTag, OciReference};
-use crate::validation::valid_env_name;
-use crate::yaml::{Node, YamlDocument};
+use crate::validation;
+use crate::yaml::{Mapping, Node, YamlDocument};
+
+use super::collector::{self, Collector, DependencySpec};
+use super::error::DiscoveryError;
+use super::model::DiscoveredOccurrence;
+use super::observed;
+use super::scan;
+use super::tree;
 
 const WORKFLOW_ENV_ADAPTER: &str = "github-actions.workflow.image-env";
 
@@ -36,7 +37,7 @@ pub(super) fn discover(
         if catalog.managers.is_path_excluded(file) || !is_workflow_file(file) {
             continue;
         }
-        let source = read_repository_text(root, file, "<document>")?;
+        let source = scan::read_repository_text(root, file, "<document>")?;
         let document = YamlDocument::parse(&source).map_err(|error| {
             DiscoveryError::diagnostic(
                 file,
@@ -103,7 +104,7 @@ fn discover_workflow(
     Ok(())
 }
 
-fn collect_job_scopes(file: &str, all_jobs: &crate::yaml::Mapping) -> Vec<JobScopes> {
+fn collect_job_scopes(file: &str, all_jobs: &Mapping) -> Vec<JobScopes> {
     let mut jobs_data = Vec::new();
     for job_entry in &all_jobs.entries {
         if job_entry.merge {
@@ -225,13 +226,13 @@ fn valid_scope_name(value: &str) -> bool {
     !value.trim().is_empty() && value.trim() == value && !value.chars().any(char::is_control)
 }
 
-struct EnvVar<'a> {
+struct EnvVar<'value> {
     name: String,
-    value: &'a str,
+    value: &'value str,
 }
 
-struct ParsedEnv<'a> {
-    vars: Vec<EnvVar<'a>>,
+struct ParsedEnv<'value> {
+    vars: Vec<EnvVar<'value>>,
 }
 
 fn parse_env(env_node: &Node) -> ParsedEnv<'_> {
@@ -243,7 +244,7 @@ fn parse_env(env_node: &Node) -> ParsedEnv<'_> {
         if entry.merge {
             continue;
         }
-        if !valid_env_name(&entry.key) {
+        if !validation::valid_env_name(&entry.key) {
             continue;
         }
         let Some(value) = tree::literal_scalar(&entry.value) else {
@@ -397,10 +398,10 @@ fn discover_repository_tag_digest(
             representation: Representation::Image,
             pin: Some(PinPolicy::TagAndDigest),
             artifact: None,
-            observed: observed_parts(raw, Some(tag.as_str()), Some(digest.as_str())),
+            observed: observed::observed_parts(raw, Some(tag.as_str()), Some(digest.as_str())),
         };
         candidates.push(PendingOccurrence {
-            spec: oci_dependency(&repository),
+            spec: collector::oci_dependency(&repository),
             occurrence,
         });
         consumed.insert(repository_var.name.clone());
@@ -463,10 +464,10 @@ fn discover_image_digest(
             representation: Representation::Image,
             pin: Some(pin),
             artifact: None,
-            observed: observed_parts(raw, tag, Some(digest.as_str())),
+            observed: observed::observed_parts(raw, tag, Some(digest.as_str())),
         };
         candidates.push(PendingOccurrence {
-            spec: oci_dependency(&reference),
+            spec: collector::oci_dependency(&reference),
             occurrence,
         });
         consumed.insert(image_var.name.clone());
@@ -492,7 +493,7 @@ fn discover_inline_images(
         let Ok(reference) = OciReference::parse(var.value) else {
             continue;
         };
-        let Some(pin) = pin_policy(&reference) else {
+        let Some(pin) = observed::pin_policy(&reference) else {
             continue;
         };
         let occurrence = DiscoveredOccurrence {
@@ -508,10 +509,10 @@ fn discover_inline_images(
             representation: Representation::Image,
             pin: Some(pin),
             artifact: None,
-            observed: observed_image(&reference, var.value.to_owned()),
+            observed: observed::observed_image(&reference, var.value.to_owned()),
         };
         candidates.push(PendingOccurrence {
-            spec: oci_dependency(&reference),
+            spec: collector::oci_dependency(&reference),
             occurrence,
         });
     }

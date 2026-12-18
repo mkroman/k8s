@@ -1,12 +1,18 @@
 //! The `explain` command.
 
-use miette::Result;
+use miette::{Report, Result};
 use revendor_core::DependencyLock;
+use revendor_live::Discovery;
 
 use super::live;
 use crate::context::Context;
 
 /// Discovers live dependencies and explains one dependency and its lock.
+///
+/// # Errors
+///
+/// Returns an error when discovery, loading the dependency lock or JSON
+/// serialization fails.
 pub(super) fn run(context: &Context, target: &str, json: bool) -> Result<i32> {
     use miette::IntoDiagnostic as _;
 
@@ -44,17 +50,17 @@ pub(super) fn run(context: &Context, target: &str, json: bool) -> Result<i32> {
     Ok(0)
 }
 
-fn unknown_dependency_error(target: &str, discovery: &revendor_live::Discovery) -> miette::Report {
+fn unknown_dependency_error(target: &str, discovery: &Discovery) -> Report {
     if discovery.dependencies.is_empty() {
         return miette::miette!(
             "unknown dependency {target:?}; no live dependencies were discovered"
         );
     }
-    let available = discovery
+    let available: Vec<&str> = discovery
         .dependencies
         .iter()
         .map(|dependency| dependency.name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
+        .collect();
+    let available = available.join(", ");
     miette::miette!("unknown dependency {target:?}; available dependencies: {available}")
 }

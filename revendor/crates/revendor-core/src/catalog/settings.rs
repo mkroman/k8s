@@ -114,8 +114,10 @@ const fn default_release_pages() -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{DependencyBump, DependencySettings, Settings};
+    use serde::Deserialize;
     use toml::de::Error;
+
+    use super::{DependencyBump, DependencySettings, Settings};
 
     #[test]
     fn fills_missing_settings_from_defaults() -> Result<(), Error> {
@@ -136,7 +138,7 @@ mod tests {
 
     #[test]
     fn reads_dependency_settings() -> Result<(), Error> {
-        #[derive(serde::Deserialize)]
+        #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Root {
             #[serde(default)]
@@ -161,6 +163,9 @@ ready_after = "30m"
     fn rejects_unknown_dependency_settings() {
         let result: Result<DependencySettings, Error> =
             toml::from_str("max_bump = \"minor\"\nextra = true\n");
-        assert!(result.is_err());
+        assert!(
+            result.is_err(),
+            "unknown dependency setting fields must be rejected"
+        );
     }
 }

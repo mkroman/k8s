@@ -49,28 +49,26 @@ pub(crate) fn is_single_line_token(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_single_line_token, valid_env_name};
-
     #[test]
     fn accepts_single_line_tokens_and_rejects_whitespace_separators_and_controls() {
-        assert!(is_single_line_token("ghcr.io/org/app:v1.2.3"));
-        assert!(is_single_line_token("caf\u{e9}:v1"));
-        assert!(!is_single_line_token(""));
-        assert!(!is_single_line_token(" "));
-        assert!(!is_single_line_token("a b"));
-        assert!(!is_single_line_token("line\u{2028}separator"));
-        assert!(!is_single_line_token("paragraph\u{2029}separator"));
-        assert!(!is_single_line_token("line\nbreak"));
-        assert!(!is_single_line_token("control\u{0007}character"));
+        assert!(super::is_single_line_token("ghcr.io/org/app:v1.2.3"));
+        assert!(super::is_single_line_token("caf\u{e9}:v1"));
+        assert!(!super::is_single_line_token(""));
+        assert!(!super::is_single_line_token(" "));
+        assert!(!super::is_single_line_token("a b"));
+        assert!(!super::is_single_line_token("line\u{2028}separator"));
+        assert!(!super::is_single_line_token("paragraph\u{2029}separator"));
+        assert!(!super::is_single_line_token("line\nbreak"));
+        assert!(!super::is_single_line_token("control\u{0007}character"));
     }
 
     #[test]
     fn validates_workflow_env_names() {
         for valid in ["IMAGE", "CURL_IMAGE", "_X", "lower_1"] {
-            assert!(valid_env_name(valid), "{valid}");
+            assert!(super::valid_env_name(valid), "{valid}");
         }
         for invalid in ["", "1IMAGE", "CURL-IMAGE", "BAD IMAGE", "IMAGE\n"] {
-            assert!(!valid_env_name(invalid), "{invalid}");
+            assert!(!super::valid_env_name(invalid), "{invalid}");
         }
     }
 }

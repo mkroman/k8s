@@ -76,6 +76,13 @@ pub(in crate::commands) async fn fetch_cached(
     fetch(source.as_ref(), component, version, tag).await
 }
 
+/// Fetches an upstream release through a source client.
+///
+/// # Errors
+///
+/// Returns an error when the release, its asset or file blob cannot be
+/// resolved or downloaded, or when the downloaded bytes do not match their
+/// digest.
 pub(in crate::commands) async fn fetch(
     source: &dyn SourceClient,
     component: &Component,
@@ -105,15 +112,15 @@ pub(in crate::commands) async fn fetch(
                 .download_asset(&repository, &asset_id, MAX_ASSET_BYTES)
                 .await
                 .into_diagnostic()?;
-            let digest = info.digest.as_ref().map_or_else(
-                || format!("sha256:{}", digest::sha256_hex(&bytes)),
-                Clone::clone,
+            let (digest, digest_kind) = info.digest.as_ref().map_or_else(
+                || {
+                    (
+                        format!("sha256:{}", digest::sha256_hex(&bytes)),
+                        DigestKind::Computed,
+                    )
+                },
+                |digest| (digest.clone(), DigestKind::Asset),
             );
-            let digest_kind = if info.digest.is_some() {
-                DigestKind::Asset
-            } else {
-                DigestKind::Computed
-            };
             let commit = source
                 .resolve_commit(&repository, tag)
                 .await

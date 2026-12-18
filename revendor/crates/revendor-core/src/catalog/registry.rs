@@ -45,10 +45,8 @@ impl Catalog {
             path: path.clone(),
             source,
         })?;
-        let catalog: Self = toml::from_str(&text).map_err(|source| CoreError::TomlRead {
-            path: path.clone(),
-            source,
-        })?;
+        let catalog: Self =
+            toml::from_str(&text).map_err(|source| CoreError::TomlRead { path, source })?;
         catalog.validate()?;
         Ok(catalog)
     }
@@ -168,7 +166,8 @@ impl Catalog {
                 .into());
             }
             let mut members = BTreeSet::new();
-            for member in group.components.iter().chain(&group.dependencies) {
+            let group_members = group.components.iter().chain(&group.dependencies);
+            for member in group_members {
                 if !members.insert(member.as_str()) {
                     return Err(CatalogError::DuplicateGroupMember {
                         group: group.name.clone(),
@@ -254,7 +253,8 @@ impl Catalog {
 
 #[cfg(test)]
 mod tests {
-    use crate::catalog::Catalog;
+    use crate::catalog::{Catalog, CatalogError, DependencyBump};
+    use crate::error::CoreError;
 
     const MINIMAL: &str = r#"
 [[components]]
@@ -369,7 +369,7 @@ exclude_paths = ["renovate/**", "**/testdata/**"]
         assert!(!catalog.managers.is_path_excluded("apps/demo/values.yaml"));
         assert_eq!(
             catalog.settings.dependencies.max_bump,
-            crate::catalog::DependencyBump::Patch
+            DependencyBump::Patch
         );
 
         let bad_manager = text.replace("helm-*", "helm values");
@@ -387,9 +387,6 @@ exclude_paths = ["renovate/**", "**/testdata/**"]
 
     #[test]
     fn rejects_invalid_dependency_lock_dir() {
-        use crate::catalog::CatalogError;
-        use crate::error::CoreError;
-
         let valid: Catalog = toml::from_str(MINIMAL).expect("catalog parses");
         valid.validate().expect("default lock dir validates");
 
@@ -436,8 +433,8 @@ exclude_paths = ["renovate/**", "**/testdata/**"]
         assert!(
             matches!(
                 catalog.validate(),
-                Err(crate::error::CoreError::Catalog(
-                    crate::catalog::CatalogError::InvalidDeclarationFile { .. }
+                Err(CoreError::Catalog(
+                    CatalogError::InvalidDeclarationFile { .. }
                 ))
             ),
             "non-normalized duplicate declaration path must be rejected"
@@ -573,9 +570,6 @@ name = "empty"
 
     #[test]
     fn validates_group_membership() {
-        use crate::catalog::CatalogError;
-        use crate::error::CoreError;
-
         let second = r#"
 [[components]]
 name = "other"

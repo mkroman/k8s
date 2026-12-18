@@ -86,6 +86,7 @@ pub(super) fn source_label(source: &DependencySourceSpec) -> String {
     }
 }
 
+#[must_use]
 fn core_source_label(source: &DependencySource) -> String {
     match source {
         DependencySource::GitHubRelease { repository, tag } => {
@@ -118,10 +119,12 @@ pub(super) fn locator_label(locator: &OccurrenceLocator) -> String {
     }
 }
 
+#[must_use]
 fn path_label(path: &[String]) -> String {
     YamlPath::new(path.iter().cloned()).to_string()
 }
 
+#[must_use]
 fn workflow_scope_label(scope: &WorkflowScope) -> String {
     match scope {
         WorkflowScope::Workflow {} => "workflow".to_owned(),
@@ -130,6 +133,7 @@ fn workflow_scope_label(scope: &WorkflowScope) -> String {
     }
 }
 
+#[must_use]
 fn workflow_layout_label(layout: &WorkflowEnvLayout) -> String {
     match layout {
         WorkflowEnvLayout::Inline { env } => format!("inline({env})"),
@@ -214,7 +218,7 @@ pub(super) fn defaults_policy_label(defaults: &DependencySettings) -> String {
 /// Formats the overrides explicitly configured by a dependency.
 #[must_use]
 pub(super) fn overrides_policy_label(dependency: &DiscoveredDependency) -> String {
-    let mut fields = Vec::new();
+    let mut fields: Vec<String> = Vec::new();
     if let Some(bump) = dependency.max_bump {
         fields.push(format!("max_bump={}", bump.as_str()));
     }
@@ -356,18 +360,13 @@ fn write_proof(output: &mut String, proof: &DependencyProofLock) {
 #[cfg(test)]
 mod tests {
     use revendor_core::{
-        DependencyBump, DependencyLock, DependencyOccurrenceLock, DependencySettings,
-        DependencySource, OccurrenceLocator, OccurrenceValue, PinPolicy, ProofConfig,
-        Representation, WorkflowEnvLayout, WorkflowScope,
+        DependencyArtifactLock, DependencyBump, DependencyLock, DependencyOccurrenceLock,
+        DependencyProofLock, DependencySettings, DependencySource, OccurrenceLocator,
+        OccurrenceValue, PinPolicy, ProofConfig, Representation, WorkflowEnvLayout, WorkflowScope,
     };
     use revendor_live::{
         DependencySourceSpec, DiscoveredDeclaration, DiscoveredDependency, DiscoveredOccurrence,
         Discovery,
-    };
-
-    use super::{
-        defaults_policy_label, effective_policy_label, locator_label, observed_label,
-        overrides_policy_label, render_discovery, render_explanation, source_label,
     };
 
     fn occurrence(
@@ -432,8 +431,12 @@ mod tests {
 
     #[test]
     fn renders_empty_discovery_clearly() {
-        let rendered = render_discovery(&Discovery::default(), &DependencySettings::default());
-        assert_eq!(rendered, "no live dependencies discovered\n");
+        let rendered =
+            super::render_discovery(&Discovery::default(), &DependencySettings::default());
+        assert_eq!(
+            rendered, "no live dependencies discovered\n",
+            "empty discovery should render a clear message"
+        );
     }
 
     #[test]
@@ -467,26 +470,52 @@ mod tests {
         let discovery = Discovery {
             dependencies: vec![dependency(), second],
         };
-        let rendered = render_discovery(&discovery, &DependencySettings::default());
+        let rendered = super::render_discovery(&discovery, &DependencySettings::default());
         let alpha = rendered.find("dependency alpha").expect("alpha summary");
         let demo = rendered.find("dependency demo").expect("demo summary");
-        assert!(alpha < demo);
-        assert!(rendered.contains("source: oci.image ghcr.io/owner/alpha"));
-        assert!(rendered.contains("policy: max_bump=minor min_age=0s ready_after=10m"));
+        assert!(alpha < demo, "alpha should sort before demo: {rendered}");
         assert!(
-            rendered.contains("source: declaration github.release owner/demo (tag v{version})")
+            rendered.contains("source: oci.image ghcr.io/owner/alpha"),
+            "{rendered}"
         );
-        assert!(rendered.contains("policy: max_bump=patch min_age=1h ready_after=5m"));
+        assert!(
+            rendered.contains("policy: max_bump=minor min_age=0s ready_after=10m"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("source: declaration github.release owner/demo (tag v{version})"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("policy: max_bump=patch min_age=1h ready_after=5m"),
+            "{rendered}"
+        );
         assert!(
             rendered.contains(
                 "proofs: helm.render chart=charts/demo release=demo values=[values.yaml]"
-            )
+            ),
+            "{rendered}"
         );
-        assert!(rendered.contains("requires_images: ghcr.io/owner/demo"));
-        assert!(rendered.contains("locator: yaml-scalar image.tag"));
-        assert!(rendered.contains("adapter: helm.chart.app-version@1"));
-        assert!(rendered.contains("representation: version pin: none"));
-        assert!(rendered.contains("observed: raw=1.2.3 version=1.2.3 tag=- digest=-"));
+        assert!(
+            rendered.contains("requires_images: ghcr.io/owner/demo"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("locator: yaml-scalar image.tag"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("adapter: helm.chart.app-version@1"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("representation: version pin: none"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("observed: raw=1.2.3 version=1.2.3 tag=- digest=-"),
+            "{rendered}"
+        );
     }
 
     #[test]
@@ -494,15 +523,15 @@ mod tests {
         let defaults = DependencySettings::default();
         let dependency = dependency();
         assert_eq!(
-            defaults_policy_label(&defaults),
+            super::defaults_policy_label(&defaults),
             "max_bump=minor min_age=0s ready_after=10m"
         );
         assert_eq!(
-            overrides_policy_label(&dependency),
+            super::overrides_policy_label(&dependency),
             "max_bump=patch min_age=1h ready_after=5m"
         );
         assert_eq!(
-            effective_policy_label(&defaults, &dependency),
+            super::effective_policy_label(&defaults, &dependency),
             "max_bump=patch min_age=1h ready_after=5m"
         );
 
@@ -510,9 +539,9 @@ mod tests {
         plain.max_bump = None;
         plain.min_age = None;
         plain.ready_after = None;
-        assert_eq!(overrides_policy_label(&plain), "none");
+        assert_eq!(super::overrides_policy_label(&plain), "none");
         assert_eq!(
-            effective_policy_label(&defaults, &plain),
+            super::effective_policy_label(&defaults, &plain),
             "max_bump=minor min_age=0s ready_after=10m"
         );
     }
@@ -520,14 +549,14 @@ mod tests {
     #[test]
     fn renders_locator_and_observed_variants() {
         assert_eq!(
-            locator_label(&OccurrenceLocator::ArtifactHubImage {
+            super::locator_label(&OccurrenceLocator::ArtifactHubImage {
                 path: vec!["annotations".to_owned(), "artifacthub.io/images".to_owned()],
                 entry: "app".to_owned(),
             }),
             "artifact-hub-image annotations[\"artifacthub.io/images\"] entry \"app\""
         );
         assert_eq!(
-            locator_label(&OccurrenceLocator::WorkflowEnv {
+            super::locator_label(&OccurrenceLocator::WorkflowEnv {
                 scope: WorkflowScope::Job {
                     job: "build".to_owned(),
                 },
@@ -540,11 +569,11 @@ mod tests {
             "workflow-env job.build split-repository-tag-digest(REPOSITORY,TAG,DIGEST)"
         );
         assert_eq!(
-            locator_label(&OccurrenceLocator::ImageRefFile {}),
+            super::locator_label(&OccurrenceLocator::ImageRefFile {}),
             "image-ref-file"
         );
         assert_eq!(
-            observed_label(&OccurrenceValue {
+            super::observed_label(&OccurrenceValue {
                 raw: String::new(),
                 version: None,
                 tag: Some("v1".to_owned()),
@@ -553,7 +582,7 @@ mod tests {
             format!("raw=- version=- tag=v1 digest=sha256:{}", "a".repeat(64))
         );
         assert_eq!(
-            source_label(&DependencySourceSpec::GitHubTags {
+            super::source_label(&DependencySourceSpec::GitHubTags {
                 repository: "owner/demo".to_owned(),
                 tag: "{version}".to_owned(),
             }),
@@ -574,7 +603,7 @@ mod tests {
             tag: "v1.2.3".to_owned(),
             hold: false,
             source_ref: Some("github.release:1".to_owned()),
-            artifacts: vec![revendor_core::DependencyArtifactLock {
+            artifacts: vec![DependencyArtifactLock {
                 name: "app".to_owned(),
                 registry: "ghcr.io".to_owned(),
                 repository: "owner/demo".to_owned(),
@@ -600,35 +629,59 @@ mod tests {
                 },
                 proof_basis: None,
             }],
-            proofs: vec![revendor_core::DependencyProofLock {
+            proofs: vec![DependencyProofLock {
                 kind: "helm.render".to_owned(),
                 basis: "chart".to_owned(),
                 result: Some("ok".to_owned()),
             }],
         };
-        let rendered = render_explanation(
+        let rendered = super::render_explanation(
             &dependency,
             &defaults,
             Some(&lock),
             "revendor/locks/dependencies/demo.toml",
         );
-        assert!(rendered.contains("policy defaults: max_bump=minor min_age=0s ready_after=10m"));
-        assert!(rendered.contains("policy overrides: max_bump=patch min_age=1h ready_after=5m"));
-        assert!(rendered.contains("policy effective: max_bump=patch min_age=1h ready_after=5m"));
-        assert!(rendered.contains("lock: present (revendor/locks/dependencies/demo.toml)"));
-        assert!(rendered.contains("version: 1.2.3 (tag v1.2.3)"));
-        assert!(rendered.contains(&format!(
-            "- app: ghcr.io/owner/demo:v1.2.3@sha256:{} kind=oci-image",
-            "b".repeat(64)
-        )));
-        assert!(rendered.contains("- helm.render basis=chart result=ok"));
+        assert!(
+            rendered.contains("policy defaults: max_bump=minor min_age=0s ready_after=10m"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("policy overrides: max_bump=patch min_age=1h ready_after=5m"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("policy effective: max_bump=patch min_age=1h ready_after=5m"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("lock: present (revendor/locks/dependencies/demo.toml)"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("version: 1.2.3 (tag v1.2.3)"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains(&format!(
+                "- app: ghcr.io/owner/demo:v1.2.3@sha256:{} kind=oci-image",
+                "b".repeat(64)
+            )),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("- helm.render basis=chart result=ok"),
+            "{rendered}"
+        );
 
-        let missing = render_explanation(
+        let missing = super::render_explanation(
             &dependency,
             &defaults,
             None,
             "revendor/locks/dependencies/demo.toml",
         );
-        assert!(missing.contains("lock: missing (revendor/locks/dependencies/demo.toml)"));
+        assert!(
+            missing.contains("lock: missing (revendor/locks/dependencies/demo.toml)"),
+            "{missing}"
+        );
     }
 }

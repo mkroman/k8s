@@ -38,11 +38,13 @@ pub(super) struct EntryName(String);
 
 impl EntryName {
     /// Returns the entry directory below `entries`.
+    #[must_use]
     pub(super) fn directory(&self, entries: &Path) -> PathBuf {
         entries.join(&self.0)
     }
 
     /// Returns the lock file for this entry below `entries`.
+    #[must_use]
     pub(super) fn lock_file(&self, entries: &Path) -> PathBuf {
         entries.join(LOCKS_DIR).join(format!("{}.lock", self.0))
     }

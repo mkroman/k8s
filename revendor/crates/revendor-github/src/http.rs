@@ -177,6 +177,7 @@ impl Client {
 }
 
 /// Returns the bounded retry delay requested by a response, if any.
+#[must_use]
 fn retry_delay(response: &Response) -> Option<Duration> {
     let status = response.status();
     if status.as_u16() != 403 && status.as_u16() != 429 && !status.is_server_error() {

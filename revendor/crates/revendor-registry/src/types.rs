@@ -1,11 +1,11 @@
 //! OCI repository references, content digests, and client result types.
 
-use std::fmt::{Display, Formatter, Result as FmtResult, Write as _};
+use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::str::FromStr;
 
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 
-use crate::error::{RegistryError, Result, sanitize_url, sanitize_value};
+use crate::error::{self, RegistryError, Result};
 
 /// Canonical registry host used for Docker Hub API requests.
 const DOCKER_HUB_REGISTRY: &str = "registry-1.docker.io";
@@ -28,7 +28,7 @@ const DOCKER_HUB_ALIASES: &[&str] = &["docker.io", "index.docker.io", "registry-
 /// Inputs with a URL scheme such as `http://` are rejected because registry
 /// endpoints are always constructed over HTTPS; tests can point a
 /// [`RegistryClient`](crate::RegistryClient) at a loopback HTTP server with
-/// [`RegistryClient::with_base_url`](crate::RegistryClient::with_base_url).
+/// [`RegistryClient::try_new_with_base_url`](crate::RegistryClient::try_new_with_base_url).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RegistryRepository {
     registry: String,
@@ -63,7 +63,7 @@ impl RegistryRepository {
         if let Some((scheme, _)) = input.split_once("://") {
             if scheme.eq_ignore_ascii_case("http") {
                 return Err(RegistryError::InsecureRegistry {
-                    registry: sanitize_url(input),
+                    registry: error::sanitize_url(input),
                 });
             }
             return Err(invalid_repository(
@@ -139,6 +139,7 @@ impl Display for RegistryRepository {
 }
 
 /// Returns whether a path component identifies an explicit registry host.
+#[must_use]
 fn is_registry_component(component: &str) -> bool {
     component.eq_ignore_ascii_case("localhost")
         || component.contains('.')
@@ -223,8 +224,8 @@ fn parse_host_port(registry: &str) -> Result<(&str, Option<u16>)> {
             "registry port must be a number",
         ));
     }
-    let port = port_raw
-        .parse::<u16>()
+    let port: u16 = port_raw
+        .parse()
         .map_err(|_| invalid_repository(registry, "registry port is out of range"))?;
     if port == 0 {
         return Err(invalid_repository(
@@ -236,6 +237,7 @@ fn parse_host_port(registry: &str) -> Result<(&str, Option<u16>)> {
 }
 
 /// Returns whether `host` is one of the Docker Hub aliases.
+#[must_use]
 fn is_docker_hub_host(host: &str) -> bool {
     DOCKER_HUB_ALIASES
         .iter()
@@ -310,7 +312,7 @@ fn normalize_repository(repository: &str, docker_hub: bool) -> Result<String> {
 /// Builds a sanitized invalid-repository error.
 fn invalid_repository(input: &str, reason: &str) -> RegistryError {
     RegistryError::InvalidRepository {
-        input: sanitize_url(input),
+        input: error::sanitize_url(input),
         reason: reason.to_owned(),
     }
 }
@@ -343,6 +345,10 @@ impl OciDigest {
     /// Computes the SHA-256 digest of `bytes`.
     #[must_use]
     pub fn sha256(bytes: &[u8]) -> Self {
+        use std::fmt::Write as _;
+
+        use sha2::Digest as _;
+
         let hash = Sha256::digest(bytes);
         let mut value = String::with_capacity("sha256:".len() + 64);
         value.push_str("sha256:");
@@ -400,14 +406,14 @@ pub struct TagList {
 /// Builds a sanitized invalid-digest error.
 fn invalid_digest(value: &str) -> RegistryError {
     RegistryError::InvalidDigest {
-        value: sanitize_value(value),
+        value: error::sanitize_value(value),
     }
 }
 
 /// Builds a sanitized invalid-tag error.
 fn invalid_tag(tag: &str) -> RegistryError {
     RegistryError::InvalidTag {
-        tag: sanitize_value(tag),
+        tag: error::sanitize_value(tag),
     }
 }
 
@@ -434,7 +440,7 @@ pub(crate) fn validate_tag(tag: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{OciDigest, RegistryRepository, validate_tag};
+    use super::{OciDigest, RegistryRepository};
     use crate::error::RegistryError;
 
     #[test]
@@ -567,7 +573,7 @@ mod tests {
     fn parses_and_formats_digests() -> Result<(), RegistryError> {
         let hex = "a".repeat(64);
         let value = format!("sha256:{hex}");
-        let digest = value.parse::<OciDigest>()?;
+        let digest: OciDigest = value.parse()?;
         assert_eq!(digest.as_str(), value);
         assert_eq!(digest.to_string(), value);
         assert_eq!(
@@ -595,11 +601,9 @@ mod tests {
             "sha256:gg".to_owned(),
         ];
         for value in invalid {
+            let parsed: Result<OciDigest, RegistryError> = value.parse();
             assert!(
-                matches!(
-                    value.parse::<OciDigest>(),
-                    Err(RegistryError::InvalidDigest { .. })
-                ),
+                matches!(parsed, Err(RegistryError::InvalidDigest { .. })),
                 "digest {value:?} must be rejected"
             );
         }
@@ -608,7 +612,10 @@ mod tests {
     #[test]
     fn validates_tags() {
         for tag in ["latest", "v1.2.3", "_internal", "1.0.0-rc.1"] {
-            assert!(validate_tag(tag).is_ok(), "tag {tag:?} must be valid");
+            assert!(
+                super::validate_tag(tag).is_ok(),
+                "tag {tag:?} must be valid"
+            );
         }
         for tag in [
             "",
@@ -618,7 +625,10 @@ mod tests {
             "has/slash",
             &"a".repeat(129),
         ] {
-            assert!(validate_tag(tag).is_err(), "tag {tag:?} must be rejected");
+            assert!(
+                super::validate_tag(tag).is_err(),
+                "tag {tag:?} must be rejected"
+            );
         }
     }
 
@@ -626,7 +636,7 @@ mod tests {
     fn redacts_credentials_from_invalid_digest_and_tag_errors() {
         let input = "user:secret@registry.example/repo?token=secret";
         let digest_error = OciDigest::parse(input).expect_err("digest must be rejected");
-        let tag_error = validate_tag(input).expect_err("tag must be rejected");
+        let tag_error = super::validate_tag(input).expect_err("tag must be rejected");
         for error in [digest_error, tag_error] {
             for rendered in [error.to_string(), format!("{error:?}")] {
                 assert!(!rendered.contains("user"), "{rendered}");

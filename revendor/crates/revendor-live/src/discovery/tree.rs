@@ -1,6 +1,6 @@
 //! Safe crate-internal access to parsed YAML node shapes.
 
-use crate::validation::contains_expression;
+use crate::validation;
 use crate::yaml::{Mapping, Node, NodeKind, Sequence};
 
 /// Returns an unanchored block mapping without merge keys.
@@ -40,7 +40,9 @@ pub(super) fn literal_scalar(node: &Node) -> Option<&str> {
         return None;
     }
     match &node.kind {
-        NodeKind::Scalar(data) if !contains_expression(&data.value) => Some(&data.value),
+        NodeKind::Scalar(data) if !validation::contains_expression(&data.value) => {
+            Some(&data.value)
+        }
         _ => None,
     }
 }

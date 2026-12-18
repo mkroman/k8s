@@ -1,5 +1,6 @@
+//! Concrete-syntax YAML parsing into the lossless node model.
+
 use std::collections::HashSet;
-use std::str::FromStr;
 
 use rowan::ast::AstNode;
 use yaml_edit::validator::{Severity, Validator};
@@ -8,13 +9,17 @@ use yaml_edit::{
     YamlNode,
 };
 
-use super::{
-    BlockLine, BlockScalarData, BlockScalarStyle, Chomping, Entry, Mapping, Node, NodeKind,
-    ScalarData, ScalarStyle, Sequence, YamlError,
-};
 use crate::edit::Span;
 
+use super::error::YamlError;
+use super::model::{
+    BlockLine, BlockScalarData, BlockScalarStyle, Chomping, Entry, Mapping, Node, NodeKind,
+    ScalarData, ScalarStyle, Sequence,
+};
+
 pub(super) fn parse_document(source: &str) -> Result<Node, YamlError> {
+    use std::str::FromStr;
+
     let document = Document::from_str(source).map_err(|error| map_parser_error(&error))?;
     for violation in Validator::new().validate(&document) {
         if violation.severity != Severity::Error {
@@ -392,9 +397,9 @@ fn convert_block_scalar(
     })
 }
 
-struct RawLine<'a> {
+struct RawLine<'source> {
     start: usize,
-    text: &'a str,
+    text: &'source str,
 }
 
 fn split_raw_lines(body: &str) -> Vec<RawLine<'_>> {

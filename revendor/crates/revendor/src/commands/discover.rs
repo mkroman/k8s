@@ -6,6 +6,10 @@ use super::live;
 use crate::context::Context;
 
 /// Discovers live dependency candidates and prints either JSON or a summary.
+///
+/// # Errors
+///
+/// Returns an error when discovery or JSON serialization fails.
 pub(super) fn run(context: &Context, json: bool) -> Result<i32> {
     use miette::IntoDiagnostic as _;
 

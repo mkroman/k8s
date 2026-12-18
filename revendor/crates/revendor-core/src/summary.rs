@@ -99,11 +99,12 @@ fn image_regex() -> Option<&'static Regex> {
 
 fn images(text: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
-    if let Some(regex) = image_regex() {
-        for capture in regex.captures_iter(text) {
-            if let Some(image) = capture.get(1) {
-                found.insert(image.as_str().to_owned());
-            }
+    let Some(regex) = image_regex() else {
+        return found;
+    };
+    for capture in regex.captures_iter(text) {
+        if let Some(image) = capture.get(1) {
+            found.insert(image.as_str().to_owned());
         }
     }
     found

@@ -6,6 +6,11 @@ use super::changeset;
 use crate::context::Context;
 
 /// Publishes a change set as a branch and pull request.
+///
+/// # Errors
+///
+/// Returns an error when the change set cannot be read, the catalog has no
+/// publish repository, no GitHub token is available or publishing fails.
 pub(super) async fn run(context: &Context, changeset: &str, dry_run: bool) -> Result<i32> {
     use miette::IntoDiagnostic as _;
 

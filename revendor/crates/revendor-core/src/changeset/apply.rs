@@ -66,9 +66,9 @@ pub fn apply(root: &Path, changeset: &ChangeSet) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::changeset::model::FileChange;
-    use crate::changeset::{CHANGESET_FORMAT, Unit, Update};
+    use crate::changeset::{CHANGESET_FORMAT, ChangeSet, ChangeSetError, Unit, Update};
+    use crate::digest;
     use crate::error::CoreError;
     use crate::lock::DigestKind;
     use crate::summary::Summary;
@@ -105,7 +105,7 @@ mod tests {
     fn rejects_payload_size_mismatch() {
         let directory = tempfile::tempdir().expect("temp dir");
         let bytes = b"new contents\n";
-        let content_base64 = {
+        let content_base64: String = {
             use base64::Engine as _;
             base64::engine::general_purpose::STANDARD.encode(bytes)
         };
@@ -115,21 +115,25 @@ mod tests {
             size: bytes.len() as u64 + 1,
             content_base64,
         };
-        let error = apply(directory.path(), &changeset(vec![change]))
+        let error = super::apply(directory.path(), &changeset(vec![change]))
             .expect_err("size mismatch is rejected");
-        assert!(matches!(
-            error,
-            CoreError::ChangeSet(ChangeSetError::PayloadSize {
-                actual,
-                expected,
-                ..
-            }) if actual == bytes.len() as u64 && expected == bytes.len() as u64 + 1
-        ));
+        assert!(
+            matches!(
+                &error,
+                CoreError::ChangeSet(ChangeSetError::PayloadSize {
+                    actual,
+                    expected,
+                    ..
+                }) if *actual == bytes.len() as u64 && *expected == bytes.len() as u64 + 1
+            ),
+            "expected a payload size mismatch, got {error:?}"
+        );
         assert!(
             !directory
                 .path()
                 .join("demo/manifests/demo-v1.1.0.yaml")
-                .exists()
+                .exists(),
+            "the file must not be written when payload validation fails"
         );
     }
 }
