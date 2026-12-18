@@ -81,6 +81,163 @@ source = "vector"
 values = ["values-b.yaml"]
 "#;
 
+const CATALOG_MANIFEST: &str = r#"
+[project]
+name = "test"
+root = "."
+base_branch = "missing"
+
+[catalog]
+apps = "apps.yaml"
+e2e = "e2e.yaml"
+
+[telemetry]
+enabled = false
+
+[registry]
+enabled = false
+mirrors = []
+"#;
+
+const CATALOG_APPS: &str = r"
+projects:
+  - name: alpha
+    description: Alpha project
+    destinations:
+      - namespace: alpha
+  - name: beta
+    destinations:
+      - namespace: beta
+  - name: monitoring
+    description: Monitoring project
+    destinations:
+      - namespace: grafana
+      - namespace: monitoring
+  - name: unused
+    destinations:
+      - namespace: unused-ns
+namespaces:
+  - name: alpha
+    labels:
+      team: alpha
+  - name: beta
+  - name: grafana
+  - name: monitoring
+  - name: unused-ns
+  - name: manual
+applications:
+  - name: alpha
+    project: alpha
+    destination:
+      namespace: alpha
+    source:
+      path: alpha
+      helm:
+        valueFiles:
+          - values-alpha.yaml
+          - values-alpha-extra.yaml
+  - name: beta
+    project: beta
+    destination:
+      namespace: beta
+    source:
+      path: beta
+    syncPolicy:
+      automated:
+        prune: true
+        selfHeal: true
+      syncOptions:
+        - ApplyOutOfSyncOnly=true
+  - name: grafana
+    project: monitoring
+    destination:
+      namespace: grafana
+    source:
+      path: grafana
+  - name: production-only
+    project: unused
+    destination:
+      namespace: unused-ns
+    source:
+      path: production-only
+    syncPolicy:
+      syncOptions:
+        - ServerSideApply=true
+applicationSets:
+  - name: instances
+    project: alpha
+    source:
+      path: instances
+    syncPolicy:
+      automated:
+        prune: true
+        selfHeal: true
+      syncOptions:
+        - ApplyOutOfSyncOnly=true
+    elements:
+      - name: instance-a
+        project: alpha
+        namespace: alpha
+        valueFile: values-a.yaml
+      - name: instance-b
+        project: beta
+        namespace: beta
+        valueFile: values-b.yaml
+";
+
+const CATALOG_E2E: &str = r"
+helm_repositories:
+  - name: quickwit
+    url: https://helm.quickwit.io
+  - name: vector
+    url: https://helm.vector.dev
+defaults:
+  upgrade:
+    timeoutSeconds: 600
+    securityProfile: restricted
+    verifyPvcRetention: true
+apps:
+  alpha: {}
+  beta:
+    requires:
+      - alpha
+    upgrade:
+      enabled: true
+      from_values:
+        - values-upgrade-from.yaml
+        - values-upgrade-extra.yaml
+      container: beta
+      data_path: /var/lib/beta
+  grafana:
+    requires:
+      - alpha
+    upgrade:
+      enabled: false
+      from_values:
+        - values-upgrade-ignored.yaml
+  instance-a: {}
+  instance-b: {}
+";
+
+const CATALOG_CHART_FILES: &[(&str, &str)] = &[
+    (
+        "alpha/Chart.yaml",
+        "apiVersion: v2\nname: alpha\nversion: 0.1.0\n",
+    ),
+    (
+        "beta/Chart.yaml",
+        "apiVersion: v2\nname: beta\nversion: 0.1.0\n",
+    ),
+    (
+        "grafana/Chart.yaml",
+        "apiVersion: v2\nname: grafana\nversion: 0.1.0\n",
+    ),
+    (
+        "instances/Chart.yaml",
+        "apiVersion: v2\nname: instances\nversion: 0.1.0\n",
+    ),
+];
+
 struct Fixture {
     directory: TempDir,
     repository: Repository,
@@ -177,6 +334,29 @@ impl Fixture {
 
     fn select(&self, request: &SelectionRequest) -> Plan {
         select::select_changes(&self.manifest(), request).expect("select changes")
+    }
+
+    fn write_worktree(&self, files: &[(&str, &str)]) {
+        for (path, contents) in files {
+            let path = self.directory.path().join(path);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).expect("create parent directory");
+            }
+            fs::write(path, contents).expect("write worktree file");
+        }
+    }
+
+    fn catalog_manifest(&self) -> Manifest {
+        self.catalog_manifest_from(CATALOG_MANIFEST)
+    }
+
+    fn catalog_manifest_from(&self, source: &str) -> Manifest {
+        Manifest::from_toml_str(source, self.directory.path()).expect("parse catalog manifest")
+    }
+
+    fn select_catalog(&self) -> Plan {
+        select::select_changes(&self.catalog_manifest(), &SelectionRequest::default())
+            .expect("select catalog changes")
     }
 
     fn previous(&self, head_sha: ObjectId, apps: &str) -> PathBuf {
@@ -544,4 +724,589 @@ fn unknown_previous_apps_fail_the_plan() {
         error,
         SelectionError::Plan(PlanError::UnknownApp(ref name)) if name == "removed-app"
     ));
+}
+
+fn catalog_commit<'a>(
+    fixture: &mut Fixture,
+    message: &str,
+    apps: &'a str,
+    e2e: &'a str,
+    extra: &'a [(&'a str, &'a str)],
+) -> ObjectId {
+    let mut files: Vec<(&str, &str)> = CATALOG_CHART_FILES.to_vec();
+    files.extend_from_slice(extra);
+    files.push(("apps.yaml", apps));
+    files.push(("e2e.yaml", e2e));
+    fixture.commit(message, &files)
+}
+
+fn write_catalog_head(fixture: &Fixture, apps: &str, e2e: &str, extra: &[(&str, &str)]) {
+    fixture.write_worktree(CATALOG_CHART_FILES);
+    fixture.write_worktree(extra);
+    fixture.write_worktree(&[("apps.yaml", apps), ("e2e.yaml", e2e)]);
+}
+
+fn catalog_manifest_with_common() -> String {
+    CATALOG_MANIFEST.replace(
+        "e2e = \"e2e.yaml\"",
+        "e2e = \"e2e.yaml\"\ncommon_values = \"common.yaml\"",
+    )
+}
+
+fn changed_reason(paths: &[&str]) -> impl Fn(&SelectionReason) -> bool {
+    let expected: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+    move |reason| matches!(reason, SelectionReason::Changed(actual) if *actual == expected)
+}
+
+#[test]
+fn grafana_sync_policy_change_selects_only_grafana_and_prerequisites() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let head_apps = CATALOG_APPS.replace(
+        "  - name: grafana\n    project: monitoring\n    destination:\n      namespace: grafana\n    source:\n      path: grafana\n",
+        "  - name: grafana\n    project: monitoring\n    destination:\n      namespace: grafana\n    source:\n      path: grafana\n    syncPolicy:\n      automated:\n        prune: true\n        selfHeal: true\n      syncOptions:\n        - ServerSideApply=true\n",
+    );
+    assert_ne!(head_apps, CATALOG_APPS);
+    fixture.commit("grafana sync policy", &[("apps.yaml", &head_apps)]);
+    write_catalog_head(&fixture, &head_apps, CATALOG_E2E, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), vec!["alpha", "grafana"]);
+    assert_eq!(
+        plan.apps[0].reason,
+        SelectionReason::DependencyOf(AppName::new("grafana").expect("valid app name"))
+    );
+    assert!(changed_reason(&["apps.yaml"])(&plan.apps[1].reason));
+}
+
+#[test]
+fn non_e2e_application_edit_selects_nothing() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let head_apps = CATALOG_APPS.replace(
+        "        - ServerSideApply=true\n",
+        "        - ServerSideApply=true\n        - PruneLast=true\n",
+    );
+    assert_ne!(head_apps, CATALOG_APPS);
+    fixture.commit("production only", &[("apps.yaml", &head_apps)]);
+    write_catalog_head(&fixture, &head_apps, CATALOG_E2E, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), Vec::<&str>::new());
+}
+
+#[test]
+fn project_change_selects_referencing_apps() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let head_apps = CATALOG_APPS.replace(
+        "    description: Monitoring project\n",
+        "    description: Observability project\n",
+    );
+    assert_ne!(head_apps, CATALOG_APPS);
+    fixture.commit("project change", &[("apps.yaml", &head_apps)]);
+    write_catalog_head(&fixture, &head_apps, CATALOG_E2E, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), vec!["alpha", "grafana"]);
+    assert_eq!(
+        plan.apps[0].reason,
+        SelectionReason::DependencyOf(AppName::new("grafana").expect("valid app name"))
+    );
+    assert!(changed_reason(&["apps.yaml"])(&plan.apps[1].reason));
+}
+
+#[test]
+fn unused_project_and_namespace_changes_select_nothing() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let head_apps = CATALOG_APPS
+        .replace(
+            "  - name: unused\n    destinations:\n",
+            "  - name: unused\n    description: changed unused\n    destinations:\n",
+        )
+        .replace(
+            "  - name: manual\n",
+            "  - name: manual\n    labels:\n      team: manual\n",
+        )
+        .replace(
+            "  - name: unused-ns\n",
+            "  - name: unused-ns\n    labels:\n      team: unused\n",
+        );
+    assert_ne!(head_apps, CATALOG_APPS);
+    fixture.commit("unused changes", &[("apps.yaml", &head_apps)]);
+    write_catalog_head(&fixture, &head_apps, CATALOG_E2E, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), Vec::<&str>::new());
+}
+
+#[test]
+fn namespace_change_selects_apps_with_destination_in_project() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let head_apps = CATALOG_APPS.replace(
+        "  - name: monitoring\n  - name: unused-ns\n",
+        "  - name: monitoring\n    labels:\n      team: monitoring\n  - name: unused-ns\n",
+    );
+    assert_ne!(head_apps, CATALOG_APPS);
+    fixture.commit("namespace change", &[("apps.yaml", &head_apps)]);
+    write_catalog_head(&fixture, &head_apps, CATALOG_E2E, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), vec!["alpha", "grafana"]);
+    assert!(changed_reason(&["apps.yaml"])(&plan.apps[1].reason));
+}
+
+#[test]
+fn namespace_deletion_selects_destination_users_without_dependents() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let head_apps = CATALOG_APPS.replace("  - name: alpha\n    labels:\n      team: alpha\n", "");
+    assert_ne!(head_apps, CATALOG_APPS);
+    fixture.commit("namespace deletion", &[("apps.yaml", &head_apps)]);
+    write_catalog_head(&fixture, &head_apps, CATALOG_E2E, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), vec!["alpha", "instance-a"]);
+    assert!(
+        plan.apps
+            .iter()
+            .all(|app| changed_reason(&["apps.yaml"])(&app.reason))
+    );
+}
+
+#[test]
+fn e2e_app_metadata_edit_selects_only_that_app() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let head_e2e = CATALOG_E2E.replace("  alpha: {}\n", "  alpha:\n    timeout_seconds: 900\n");
+    assert_ne!(head_e2e, CATALOG_E2E);
+    fixture.commit("alpha timeout", &[("e2e.yaml", &head_e2e)]);
+    write_catalog_head(&fixture, CATALOG_APPS, &head_e2e, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), vec!["alpha"]);
+    assert!(changed_reason(&["e2e.yaml"])(&plan.apps[0].reason));
+}
+
+#[test]
+fn formatting_and_key_order_only_edits_select_nothing() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let head_apps = CATALOG_APPS.replace(
+        "  - name: alpha\n    project: alpha\n    destination:\n      namespace: alpha\n    source:\n      path: alpha\n      helm:\n        valueFiles:\n          - values-alpha.yaml\n          - values-alpha-extra.yaml\n",
+        "  # Reordered YAML mapping keys and comments are not semantic changes.\n  - source:\n      helm:\n        valueFiles:\n          - values-alpha.yaml\n          - values-alpha-extra.yaml\n      path: alpha\n    destination:\n      namespace: alpha\n    project: alpha\n    name: alpha\n",
+    );
+    let head_e2e = format!("# leading comment\n{CATALOG_E2E}# trailing comment\n");
+    assert_ne!(head_apps, CATALOG_APPS);
+    fixture.commit(
+        "formatting",
+        &[("apps.yaml", &head_apps), ("e2e.yaml", &head_e2e)],
+    );
+    write_catalog_head(&fixture, &head_apps, &head_e2e, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), Vec::<&str>::new());
+}
+
+#[test]
+fn reordered_value_files_select_the_app() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let head_apps = CATALOG_APPS.replace(
+        "          - values-alpha.yaml\n          - values-alpha-extra.yaml\n",
+        "          - values-alpha-extra.yaml\n          - values-alpha.yaml\n",
+    );
+    assert_ne!(head_apps, CATALOG_APPS);
+    fixture.commit("value files order", &[("apps.yaml", &head_apps)]);
+    write_catalog_head(&fixture, &head_apps, CATALOG_E2E, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), vec!["alpha"]);
+    assert!(changed_reason(&["apps.yaml"])(&plan.apps[0].reason));
+}
+
+#[test]
+fn reordered_upgrade_from_values_select_the_app() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let head_e2e = CATALOG_E2E.replace(
+        "        - values-upgrade-from.yaml\n        - values-upgrade-extra.yaml\n",
+        "        - values-upgrade-extra.yaml\n        - values-upgrade-from.yaml\n",
+    );
+    assert_ne!(head_e2e, CATALOG_E2E);
+    fixture.commit("from values order", &[("e2e.yaml", &head_e2e)]);
+    write_catalog_head(&fixture, CATALOG_APPS, &head_e2e, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), vec!["alpha", "beta"]);
+    assert_eq!(
+        plan.apps[0].reason,
+        SelectionReason::DependencyOf(AppName::new("beta").expect("valid app name"))
+    );
+    assert!(changed_reason(&["e2e.yaml"])(&plan.apps[1].reason));
+}
+
+#[test]
+fn defaults_upgrade_change_selects_only_enabled_upgrade_apps() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let head_e2e = CATALOG_E2E.replace("timeoutSeconds: 600", "timeoutSeconds: 900");
+    assert_ne!(head_e2e, CATALOG_E2E);
+    fixture.commit("upgrade default", &[("e2e.yaml", &head_e2e)]);
+    write_catalog_head(&fixture, CATALOG_APPS, &head_e2e, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), vec!["alpha", "beta"]);
+    assert_eq!(
+        plan.apps[0].reason,
+        SelectionReason::DependencyOf(AppName::new("beta").expect("valid app name"))
+    );
+    assert!(changed_reason(&["e2e.yaml"])(&plan.apps[1].reason));
+}
+
+#[test]
+fn helm_repository_change_selects_all_imported_apps() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let head_e2e = CATALOG_E2E.replace(
+        "https://helm.quickwit.io",
+        "https://charts.example.com/quickwit",
+    );
+    assert_ne!(head_e2e, CATALOG_E2E);
+    fixture.commit("helm repo", &[("e2e.yaml", &head_e2e)]);
+    write_catalog_head(&fixture, CATALOG_APPS, &head_e2e, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(
+        names(&plan),
+        vec!["alpha", "beta", "grafana", "instance-a", "instance-b"]
+    );
+    assert!(
+        plan.apps
+            .iter()
+            .all(|app| changed_reason(&["e2e.yaml"])(&app.reason))
+    );
+}
+
+#[test]
+fn reordered_helm_repositories_select_nothing() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let reordered = CATALOG_E2E.replace(
+        "helm_repositories:\n  - name: quickwit\n    url: https://helm.quickwit.io\n  - name: vector\n    url: https://helm.vector.dev\n",
+        "helm_repositories:\n  - name: vector\n    url: https://helm.vector.dev\n  - name: quickwit\n    url: https://helm.quickwit.io\n",
+    );
+    assert_ne!(reordered, CATALOG_E2E);
+    fixture.commit("repo order", &[("e2e.yaml", &reordered)]);
+    write_catalog_head(&fixture, CATALOG_APPS, &reordered, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), Vec::<&str>::new());
+}
+
+#[test]
+fn application_set_element_and_set_changes_select_imported_elements() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let element_apps = CATALOG_APPS.replace(
+        "        valueFile: values-b.yaml\n",
+        "        valueFile: values-b-v2.yaml\n",
+    );
+    assert_ne!(element_apps, CATALOG_APPS);
+    fixture.commit("element value file", &[("apps.yaml", &element_apps)]);
+    write_catalog_head(&fixture, &element_apps, CATALOG_E2E, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), vec!["instance-b"]);
+    assert!(changed_reason(&["apps.yaml"])(&plan.apps[0].reason));
+
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let set_apps = CATALOG_APPS.replace(
+        "    source:\n      path: instances\n    syncPolicy:\n      automated:\n        prune: true\n        selfHeal: true\n      syncOptions:\n        - ApplyOutOfSyncOnly=true\n",
+        "    source:\n      path: instances\n    syncPolicy:\n      automated:\n        prune: true\n        selfHeal: true\n      syncOptions:\n        - ApplyOutOfSyncOnly=true\n        - ServerSideApply=true\n",
+    );
+    assert_ne!(set_apps, CATALOG_APPS);
+    fixture.commit("set sync policy", &[("apps.yaml", &set_apps)]);
+    write_catalog_head(&fixture, &set_apps, CATALOG_E2E, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), vec!["instance-a", "instance-b"]);
+    assert!(
+        plan.apps
+            .iter()
+            .all(|app| changed_reason(&["apps.yaml"])(&app.reason))
+    );
+}
+
+#[test]
+fn malformed_old_catalog_fails_open_to_all_imported_apps() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "malformed", "projects: [\n", CATALOG_E2E, &[]);
+    fixture.commit("fix", &[("apps.yaml", CATALOG_APPS)]);
+    write_catalog_head(&fixture, CATALOG_APPS, CATALOG_E2E, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(
+        names(&plan),
+        vec!["alpha", "beta", "grafana", "instance-a", "instance-b"]
+    );
+    assert!(
+        plan.apps
+            .iter()
+            .all(|app| changed_reason(&["apps.yaml"])(&app.reason))
+    );
+}
+
+#[test]
+fn missing_old_catalog_files_are_an_empty_snapshot() {
+    let mut fixture = Fixture::new();
+    fixture.commit("initial charts", CATALOG_CHART_FILES);
+    fixture.commit(
+        "add catalogs",
+        &[("apps.yaml", CATALOG_APPS), ("e2e.yaml", CATALOG_E2E)],
+    );
+    write_catalog_head(&fixture, CATALOG_APPS, CATALOG_E2E, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(
+        names(&plan),
+        vec!["alpha", "beta", "grafana", "instance-a", "instance-b"]
+    );
+    assert!(
+        plan.apps
+            .iter()
+            .all(|app| changed_reason(&["apps.yaml", "e2e.yaml"])(&app.reason))
+    );
+}
+
+#[test]
+fn catalog_manifest_explicit_shared_paths_select_every_app() {
+    let mut fixture = Fixture::new();
+    catalog_commit(
+        &mut fixture,
+        "initial",
+        CATALOG_APPS,
+        CATALOG_E2E,
+        &[("shared/kind.yaml", "kind-v1")],
+    );
+    fixture.commit("shared", &[("shared/kind.yaml", "kind-v2")]);
+    write_catalog_head(
+        &fixture,
+        CATALOG_APPS,
+        CATALOG_E2E,
+        &[("shared/kind.yaml", "kind-v2")],
+    );
+
+    let source = CATALOG_MANIFEST.replace(
+        "root = \".\"",
+        "root = \".\"\nshared_paths = [\"shared/**\"]",
+    );
+    let manifest = fixture.catalog_manifest_from(&source);
+    let plan = select::select_changes(&manifest, &SelectionRequest::default())
+        .expect("select catalog changes");
+    assert_eq!(
+        names(&plan),
+        vec!["alpha", "beta", "grafana", "instance-a", "instance-b"]
+    );
+    assert!(plan.apps.iter().all(|app| matches!(
+        app.reason,
+        SelectionReason::SharedChanged(ref paths) if paths == &[PathBuf::from("shared")]
+    )));
+}
+
+#[test]
+fn semantic_common_values_change_selects_helm_users() {
+    let common_v1 = "global:\n  e2e:\n    pullImage: old\n    retries: 2\n";
+    let common_v2 = "global:\n  e2e:\n    pullImage: new\n    retries: 2\n";
+    let mut fixture = Fixture::new();
+    catalog_commit(
+        &mut fixture,
+        "initial",
+        CATALOG_APPS,
+        CATALOG_E2E,
+        &[("common.yaml", common_v1)],
+    );
+    fixture.commit("common values", &[("common.yaml", common_v2)]);
+    write_catalog_head(
+        &fixture,
+        CATALOG_APPS,
+        CATALOG_E2E,
+        &[("common.yaml", common_v2)],
+    );
+
+    let manifest = fixture.catalog_manifest_from(&catalog_manifest_with_common());
+    let plan = select::select_changes(&manifest, &SelectionRequest::default())
+        .expect("select catalog changes");
+    assert_eq!(
+        names(&plan),
+        vec!["alpha", "beta", "grafana", "instance-a", "instance-b"]
+    );
+    assert!(
+        plan.apps
+            .iter()
+            .all(|app| changed_reason(&["common.yaml"])(&app.reason))
+    );
+}
+
+#[test]
+fn formatting_only_common_values_change_selects_nothing() {
+    let common_v1 = "global:\n  e2e:\n    pullImage: old\n    retries: 2\n";
+    let formatted = "# comments and mapping key order are not semantic\nglobal:\n  e2e:\n    retries: 2\n    pullImage: old\n";
+    let mut fixture = Fixture::new();
+    catalog_commit(
+        &mut fixture,
+        "initial",
+        CATALOG_APPS,
+        CATALOG_E2E,
+        &[("common.yaml", common_v1)],
+    );
+    fixture.commit("format common", &[("common.yaml", formatted)]);
+    write_catalog_head(
+        &fixture,
+        CATALOG_APPS,
+        CATALOG_E2E,
+        &[("common.yaml", formatted)],
+    );
+
+    let manifest = fixture.catalog_manifest_from(&catalog_manifest_with_common());
+    let plan = select::select_changes(&manifest, &SelectionRequest::default())
+        .expect("select catalog changes");
+    assert_eq!(names(&plan), Vec::<&str>::new());
+}
+
+#[test]
+fn application_rename_selects_new_head_app_and_deletion_selects_nothing() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let renamed_apps = CATALOG_APPS.replace(
+        "      - name: instance-a\n",
+        "      - name: instance-renamed\n",
+    );
+    let renamed_e2e = CATALOG_E2E.replace("  instance-a: {}\n", "  instance-renamed: {}\n");
+    assert_ne!(renamed_apps, CATALOG_APPS);
+    assert_ne!(renamed_e2e, CATALOG_E2E);
+    fixture.commit(
+        "rename",
+        &[("apps.yaml", &renamed_apps), ("e2e.yaml", &renamed_e2e)],
+    );
+    write_catalog_head(&fixture, &renamed_apps, &renamed_e2e, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), vec!["instance-renamed"]);
+    assert!(changed_reason(&["apps.yaml", "e2e.yaml"])(
+        &plan.apps[0].reason
+    ));
+
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let deleted_e2e = CATALOG_E2E.replace("  instance-b: {}\n", "");
+    assert_ne!(deleted_e2e, CATALOG_E2E);
+    fixture.commit("delete e2e app", &[("e2e.yaml", &deleted_e2e)]);
+    write_catalog_head(&fixture, CATALOG_APPS, &deleted_e2e, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), Vec::<&str>::new());
+}
+
+#[test]
+fn root_commit_catalog_selection_uses_an_empty_old_snapshot() {
+    let mut fixture = Fixture::new();
+    fixture.commit(
+        "root catalogs",
+        &[("apps.yaml", CATALOG_APPS), ("e2e.yaml", CATALOG_E2E)],
+    );
+    write_catalog_head(&fixture, CATALOG_APPS, CATALOG_E2E, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(plan.base, None);
+    assert_eq!(
+        names(&plan),
+        vec!["alpha", "beta", "grafana", "instance-a", "instance-b"]
+    );
+    assert!(
+        plan.apps
+            .iter()
+            .all(|app| changed_reason(&["apps.yaml", "e2e.yaml"])(&app.reason))
+    );
+}
+
+#[test]
+fn project_rename_with_updated_app_selects_head_app() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let head_apps = CATALOG_APPS
+        .replace(
+            "  - name: monitoring\n    description: Monitoring project\n",
+            "  - name: observability\n    description: Monitoring project\n",
+        )
+        .replace(
+            "  - name: grafana\n    project: monitoring\n",
+            "  - name: grafana\n    project: observability\n",
+        );
+    assert_ne!(head_apps, CATALOG_APPS);
+    fixture.commit("project rename", &[("apps.yaml", &head_apps)]);
+    write_catalog_head(&fixture, &head_apps, CATALOG_E2E, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), vec!["alpha", "grafana"]);
+    assert_eq!(
+        plan.apps[0].reason,
+        SelectionReason::DependencyOf(AppName::new("grafana").expect("valid app name"))
+    );
+    assert!(changed_reason(&["apps.yaml"])(&plan.apps[1].reason));
+}
+
+#[test]
+fn common_values_change_selects_only_helm_consumers() {
+    let common_v1 = "global:\n  e2e:\n    pullImage: old\n";
+    let common_v2 = "global:\n  e2e:\n    pullImage: new\n";
+    let apps_catalog = CATALOG_APPS.replace(
+        "  - name: production-only\n",
+        "  - name: kube\n    project: alpha\n    destination:\n      namespace: alpha\n    source:\n      path: kustomize\n  - name: production-only\n",
+    );
+    let e2e_catalog = CATALOG_E2E.replace("  instance-b: {}\n", "  instance-b: {}\n  kube: {}\n");
+    assert_ne!(apps_catalog, CATALOG_APPS);
+    assert_ne!(e2e_catalog, CATALOG_E2E);
+
+    let mut fixture = Fixture::new();
+    catalog_commit(
+        &mut fixture,
+        "initial",
+        &apps_catalog,
+        &e2e_catalog,
+        &[
+            ("common.yaml", common_v1),
+            ("kustomize/kustomization.yaml", "resources: []\n"),
+        ],
+    );
+    fixture.commit("common values", &[("common.yaml", common_v2)]);
+    write_catalog_head(
+        &fixture,
+        &apps_catalog,
+        &e2e_catalog,
+        &[
+            ("common.yaml", common_v2),
+            ("kustomize/kustomization.yaml", "resources: []\n"),
+        ],
+    );
+
+    let manifest = fixture.catalog_manifest_from(&catalog_manifest_with_common());
+    assert_eq!(
+        manifest.app("kube").expect("kube").renderer,
+        astrarium_suite::manifest::RendererKind::Kustomize
+    );
+    let plan = select::select_changes(&manifest, &SelectionRequest::default())
+        .expect("select catalog changes");
+    assert_eq!(
+        names(&plan),
+        vec!["alpha", "beta", "grafana", "instance-a", "instance-b"]
+    );
+    assert!(
+        plan.apps
+            .iter()
+            .all(|app| changed_reason(&["common.yaml"])(&app.reason))
+    );
 }

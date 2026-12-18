@@ -111,7 +111,9 @@ fn app_selection_paths(manifest: &Manifest, work_dir: &Path, app: &AppSpec) -> V
             .iter()
             .map(|path| repo_path(manifest, work_dir, &app.source.join(path))),
     );
-    if let Some(common) = &app.common_values {
+    if manifest.catalog.is_none()
+        && let Some(common) = &app.common_values
+    {
         paths.push(repo_path(manifest, work_dir, common));
     }
     if let Some(upgrade) = &app.upgrade {
@@ -149,8 +151,11 @@ fn shared_paths(manifest: &Manifest, work_dir: &Path) -> Vec<PathBuf> {
     }
     // A common values file is shared by every app that lists it, but the RFD
     // treats it as a suite-wide input: a change can alter any app's render.
+    // Catalog mode selects common values users semantically instead.
     for app in &manifest.apps {
-        if let Some(common) = &app.common_values {
+        if manifest.catalog.is_none()
+            && let Some(common) = &app.common_values
+        {
             paths.insert(repo_path(manifest, work_dir, common));
         }
     }
@@ -180,7 +185,7 @@ fn manifest_repo_path(path: &Path, work_dir: &Path) -> Option<PathBuf> {
         .map(suite_manifest::normalize_lexically)
 }
 
-fn repo_path(manifest: &Manifest, work_dir: &Path, path: &Path) -> PathBuf {
+pub(super) fn repo_path(manifest: &Manifest, work_dir: &Path, path: &Path) -> PathBuf {
     let root = manifest
         .project
         .root

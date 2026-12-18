@@ -1,5 +1,6 @@
 //! High-level change selection orchestration.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,6 +12,7 @@ use astrarium_suite::plan::{Plan, PlanError, PreviousResults, SelectionReason, S
 use serde_json::Error as JsonError;
 use thiserror::Error;
 
+use super::catalog;
 use super::git::Repository;
 use super::paths;
 
@@ -109,7 +111,35 @@ pub(super) fn select_changes(
     let shared_changed = paths::shared_changes(manifest, work_dir, &changed);
 
     let selected = if shared_changed.is_empty() {
-        paths::select_from_changes(manifest, work_dir, &changed, &previous)
+        let mut reasons: BTreeMap<_, _> =
+            paths::select_from_changes(manifest, work_dir, &changed, &previous)
+                .into_iter()
+                .collect();
+        if let Some(selection) =
+            catalog::select_catalog_changes(manifest, &repository, base, head, &changed, work_dir)
+        {
+            let reason = SelectionReason::Changed(selection.changed_paths);
+            if selection.fail_open {
+                for app in &manifest.apps {
+                    reasons.insert(app.name.clone(), reason.clone());
+                }
+            } else {
+                for name in selection.apps {
+                    if manifest.app(name.as_str()).is_none() {
+                        continue;
+                    }
+                    reasons
+                        .entry(name)
+                        .and_modify(|existing| {
+                            if matches!(existing, SelectionReason::PreviousRun(_)) {
+                                *existing = reason.clone();
+                            }
+                        })
+                        .or_insert_with(|| reason.clone());
+                }
+            }
+        }
+        reasons.into_iter().collect()
     } else {
         let paths: Vec<PathBuf> = shared_changed.into_iter().collect();
         manifest

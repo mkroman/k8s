@@ -16,6 +16,7 @@ mod error;
 mod index;
 mod load;
 mod model;
+mod snapshot;
 
 #[cfg(test)]
 mod test_support;
@@ -25,3 +26,4 @@ mod tests;
 pub use self::config::CatalogConfig;
 pub use self::error::CatalogError;
 pub(super) use self::load::load;
+pub use self::snapshot::{CatalogChanges, CatalogSnapshot};
