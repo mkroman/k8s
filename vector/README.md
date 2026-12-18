@@ -80,9 +80,11 @@ Quickwit-backed and agent-to-aggregator OTLP sinks. Retries use Vector's
 unlimited default so an outage fills the buffers and applies backpressure
 rather than dropping batches after a short retry cap; the Traefik sink also
 retries 404, 408, 429, and every 500–599 response while its index is
-bootstrapping or failing. The PVC template stays 20 GiB because StatefulSet
-`volumeClaimTemplates` are immutable; the 16 GiB of buffers leave 4 GiB of
-headroom.
+bootstrapping or failing. Both JSON ingest sinks cap batches at 4 MiB and 1000
+events so serialization overhead cannot exceed Quickwit's 16 MiB ingest body
+limit and trigger a non-retryable 413 that drops the whole batch. The PVC
+template stays 20 GiB because StatefulSet `volumeClaimTemplates` are immutable;
+the 16 GiB of buffers leave 4 GiB of headroom.
 
 ## Network and container hardening
 

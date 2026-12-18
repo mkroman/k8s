@@ -133,7 +133,10 @@ dataset.
   and publishing to B2 happens asynchronously through split commits. Verify a
   test record becomes searchable rather than treating HTTP 2xx alone as proof
   of indexing. The 10-second commit trades more small splits and merge work
-  for query freshness; monitor split/merge behavior if traffic grows.
+  for query freshness; monitor split/merge behavior if traffic grows. Vector
+  caps JSON ingest batches at 4 MiB / 1000 events and Quickwit's ingest body
+  limit is 16 MiB, so a batch cannot overflow into a non-retryable 413 and drop
+  records.
 - The access-log sink has its own 2 GiB disk buffer. The aggregator PVC stays
   at 20 GiB (changing `volumeClaimTemplates` on an existing StatefulSet is
   immutable); buffers are budgeted at 8 GiB Kubernetes logs, 3 GiB other OTLP

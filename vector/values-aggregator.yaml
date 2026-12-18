@@ -600,6 +600,14 @@ vector:
         framing:
           method: newline_delimited
         uri: "http://quickwit-indexer.quickwit-prod.svc.cluster.local:7280/api/v1/vector-kubernetes_logs-v0_2/ingest"
+        # Vector's max_bytes is estimated before JSON escaping/framing while
+        # Quickwit rejects bodies over its ingest content_length_limit (16 MiB
+        # configured; 10 MiB by default) with a non-retryable 413, dropping the
+        # whole batch. 4 MiB leaves ample serialization headroom.
+        batch:
+          max_events: 1000
+          timeout_secs: 1
+          max_bytes: 4194304 # 4 MiB
         acknowledgements:
           enabled: true
         buffer:
@@ -624,7 +632,7 @@ vector:
         batch:
           max_events: 1000
           timeout_secs: 1
-          max_bytes: 8388608 # 8 MiB
+          max_bytes: 4194304 # 4 MiB; leave serialization headroom below Quickwit's body limit
         retry_strategy:
           type: custom
           status_codes:

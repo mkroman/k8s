@@ -34,9 +34,25 @@ Quickwit pods run with a hardened context compatible with the restricted Pod
 Security Standard (non-root UID 1005, `RuntimeDefault` seccomp, no privilege
 escalation, all capabilities dropped), and `quickwit-prod` enforces that
 standard. The bootstrap Jobs additionally use a read-only root filesystem, a
-writable `/tmp` emptyDir, disabled service-account token mounts, quoted index
-arguments, and no longer inherit the B2 secret (`environmentFrom`); only the
-running Quickwit roles need storage credentials.
+writable `/tmp` emptyDir, disabled service-account token mounts, explicit
+cluster-endpoint arguments rendered into the command, and no longer inherit the
+B2 secret (`environmentFrom`); only the running Quickwit roles need storage
+credentials.
+
+The bootstrap Jobs are PostSync hooks whose names include a checksum of their
+command, index configs, image, and security context. The bootstrap ConfigMap
+carries the same `quickwit.uplink.io/bootstrap-checksum` annotation. Because
+Argo CD excludes hook resources from the normal diff, the annotation ensures a
+bootstrap template change (not just an index-config change) marks the Quickwit
+Application out of sync and reruns the hook; the checksum Job name also avoids
+a previously failed fixed-name hook blocking the new run. The rendered Job
+command was verified against Quickwit 0.8.2's CLI and the managed index configs
+were exercised against a local Quickwit 0.8.2 instance.
+
+The node config raises `ingest_api.content_length_limit` to 16 MiB so Vector's
+4 MiB batch estimate has ample room for JSON escaping and newline framing;
+Quickwit's default 10 MiB limit could otherwise return a non-retryable 413 and
+discard an entire batched request.
 
 `templates/networkpolicy.yaml` renders three ingress-only NetworkPolicies:
 

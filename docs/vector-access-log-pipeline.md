@@ -202,7 +202,13 @@ appending the 11-byte `[TRUNCATED]` suffix:
   tokens 255 bytes or longer);
 - TLS version is capped at 32 characters.
 
-The sink also caps batches at 8 MiB and 1000 events.
+The access-log sink caps batches at 4 MiB and 1000 events. Quickwit's
+`ingest_api.content_length_limit` is raised to 16 MiB so serialization/framing
+overhead cannot turn a capped batch into a non-retryable `413 Payload Too
+Large`. The Kubernetes container-log HTTP sink uses the same 4 MiB / 1000-event
+batch cap for the same reason; without it, Vector's default pre-serialization
+batch estimate could exceed Quickwit's default 10 MiB body limit and drop whole
+batches.
 
 ## VRL implementation choices
 
@@ -254,7 +260,7 @@ sinks:
     batch:
       max_events: 1000
       timeout_secs: 1
-      max_bytes: 8388608 # 8 MiB
+      max_bytes: 4194304 # 4 MiB
     retry_strategy:
       type: custom
       # 404, 408, 429, and every 500–599 response are listed in values.
