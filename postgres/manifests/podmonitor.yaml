@@ -10,3 +10,15 @@ spec:
       cnpg.io/cluster: postgres
   podMetricsEndpoints:
     - port: metrics
+      metricRelabelings:
+        # CNPG uses `cluster` for the PostgreSQL cluster name, while platform
+        # Prometheus external labels use `cluster` for the Kubernetes cluster.
+        # Preserve CNPG's value under a prefixed label before Thanos overlays
+        # the external label.
+        - sourceLabels: [cluster]
+          regex: (.+)
+          targetLabel: cnpg_cluster
+          replacement: $1
+          action: replace
+        - regex: cluster
+          action: labeldrop

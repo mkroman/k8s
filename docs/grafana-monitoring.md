@@ -30,6 +30,18 @@ All dashboards follow the repository convention: Prometheus panels use the
 dashboard variable `$datasource` (defaulting to the default Prometheus
 datasource), and no datasource UID is embedded in dashboard JSON.
 
+### CloudNativePG (`cloudnative-pg.json`, uid `cloudnative-pg`)
+
+The CloudNativePG dashboard is provisioned from GitOps and uses `$datasource`.
+It exposes the database namespace, CNPG operator namespace, PostgreSQL cluster,
+and instances variables. The CNPG metrics' own `cluster` label is renamed to
+`cnpg_cluster` at scrape time by `postgres/manifests/podmonitor.yaml` so it does
+not collide with the Kubernetes-cluster external label `cluster: rwx` in Thanos.
+The dashboard's `cluster` variable derives the PostgreSQL cluster name from the
+CNPG pod name (`<cluster>-<n>`) instead of a metric label, which works with
+historical Thanos blocks and is independent of the platform `cluster` label.
+See [Metric label contract](metric-label-contract.md) for the label scheme.
+
 ### Traefik RED (`traefik.json`, uid `traefik-red`)
 
 The primary traffic dashboard uses the RED method — Rate, Errors, Duration.
@@ -176,9 +188,11 @@ and also carries the Prometheus selector label.
   datasource name.
 - Panels (including panels nested inside row/collapsible groups) and targets
   must reference a declared datasource variable (with a matching datasource
-  `type`) or a built-in datasource. Prometheus targets need `expr`; Quickwit
-  targets need a non-empty `query` and `metrics` entries with a supported
-  `type` (currently `logs`, e.g. `{"type":"logs","id":"1"}`).
+  `type`) or a built-in datasource. Prometheus targets need `expr`; expression
+  targets need `expression`; Quickwit targets need a non-empty `query` and
+  `metrics` entries with a supported `type` (currently `logs`, e.g.
+  `{"type":"logs","id":"1"}`). Non-data panels (`row`, `text`, `alertlist`)
+  may omit a datasource and targets.
 
 The dashboard validator runs unconditionally on every pull request and push to
 main in the manifest validation workflow.

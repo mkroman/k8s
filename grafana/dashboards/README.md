@@ -44,6 +44,10 @@ restore the old `Prometheus` datasource reference.
 
 ## Notes
 
+- `cloudnative-pg.json` is the "CloudNativePG" dashboard (`cloudnative-pg`).
+  Its cluster variable derives the PostgreSQL cluster from the CNPG pod name so
+  it is independent of the platform `cluster` external label; see
+  [`docs/metric-label-contract.md`](../../docs/metric-label-contract.md).
 - `grafana-metrics.json` is the "Grafana metrics" dashboard (`isFoa0z7k`).
 - `prometheus-2.0-stats.json` is the "Prometheus 2.0 Stats" dashboard
   (`UDdpyzz7z`).

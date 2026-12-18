@@ -6,7 +6,9 @@ spec:
   replicas: 2
 
   # Production identity for federation, remote write and shared dashboards.
-  # The kind overlay deliberately leaves these unset.
+  # The kind overlay deliberately leaves these unset. `cluster` and
+  # `environment` are reserved platform labels; app/operator labels must be
+  # prefixed (for example cnpg_cluster). See docs/metric-label-contract.md.
   externalLabels:
     cluster: rwx
     environment: prod
