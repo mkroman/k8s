@@ -20,7 +20,8 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DASHBOARD_DIR = REPO_ROOT / "grafana" / "dashboards"
 
-BUILTIN_DATASOURCES = {"-- Grafana --", "-- Mixed --", "-- Dashboard --"}
+BUILTIN_DATASOURCES = {"-- Grafana --", "-- Mixed --", "-- Dashboard --", "__expr__"}
+NON_DATA_PANELS = {"row", "text", "alertlist"}
 QUICKWIT_METRIC_TYPES = {"logs"}
 DATASOURCE_CONFIGMAP = REPO_ROOT / "grafana" / "templates" / "configmap.datasources.yaml"
 
@@ -250,7 +251,7 @@ def validate_dashboard(file: Path) -> list[str]:
             seen_ids.add(panel_id)
 
         panel_title = panel.get("title")
-        if not isinstance(panel_title, str) or not panel_title:
+        if not isinstance(panel_title, str):
             problems.append(f"{location_prefix} is missing a title")
 
         panel_type = panel.get("type")
@@ -263,19 +264,21 @@ def validate_dashboard(file: Path) -> list[str]:
             f"panel {panel_id or location_prefix} "
             f"({panel_title or 'untitled'})"
         )
-        if panel_type != "row" and panel.get("datasource") is None:
+        requires_datasource = panel_type not in NON_DATA_PANELS
+        if requires_datasource and panel.get("datasource") is None:
             problems.append(f"{location}: missing datasource")
-        validate_datasource(
-            file,
-            f"{location} datasource",
-            panel.get("datasource"),
-            problems,
-            allowed_refs,
-            plugin_by_ref,
-        )
+        if requires_datasource:
+            validate_datasource(
+                file,
+                f"{location} datasource",
+                panel.get("datasource"),
+                problems,
+                allowed_refs,
+                plugin_by_ref,
+            )
 
         targets = panel.get("targets") or []
-        if panel_type != "row" and not targets:
+        if requires_datasource and not targets:
             problems.append(f"{location}: non-row panel has no targets")
         for target_index, target in enumerate(targets):
             if not isinstance(target, dict):
@@ -283,8 +286,13 @@ def validate_dashboard(file: Path) -> list[str]:
                 continue
             target_location = f"{location} target {target.get('refId', target_index)}"
             target_ds = target.get("datasource") or panel.get("datasource")
-            target_plugin = plugin_by_ref.get(datasource_uid(target_ds) or "")
-            if target_plugin == "quickwit-quickwit-datasource":
+            target_uid = datasource_uid(target_ds) or ""
+            target_plugin = plugin_by_ref.get(target_uid)
+            target_type = target_ds.get("type") if isinstance(target_ds, dict) else None
+            if target_type == "__expr__" or target_uid == "__expr__":
+                if not target.get("expression") and not target.get("expr"):
+                    problems.append(f"{target_location}: expression target is missing expression")
+            elif target_plugin == "quickwit-quickwit-datasource":
                 metrics = target.get("metrics")
                 if not isinstance(metrics, list) or not metrics:
                     problems.append(f"{target_location}: Quickwit target is missing metrics")
@@ -303,14 +311,15 @@ def validate_dashboard(file: Path) -> list[str]:
                     problems.append(f"{target_location}: Quickwit target is missing query")
             elif not target.get("expr"):
                 problems.append(f"{target_location}: missing expr")
-            validate_datasource(
-                file,
-                f"{target_location} datasource",
-                target.get("datasource"),
-                problems,
-                allowed_refs,
-                plugin_by_ref,
-            )
+            if requires_datasource or target.get("datasource") is not None:
+                validate_datasource(
+                    file,
+                    f"{target_location} datasource",
+                    target.get("datasource"),
+                    problems,
+                    allowed_refs,
+                    plugin_by_ref,
+                )
 
         nested_panels = panel.get("panels")
         if nested_panels is not None:

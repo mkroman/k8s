@@ -38,6 +38,19 @@ manifest brittle.
 `ClusterRoleBinding` service-account subject is explicitly in `monitoring`
 because Kustomize does not rewrite binding subjects.
 
+## Metric labels
+
+Production Prometheus sets `externalLabels.cluster: rwx` and
+`externalLabels.environment: prod` in
+`prometheus/overlays/production/patches/prometheus.yaml`. Keep `cluster` and
+`environment` reserved for platform identity, prefix application/operator
+labels such as `cnpg_cluster`, and rename conflicting exporter labels with
+`metricRelabelings` on the monitor. Thanos overlays external labels over
+conflicting series labels, so a collision silently changes what dashboards see
+in Thanos while local Prometheus may still show the original label. See
+[`docs/metric-label-contract.md`](../docs/metric-label-contract.md) for the
+full contract.
+
 ## Scrape targets
 
 | Target | Resource | Job label | Endpoint | Auth |
