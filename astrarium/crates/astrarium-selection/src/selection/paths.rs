@@ -149,9 +149,9 @@ fn shared_paths(manifest: &Manifest, work_dir: &Path) -> Vec<PathBuf> {
     for shared in &manifest.project.shared_paths {
         paths.insert(normalize_shared_path(repo_path(manifest, work_dir, shared)));
     }
-    // A common values file is shared by every app that lists it, but the RFD
-    // treats it as a suite-wide input: a change can alter any app's render.
-    // Catalog mode selects common values users semantically instead.
+    // In native mode a common values file is a suite-wide input: a change can
+    // alter any app's render. Catalog mode selects common values consumers
+    // semantically instead.
     for app in &manifest.apps {
         if manifest.catalog.is_none()
             && let Some(common) = &app.common_values

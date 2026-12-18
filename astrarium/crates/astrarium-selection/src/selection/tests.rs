@@ -266,16 +266,7 @@ impl Fixture {
         removals: &[&str],
     ) -> ObjectId {
         let parent = self.commits.last().copied();
-        let tree = match parent {
-            Some(parent) => self
-                .repository
-                .find_commit(parent)
-                .expect("find commit")
-                .tree_id()
-                .expect("find commit")
-                .detach(),
-            None => self.repository.empty_tree().id,
-        };
+        let tree = self.parent_tree(parent);
         let mut editor = self.repository.edit_tree(tree).expect("edit tree");
         for path in removals {
             editor.remove(*path).expect("remove path from tree");
@@ -292,6 +283,56 @@ impl Fixture {
                 .expect("upsert tree entry");
         }
         let tree = editor.write().expect("write tree").detach();
+        self.write_commit(message, tree, parent)
+    }
+
+    fn commit_with_missing_blob(&mut self, message: &str, path: &str) -> ObjectId {
+        let parent = self.commits.last().copied();
+        let tree = self.parent_tree(parent);
+        let mut editor = self.repository.edit_tree(tree).expect("edit tree");
+        let blob = self
+            .repository
+            .write_object(Blob {
+                data: b"projects: []\n".to_vec(),
+            })
+            .expect("write blob object");
+        let blob_id = blob.detach();
+        editor
+            .upsert(path, EntryKind::Blob, blob_id)
+            .expect("upsert missing blob");
+        let tree = editor.write().expect("write tree").detach();
+        let commit = self.write_commit(message, tree, parent);
+        let hex = blob_id.to_string();
+        let object_path = self
+            .repository
+            .path()
+            .join("objects")
+            .join(&hex[..2])
+            .join(&hex[2..]);
+        fs::remove_file(object_path).expect("remove blob object");
+        commit
+    }
+
+    fn parent_tree(&self, parent: Option<ObjectId>) -> ObjectId {
+        parent.map_or_else(
+            || self.repository.empty_tree().id,
+            |parent| {
+                self.repository
+                    .find_commit(parent)
+                    .expect("find commit")
+                    .tree_id()
+                    .expect("find commit")
+                    .detach()
+            },
+        )
+    }
+
+    fn write_commit(
+        &mut self,
+        message: &str,
+        tree: ObjectId,
+        parent: Option<ObjectId>,
+    ) -> ObjectId {
         let name: &BStr = "test".into();
         let email: &BStr = "test@example.com".into();
         let signature = SignatureRef {
@@ -753,7 +794,7 @@ fn catalog_manifest_with_common() -> String {
     )
 }
 
-fn changed_reason(paths: &[&str]) -> impl Fn(&SelectionReason) -> bool {
+fn changed_reason(paths: &[&str]) -> impl Fn(&SelectionReason) -> bool + use<> {
     let expected: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
     move |reason| matches!(reason, SelectionReason::Changed(actual) if *actual == expected)
 }
@@ -1039,6 +1080,151 @@ fn application_set_element_and_set_changes_select_imported_elements() {
             .iter()
             .all(|app| changed_reason(&["apps.yaml"])(&app.reason))
     );
+}
+
+#[test]
+fn missing_head_catalog_files_fail_open_to_all_imported_apps() {
+    for removed in ["apps.yaml", "e2e.yaml"] {
+        let mut fixture = Fixture::new();
+        catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+        fixture.commit_with_removals("remove catalog file", &[], &[removed]);
+        write_catalog_head(&fixture, CATALOG_APPS, CATALOG_E2E, &[]);
+
+        let plan = fixture.select_catalog();
+        assert_eq!(
+            names(&plan),
+            vec!["alpha", "beta", "grafana", "instance-a", "instance-b"],
+            "removed {removed}"
+        );
+        let reason = changed_reason(&[removed]);
+        assert!(
+            plan.apps.iter().all(|app| reason(&app.reason)),
+            "removed {removed}"
+        );
+    }
+}
+
+#[test]
+fn unreadable_head_catalog_blob_fails_open_to_all_imported_apps() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    fixture.commit_with_missing_blob("missing blob", "apps.yaml");
+    write_catalog_head(&fixture, CATALOG_APPS, CATALOG_E2E, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(
+        names(&plan),
+        vec!["alpha", "beta", "grafana", "instance-a", "instance-b"]
+    );
+    let reason = changed_reason(&["apps.yaml"]);
+    assert!(plan.apps.iter().all(|app| reason(&app.reason)));
+}
+
+#[test]
+fn catalog_selection_reads_git_blobs_not_the_working_tree() {
+    let mut fixture = Fixture::new();
+    catalog_commit(&mut fixture, "initial", CATALOG_APPS, CATALOG_E2E, &[]);
+    let head_e2e = CATALOG_E2E.replace("  alpha: {}\n", "  alpha:\n    timeout_seconds: 900\n");
+    assert_ne!(head_e2e, CATALOG_E2E);
+    fixture.commit("alpha timeout", &[("e2e.yaml", &head_e2e)]);
+
+    // The worktree changes a different app than the head blob. Selection must
+    // snapshot the head blob and select alpha, not the worktree's grafana.
+    let worktree_e2e =
+        CATALOG_E2E.replace("  grafana:\n", "  grafana:\n    timeout_seconds: 777\n");
+    assert_ne!(worktree_e2e, CATALOG_E2E);
+    write_catalog_head(&fixture, CATALOG_APPS, &worktree_e2e, &[]);
+
+    let plan = fixture.select_catalog();
+    assert_eq!(names(&plan), vec!["alpha"]);
+    assert!(changed_reason(&["e2e.yaml"])(&plan.apps[0].reason));
+}
+
+#[test]
+fn e2e_metadata_field_changes_select_only_the_changed_app() {
+    let stale_base = CATALOG_E2E.replace(
+        "  alpha: {}\n",
+        "  alpha:\n    stale_probe_resources:\n      namespace: alpha\n      resource_names:\n        - daemonset/alpha-probe\n      pod_label_selectors:\n        - e2e.example/alpha\n",
+    );
+    assert_ne!(stale_base, CATALOG_E2E);
+    let cases: Vec<(&str, String, String, &str)> = vec![
+        (
+            "requires",
+            CATALOG_E2E.to_owned(),
+            CATALOG_E2E.replace("  beta:\n    requires:\n      - alpha\n", "  beta:\n"),
+            "beta",
+        ),
+        (
+            "resources",
+            CATALOG_E2E.to_owned(),
+            CATALOG_E2E.replace(
+                "  alpha: {}\n",
+                "  alpha:\n    resources:\n      - apiVersion: apps/v1\n        kind: Deployment\n        namespace: alpha\n        name: alpha\n",
+            ),
+            "alpha",
+        ),
+        (
+            "prometheus_targets",
+            CATALOG_E2E.to_owned(),
+            CATALOG_E2E.replace(
+                "  alpha: {}\n",
+                "  alpha:\n    prometheus_targets:\n      namespace: alpha\n      service: alpha\n      port: 9090\n      jobs:\n        - alpha\n",
+            ),
+            "alpha",
+        ),
+        (
+            "stale_probe_resources namespace",
+            stale_base.clone(),
+            stale_base.replace("      namespace: alpha\n", "      namespace: beta\n"),
+            "alpha",
+        ),
+        (
+            "stale_probe_resources resource_names",
+            stale_base.clone(),
+            stale_base.replace(
+                "        - daemonset/alpha-probe\n",
+                "        - daemonset/alpha-probe-v2\n",
+            ),
+            "alpha",
+        ),
+        (
+            "stale_probe_resources pod_label_selectors",
+            stale_base.clone(),
+            stale_base.replace("        - e2e.example/alpha\n", "        - e2e.example/alpha-v2\n"),
+            "alpha",
+        ),
+        (
+            "requires_fresh_image",
+            CATALOG_E2E.to_owned(),
+            CATALOG_E2E.replace(
+                "  alpha: {}\n",
+                "  alpha:\n    requires_fresh_image: true\n",
+            ),
+            "alpha",
+        ),
+        (
+            "requires_containerd_config",
+            CATALOG_E2E.to_owned(),
+            CATALOG_E2E.replace(
+                "  alpha: {}\n",
+                "  alpha:\n    requires_containerd_config: true\n",
+            ),
+            "alpha",
+        ),
+    ];
+
+    for (field, base_e2e, head_e2e, expected_app) in cases {
+        assert_ne!(base_e2e, head_e2e, "{field}");
+        let mut fixture = Fixture::new();
+        catalog_commit(&mut fixture, "initial", CATALOG_APPS, &base_e2e, &[]);
+        fixture.commit("change e2e metadata", &[("e2e.yaml", &head_e2e)]);
+        write_catalog_head(&fixture, CATALOG_APPS, &head_e2e, &[]);
+
+        let plan = fixture.select_catalog();
+        assert_eq!(names(&plan), vec![expected_app], "{field}");
+        let reason = changed_reason(&["e2e.yaml"]);
+        assert!(reason(&plan.apps[0].reason), "{field}");
+    }
 }
 
 #[test]

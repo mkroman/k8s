@@ -48,7 +48,7 @@ pub struct Manifest {
     /// manifest has already been converted to its native form, so serializing
     /// it emits only `[[projects]]`, `[[namespaces]]`, `[[apps]]` and
     /// `[[helm_repositories]]` entries and can be loaded again without
-    /// re-entering catalogue mode.
+    /// re-entering catalog mode.
     #[serde(default, skip_serializing)]
     pub catalog: Option<CatalogConfig>,
     /// Helm repositories that must be registered before dependency builds.
