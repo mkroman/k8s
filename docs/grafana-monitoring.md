@@ -15,7 +15,7 @@ provisions all datasources pinned to the same org as the Grafana users:
 | Datasource | Plugin | Index | Purpose |
 | --- | --- | --- | --- |
 | `quickwit-prod` | `quickwit-quickwit-datasource` | `vector-kubernetes_logs-v0_2` | Existing container logs |
-| `quickwit-traces` | `quickwit-quickwit-datasource` | `otel-traces-v0_7` | Existing auto-created traces |
+| `quickwit-traces` | `quickwit-quickwit-datasource` | `otel-traces-v0_*` | Auto-created traces (`v0_7` and `v0_9`) |
 | `quickwit-traefik-access` | `quickwit-quickwit-datasource` | `traefik-access_logs-v0_1` | New access-log dataset |
 
 The access-log datasource uses `logMessageField: url.path` because there is no

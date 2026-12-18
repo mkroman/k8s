@@ -143,6 +143,15 @@
       "groupName": "agentgateway"
     },
     {
+      "description": "Keep the Quickwit Helm chart and image updates in one PR",
+      "matchPackageNames": [
+        "quickwit",
+        "quickwit/quickwit"
+      ],
+      "groupName": "quickwit",
+      "groupSlug": "quickwit"
+    },
+    {
       "description": "Keep the Vector Helm chart and CI binary release on the same version and in one PR",
       "matchPackageNames": [
         "vector",

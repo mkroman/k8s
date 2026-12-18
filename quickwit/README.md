@@ -6,6 +6,28 @@ local bootstrap templates driven by `seed.indexes`; the upstream chart's
 `bootstrap.enabled` must remain `false`. Quickwit's OTLP log/trace indexes are
 auto-created and are not declared here.
 
+The wrapper pins `quickwit.image.tag` to `v0.9.3` because upstream chart
+`0.8.17` still defaults to its `v0.8.2` appVersion and no chart release has been
+cut for Quickwit 0.9. The explicit image block is also what lets Renovate's
+helm-values manager track `quickwit/quickwit` Docker releases; Renovate only
+tracks the Helm chart dependency version and cannot see the appVersion inside
+the upstream chart.
+
+## Upgrading to 0.9
+
+Quickwit 0.9 migrates the PostgreSQL metastore schema on first start and does
+not support mixed 0.8/0.9 clusters. Back up the metastore, then stop all 0.8.x
+nodes before any 0.9.x node starts; rolling back requires restoring the
+metastore backup. Quickwit 0.9 makes Ingest V2 the default for
+`/api/v1/<index>/ingest`, so the configured `ingest_api.content_length_limit`
+still bounds Vector's batches. The 0.9 releases also include the 0.9.1, 0.9.2,
+and 0.9.3 security fixes.
+
+The auto-created OTLP indexes are `otel-logs-v0_9` and `otel-traces-v0_9` in
+Quickwit 0.9 (they were `v0_7` in 0.8). Existing v0_7 splits remain in B2; the
+Grafana traces datasource queries `otel-traces-v0_*` so old and new traces stay
+visible.
+
 The upstream bootstrap job is disabled because it derives its Job name from the
 index ID without sanitizing it; managed index IDs contain underscores, which
 are invalid in Kubernetes object names. `templates/configmap-bootstrap.yaml`
@@ -46,8 +68,8 @@ Argo CD excludes hook resources from the normal diff, the annotation ensures a
 bootstrap template change (not just an index-config change) marks the Quickwit
 Application out of sync and reruns the hook; the checksum Job name also avoids
 a previously failed fixed-name hook blocking the new run. The rendered Job
-command was verified against Quickwit 0.8.2's CLI and the managed index configs
-were exercised against a local Quickwit 0.8.2 instance.
+command was verified against Quickwit 0.9.3's CLI and the managed index configs
+were exercised against a local Quickwit 0.9.3 instance.
 
 The node config raises `ingest_api.content_length_limit` to 16 MiB so Vector's
 4 MiB batch estimate has ample room for JSON escaping and newline framing;
@@ -75,15 +97,15 @@ The Quickwit indexer service exposes:
 - OTLP/HTTP logs: `http://quickwit-indexer.quickwit-prod.svc.cluster.local:7280/api/v1/otlp/v1/logs`
 - OTLP/gRPC: `quickwit-indexer.quickwit-prod.svc.cluster.local:7281`
 
-Quickwit 0.8.2 accepts **binary OTLP protobuf** over HTTP. Do not send JSON or
+Quickwit 0.9.3 accepts **binary OTLP protobuf** over HTTP. Do not send JSON or
 newline-delimited JSON to these paths.
 
 ## OTLP indexes
 
-Quickwit 0.8.2 auto-creates the OTLP log and trace indexes when the OTLP
-endpoint starts. They are not declared in `values.yaml`; this repository does
-not own their mappings or retention. Vector posts to the OTLP endpoints and
-Quickwit routes the data to its own indexes.
+Quickwit 0.9.3 auto-creates the OTLP log and trace indexes (`otel-logs-v0_9`
+and `otel-traces-v0_9`) when the OTLP endpoint starts. They are not declared in
+`values.yaml`; this repository does not own their mappings or retention. Vector
+posts to the OTLP endpoints and Quickwit routes the data to its own indexes.
 
 ## Grafana
 

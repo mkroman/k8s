@@ -27,9 +27,10 @@ data:
           logMessageField: message
           tracesDatasourceUid: quickwit-traces
 
-      # Quickwit auto-creates and owns its OTLP trace index. This datasource
-      # only queries that index; the index mapping/retention is not managed by
-      # quickwit/values.yaml.
+      # Quickwit auto-creates and owns its OTLP trace index
+      # (`otel-traces-v0_9` in Quickwit 0.9; `otel-traces-v0_7` in 0.8). Search
+      # the version pattern so existing v0_7 traces remain queryable after the
+      # upgrade; the mapping/retention is not managed by quickwit/values.yaml.
       - name: quickwit-traces
         uid: quickwit-traces
         orgId: {{ $orgId }}
@@ -37,7 +38,7 @@ data:
         access: proxy
         url: http://quickwit-searcher.quickwit-prod.svc.cluster.local:7280/api/v1
         jsonData:
-          index: otel-traces-v0_7
+          index: "otel-traces-v0_*"
           logsDatasourceUid: deus9irpizvgga
 
       # Traefik access logs live in a dedicated index with a nested schema.

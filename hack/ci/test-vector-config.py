@@ -833,6 +833,16 @@ def check_quickwit_values() -> None:
         "Quickwit environment must use the upstream list form",
     )
     require_equal(
+        nested(values[0], "quickwit", "image", "repository"),
+        "quickwit/quickwit",
+        "Quickwit image repository must stay explicit for Renovate tracking",
+    )
+    image_tag = nested(values[0], "quickwit", "image", "tag")
+    require(
+        isinstance(image_tag, str) and bool(image_tag),
+        "Quickwit image tag must be explicit so Renovate tracks upstream releases",
+    )
+    require_equal(
         nested(values[0], "quickwit", "networkPolicy", "enabled"),
         True,
         "Quickwit network policy must be enabled",
@@ -1244,6 +1254,10 @@ def check_grafana_datasources() -> None:
     require(
         "quickwit-traces" in datasources,
         "Grafana traces datasource is missing",
+    )
+    require(
+        "otel-traces-v0_*" in datasources,
+        "Grafana traces datasource must query both v0_7 and v0_9 trace indexes",
     )
     require(
         "traefik-access_logs-v0_1" in datasources,

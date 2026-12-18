@@ -1,4 +1,12 @@
 quickwit:
+  # The upstream chart (0.8.17) still defaults to appVersion v0.8.2 because no
+  # chart release has been cut for Quickwit 0.9. Renovate's Helm dependency
+  # manager only tracks the chart version, so pin the application image
+  # explicitly: the image block lets Renovate's helm-values manager track
+  # quickwit/quickwit Docker releases as well.
+  image:
+    repository: quickwit/quickwit
+    tag: v0.9.3
   environment:
     - name: QW_DISABLE_TELEMETRY
       value: "1"
@@ -69,7 +77,7 @@ quickwit:
         region: "eu-central-003"
 
     # OTLP log/trace ingestion is served by the indexer. This is enabled by
-    # default in Quickwit 0.8.2; keep it explicit so a future default change
+    # default in Quickwit 0.9.3; keep it explicit so a future default change
     # cannot disable the Vector sink endpoint silently.
     indexer:
       enable_otlp_endpoint: true

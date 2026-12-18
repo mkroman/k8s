@@ -30,10 +30,11 @@ queries, and retention behavior:
 - Mixing per-request access records into the container-log index would make
   both datasets harder to query and retain.
 
-Quickwit's auto-created `otel-logs-v0_7` index is also unsuitable: it is a
+Quickwit's auto-created `otel-logs-v0_9` index is also unsuitable: it is a
 generic OTLP envelope (`body` and `attributes` JSON), its default search field
 targets `body.message`, and it has no retention block. This index is **not**
-declared or managed by the repository.
+declared or managed by the repository. The older `otel-logs-v0_7` index from
+Quickwit 0.8 remains in B2 for its existing data.
 
 ## Mapping decisions
 

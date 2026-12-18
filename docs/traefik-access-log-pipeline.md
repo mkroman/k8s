@@ -32,12 +32,11 @@ The pipeline deliberately leaves two existing paths alone:
   endpoints. The generic OTLP source decodes logs natively and preserves trace
   OTLP shape; the OTLP sink converts native logs back to OTLP for Quickwit.
 
-The access-log index is **not** Quickwit's auto-created `otel-logs-v0_7`
+The access-log index is **not** Quickwit's auto-created `otel-logs-v0_9`
 index. That index stores `body` and `attributes` as opaque JSON, has no
 managed retention policy, and cannot provide the typed, fast leaves needed for
-access-log queries and aggregations. Quickwit 0.8.2's HTTP OTLP endpoint also
-does not support selecting a custom index. Vector therefore normalizes the
-OTLP event and uses Quickwit's JSON ingest API.
+access-log queries and aggregations. Vector therefore normalizes the OTLP
+event and uses Quickwit's JSON ingest API into the managed index.
 
 ## Traefik logging choices
 
