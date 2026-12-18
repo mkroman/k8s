@@ -6,11 +6,14 @@
 #   run_full  the whole scope needs checking (`targets` is empty).
 #
 # `full_on` lists shared inputs that force a full run. A change to this file
-# itself also forces a full run for every scope; a symlinked config path or
-# parent fails closed as an uncertain full run. The selectors discover charts
-# and Kustomizations from the base and head trees; a removed or moved root
-# forces a full run. Patterns are repository-relative and use `/` with `*`,
-# `?`, and whole `**` segments.
+# itself also forces a full run for every scope. Config paths passed to
+# `astrarium changes --config` must be clean relative or absolute paths without
+# `.` or `..` components; dot components are rejected before loading. A clean
+# path that is or traverses a symbolic link in the base/head trees or work
+# tree, or crosses a non-tree/non-blob Git entry, fails closed as an uncertain
+# full run. The selectors discover charts and Kustomizations from the base and
+# head trees; a removed or moved root forces a full run. Patterns are
+# repository-relative and use `/` with `*`, `?`, and whole `**` segments.
 #
 # This file is the declarative replacement for CI path filters. The manifest
 # and automation validation workflows run unconditionally until an Astrarium

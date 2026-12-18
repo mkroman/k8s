@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use astrarium_selection::changes::{ChangesConfig, ChangesRequest, ScopeName, evaluate};
+use astrarium_selection::changes::{
+    ChangesConfig, ChangesRequest, ScopeName, evaluate, validate_config_path,
+};
 use astrarium_suite::Revision;
 use miette::{IntoDiagnostic, Result, miette};
 
@@ -78,12 +80,17 @@ pub(crate) async fn run(args: &ChangesArgs) -> Result<()> {
 
 /// Resolves the CLI config path once against the process working directory.
 ///
-/// The resulting absolute path is used for both loading the configuration and
-/// repository-relative change detection.
+/// Dot components are rejected before reading so loading and repository
+/// tracking cannot resolve different paths. The resulting clean absolute path
+/// is used for both loading the configuration and repository-relative change
+/// detection.
 fn resolve_config_path(path: &Path) -> Result<PathBuf> {
-    if path.is_absolute() {
-        Ok(path.to_path_buf())
+    validate_config_path(path).into_diagnostic()?;
+    let resolved = if path.is_absolute() {
+        path.to_path_buf()
     } else {
-        Ok(std::env::current_dir().into_diagnostic()?.join(path))
-    }
+        std::env::current_dir().into_diagnostic()?.join(path)
+    };
+    validate_config_path(&resolved).into_diagnostic()?;
+    Ok(resolved)
 }

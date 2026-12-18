@@ -92,6 +92,18 @@ impl Fixture {
         removals: &[&str],
         parents: &[ObjectId],
     ) -> ObjectId {
+        self.commit_with_entries(tree_parent, files, links, &[], removals, parents)
+    }
+
+    fn commit_with_entries(
+        &self,
+        tree_parent: Option<ObjectId>,
+        files: &[(&str, &str)],
+        links: &[(&str, &str)],
+        gitlinks: &[(&str, ObjectId)],
+        removals: &[&str],
+        parents: &[ObjectId],
+    ) -> ObjectId {
         let tree = tree_parent.map_or_else(
             || self.repository.empty_tree().id,
             |parent| {
@@ -128,6 +140,11 @@ impl Fixture {
             editor
                 .upsert(*path, EntryKind::Link, blob.detach())
                 .expect("upsert link entry");
+        }
+        for (path, target) in gitlinks {
+            editor
+                .upsert(*path, EntryKind::Commit, *target)
+                .expect("upsert gitlink entry");
         }
         let tree = editor.write().expect("write tree").detach();
         let name: &BStr = "test".into();
@@ -503,7 +520,9 @@ fn config_change_wins_over_other_reasons() {
 
 #[test]
 fn repository_config_file_is_valid() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.github/changes.toml");
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest_dir.ancestors().nth(3).expect("repository root");
+    let path = root.join(".github/changes.toml");
     let config = ChangesConfig::load(&path).expect("repository changes config");
     let names = config.scope_names();
     for expected in [
@@ -1209,7 +1228,7 @@ fn make_config_symlink(fixture: &Fixture, target: &str) {
 
 #[cfg(unix)]
 #[test]
-fn replacing_config_with_symlink_to_unchanged_file_forces_full_run() {
+fn replacing_config_with_symlink_to_unchanged_target_is_uncertain() {
     let fixture = Fixture::new();
     let base = fixture.commit_on_main(
         None,
@@ -1252,7 +1271,7 @@ fn replacing_config_with_symlink_to_unchanged_file_forces_full_run() {
 
 #[cfg(unix)]
 #[test]
-fn changing_a_symlinked_config_target_forces_full_run() {
+fn changing_a_symlinked_config_target_is_uncertain() {
     let fixture = Fixture::new();
     let updated = format!("{CONFIG}\n# updated");
     let base = fixture.commit_with_links(
@@ -1302,7 +1321,7 @@ fn changing_a_symlinked_config_target_forces_full_run() {
 
 #[cfg(unix)]
 #[test]
-fn symlinked_parent_with_retargeted_config_symlink_forces_full_run() {
+fn symlinked_config_parent_with_retargeted_config_symlink_is_uncertain() {
     use std::os::unix::fs::symlink;
 
     let fixture = Fixture::new();
@@ -1354,7 +1373,7 @@ fn symlinked_parent_with_retargeted_config_symlink_forces_full_run() {
 
 #[cfg(unix)]
 #[test]
-fn symlinked_parent_with_retargeted_nested_symlink_forces_full_run() {
+fn symlinked_config_parent_with_retargeted_nested_symlink_is_uncertain() {
     use std::os::unix::fs::symlink;
 
     let fixture = Fixture::new();
@@ -1451,7 +1470,7 @@ fn assert_outside_config_is_uncertain(parent_is_symlink: bool) {
 
 #[cfg(unix)]
 #[test]
-fn config_symlink_outside_the_worktree_is_uncertain() {
+fn config_file_symlink_outside_the_worktree_is_uncertain() {
     assert_outside_config_is_uncertain(false);
 }
 
@@ -1459,6 +1478,274 @@ fn config_symlink_outside_the_worktree_is_uncertain() {
 #[test]
 fn config_parent_symlink_outside_the_worktree_is_uncertain() {
     assert_outside_config_is_uncertain(true);
+}
+
+#[cfg(unix)]
+#[test]
+fn dot_component_config_paths_are_uncertain() {
+    use std::os::unix::fs::symlink;
+
+    let outside = tempfile::tempdir().expect("outside tempdir");
+    fs::create_dir_all(outside.path().join("dir")).expect("create outside directory");
+    fs::create_dir_all(outside.path().join(".github")).expect("create outside config directory");
+    fs::write(outside.path().join(".github/changes.toml"), CONFIG).expect("write outside config");
+    let fixture = Fixture::new();
+    let base = fixture.commit_on_main(
+        None,
+        &[(CONFIG_PATH, CONFIG), ("demo/Chart.yaml", "v1")],
+        &[],
+    );
+    let head = fixture.commit_on_main(Some(base), &[], &[]);
+    fixture.write_file(CONFIG_PATH, CONFIG);
+    symlink(outside.path().join("dir"), fixture.path().join("sub"))
+        .expect("create symlink to outside directory");
+    for config_path in [
+        PathBuf::from("sub/../.github/changes.toml"),
+        fixture.path().join("sub/../.github/changes.toml"),
+    ] {
+        let request = ChangesRequest {
+            scope: ScopeName::new("helm").expect("scope name"),
+            config_path,
+            base: None,
+            head: None,
+            github: false,
+            all: false,
+        };
+        let report = evaluate_fixture(&fixture, &request, &GitHubContext::default());
+        assert_invariants(&report);
+        assert_eq!(report.head, Some(revision(head)));
+        assert_eq!(report.decision, Decision::RunFull);
+        assert!(report.targets.is_empty());
+        assert!(report.uncertain);
+        let Reason::Uncertain { message } = &report.reasons[0] else {
+            panic!("expected uncertain reason");
+        };
+        assert!(message.contains("'.' or '..'"), "{message}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn config_symlink_only_in_base_tree_is_uncertain() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_with_links(
+        None,
+        &[("config/target.toml", CONFIG), ("demo/Chart.yaml", "v1")],
+        &[(CONFIG_PATH, "../config/target.toml")],
+        &[],
+        &[],
+    );
+    fixture.set_ref("refs/heads/main", base);
+    let head = fixture.commit_with_links(
+        Some(base),
+        &[(CONFIG_PATH, CONFIG), ("demo/Chart.yaml", "v2")],
+        &[],
+        &[],
+        &[base],
+    );
+    fixture.set_ref("refs/heads/main", head);
+    fixture.write_file("config/target.toml", CONFIG);
+    fixture.write_file("demo/Chart.yaml", "v2");
+    let request = scope_request("helm", &fixture);
+    let report = evaluate_local(&fixture, &request);
+    assert_invariants(&report);
+    assert_eq!(report.decision, Decision::RunFull);
+    assert!(report.targets.is_empty());
+    assert!(report.uncertain);
+    let Reason::Uncertain { message } = &report.reasons[0] else {
+        panic!("expected uncertain reason");
+    };
+    assert!(message.contains("symbolic link"), "{message}");
+    assert!(message.contains("base tree"), "{message}");
+}
+
+#[cfg(unix)]
+#[test]
+fn config_symlink_only_in_head_tree_is_uncertain() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_on_main(
+        None,
+        &[(CONFIG_PATH, CONFIG), ("demo/Chart.yaml", "v1")],
+        &[],
+    );
+    let head = fixture.commit_with_links(
+        Some(base),
+        &[("config/target.toml", CONFIG), ("demo/Chart.yaml", "v2")],
+        &[(CONFIG_PATH, "../config/target.toml")],
+        &[],
+        &[base],
+    );
+    fixture.set_ref("refs/heads/main", head);
+    fixture.write_file("config/target.toml", CONFIG);
+    fixture.write_file("demo/Chart.yaml", "v2");
+    let request = scope_request("helm", &fixture);
+    let report = evaluate_local(&fixture, &request);
+    assert_invariants(&report);
+    assert_eq!(report.decision, Decision::RunFull);
+    assert!(report.targets.is_empty());
+    assert!(report.uncertain);
+    let Reason::Uncertain { message } = &report.reasons[0] else {
+        panic!("expected uncertain reason");
+    };
+    assert!(message.contains("symbolic link"), "{message}");
+    assert!(message.contains("head tree"), "{message}");
+}
+
+#[cfg(unix)]
+#[test]
+fn deeper_tree_component_symlink_under_ordinary_parent_is_uncertain() {
+    let fixture = Fixture::new();
+    let config_path = ".github/nested/changes.toml";
+    let base = fixture.commit_with_links(
+        None,
+        &[("config/changes.toml", CONFIG), ("demo/Chart.yaml", "v1")],
+        &[(".github/nested", "../config")],
+        &[],
+        &[],
+    );
+    fixture.set_ref("refs/heads/main", base);
+    let head = fixture.commit_with_links(Some(base), &[], &[], &[], &[base]);
+    fixture.set_ref("refs/heads/main", head);
+    fixture.write_file("config/changes.toml", CONFIG);
+    fixture.write_file("demo/Chart.yaml", "v1");
+    fixture.write_file(config_path, CONFIG);
+    let request = ChangesRequest {
+        scope: ScopeName::new("helm").expect("scope name"),
+        config_path: fixture.path().join(config_path),
+        base: None,
+        head: None,
+        github: false,
+        all: false,
+    };
+    let report = evaluate_local(&fixture, &request);
+    assert_invariants(&report);
+    assert_eq!(report.decision, Decision::RunFull);
+    assert!(report.targets.is_empty());
+    assert!(report.uncertain);
+    let Reason::Uncertain { message } = &report.reasons[0] else {
+        panic!("expected uncertain reason");
+    };
+    assert!(message.contains("symbolic link"), "{message}");
+    assert!(message.contains(".github/nested"), "{message}");
+}
+
+#[cfg(unix)]
+#[test]
+fn deeper_worktree_component_symlink_under_ordinary_parent_is_uncertain() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::new();
+    let config_path = ".github/nested/changes.toml";
+    let base = fixture.commit_on_main(
+        None,
+        &[
+            (config_path, CONFIG),
+            ("config/changes.toml", CONFIG),
+            ("demo/Chart.yaml", "v1"),
+        ],
+        &[],
+    );
+    let head = fixture.commit_on_main(Some(base), &[("demo/Chart.yaml", "v2")], &[]);
+    fixture.write_file("config/changes.toml", CONFIG);
+    fixture.write_file("demo/Chart.yaml", "v2");
+    fs::create_dir_all(fixture.path().join(".github")).expect("create ordinary .github directory");
+    symlink("../config", fixture.path().join(".github/nested"))
+        .expect("create nested worktree symlink");
+    let request = ChangesRequest {
+        scope: ScopeName::new("helm").expect("scope name"),
+        config_path: fixture.path().join(config_path),
+        base: None,
+        head: None,
+        github: false,
+        all: false,
+    };
+    let report = evaluate_local(&fixture, &request);
+    assert_invariants(&report);
+    assert_eq!(report.head, Some(revision(head)));
+    assert_eq!(report.decision, Decision::RunFull);
+    assert!(report.targets.is_empty());
+    assert!(report.uncertain);
+    let Reason::Uncertain { message } = &report.reasons[0] else {
+        panic!("expected uncertain reason");
+    };
+    assert!(message.contains("symbolic link"), "{message}");
+    assert!(message.contains("repository work tree"), "{message}");
+    assert!(message.contains(".github/nested"), "{message}");
+}
+
+#[test]
+fn gitlink_intermediate_config_component_is_uncertain() {
+    let fixture = Fixture::new();
+    let gitlink_target = fixture.commit_on_main(None, &[("nested/Chart.yaml", "v1")], &[]);
+    let base = fixture.commit_with_entries(
+        None,
+        &[(CONFIG_PATH, CONFIG), ("demo/Chart.yaml", "v1")],
+        &[],
+        &[("sub", gitlink_target)],
+        &[],
+        &[],
+    );
+    fixture.set_ref("refs/heads/main", base);
+    let head = fixture.commit_with_entries(Some(base), &[], &[], &[], &[], &[base]);
+    fixture.set_ref("refs/heads/main", head);
+    fixture.write_file(CONFIG_PATH, CONFIG);
+    fixture.write_file("sub/.github/changes.toml", CONFIG);
+    let request = ChangesRequest {
+        scope: ScopeName::new("helm").expect("scope name"),
+        config_path: fixture.path().join("sub/.github/changes.toml"),
+        base: None,
+        head: None,
+        github: false,
+        all: false,
+    };
+    let report = evaluate_local(&fixture, &request);
+    assert_invariants(&report);
+    assert_eq!(report.decision, Decision::RunFull);
+    assert!(report.targets.is_empty());
+    assert!(report.uncertain);
+    let Reason::Uncertain { message } = &report.reasons[0] else {
+        panic!("expected uncertain reason");
+    };
+    assert!(message.contains("non-directory entry sub"), "{message}");
+    assert!(message.contains("entry mode commit"), "{message}");
+}
+
+#[test]
+fn gitlink_final_config_entry_is_uncertain() {
+    let fixture = Fixture::new();
+    let gitlink_target = fixture.commit_on_main(None, &[("nested/Chart.yaml", "v1")], &[]);
+    let base = fixture.commit_with_entries(
+        None,
+        &[("demo/Chart.yaml", "v1")],
+        &[],
+        &[(CONFIG_PATH, gitlink_target)],
+        &[],
+        &[],
+    );
+    fixture.set_ref("refs/heads/main", base);
+    let head = fixture.commit_with_entries(
+        Some(base),
+        &[("demo/Chart.yaml", "v2")],
+        &[],
+        &[],
+        &[],
+        &[base],
+    );
+    fixture.set_ref("refs/heads/main", head);
+    let request = scope_request("helm", &fixture);
+    let report = evaluate_local(&fixture, &request);
+    assert_invariants(&report);
+    assert_eq!(report.decision, Decision::RunFull);
+    assert!(report.targets.is_empty());
+    assert!(report.uncertain);
+    let Reason::Uncertain { message } = &report.reasons[0] else {
+        panic!("expected uncertain reason");
+    };
+    assert!(
+        message.contains("not a regular file in the base tree"),
+        "{message}"
+    );
+    assert!(message.contains("entry mode commit"), "{message}");
 }
 
 #[test]

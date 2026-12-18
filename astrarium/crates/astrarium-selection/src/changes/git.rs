@@ -20,6 +20,7 @@ use serde_json::Value;
 use astrarium_suite::Revision;
 
 use super::ChangesRequest;
+use super::config::validate_config_path;
 use super::event::GitHubContext;
 use super::model::{RepoPath, Target};
 use super::scope::Discovery;
@@ -487,11 +488,14 @@ fn discover_units(
 
 /// Resolves the requested config path to a repository-relative path.
 ///
-/// Precise diff tracking is used only when the requested path and every parent
-/// component are ordinary non-symlink entries in both trees and in the work
-/// tree. Any symbolic link, path traversal outside the work tree or inspection
-/// failure is rejected so evaluation fails closed as uncertain instead of
-/// trying to follow arbitrary symlink chains.
+/// The requested path must already be clean: `.` and `..` components are
+/// rejected before any resolution or reading so OS traversal and repository
+/// tracking cannot diverge. Precise diff tracking is used only when every raw
+/// component is an ordinary non-symlink tree entry in both trees and an
+/// ordinary non-symlink entry in the work tree. Symlinks, non-tree
+/// intermediate entries, non-blob final entries, paths outside the work tree
+/// and inspection failures are rejected so evaluation fails closed as
+/// uncertain instead of trying to follow arbitrary chains.
 fn relative_config_paths(
     base_tree: &gix::Tree<'_>,
     head_tree: &gix::Tree<'_>,
@@ -521,22 +525,43 @@ fn reject_tree_symlinks(
     config_path: &Path,
 ) -> Result<(), String> {
     let mut prefix = PathBuf::new();
-    for component in relative.components() {
+    let mut components = relative.components().peekable();
+    while let Some(component) = components.next() {
         let Component::Normal(part) = component else {
             return Err("changes config path is not a normalized repository path".to_owned());
         };
         prefix.push(part);
+        let is_final = components.peek().is_none();
         let entry = tree.lookup_entry_by_path(&prefix).map_err(|error| {
             format!(
                 "cannot inspect changes config path {} in the {label} tree: {error}",
                 config_path.display()
             )
         })?;
-        if entry.is_some_and(|entry| entry.mode().is_link()) {
+        let Some(entry) = entry else {
+            return Ok(());
+        };
+        if entry.mode().is_link() {
             return Err(symlink_config_error(
                 &prefix,
                 &format!("the {label} tree"),
                 config_path,
+            ));
+        }
+        if is_final {
+            if !entry.mode().is_blob() {
+                return Err(format!(
+                    "changes config {} is not a regular file in the {label} tree (entry mode {}); refusing to track it",
+                    config_path.display(),
+                    entry.mode().as_str()
+                ));
+            }
+        } else if !entry.mode().is_tree() {
+            return Err(format!(
+                "changes config {} traverses non-directory entry {} in the {label} tree (entry mode {}); refusing to track it",
+                config_path.display(),
+                prefix.display(),
+                entry.mode().as_str()
             ));
         }
     }
@@ -587,6 +612,7 @@ fn lexical_config_path(
     work_dir: &Path,
     canonical_work_dir: &Path,
 ) -> Result<PathBuf, String> {
+    validate_config_path(config_path).map_err(|error| error.to_string())?;
     let relative = if config_path.is_absolute() {
         config_path
             .strip_prefix(work_dir)
@@ -600,36 +626,15 @@ fn lexical_config_path(
     } else {
         config_path
     };
-    normalize_relative_path(relative)
-}
-
-fn normalize_relative_path(path: &Path) -> Result<PathBuf, String> {
-    let mut normalized = PathBuf::new();
-    let mut depth = 0usize;
-    for component in path.components() {
-        match component {
-            Component::Normal(part) => {
-                normalized.push(part);
-                depth += 1;
-            }
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if depth == 0 || !normalized.pop() {
-                    return Err("changes config path escapes the repository work tree".to_owned());
-                }
-                depth -= 1;
-            }
-            Component::RootDir | Component::Prefix(_) => {
-                return Err(
-                    "changes config path is not relative to the repository work tree".to_owned(),
-                );
-            }
-        }
+    let mut components = relative.components();
+    let first = components.next();
+    let Some(Component::Normal(_)) = first else {
+        return Err("changes config path does not name a repository file".to_owned());
+    };
+    if components.any(|component| !matches!(component, Component::Normal(_))) {
+        return Err("changes config path is not a clean relative repository path".to_owned());
     }
-    if depth == 0 {
-        return Err("changes config path resolves to the repository root".to_owned());
-    }
-    Ok(normalized)
+    Ok(relative.to_path_buf())
 }
 
 fn repo_path_from_relative(path: &Path, kind: &str) -> Result<RepoPath, String> {

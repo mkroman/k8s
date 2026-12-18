@@ -673,7 +673,7 @@ fn relative_config_is_loaded_and_tracked_from_the_current_directory() {
 
 #[cfg(unix)]
 #[test]
-fn symlinked_parent_and_retargeted_config_symlink_force_full_run() {
+fn symlinked_config_parent_and_retargeted_config_symlink_are_uncertain() {
     use std::os::unix::fs::symlink;
 
     let repo = Repo::new();
@@ -799,4 +799,107 @@ fn unknown_github_event_is_uncertain() {
     assert_eq!(report["base"], Value::Null);
     let stderr = String::from_utf8(output.stderr).expect("UTF-8 stderr");
     assert!(stderr.contains("schedule"));
+}
+
+#[test]
+fn clean_relative_absolute_and_default_config_paths_work() {
+    let repo = Repo::new();
+    repo.write_config(CONFIG);
+    let base = repo.commit(None, &[(CONFIG_PATH, CONFIG), ("demo/Chart.yaml", "v1")]);
+    let head = repo.commit(Some(base), &[("demo/Chart.yaml", "v2")]);
+    repo.write_config(CONFIG);
+    repo.write_file("demo/Chart.yaml", "v2");
+    let base_spec = base.to_string();
+    let head_spec = head.to_string();
+    for config_arg in [
+        None,
+        Some(PathBuf::from(CONFIG_PATH)),
+        Some(repo.path().join(CONFIG_PATH)),
+    ] {
+        let mut command = repo.raw_command();
+        command.args([
+            "changes", "--scope", "helm", "--base", &base_spec, "--head", &head_spec, "--json",
+        ]);
+        if let Some(path) = &config_arg {
+            command.arg("--config").arg(path);
+        }
+        let output = command.assert().success().get_output().clone();
+        let report = parse_single_json(&output.stdout);
+        assert_eq!(report["decision"], "run");
+        assert_eq!(report["targets"], serde_json::json!(["demo"]));
+        assert_eq!(report["uncertain"], false);
+    }
+}
+
+#[cfg(unix)]
+fn assert_dot_component_config_paths_are_rejected(inside: bool) {
+    use std::os::unix::fs::symlink;
+
+    let repo = Repo::new();
+    repo.write_config(CONFIG);
+    let base = repo.commit(None, &[(CONFIG_PATH, CONFIG), ("demo/Chart.yaml", "v1")]);
+    let head = repo.commit(Some(base), &[("demo/Chart.yaml", "v2")]);
+    repo.write_config(CONFIG);
+    repo.write_file("demo/Chart.yaml", "v2");
+    let outside = tempfile::tempdir().expect("outside tempdir");
+    let target = if inside {
+        repo.write_file("real/.github/changes.toml", CONFIG);
+        fs::create_dir_all(repo.path().join("real/nested")).expect("create inside link target");
+        repo.path().join("real/nested")
+    } else {
+        fs::create_dir_all(outside.path().join("dir")).expect("create outside link target");
+        fs::create_dir_all(outside.path().join(".github"))
+            .expect("create outside config directory");
+        fs::write(outside.path().join(".github/changes.toml"), CONFIG)
+            .expect("write outside config");
+        outside.path().join("dir")
+    };
+    symlink(&target, repo.path().join("sub")).expect("create sub symlink to target");
+    let base_spec = base.to_string();
+    let head_spec = head.to_string();
+    for config_arg in [
+        PathBuf::from("sub/../.github/changes.toml"),
+        repo.path().join("sub/../.github/changes.toml"),
+        PathBuf::from("./.github/changes.toml"),
+        PathBuf::from("sub/./.github/changes.toml"),
+    ] {
+        let config_display = config_arg.display();
+        let output = repo
+            .raw_command()
+            .args([
+                "changes", "--scope", "helm", "--base", &base_spec, "--head", &head_spec, "--json",
+            ])
+            .arg("--config")
+            .arg(&config_arg)
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        assert!(
+            output.stdout.is_empty(),
+            "dot config path {config_display} produced stdout: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let stderr = String::from_utf8(output.stderr).expect("UTF-8 stderr");
+        assert!(
+            stderr.contains("invalid changes config path"),
+            "dot config path {config_display} stderr: {stderr}"
+        );
+        assert!(
+            stderr.contains("'.' or '..'"),
+            "dot config path {config_display} stderr: {stderr}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn dot_component_config_paths_through_outside_symlink_fail() {
+    assert_dot_component_config_paths_are_rejected(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn dot_component_config_paths_through_inside_symlink_fail() {
+    assert_dot_component_config_paths_are_rejected(true);
 }

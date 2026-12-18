@@ -25,6 +25,7 @@ use self::event::GitHubContext;
 
 pub use config::{
     CONFIG_SCHEMA_VERSION, ChangesConfig, ConfigError, Scope, Selector, SelectorKind,
+    validate_config_path,
 };
 pub use glob::{PathPattern, PatternError};
 pub use model::{
@@ -40,6 +41,8 @@ pub struct ChangesRequest {
     /// The changes configuration path used to detect config-file changes.
     /// Relative paths are resolved against the repository work tree; the CLI
     /// resolves its `--config` argument against the current directory first.
+    /// The path must be a clean relative or absolute path without `.` or `..`
+    /// components; dot components fail closed as an uncertain full run.
     pub config_path: PathBuf,
     /// An explicit base revision. Supplying `base` or `head` disables GitHub
     /// event resolution and computes a merge base locally.

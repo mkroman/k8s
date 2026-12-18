@@ -37,11 +37,16 @@ impl ChangesConfig {
 
     /// Reads, parses and validates configuration from `path`.
     ///
+    /// The path must be a clean relative or absolute path without `.` or `..`
+    /// components.
+    ///
     /// # Errors
     ///
-    /// Returns [`ConfigError`] when the file cannot be read, the TOML is
-    /// malformed, contains unknown fields, or fails semantic validation.
+    /// Returns [`ConfigError`] when the path contains dot components, the file
+    /// cannot be read, the TOML is malformed, contains unknown fields, or
+    /// fails semantic validation.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        validate_config_path(path)?;
         let source = fs::read_to_string(path).map_err(|source| ConfigError::Read {
             path: path.to_path_buf(),
             source,
@@ -148,9 +153,59 @@ impl SelectorKind {
     }
 }
 
+/// Validates that a changes configuration path has no `.` or `..` components.
+///
+/// Configuration paths must be clean relative or absolute paths so that OS
+/// loading and repository-relative tracking inspect the same raw path
+/// components. Dot components are rejected before reading so a symlinked
+/// component cannot redirect loading while lexical normalization tracks a
+/// different file.
+///
+/// # Errors
+///
+/// Returns [`ConfigError::InvalidPath`] when the path is empty or contains a
+/// `.` or `..` component.
+pub fn validate_config_path(path: &Path) -> Result<(), ConfigError> {
+    validate_config_path_components(path).map_err(|message| ConfigError::InvalidPath {
+        path: path.to_path_buf(),
+        message,
+    })
+}
+
+fn validate_config_path_components(path: &Path) -> Result<(), String> {
+    if path.as_os_str().is_empty() {
+        return Err("path is empty".to_owned());
+    }
+    for segment in path
+        .as_os_str()
+        .as_encoded_bytes()
+        .split(|byte| is_path_separator(*byte))
+    {
+        if segment == b"." || segment == b".." {
+            return Err(
+                "path must be a clean relative or absolute path without '.' or '..' components"
+                    .to_owned(),
+            );
+        }
+    }
+    Ok(())
+}
+
+const fn is_path_separator(byte: u8) -> bool {
+    byte == b'/' || (cfg!(windows) && byte == b'\\')
+}
+
 /// An error loading or validating changes configuration.
 #[derive(Debug, Error)]
 pub enum ConfigError {
+    /// The configuration path contains dot components.
+    #[error("invalid changes config path {path}: {message}")]
+    InvalidPath {
+        /// The configuration path.
+        path: PathBuf,
+        /// A description of the path validation failure.
+        message: String,
+    },
     /// The configuration file could not be read.
     #[error("failed to read changes config {path}: {source}")]
     Read {
@@ -294,7 +349,9 @@ fn compile_patterns(
 
 #[cfg(test)]
 mod tests {
-    use super::{ChangesConfig, ConfigError, SelectorKind};
+    use std::path::Path;
+
+    use super::{ChangesConfig, ConfigError, SelectorKind, validate_config_path};
 
     const UNSUPPORTED_SCHEMA: &str = "schema_version = 2\n";
 
@@ -387,5 +444,48 @@ selector = "kustomizations"
             ChangesConfig::parse("schema_version = 1\n[scopes.\"\"]\nselector = \"charts\"\n")
                 .expect_err("empty scope name");
         assert!(matches!(error, ConfigError::Invalid { .. }));
+    }
+
+    #[test]
+    fn accepts_clean_relative_and_absolute_config_paths_without_reading() {
+        for path in [
+            Path::new(".github/changes.toml"),
+            Path::new("config/changes.toml"),
+            Path::new("/repo/.github/changes.toml"),
+        ] {
+            validate_config_path(path).unwrap_or_else(|error| {
+                panic!("clean path {} rejected: {error}", path.display());
+            });
+        }
+    }
+
+    #[test]
+    fn rejects_dot_component_config_paths_before_reading() {
+        for path in [
+            ".",
+            "./.github/changes.toml",
+            "sub/../.github/changes.toml",
+            "sub/./.github/changes.toml",
+            "..",
+            "../changes.toml",
+            "/repo/sub/../.github/changes.toml",
+            "/repo/./.github/changes.toml",
+        ] {
+            let path = Path::new(path);
+            let error = validate_config_path(path).expect_err("dot component path must fail");
+            assert!(
+                matches!(error, ConfigError::InvalidPath { .. }),
+                "unexpected error for {}: {error}",
+                path.display()
+            );
+            assert!(error.to_string().contains("'.' or '..'"), "{error}");
+            let load_error = ChangesConfig::load(path)
+                .expect_err("dot component config load must fail before reading");
+            assert!(
+                matches!(load_error, ConfigError::InvalidPath { .. }),
+                "unexpected load error for {}: {load_error}",
+                path.display()
+            );
+        }
     }
 }

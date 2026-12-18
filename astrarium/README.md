@@ -84,10 +84,12 @@ astrarium changes --scope helm --all --json
 
 The changes subcommand accepts its own `--config PATH` (default
 `.github/changes.toml`), independent of the suite manifest `--config` and
-`ASTRARIUM_CONFIG` used by the other commands. Relative `--config` paths are
-resolved once against the current working directory; that resolved path is
-used both to load the configuration and to detect configuration changes
-relative to the repository work tree.
+`ASTRARIUM_CONFIG` used by the other commands. `--config` must be a clean
+relative or absolute path without `.` or `..` components; leading `./`,
+interior `./` and any `..` component are rejected before the file is read with
+a non-zero error. Relative paths are resolved once against the current working
+directory; that clean path is used both to load the configuration and to
+detect configuration changes relative to the repository work tree.
 
 #### Configuration
 
@@ -117,13 +119,14 @@ trailing `/**` matches paths beneath the directory.
 - `kustomizations` discovers directories containing `kustomization.yaml` or
   `kustomization.yml` in both trees. A changed path selects its deepest
   enclosing root as a target; a removed or moved root forces `run_full`.
-- A changed path matching `full_on` forces `run_full`. For an ordinary
-  non-symlink configuration path, a change to that file forces `run_full` with
-  reason `config_changed` for every scope. If the requested config path or any
-  parent component is a symbolic link in the base or head tree or in the work
-  tree, or if resolution escapes the work tree or fails, config-change
-  tracking fails closed: evaluation returns `run_full` with an `uncertain`
-  reason instead of following arbitrary symlink targets.
+- A changed path matching `full_on` forces `run_full`. For a clean
+  configuration path, a change to that file forces `run_full` with reason
+  `config_changed` for every scope. Config-change tracking fails closed: if the
+  clean path or any component is a symbolic link in the base tree, head tree
+  or work tree, if a component is a non-tree intermediate or a non-blob final
+  Git entry (for example a gitlink submodule), or if resolution escapes the
+  work tree or inspection fails, evaluation returns `run_full` with an
+  `uncertain` reason instead of following arbitrary symlink targets.
 
 #### Output contract
 
@@ -170,9 +173,10 @@ Astrarium reads the GitHub Actions environment and event JSON directly:
 
 Any shallow history, missing object, unreadable tree or unresolved event range
 fails closed with exit status 0, `decision: "run_full"`, `uncertain: true`, a
-warning on stderr and an `uncertain` reason. Invalid configuration, usage
-errors and unknown scopes exit non-zero. `--all` forces `run_full` with reason
-`all` without consulting the diff.
+warning on stderr and an `uncertain` reason. Invalid configuration, dot
+component config paths, unreadable configuration files (including failing
+symlinks), usage errors and unknown scopes exit non-zero. `--all` forces
+`run_full` with reason `all` without consulting the diff.
 
 The scope policy in `.github/changes.toml` covers the current workflow and
 script inputs, including YAML, Helm, Kustomize, dashboards, vendored catalog

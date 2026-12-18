@@ -105,7 +105,8 @@ pub(crate) enum Command {
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct ChangesArgs {
     /// Repository change-scope configuration. Relative paths are resolved from
-    /// the current working directory.
+    /// the current working directory. Paths must be clean relative or absolute
+    /// paths without `.` or `..` components.
     #[arg(
         id = "changes_config",
         long = "config",
