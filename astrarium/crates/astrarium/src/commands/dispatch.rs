@@ -7,7 +7,7 @@ use miette::{IntoDiagnostic, Result};
 
 use crate::cli::{Cli, Command, ManifestCommand};
 
-use super::{cluster, doctor, manifest, plan, render, run, upgrade};
+use super::{changes, cluster, doctor, manifest, plan, render, run, upgrade};
 
 /// Dispatches a parsed CLI command.
 pub(crate) async fn dispatch(cli: Cli, manifest: Option<&Manifest>) -> Result<()> {
@@ -16,6 +16,7 @@ pub(crate) async fn dispatch(cli: Cli, manifest: Option<&Manifest>) -> Result<()
             println!("astrarium {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
+        Command::Changes(args) => changes::run(&args).await,
         Command::Completions { shell } => {
             let mut command = <Cli as CommandFactory>::command();
             clap_complete::generate(shell, &mut command, "astrarium", &mut std::io::stdout());

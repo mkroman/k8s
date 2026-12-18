@@ -62,6 +62,8 @@ pub(crate) enum LogFormat {
 /// Top-level commands.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Evaluate repository change scopes for CI gates.
+    Changes(ChangesArgs),
     /// Select the apps affected by a change.
     Plan(PlanArgs),
     /// Deploy one or more apps into a test cluster.
@@ -83,6 +85,41 @@ pub(crate) enum Command {
         /// The target shell.
         shell: Shell,
     },
+}
+
+/// Arguments for `astrarium changes`.
+#[derive(Debug, Args)]
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct ChangesArgs {
+    /// Repository change-scope configuration.
+    #[arg(long, value_name = "PATH", default_value = ".github/changes.toml")]
+    pub config: PathBuf,
+    /// The scope to evaluate.
+    #[arg(
+        long,
+        value_name = "NAME",
+        conflicts_with = "list_scopes",
+        required_unless_present = "list_scopes"
+    )]
+    pub scope: Option<String>,
+    /// List configured scopes instead of evaluating one.
+    #[arg(long)]
+    pub list_scopes: bool,
+    /// Explicit diff base revision. Overrides GitHub event resolution.
+    #[arg(long, value_name = "REV")]
+    pub base: Option<String>,
+    /// Explicit diff head revision. Overrides GitHub event resolution.
+    #[arg(long, value_name = "REV")]
+    pub head: Option<String>,
+    /// Resolve the diff range from GitHub Actions environment and event JSON.
+    #[arg(long)]
+    pub github: bool,
+    /// Force a full run with reason `all`.
+    #[arg(long)]
+    pub all: bool,
+    /// Emit one JSON document to stdout.
+    #[arg(long)]
+    pub json: bool,
 }
 
 /// Arguments for `astrarium plan`.

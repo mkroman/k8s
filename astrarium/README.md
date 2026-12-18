@@ -64,6 +64,115 @@ pod, and verifies the data marker and PVC retention. With `--reuse-cluster --no-
 running, which is how the e2e workflow exercises it after `run` has kept the
 cluster.
 
+### Repository change scopes
+
+`astrarium changes` evaluates repository-owned CI scopes from
+`.github/changes.toml` and reports a deterministic decision that workflows can
+consume after a release. The repository policy stays declarative: selectors
+operate on repository-relative paths, chart directories discovered from the
+base and head trees, and Kustomization roots discovered the same way. No
+repository paths are hardcoded in the binary, and `astrarium plan` app
+selection is unchanged.
+
+```bash
+astrarium changes --list-scopes
+astrarium changes --list-scopes --json
+astrarium changes --scope helm --json
+astrarium changes --scope helm --base origin/main --json
+astrarium changes --scope helm --all --json
+```
+
+The changes subcommand accepts its own `--config PATH` (default
+`.github/changes.toml`); the global `--config` continues to name the suite
+manifest for the other commands.
+
+#### Configuration
+
+```toml
+schema_version = 1
+
+[scopes.<name>]
+selector = "paths" | "charts" | "kustomizations"
+# paths selector only:
+include = ["**/*.yaml"]
+exclude = [".github/workflows/**"]
+# shared inputs for every selector:
+full_on = ["apps/values.yaml"]
+```
+
+Configuration parsing rejects unknown fields and validates every pattern
+eagerly. Patterns are repository-relative, use `/`, and support `*` and `?`
+inside one segment plus a whole `**` segment matching zero or more segments. A
+trailing `/**` matches paths beneath the directory.
+
+- `paths` matches changed paths against `include` and `exclude`. A match
+  decides `run_full` with empty targets; no match skips the scope.
+- `charts` discovers directories containing `Chart.yaml` in both trees.
+  Changed paths under a chart select that chart as a target. A chart directory
+  that exists in the base tree and is missing from the head tree (removed or
+  moved) forces `run_full`.
+- `kustomizations` discovers directories containing `kustomization.yaml` or
+  `kustomization.yml` in both trees. A changed path selects its deepest
+  enclosing root as a target; a removed or moved root forces `run_full`.
+- A changed path matching `full_on` forces `run_full`. A change to the
+  resolved configuration file itself forces `run_full` with reason
+  `config_changed` for every scope.
+
+#### Output contract
+
+`--json` writes exactly one JSON document to stdout; warnings and other
+diagnostics go to stderr:
+
+```json
+{
+  "schema_version": 1,
+  "scope": "helm",
+  "base": "<sha>",
+  "head": "<sha>",
+  "decision": "skip" | "run" | "run_full",
+  "targets": ["..."],
+  "uncertain": false,
+  "reasons": [{"kind": "changed", "paths": ["..."]}]
+}
+```
+
+`base` and `head` are nullable when a revision cannot be resolved, such as a
+manual `--all` run outside a repository or an unresolved GitHub event. Reason
+kinds are `changed` and `full_on` (`paths`), `config_changed` (`paths`),
+`unit_removed` (`units`), `all`, and `uncertain` (`message`). A `run` decision
+has sorted, non-empty targets. A `run_full` decision has empty targets. A
+`skip` decision has empty targets and reasons and `uncertain: false`.
+
+Without `--json`, output is a concise human summary. `--list-scopes` prints
+the configured names one per line, or a JSON array of names with `--json`.
+
+#### Git resolution and `--github`
+
+Explicit `--base` and `--head` (default `HEAD`) override GitHub event
+resolution and compute a local merge base. In local mode, when `--base` is
+omitted it defaults to the first parent of the head commit. With `--github`,
+Astrarium reads the GitHub Actions environment and event JSON directly:
+
+- `pull_request`: prefer the first parent of the checked-out merge commit
+  (`HEAD` with at least two parents), else compute a merge base with
+  `origin/<GITHUB_BASE_REF>`, else compute a merge base with
+  `pull_request.base.sha` from `GITHUB_EVENT_PATH`.
+- `push`: use the nonzero `before` commit from `GITHUB_EVENT_PATH`.
+- `workflow_dispatch` or a missing/unknown event is uncertain.
+
+Any shallow history, missing object, unreadable tree or unresolved event range
+fails closed with exit status 0, `decision: "run_full"`, `uncertain: true`, a
+warning on stderr and an `uncertain` reason. Invalid configuration, usage
+errors and unknown scopes exit non-zero. `--all` forces `run_full` with reason
+`all` without consulting the diff.
+
+The scope policy in `.github/changes.toml` covers the current workflow and
+script inputs, including YAML, Helm, Kustomize, dashboards, vendored catalog
+and lock inputs, automation linters, both Rust workspaces, Astrarium e2e
+source/smoke triggers and Vector. Workflows and shell scripts still contain
+their existing filters in this change; they migrate to `astrarium changes`
+after a release.
+
 ### Trace files
 
 `run` can also write an OTLP JSON trace file:

@@ -11,4 +11,6 @@
 
 mod selection;
 
+pub mod changes;
+
 pub use selection::{SelectionError, select, select_blocking};
