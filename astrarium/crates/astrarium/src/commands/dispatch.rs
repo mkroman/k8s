@@ -24,8 +24,8 @@ pub(crate) async fn dispatch(cli: Cli, manifest: Option<&Manifest>) -> Result<()
         }
         Command::Doctor(args) => doctor::run(manifest, &args).await,
         Command::Manifest(args) => match args.command {
-            ManifestCommand::Validate => manifest::validate(&cli.config),
-            ManifestCommand::Schema => manifest::schema(),
+            ManifestCommand::Validate { .. } => manifest::validate(&cli.config),
+            ManifestCommand::Schema { .. } => manifest::schema(),
         },
         Command::Plan(args) => plan::run(manifest, &args).await,
         Command::Run(args) => run::run(manifest, &args).await,

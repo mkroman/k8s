@@ -4,14 +4,14 @@ use std::fmt;
 use std::str::FromStr;
 
 use astrarium_suite::Revision;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use thiserror::Error;
 
 /// The schema version of the `astrarium changes --json` report.
 pub const REPORT_SCHEMA_VERSION: u32 = 1;
 
 /// A validated change-scope name.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct ScopeName(String);
 
@@ -75,7 +75,7 @@ pub enum ScopeNameError {
 }
 
 /// A normalized repository-relative file path.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct RepoPath(String);
 
@@ -120,7 +120,7 @@ impl FromStr for RepoPath {
 /// A repository-relative chart or Kustomization root passed as a target.
 ///
 /// The repository root is represented by `.`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct Target(String);
 
@@ -229,7 +229,7 @@ fn validate_path(
 }
 
 /// The decision for a change scope.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Decision {
     /// Nothing relevant changed.
@@ -253,7 +253,7 @@ impl Decision {
 }
 
 /// Why a scope was selected or marked uncertain.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reason {
     /// Changed paths matched the scope's selector.
@@ -318,7 +318,7 @@ fn display_items<T: fmt::Display>(items: &[T]) -> String {
 }
 
 /// The result of evaluating one change scope.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ChangeReport {
     /// The report schema version (`1`).
     pub schema_version: u32,

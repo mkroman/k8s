@@ -142,11 +142,19 @@ impl PathPattern {
     /// Returns true when the normalized repository-relative `path` matches.
     #[must_use]
     pub fn matches(&self, path: &str) -> bool {
-        if path.is_empty() || path.starts_with('/') || path.ends_with('/') {
+        if path.is_empty()
+            || path.starts_with('/')
+            || path.ends_with('/')
+            || path.contains('\\')
+            || path.chars().any(char::is_control)
+        {
             return false;
         }
         let path_segments: Vec<&str> = path.split('/').collect();
-        if path_segments.iter().any(|segment| segment.is_empty()) {
+        if path_segments
+            .iter()
+            .any(|segment| segment.is_empty() || *segment == "." || *segment == "..")
+        {
             return false;
         }
         self.matches_segments(&path_segments)
@@ -280,9 +288,25 @@ mod tests {
     #[test]
     fn matching_rejects_unnormalized_paths() {
         let pattern = PathPattern::parse("**/*.yaml").expect("valid pattern");
-        assert!(!pattern.matches(""));
-        assert!(!pattern.matches("/apps/values.yaml"));
-        assert!(!pattern.matches("apps/values.yaml/"));
-        assert!(!pattern.matches("apps//values.yaml"));
+        for path in [
+            "",
+            "/apps/values.yaml",
+            "apps/values.yaml/",
+            "apps//values.yaml",
+            "apps/./values.yaml",
+            "apps/../values.yaml",
+            ".",
+            "..",
+            "apps\\values.yaml",
+            "apps/values.yaml\n",
+            "apps/values\u{0}.yaml",
+        ] {
+            assert!(!pattern.matches(path), "expected {path:?} not to match");
+        }
+        assert!(
+            !PathPattern::parse("apps/*")
+                .expect("valid pattern")
+                .matches("apps/..")
+        );
     }
 }

@@ -81,6 +81,17 @@ impl Fixture {
         removals: &[&str],
         parents: &[ObjectId],
     ) -> ObjectId {
+        self.commit_with_links(tree_parent, files, &[], removals, parents)
+    }
+
+    fn commit_with_links(
+        &self,
+        tree_parent: Option<ObjectId>,
+        files: &[(&str, &str)],
+        links: &[(&str, &str)],
+        removals: &[&str],
+        parents: &[ObjectId],
+    ) -> ObjectId {
         let tree = tree_parent.map_or_else(
             || self.repository.empty_tree().id,
             |parent| {
@@ -106,6 +117,17 @@ impl Fixture {
             editor
                 .upsert(*path, EntryKind::Blob, blob.detach())
                 .expect("upsert tree entry");
+        }
+        for (path, target) in links {
+            let blob = self
+                .repository
+                .write_object(Blob {
+                    data: target.as_bytes().to_vec(),
+                })
+                .expect("write link blob");
+            editor
+                .upsert(*path, EntryKind::Link, blob.detach())
+                .expect("upsert link entry");
         }
         let tree = editor.write().expect("write tree").detach();
         let name: &BStr = "test".into();
@@ -290,7 +312,7 @@ fn paths_selector_applies_include_exclude_and_full_on() {
         &changed(&["apps/a.yaml", "templates/x.yaml"]),
         &base,
         &base,
-        None,
+        &[],
     );
     assert_eq!(result.decision, Decision::RunFull);
     assert!(result.targets.is_empty());
@@ -303,7 +325,7 @@ fn paths_selector_applies_include_exclude_and_full_on() {
         &changed(&["templates/x.yaml"]),
         &base,
         &base,
-        None,
+        &[],
     );
     assert_eq!(skipped.decision, Decision::Skip);
     assert!(skipped.reasons.is_empty());
@@ -314,7 +336,7 @@ fn paths_selector_applies_include_exclude_and_full_on() {
         &changed(&["shared/full.txt", "apps/a.yaml"]),
         &base,
         &base,
-        None,
+        &[],
     );
     assert_eq!(full.decision, Decision::RunFull);
     assert!(matches!(full.reasons[0], Reason::FullOn { .. }));
@@ -329,7 +351,7 @@ fn paths_selector_applies_include_exclude_and_full_on() {
         &changed(&["src/main.rs"]),
         &base,
         &base,
-        None,
+        &[],
     );
     assert_eq!(source.decision, Decision::RunFull);
     assert!(matches!(source.reasons[0], Reason::Changed { .. }));
@@ -353,7 +375,7 @@ fn chart_selector_selects_changed_targets_and_removed_units_force_full() {
         &changed(&["alpha/values.yaml", "README.md"]),
         &base,
         &changed_head,
-        None,
+        &[],
     );
     assert_eq!(result.decision, Decision::RunFull);
     assert!(matches!(result.reasons[0], Reason::UnitRemoved { .. }));
@@ -377,7 +399,7 @@ fn chart_selector_selects_changed_targets_and_removed_units_force_full() {
         &changed(&["beta/values.yaml", "alpha/templates/a.yaml", "README.md"]),
         &base,
         &head,
-        None,
+        &[],
     );
     assert_eq!(run.decision, Decision::Run);
     assert_eq!(
@@ -389,7 +411,7 @@ fn chart_selector_selects_changed_targets_and_removed_units_force_full() {
         vec!["alpha/templates/a.yaml", "beta/values.yaml"]
     );
 
-    let skip = evaluate_scope(&selector, &[], &changed(&["README.md"]), &base, &head, None);
+    let skip = evaluate_scope(&selector, &[], &changed(&["README.md"]), &base, &head, &[]);
     assert_eq!(skip.decision, Decision::Skip);
 }
 
@@ -407,7 +429,7 @@ fn kustomization_selector_uses_the_deepest_enclosing_root() {
         &changed(&["monitoring/alertmanager/rules.yaml"]),
         &discovery,
         &discovery,
-        None,
+        &[],
     );
     assert_eq!(nested.decision, Decision::Run);
     assert_eq!(
@@ -428,7 +450,7 @@ fn kustomization_selector_uses_the_deepest_enclosing_root() {
         ]),
         &discovery,
         &discovery,
-        None,
+        &[],
     );
     assert_eq!(
         parent
@@ -449,7 +471,7 @@ fn kustomization_selector_uses_the_deepest_enclosing_root() {
         &changed(&["monitoring/prometheus.yaml"]),
         &removed_base,
         &discovery,
-        None,
+        &[],
     );
     assert_eq!(removed.decision, Decision::RunFull);
     assert!(matches!(removed.reasons[0], Reason::UnitRemoved { .. }));
@@ -470,7 +492,7 @@ fn config_change_wins_over_other_reasons() {
         &changed(&[CONFIG_PATH, "apps/values.yaml", "demo/Chart.yaml"]),
         &discovery,
         &discovery,
-        Some(&config_path),
+        &[config_path],
     );
     assert_eq!(result.decision, Decision::RunFull);
     assert!(result.targets.is_empty());
@@ -964,4 +986,388 @@ fn missing_explicit_base_revision_is_uncertain() {
     assert!(report.uncertain);
     assert_eq!(report.head, Some(revision(head)));
     assert!(matches!(report.reasons[0], Reason::Uncertain { .. }));
+}
+
+#[test]
+fn unknown_github_event_name_is_uncertain() {
+    let fixture = Fixture::new();
+    let head = fixture.commit_on_main(
+        None,
+        &[(CONFIG_PATH, CONFIG), ("demo/Chart.yaml", "v1")],
+        &[],
+    );
+    let github = GitHubContext {
+        event_name: Some("schedule".to_owned()),
+        base_ref: None,
+        event_path: None,
+    };
+    let mut request = scope_request("helm", &fixture);
+    request.github = true;
+    let report = evaluate_fixture(&fixture, &request, &github);
+    assert_invariants(&report);
+    assert_eq!(report.decision, Decision::RunFull);
+    assert!(report.uncertain);
+    assert_eq!(report.head, Some(revision(head)));
+    assert!(report.base.is_none());
+    let Reason::Uncertain { message } = &report.reasons[0] else {
+        panic!("expected uncertain reason");
+    };
+    assert!(message.contains("schedule"), "{message}");
+    assert!(message.contains("unsupported"), "{message}");
+}
+
+#[test]
+fn malformed_github_event_json_is_uncertain() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_on_main(
+        None,
+        &[(CONFIG_PATH, CONFIG), ("demo/Chart.yaml", "v1")],
+        &[],
+    );
+    let head = fixture.commit_on_main(Some(base), &[("demo/Chart.yaml", "v2")], &[]);
+    let event = fixture.event_file("{not valid json");
+    let github = GitHubContext {
+        event_name: Some("push".to_owned()),
+        base_ref: None,
+        event_path: Some(event),
+    };
+    let mut request = scope_request("helm", &fixture);
+    request.github = true;
+    let report = evaluate_fixture(&fixture, &request, &github);
+    assert_invariants(&report);
+    assert_eq!(report.decision, Decision::RunFull);
+    assert!(report.uncertain);
+    assert_eq!(report.head, Some(revision(head)));
+    assert!(report.base.is_none());
+    let Reason::Uncertain { message } = &report.reasons[0] else {
+        panic!("expected uncertain reason");
+    };
+    assert!(
+        message.contains("cannot read push event payload"),
+        "{message}"
+    );
+    assert!(message.contains("cannot parse"), "{message}");
+}
+
+#[test]
+fn explicit_head_without_base_uses_the_head_parent() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_on_main(
+        None,
+        &[(CONFIG_PATH, CONFIG), ("demo/Chart.yaml", "v1")],
+        &[],
+    );
+    let head = fixture.commit_on_main(Some(base), &[("demo/Chart.yaml", "v2")], &[]);
+    let mut request = scope_request("helm", &fixture);
+    request.head = Some(revision(head));
+    let report = evaluate_local(&fixture, &request);
+    assert_invariants(&report);
+    assert_eq!(report.base, Some(revision(base)));
+    assert_eq!(report.head, Some(revision(head)));
+    assert_eq!(report.decision, Decision::Run);
+    assert_eq!(
+        report
+            .targets
+            .iter()
+            .map(Target::as_str)
+            .collect::<Vec<_>>(),
+        vec!["demo"]
+    );
+}
+
+#[test]
+fn removing_or_moving_a_kustomization_forces_a_full_run() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_on_main(
+        None,
+        &[
+            (CONFIG_PATH, CONFIG),
+            ("old/kustomization.yaml", "resources: []"),
+            ("keep/kustomization.yaml", "resources: []"),
+        ],
+        &[],
+    );
+    let _head = fixture.commit_on_main(
+        Some(base),
+        &[("new/kustomization.yaml", "resources: []")],
+        &["old/kustomization.yaml"],
+    );
+    let request = scope_request("kustomize", &fixture);
+    let report = evaluate_local(&fixture, &request);
+    assert_invariants(&report);
+    assert_eq!(report.decision, Decision::RunFull);
+    assert!(report.targets.is_empty());
+    let Reason::UnitRemoved { units } = &report.reasons[0] else {
+        panic!("expected unit_removed reason");
+    };
+    assert_eq!(
+        units.iter().map(Target::as_str).collect::<Vec<_>>(),
+        vec!["old"]
+    );
+}
+
+#[test]
+fn root_kustomization_is_discovered_as_the_root_target() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_on_main(
+        None,
+        &[
+            (CONFIG_PATH, CONFIG),
+            ("kustomization.yaml", "resources: [manifests]\n"),
+            ("manifests/app.yaml", "v1"),
+        ],
+        &[],
+    );
+    let head = fixture.commit_on_main(
+        Some(base),
+        &[("kustomization.yaml", "resources: [manifests]\n# v2\n")],
+        &[],
+    );
+    let request = scope_request("kustomize", &fixture);
+    let report = evaluate_local(&fixture, &request);
+    assert_invariants(&report);
+    assert_eq!(report.head, Some(revision(head)));
+    assert_eq!(report.decision, Decision::Run);
+    assert_eq!(
+        report
+            .targets
+            .iter()
+            .map(Target::as_str)
+            .collect::<Vec<_>>(),
+        vec!["."]
+    );
+    assert_eq!(reason_paths(&report.reasons[0]), vec!["kustomization.yaml"]);
+}
+
+#[test]
+fn all_on_a_root_commit_reports_no_base() {
+    let fixture = Fixture::new();
+    let head = fixture.commit_on_main(
+        None,
+        &[(CONFIG_PATH, CONFIG), ("demo/Chart.yaml", "v1")],
+        &[],
+    );
+    let mut request = scope_request("helm", &fixture);
+    request.all = true;
+    let report = evaluate_local(&fixture, &request);
+    assert_invariants(&report);
+    assert_eq!(report.decision, Decision::RunFull);
+    assert_eq!(report.head, Some(revision(head)));
+    assert!(report.base.is_none());
+    assert_eq!(report.reasons, vec![Reason::All]);
+}
+
+#[test]
+fn relative_config_path_is_resolved_from_the_worktree() {
+    let fixture = Fixture::new();
+    let original = format!("{CONFIG}\n# original");
+    let updated = format!("{CONFIG}\n# updated");
+    let base = fixture.commit_on_main(
+        None,
+        &[(CONFIG_PATH, &original), ("demo/Chart.yaml", "v1")],
+        &[],
+    );
+    let head = fixture.commit_on_main(
+        Some(base),
+        &[(CONFIG_PATH, &updated), ("demo/Chart.yaml", "v2")],
+        &[],
+    );
+    fixture.write_file(CONFIG_PATH, &updated);
+    let config = ChangesConfig::parse(&updated).expect("updated config");
+    let request = ChangesRequest {
+        scope: ScopeName::new("helm").expect("scope name"),
+        config_path: PathBuf::from(CONFIG_PATH),
+        base: None,
+        head: None,
+        github: false,
+        all: false,
+    };
+    let report = evaluate_blocking_with_context(
+        &config,
+        &request,
+        &GitHubContext::default(),
+        Some(fixture.path()),
+    )
+    .expect("evaluate changes");
+    assert_invariants(&report);
+    assert_eq!(report.head, Some(revision(head)));
+    assert_eq!(report.decision, Decision::RunFull);
+    assert!(matches!(report.reasons[0], Reason::ConfigChanged { .. }));
+    assert_eq!(reason_paths(&report.reasons[0]), vec![CONFIG_PATH]);
+}
+
+#[cfg(unix)]
+fn make_config_symlink(fixture: &Fixture, target: &str) {
+    use std::os::unix::fs::symlink;
+
+    let link = fixture.path().join(CONFIG_PATH);
+    if let Some(parent) = link.parent() {
+        fs::create_dir_all(parent).expect("create config directory");
+    }
+    symlink(target, link).expect("create config symlink");
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_config_with_symlink_to_unchanged_file_forces_full_run() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_on_main(
+        None,
+        &[
+            (CONFIG_PATH, CONFIG),
+            ("config/base.toml", CONFIG),
+            ("demo/Chart.yaml", "v1"),
+        ],
+        &[],
+    );
+    let head = fixture.commit_with_links(
+        Some(base),
+        &[("demo/Chart.yaml", "v2")],
+        &[(CONFIG_PATH, "../config/base.toml")],
+        &[],
+        &[base],
+    );
+    fixture.set_ref("refs/heads/main", head);
+    fixture.write_file("config/base.toml", CONFIG);
+    make_config_symlink(&fixture, "../config/base.toml");
+    let request = ChangesRequest {
+        scope: ScopeName::new("helm").expect("scope name"),
+        config_path: fixture.path().join(CONFIG_PATH),
+        base: None,
+        head: None,
+        github: false,
+        all: false,
+    };
+    let report = evaluate_fixture(&fixture, &request, &GitHubContext::default());
+    assert_invariants(&report);
+    assert_eq!(report.head, Some(revision(head)));
+    assert_eq!(report.decision, Decision::RunFull);
+    assert!(report.targets.is_empty());
+    assert!(matches!(report.reasons[0], Reason::ConfigChanged { .. }));
+    assert_eq!(reason_paths(&report.reasons[0]), vec![CONFIG_PATH]);
+}
+
+#[cfg(unix)]
+#[test]
+fn changing_a_symlinked_config_target_forces_full_run() {
+    let fixture = Fixture::new();
+    let updated = format!("{CONFIG}\n# updated");
+    let base = fixture.commit_with_links(
+        None,
+        &[("config/base.toml", CONFIG), ("demo/Chart.yaml", "v1")],
+        &[(CONFIG_PATH, "../config/base.toml")],
+        &[],
+        &[],
+    );
+    fixture.set_ref("refs/heads/main", base);
+    let head = fixture.commit_with_links(
+        Some(base),
+        &[("config/base.toml", &updated), ("demo/Chart.yaml", "v2")],
+        &[(CONFIG_PATH, "../config/base.toml")],
+        &[],
+        &[base],
+    );
+    fixture.set_ref("refs/heads/main", head);
+    fixture.write_file("config/base.toml", &updated);
+    make_config_symlink(&fixture, "../config/base.toml");
+    let config = ChangesConfig::parse(&updated).expect("updated config");
+    let request = ChangesRequest {
+        scope: ScopeName::new("helm").expect("scope name"),
+        config_path: fixture.path().join(CONFIG_PATH),
+        base: None,
+        head: None,
+        github: false,
+        all: false,
+    };
+    let report = evaluate_blocking_with_context(
+        &config,
+        &request,
+        &GitHubContext::default(),
+        Some(fixture.path()),
+    )
+    .expect("evaluate changes");
+    assert_invariants(&report);
+    assert_eq!(report.head, Some(revision(head)));
+    assert_eq!(report.decision, Decision::RunFull);
+    assert!(report.targets.is_empty());
+    assert!(matches!(report.reasons[0], Reason::ConfigChanged { .. }));
+    assert_eq!(reason_paths(&report.reasons[0]), vec!["config/base.toml"]);
+}
+
+#[cfg(unix)]
+fn assert_outside_config_is_uncertain(parent_is_symlink: bool) {
+    use std::os::unix::fs::symlink;
+
+    let outside = tempfile::tempdir().expect("outside tempdir");
+    fs::write(outside.path().join("changes.toml"), CONFIG).expect("write outside config");
+    let fixture = Fixture::new();
+    let base = fixture.commit_on_main(
+        None,
+        &[(CONFIG_PATH, CONFIG), ("demo/Chart.yaml", "v1")],
+        &[],
+    );
+    let head = fixture.commit_on_main(Some(base), &[("demo/Chart.yaml", "v2")], &[]);
+    if parent_is_symlink {
+        symlink(outside.path(), fixture.path().join(".github")).expect("symlink config directory");
+    } else {
+        fs::create_dir_all(fixture.path().join(".github")).expect("create config directory");
+        symlink(
+            outside.path().join("changes.toml"),
+            fixture.path().join(CONFIG_PATH),
+        )
+        .expect("symlink config file");
+    }
+    let request = ChangesRequest {
+        scope: ScopeName::new("helm").expect("scope name"),
+        config_path: fixture.path().join(CONFIG_PATH),
+        base: None,
+        head: None,
+        github: false,
+        all: false,
+    };
+    let report = evaluate_fixture(&fixture, &request, &GitHubContext::default());
+    assert_invariants(&report);
+    assert_eq!(report.decision, Decision::RunFull);
+    assert!(report.uncertain);
+    assert_eq!(report.head, Some(revision(head)));
+    assert_eq!(report.base, Some(revision(base)));
+    let Reason::Uncertain { message } = &report.reasons[0] else {
+        panic!("expected uncertain reason");
+    };
+    assert!(
+        message.contains("outside the repository work tree"),
+        "{message}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn config_symlink_outside_the_worktree_is_uncertain() {
+    assert_outside_config_is_uncertain(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn config_parent_symlink_outside_the_worktree_is_uncertain() {
+    assert_outside_config_is_uncertain(true);
+}
+
+#[test]
+fn missing_explicit_base_revision_does_not_print_debug_newtype() {
+    let fixture = Fixture::new();
+    let _head = fixture.commit_on_main(
+        None,
+        &[(CONFIG_PATH, CONFIG), ("demo/Chart.yaml", "v1")],
+        &[],
+    );
+    let mut request = scope_request("helm", &fixture);
+    request.base =
+        Some(Revision::new("0000000000000000000000000000000000000000").expect("revision"));
+    let report = evaluate_local(&fixture, &request);
+    assert_eq!(report.decision, Decision::RunFull);
+    let Reason::Uncertain { message } = &report.reasons[0] else {
+        panic!("expected uncertain reason");
+    };
+    assert!(message.contains("0000000000000000000000000000000000000000"));
+    assert!(!message.contains("Revision("), "{message}");
 }

@@ -28,13 +28,16 @@ pub(crate) fn evaluate(
     changed: &BTreeSet<RepoPath>,
     base: &Discovery,
     head: &Discovery,
-    config_path: Option<&RepoPath>,
+    config_paths: &[RepoPath],
 ) -> ScopeSelection {
-    if let Some(config_path) = config_path
-        && changed.contains(config_path)
-    {
+    let changed_config_paths: Vec<RepoPath> = config_paths
+        .iter()
+        .filter(|path| changed.contains(*path))
+        .cloned()
+        .collect();
+    if !changed_config_paths.is_empty() {
         return run_full(Reason::ConfigChanged {
-            paths: vec![config_path.clone()],
+            paths: changed_config_paths,
         });
     }
 

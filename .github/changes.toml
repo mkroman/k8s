@@ -11,9 +11,10 @@
 # forces a full run. Patterns are repository-relative and use `/` with `*`,
 # `?`, and whole `**` segments.
 #
-# This file is the declarative replacement for the coarse path filters in the
-# existing workflows and scripts. Workflows migrate to it after an Astrarium
-# release, so keep it aligned with the current inputs until then.
+# This file is the declarative replacement for CI path filters. The manifest
+# and automation validation workflows run unconditionally until an Astrarium
+# release publishes this command; workflows can migrate to this policy after
+# that release. Keep the paths aligned with the workflow inputs until then.
 schema_version = 1
 
 # Plain YAML syntax and duplicate-key lint (hack/ci/lint-yaml.sh).
@@ -23,7 +24,6 @@ include = ["**/*.yaml", "**/*.yml"]
 exclude = ["**/templates/**", "**/charts/**", ".github/workflows/**"]
 full_on = [
   ".github/workflows/validate-manifests.yaml",
-  "hack/ci/detect-changes.sh",
   "hack/ci/lint-yaml.sh",
   "hack/ci/yamllint.yaml",
 ]
@@ -36,7 +36,6 @@ full_on = [
   "apps/templates/**",
   "apps/values.yaml",
   "hack/ci/chart-cases/**",
-  "hack/ci/detect-changes.sh",
   "hack/ci/validate-*.sh",
   "hack/e2e/**",
   "mise.lock",
@@ -48,7 +47,6 @@ full_on = [
 selector = "kustomizations"
 full_on = [
   ".github/workflows/validate-manifests.yaml",
-  "hack/ci/detect-changes.sh",
   "hack/ci/validate-app-of-apps.sh",
   "hack/ci/validate-kustomize.sh",
   "mise.lock",
@@ -64,7 +62,6 @@ include = [
 ]
 full_on = [
   ".github/workflows/validate-manifests.yaml",
-  "hack/ci/detect-changes.sh",
   "hack/ci/validate-dashboards.py",
 ]
 
@@ -83,13 +80,12 @@ include = [
 ]
 full_on = [
   ".github/workflows/validate-manifests.yaml",
-  "hack/ci/detect-changes.sh",
 ]
 
 # Repository automation linters and validators.
 [scopes.automation-actionlint]
 selector = "paths"
-include = [".github/**", "hack/ci/detect-changes.sh", "mise.lock", "mise.toml"]
+include = [".github/**", "mise.lock", "mise.toml"]
 
 [scopes.automation-shellcheck]
 selector = "paths"
@@ -99,13 +95,12 @@ include = ["hack/ci/*.sh", "mise.lock", "mise.toml"]
 selector = "paths"
 include = [
   ".github/workflows/validate-automation.yaml",
-  "hack/ci/detect-changes.sh",
   "renovate.json",
 ]
 
 [scopes.automation-zizmor]
 selector = "paths"
-include = [".github/**", "hack/ci/detect-changes.sh", "mise.lock", "mise.toml"]
+include = [".github/**", "mise.lock", "mise.toml"]
 
 # Rust workspace checks. Documentation-only changes under the workspace are
 # ignored like the workspace action does today.
@@ -163,7 +158,8 @@ include = [
 selector = "paths"
 include = [
   ".github/workflows/validate-vector-config.yaml",
-  "apps/templates/appproject.yaml",
+  "apps/Chart.yaml",
+  "apps/templates/**",
   "apps/values.yaml",
   "grafana/templates/configmap.datasources.yaml",
   "grafana/values.yaml",
@@ -172,7 +168,11 @@ include = [
   "hack/e2e/apps.yaml",
   "mise.lock",
   "mise.toml",
-  "quickwit/**",
-  "traefik/**",
+  "quickwit/.helmignore",
+  "quickwit/Chart.lock",
+  "quickwit/Chart.yaml",
+  "quickwit/templates/**",
+  "quickwit/values*.yaml",
+  "traefik/values.yaml",
   "vector/**",
 ]

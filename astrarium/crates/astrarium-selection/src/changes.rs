@@ -54,7 +54,7 @@ pub struct ChangesRequest {
 #[derive(Debug, Error)]
 pub enum ChangesError {
     /// The requested scope is not configured.
-    #[error("unknown change scope {scope:?}; available scopes: {available}")]
+    #[error("unknown change scope {scope}; available scopes: {available}")]
     UnknownScope {
         /// The requested scope.
         scope: ScopeName,
@@ -124,7 +124,6 @@ pub(crate) fn evaluate_blocking_with_context(
 
     if request.all {
         let (base, head) = git::best_effort_range(request, root);
-        let base = base.or(head);
         return Ok(ChangeReport {
             schema_version: REPORT_SCHEMA_VERSION,
             scope: request.scope.clone(),
@@ -145,7 +144,7 @@ pub(crate) fn evaluate_blocking_with_context(
                 &resolved.changed_paths,
                 &resolved.base_units,
                 &resolved.head_units,
-                resolved.config_path.as_ref(),
+                &resolved.config_paths,
             );
             Ok(ChangeReport {
                 schema_version: REPORT_SCHEMA_VERSION,

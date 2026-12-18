@@ -57,12 +57,16 @@ impl Repo {
         self.directory.path()
     }
 
-    fn write_config(&self, source: &str) {
-        let path = self.path().join(CONFIG_PATH);
+    fn write_file(&self, relative: &str, source: &str) {
+        let path = self.path().join(relative);
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("create config directory");
+            fs::create_dir_all(parent).expect("create parent directories");
         }
-        fs::write(path, source).expect("write config");
+        fs::write(path, source).expect("write file");
+    }
+
+    fn write_config(&self, source: &str) {
+        self.write_file(CONFIG_PATH, source);
     }
 
     fn event_file(&self, source: &str) -> PathBuf {
@@ -149,14 +153,20 @@ impl Repo {
             .expect("update reference");
     }
 
-    fn command(&self) -> Command {
+    fn raw_command(&self) -> Command {
         let mut command = binary();
         command
             .current_dir(self.path())
+            .env_remove("ASTRARIUM_CONFIG")
             .env_remove("GITHUB_EVENT_NAME")
             .env_remove("GITHUB_EVENT_PATH")
-            .env_remove("GITHUB_BASE_REF")
-            .args(["changes", "--config", CONFIG_PATH]);
+            .env_remove("GITHUB_BASE_REF");
+        command
+    }
+
+    fn command(&self) -> Command {
+        let mut command = self.raw_command();
+        command.args(["changes", "--config", CONFIG_PATH]);
         command
     }
 }
@@ -222,7 +232,7 @@ fn skip_reports_empty_targets_and_reasons() {
 fn all_forces_full_run_with_reason_all() {
     let repo = Repo::new();
     repo.write_config(CONFIG);
-    repo.commit(None, &[(CONFIG_PATH, CONFIG), ("demo/Chart.yaml", "v1")]);
+    let head = repo.commit(None, &[(CONFIG_PATH, CONFIG), ("demo/Chart.yaml", "v1")]);
 
     let output = repo
         .command()
@@ -234,6 +244,8 @@ fn all_forces_full_run_with_reason_all() {
         .clone();
     let report = parse_single_json(&output);
     assert_eq!(report["decision"], "run_full");
+    assert_eq!(report["base"], Value::Null);
+    assert_eq!(report["head"], head.to_string());
     assert_eq!(report["targets"], serde_json::json!([]));
     assert_eq!(report["uncertain"], false);
     assert_eq!(report["reasons"], serde_json::json!([{"kind": "all"}]));
@@ -498,4 +510,154 @@ fn human_output_is_concise() {
         .stdout(predicates::str::contains("decision: run"))
         .stdout(predicates::str::contains("targets: demo"))
         .stdout(predicates::str::contains("changed (demo/Chart.yaml)"));
+}
+
+#[test]
+fn env_config_does_not_override_changes_config() {
+    let repo = Repo::new();
+    repo.write_config(CONFIG);
+    repo.write_file(
+        "astrarium.toml",
+        "schema_version = 1\n[scopes.wrong]\nselector = \"charts\"\n",
+    );
+
+    let output = repo
+        .raw_command()
+        .env("ASTRARIUM_CONFIG", "astrarium.toml")
+        .args(["changes", "--list-scopes", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let scopes = parse_single_json(&output);
+    assert_eq!(scopes, serde_json::json!(["helm", "kustomize", "yaml"]));
+}
+
+#[test]
+fn global_config_does_not_override_changes_config() {
+    let repo = Repo::new();
+    repo.write_config(CONFIG);
+    repo.write_file(
+        "astrarium.toml",
+        "schema_version = 1\n[scopes.wrong]\nselector = \"charts\"\n",
+    );
+
+    let output = repo
+        .raw_command()
+        .args([
+            "--config",
+            "astrarium.toml",
+            "changes",
+            "--list-scopes",
+            "--json",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let scopes = parse_single_json(&output);
+    assert_eq!(scopes, serde_json::json!(["helm", "kustomize", "yaml"]));
+}
+
+#[test]
+fn changes_config_flag_selects_a_custom_config() {
+    let repo = Repo::new();
+    repo.write_config(CONFIG);
+    repo.write_file(
+        "config/custom.toml",
+        "schema_version = 1\n[scopes.custom]\nselector = \"charts\"\n",
+    );
+
+    let output = repo
+        .raw_command()
+        .args([
+            "changes",
+            "--config",
+            "config/custom.toml",
+            "--list-scopes",
+            "--json",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let scopes = parse_single_json(&output);
+    assert_eq!(scopes, serde_json::json!(["custom"]));
+}
+
+#[test]
+fn explicit_head_without_base_uses_the_head_parent() {
+    let repo = Repo::new();
+    repo.write_config(CONFIG);
+    let base = repo.commit(None, &[(CONFIG_PATH, CONFIG), ("demo/Chart.yaml", "v1")]);
+    let head = repo.commit(Some(base), &[("demo/Chart.yaml", "v2")]);
+
+    let output = repo
+        .command()
+        .args(["--scope", "helm", "--head", &head.to_string(), "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let report = parse_single_json(&output);
+    assert_eq!(report["base"], base.to_string());
+    assert_eq!(report["head"], head.to_string());
+    assert_eq!(report["decision"], "run");
+    assert_eq!(report["targets"], serde_json::json!(["demo"]));
+}
+
+#[test]
+fn malformed_github_event_is_uncertain() {
+    let repo = Repo::new();
+    repo.write_config(CONFIG);
+    let base = repo.commit(None, &[(CONFIG_PATH, CONFIG), ("demo/Chart.yaml", "v1")]);
+    let head = repo.commit(Some(base), &[("demo/Chart.yaml", "v2")]);
+    let event = repo.event_file("{not valid json");
+
+    let output = repo
+        .command()
+        .env("GITHUB_EVENT_NAME", "push")
+        .env("GITHUB_EVENT_PATH", &event)
+        .args(["--scope", "helm", "--github", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let report = parse_single_json(&output.stdout);
+    assert_eq!(report["decision"], "run_full");
+    assert_eq!(report["uncertain"], true);
+    assert_eq!(report["head"], head.to_string());
+    assert_eq!(report["base"], Value::Null);
+    assert_eq!(report["reasons"][0]["kind"], "uncertain");
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8 stderr");
+    assert!(stderr.contains("warning:"));
+    assert!(stderr.contains("cannot parse"));
+}
+
+#[test]
+fn unknown_github_event_is_uncertain() {
+    let repo = Repo::new();
+    repo.write_config(CONFIG);
+    let base = repo.commit(None, &[(CONFIG_PATH, CONFIG), ("demo/Chart.yaml", "v1")]);
+    let head = repo.commit(Some(base), &[("demo/Chart.yaml", "v2")]);
+
+    let output = repo
+        .command()
+        .env("GITHUB_EVENT_NAME", "schedule")
+        .args(["--scope", "helm", "--github", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let report = parse_single_json(&output.stdout);
+    assert_eq!(report["decision"], "run_full");
+    assert_eq!(report["uncertain"], true);
+    assert_eq!(report["head"], head.to_string());
+    assert_eq!(report["base"], Value::Null);
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8 stderr");
+    assert!(stderr.contains("schedule"));
 }

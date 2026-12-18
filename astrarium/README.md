@@ -83,8 +83,8 @@ astrarium changes --scope helm --all --json
 ```
 
 The changes subcommand accepts its own `--config PATH` (default
-`.github/changes.toml`); the global `--config` continues to name the suite
-manifest for the other commands.
+`.github/changes.toml`), independent of the suite manifest `--config` and
+`ASTRARIUM_CONFIG` used by the other commands.
 
 #### Configuration
 
@@ -116,7 +116,11 @@ trailing `/**` matches paths beneath the directory.
   enclosing root as a target; a removed or moved root forces `run_full`.
 - A changed path matching `full_on` forces `run_full`. A change to the
   resolved configuration file itself forces `run_full` with reason
-  `config_changed` for every scope.
+  `config_changed` for every scope. Both the requested repository-relative
+  path and any canonical target inside the work tree are tracked, so replacing
+  the config with a symlink or changing a symlinked target is detected; a
+  config or parent directory that resolves outside the work tree fails closed
+  as uncertain.
 
 #### Output contract
 
@@ -136,12 +140,13 @@ diagnostics go to stderr:
 }
 ```
 
-`base` and `head` are nullable when a revision cannot be resolved, such as a
-manual `--all` run outside a repository or an unresolved GitHub event. Reason
-kinds are `changed` and `full_on` (`paths`), `config_changed` (`paths`),
-`unit_removed` (`units`), `all`, and `uncertain` (`message`). A `run` decision
-has sorted, non-empty targets. A `run_full` decision has empty targets. A
-`skip` decision has empty targets and reasons and `uncertain: false`.
+`base` and `head` are nullable when a revision cannot be resolved, such as
+`--all` on a root commit or outside a repository, or an unresolved GitHub
+event. Reason kinds are `changed` and `full_on` (`paths`), `config_changed`
+(`paths`), `unit_removed` (`units`), `all`, and `uncertain` (`message`). A
+`run` decision has sorted, non-empty targets. A `run_full` decision has empty
+targets. A `skip` decision has empty targets and reasons and `uncertain:
+false`.
 
 Without `--json`, output is a concise human summary. `--list-scopes` prints
 the configured names one per line, or a JSON array of names with `--json`.
@@ -169,9 +174,11 @@ errors and unknown scopes exit non-zero. `--all` forces `run_full` with reason
 The scope policy in `.github/changes.toml` covers the current workflow and
 script inputs, including YAML, Helm, Kustomize, dashboards, vendored catalog
 and lock inputs, automation linters, both Rust workspaces, Astrarium e2e
-source/smoke triggers and Vector. Workflows and shell scripts still contain
-their existing filters in this change; they migrate to `astrarium changes`
-after a release.
+source/smoke triggers and Vector. The manifest and automation validation
+workflows run unconditionally in this change. Workflows resolve the newest
+released Astrarium binary, so they can migrate to `astrarium changes` only
+after a release publishes the command; keep this policy aligned with the
+workflow inputs until then.
 
 ### Trace files
 

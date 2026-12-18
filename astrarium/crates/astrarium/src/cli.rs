@@ -19,7 +19,6 @@ pub(crate) struct Cli {
     /// The suite manifest.
     #[arg(
         long,
-        global = true,
         env = "ASTRARIUM_CONFIG",
         default_value = "astrarium.toml",
         value_name = "PATH"
@@ -59,6 +58,20 @@ pub(crate) enum LogFormat {
     Json,
 }
 
+/// Optional suite manifest path accepted after a subcommand.
+#[derive(Debug, Args)]
+pub(crate) struct ManifestConfigArg {
+    /// The suite manifest.
+    #[arg(long, value_name = "PATH")]
+    pub config: Option<PathBuf>,
+}
+
+impl ManifestConfigArg {
+    const fn path(&self) -> Option<&PathBuf> {
+        self.config.as_ref()
+    }
+}
+
 /// Top-level commands.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
@@ -92,8 +105,13 @@ pub(crate) enum Command {
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct ChangesArgs {
     /// Repository change-scope configuration.
-    #[arg(long, value_name = "PATH", default_value = ".github/changes.toml")]
-    pub config: PathBuf,
+    #[arg(
+        id = "changes_config",
+        long = "config",
+        value_name = "PATH",
+        default_value = ".github/changes.toml"
+    )]
+    pub changes_config: PathBuf,
     /// The scope to evaluate.
     #[arg(
         long,
@@ -150,6 +168,9 @@ pub(crate) struct PlanArgs {
     /// `$GITHUB_STEP_SUMMARY` when that environment variable is set.
     #[arg(long, value_name = "PATH")]
     pub step_summary: Option<PathBuf>,
+    /// Suite manifest override after the subcommand.
+    #[command(flatten)]
+    pub manifest_config: ManifestConfigArg,
 }
 
 /// Cluster lifecycle flags shared by suite commands.
@@ -179,6 +200,9 @@ pub(crate) struct RunArgs {
     /// Fail as soon as a container is in a fatal crash loop.
     #[arg(long)]
     pub fast_fail: bool,
+    /// Suite manifest override after the subcommand.
+    #[command(flatten)]
+    pub manifest_config: ManifestConfigArg,
 }
 
 /// Arguments for `astrarium upgrade`.
@@ -193,6 +217,9 @@ pub(crate) struct UpgradeArgs {
     /// Skip the normal suite run and test an already deployed app.
     #[arg(long)]
     pub no_deploy: bool,
+    /// Suite manifest override after the subcommand.
+    #[command(flatten)]
+    pub manifest_config: ManifestConfigArg,
 }
 
 /// Arguments for `astrarium render`.
@@ -209,6 +236,9 @@ pub(crate) struct RenderArgs {
     /// or `0.0.0` for a generated Kustomize wrapper.
     #[arg(long, value_name = "SEMVER")]
     pub chart_version: Option<String>,
+    /// Suite manifest override after the subcommand.
+    #[command(flatten)]
+    pub manifest_config: ManifestConfigArg,
 }
 
 /// Arguments for `astrarium cluster`.
@@ -217,6 +247,9 @@ pub(crate) struct ClusterArgs {
     /// The cluster command.
     #[command(subcommand)]
     pub command: ClusterCommand,
+    /// Suite manifest override after the subcommand.
+    #[command(flatten)]
+    pub manifest_config: ManifestConfigArg,
 }
 
 /// Cluster subcommands.
@@ -239,15 +272,25 @@ pub(crate) enum ClusterCommand {
         /// Override the kind node image.
         #[arg(long, value_name = "IMAGE")]
         node_image: Option<String>,
+        /// Suite manifest override after the subcommand.
+        #[command(flatten)]
+        manifest_config: ManifestConfigArg,
     },
     /// Delete a test cluster.
     Delete {
         /// The cluster name.
         #[arg(value_name = "NAME")]
         name: String,
+        /// Suite manifest override after the subcommand.
+        #[command(flatten)]
+        manifest_config: ManifestConfigArg,
     },
     /// List test clusters.
-    List,
+    List {
+        /// Suite manifest override after the subcommand.
+        #[command(flatten)]
+        manifest_config: ManifestConfigArg,
+    },
 }
 
 /// Arguments for `astrarium doctor`.
@@ -262,6 +305,9 @@ pub(crate) struct DoctorArgs {
     /// Skip the optional Jaeger and registry mirror reachability checks.
     #[arg(long)]
     pub skip_services: bool,
+    /// Suite manifest override after the subcommand.
+    #[command(flatten)]
+    pub manifest_config: ManifestConfigArg,
 }
 
 /// Arguments for `astrarium manifest`.
@@ -270,15 +316,61 @@ pub(crate) struct ManifestArgs {
     /// The manifest subcommand.
     #[command(subcommand)]
     pub command: ManifestCommand,
+    /// Suite manifest override after the subcommand.
+    #[command(flatten)]
+    pub manifest_config: ManifestConfigArg,
 }
 
 /// Manifest subcommands.
 #[derive(Debug, Subcommand)]
 pub(crate) enum ManifestCommand {
     /// Parse and validate the manifest and its referenced paths.
-    Validate,
+    Validate {
+        /// Suite manifest override after the subcommand.
+        #[command(flatten)]
+        manifest_config: ManifestConfigArg,
+    },
     /// Print the JSON schema for `astrarium.toml`.
-    Schema,
+    Schema {
+        /// Suite manifest override after the subcommand.
+        #[command(flatten)]
+        manifest_config: ManifestConfigArg,
+    },
+}
+
+impl Cli {
+    /// Returns the effective suite manifest path after applying subcommand overrides.
+    #[must_use]
+    pub(crate) fn effective_config(&self) -> PathBuf {
+        let override_path = match &self.command {
+            Command::Plan(args) => args.manifest_config.path(),
+            Command::Run(args) => args.manifest_config.path(),
+            Command::Upgrade(args) => args.manifest_config.path(),
+            Command::Render(args) => args.manifest_config.path(),
+            Command::Doctor(args) => args.manifest_config.path(),
+            Command::Changes(_) | Command::Version | Command::Completions { .. } => None,
+            Command::Cluster(args) => match &args.command {
+                ClusterCommand::Create {
+                    manifest_config, ..
+                }
+                | ClusterCommand::Delete {
+                    manifest_config, ..
+                }
+                | ClusterCommand::List { manifest_config } => manifest_config
+                    .path()
+                    .or_else(|| args.manifest_config.path()),
+            },
+            Command::Manifest(args) => match &args.command {
+                ManifestCommand::Validate { manifest_config }
+                | ManifestCommand::Schema { manifest_config } => manifest_config
+                    .path()
+                    .or_else(|| args.manifest_config.path()),
+            },
+        };
+        override_path
+            .cloned()
+            .unwrap_or_else(|| self.config.clone())
+    }
 }
 
 #[cfg(test)]

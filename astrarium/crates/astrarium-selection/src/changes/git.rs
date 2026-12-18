@@ -31,7 +31,7 @@ pub(crate) struct ResolvedChanges {
     pub(crate) changed_paths: BTreeSet<RepoPath>,
     pub(crate) base_units: Discovery,
     pub(crate) head_units: Discovery,
-    pub(crate) config_path: Option<RepoPath>,
+    pub(crate) config_paths: Vec<RepoPath>,
 }
 
 /// A fail-closed uncertainty while resolving or collecting changes.
@@ -201,12 +201,20 @@ fn resolve_explicit_base(
     if let Some(spec) = &request.base {
         let tip = resolve_commit(repo, spec.as_str()).map_err(|message| {
             Uncertainty::new(
-                format!("cannot resolve base revision {spec:?}: {message}"),
+                format!(
+                    "cannot resolve base revision {:?}: {message}",
+                    spec.as_str()
+                ),
                 None,
                 Some(head),
             )
         })?;
-        return merge_base(repo, tip, head, &format!("{spec:?}"));
+        return merge_base(
+            repo,
+            tip,
+            head,
+            &format!("base revision {:?}", spec.as_str()),
+        );
     }
 
     let parents =
@@ -386,7 +394,7 @@ fn collect_range(
 
     let base_units = discover_units(&base_tree, base, head)?;
     let head_units = discover_units(&head_tree, base, head)?;
-    let config_path = relative_config_path(work_dir, &request.config_path)
+    let config_paths = relative_config_paths(work_dir, &request.config_path)
         .map_err(|message| Uncertainty::new(message, Some(base), Some(head)))?;
 
     Ok(ResolvedChanges {
@@ -395,7 +403,7 @@ fn collect_range(
         changed_paths,
         base_units,
         head_units,
-        config_path,
+        config_paths,
     })
 }
 
@@ -476,45 +484,156 @@ fn discover_units(
     Ok(discovery)
 }
 
-fn relative_config_path(work_dir: &Path, config_path: &Path) -> Result<Option<RepoPath>, String> {
-    let work_dir = fs::canonicalize(work_dir).map_err(|error| {
+/// Returns the lexical requested config path, any canonical target inside the
+/// work tree, and symlinked parent components. A mapping outside the work tree
+/// is rejected so evaluation fails closed as uncertain.
+fn relative_config_paths(work_dir: &Path, config_path: &Path) -> Result<Vec<RepoPath>, String> {
+    let original_work_dir = work_dir;
+    let canonical_work_dir = fs::canonicalize(work_dir).map_err(|error| {
         format!(
             "cannot resolve repository work tree {}: {error}",
             work_dir.display()
         )
     })?;
-    let config_path = fs::canonicalize(config_path).map_err(|error| {
+    let requested_relative =
+        lexical_config_path(config_path, original_work_dir, &canonical_work_dir)?;
+    let requested_absolute = canonical_work_dir.join(&requested_relative);
+
+    let parent = requested_absolute
+        .parent()
+        .ok_or_else(|| "changes config path has no parent directory".to_owned())?;
+    let canonical_parent = fs::canonicalize(parent).map_err(|error| {
+        format!(
+            "cannot resolve changes config directory {}: {error}",
+            parent.display()
+        )
+    })?;
+    if !canonical_parent.starts_with(&canonical_work_dir) {
+        return Err(format!(
+            "changes config {} resolves outside the repository work tree",
+            config_path.display()
+        ));
+    }
+
+    let canonical_target = fs::canonicalize(&requested_absolute).map_err(|error| {
         format!(
             "cannot resolve changes config {}: {error}",
             config_path.display()
         )
     })?;
-    let Ok(relative) = config_path.strip_prefix(&work_dir) else {
-        return Ok(None);
-    };
+    let target_relative = canonical_target
+        .strip_prefix(&canonical_work_dir)
+        .map_err(|_| {
+            format!(
+                "changes config {} resolves outside the repository work tree",
+                config_path.display()
+            )
+        })?;
 
+    let mut paths = vec![
+        repo_path_from_relative(&requested_relative, "changes config path")?,
+        repo_path_from_relative(target_relative, "changes config target")?,
+    ];
+
+    let component_count = requested_relative.components().count();
+    let mut current_relative = PathBuf::new();
+    let mut current_absolute = canonical_work_dir.clone();
+    for (index, component) in requested_relative.components().enumerate() {
+        let Component::Normal(part) = component else {
+            return Err("changes config path is not a normalized repository path".to_owned());
+        };
+        current_relative.push(part);
+        current_absolute.push(part);
+        if index + 1 == component_count {
+            break;
+        }
+        let metadata = fs::symlink_metadata(&current_absolute).map_err(|error| {
+            format!(
+                "cannot inspect changes config path {}: {error}",
+                current_absolute.display()
+            )
+        })?;
+        if metadata.file_type().is_symlink() {
+            paths.push(repo_path_from_relative(
+                &current_relative,
+                "changes config directory",
+            )?);
+        }
+    }
+
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
+fn lexical_config_path(
+    config_path: &Path,
+    work_dir: &Path,
+    canonical_work_dir: &Path,
+) -> Result<PathBuf, String> {
+    let relative = if config_path.is_absolute() {
+        config_path
+            .strip_prefix(work_dir)
+            .or_else(|_| config_path.strip_prefix(canonical_work_dir))
+            .map_err(|_| {
+                format!(
+                    "changes config {} is outside the repository work tree",
+                    config_path.display()
+                )
+            })?
+    } else {
+        config_path
+    };
+    normalize_relative_path(relative)
+}
+
+fn normalize_relative_path(path: &Path) -> Result<PathBuf, String> {
+    let mut normalized = PathBuf::new();
+    let mut depth = 0usize;
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => {
+                normalized.push(part);
+                depth += 1;
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if depth == 0 || !normalized.pop() {
+                    return Err("changes config path escapes the repository work tree".to_owned());
+                }
+                depth -= 1;
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(
+                    "changes config path is not relative to the repository work tree".to_owned(),
+                );
+            }
+        }
+    }
+    if depth == 0 {
+        return Err("changes config path resolves to the repository root".to_owned());
+    }
+    Ok(normalized)
+}
+
+fn repo_path_from_relative(path: &Path, kind: &str) -> Result<RepoPath, String> {
     let mut parts = Vec::new();
-    for component in relative.components() {
+    for component in path.components() {
         match component {
             Component::Normal(part) => {
                 let part = part
                     .to_str()
-                    .ok_or_else(|| "changes config path is not valid UTF-8".to_owned())?;
+                    .ok_or_else(|| format!("{kind} is not valid UTF-8"))?;
                 parts.push(part);
             }
-            _ => {
-                return Err("changes config path is not a normalized repository path".to_owned());
-            }
+            _ => return Err(format!("{kind} is not a normalized repository path")),
         }
     }
     if parts.is_empty() {
-        return Err("changes config path resolves to the repository root".to_owned());
+        return Err(format!("{kind} resolves to the repository root"));
     }
-    RepoPath::new(parts.join("/"))
-        .map(Some)
-        .map_err(|error| error.to_string())
+    RepoPath::new(parts.join("/")).map_err(|error| error.to_string())
 }
-
 fn resolve_commit(repo: &GixRepository, spec: &str) -> Result<ObjectId, String> {
     let id = repo
         .rev_parse_single(spec)

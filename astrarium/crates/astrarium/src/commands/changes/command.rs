@@ -10,7 +10,7 @@ use super::render;
 
 /// Evaluates or lists repository change scopes.
 pub(crate) async fn run(args: &ChangesArgs) -> Result<()> {
-    let config = ChangesConfig::load(&args.config).into_diagnostic()?;
+    let config = ChangesConfig::load(&args.changes_config).into_diagnostic()?;
 
     if args.list_scopes {
         let names = config.scope_names();
@@ -46,7 +46,7 @@ pub(crate) async fn run(args: &ChangesArgs) -> Result<()> {
         .into_diagnostic()?;
     let request = ChangesRequest {
         scope,
-        config_path: args.config.clone(),
+        config_path: args.changes_config.clone(),
         base,
         head,
         github: args.github,
