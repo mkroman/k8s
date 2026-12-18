@@ -267,6 +267,10 @@ apps:
         kind: PodMonitor
         namespace: vector
         name: vector-aggregator
+      - apiVersion: monitoring.coreos.com/v1
+        kind: PrometheusRule
+        namespace: vector
+        name: vector-aggregator
   # Disabled with the production Application; the catalog adapter rejects an
   # e2e entry that has no matching application in apps/values.yaml. Restore
   # this entry together with zigbee2mqtt.

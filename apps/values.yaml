@@ -477,6 +477,8 @@ projects:
         kind: NetworkPolicy
       - group: monitoring.coreos.com
         kind: PodMonitor
+      - group: monitoring.coreos.com
+        kind: PrometheusRule
 
   - name: zeta
     description: "Zeta IRC bot with plugins"
@@ -930,6 +932,10 @@ applications:
           - values-prod.yaml
 
   - name: traefik
+    annotations:
+      # Quickwit is wave 2 and creates the access-log index in a PostSync
+      # hook; wait so Traefik does not send to a missing index on first sync.
+      argocd.argoproj.io/sync-wave: "3"
     project: traefik
     destination:
       namespace: traefik

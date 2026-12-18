@@ -60,6 +60,214 @@ vector:
     port: prom-exporter
     interval: 30s
 
+  # One PrometheusRule covers both vector-agent and vector-aggregator. It is
+  # enabled only on the aggregator release so the two releases cannot create
+  # duplicate rules and duplicate alerts.
+  prometheusRule:
+    enabled: true
+    additionalLabels:
+      metrics.uplink.io/monitor: prometheus
+    rules:
+      - alert: VectorTargetDown
+        expr: |
+          up{job="vector-agent"} == 0
+          or absent(up{job="vector-agent"})
+          or up{job="vector-aggregator"} == 0
+          or absent(up{job="vector-aggregator"})
+        for: 5m
+        labels:
+          context: vector
+          severity: warning
+        annotations:
+          summary: "Vector metrics target is down or absent"
+          description: >-
+            Prometheus cannot find a healthy target for one of the Vector jobs
+            (vector-agent or vector-aggregator).
+
+      - alert: VectorComponentErrors
+        expr: |
+          sum by (job, component_id) (
+            increase(vector_component_errors_total[5m])
+          ) > 0
+        for: 10m
+        labels:
+          context: vector
+          severity: warning
+        annotations:
+          summary: "Vector component {{ $labels.component_id }} is reporting errors"
+          description: >-
+            {{ $labels.job }} component {{ $labels.component_id }} reported errors
+            continuously over the last 5 minutes. Check the Vector logs and the
+            Quickwit endpoint before the disk buffer fills.
+
+      - alert: VectorEventsDiscarded
+        expr: |
+          sum by (job, component_id) (
+            increase(vector_component_discarded_events_total{intentional="false"}[5m])
+          ) > 0
+        for: 5m
+        labels:
+          context: vector
+          severity: warning
+        annotations:
+          summary: "Vector component {{ $labels.component_id }} discarded events"
+          description: >-
+            {{ $labels.job }} component {{ $labels.component_id }} discarded events
+            unintentionally. Inspect transform errors and buffer configuration.
+
+      - alert: TraefikAccessLogNormalizationDiscarded
+        expr: |
+          increase(vector_component_discarded_events_total{
+            job="vector-aggregator",
+            component_id="normalize_traefik_access",
+            intentional="true"
+          }[5m]) > 0
+        for: 5m
+        labels:
+          context: vector
+          severity: warning
+        annotations:
+          summary: "Traefik access-log normalization discarded events"
+          description: >-
+            The Traefik access-log normalizer aborted on malformed or incomplete
+            OTLP records. Inspect the field contract and the component logs.
+
+      - alert: VectorBufferNearFull
+        expr: |
+          (
+            max by (job, buffer_id, stage) (vector_buffer_size_bytes)
+            /
+            max by (job, buffer_id, stage) (vector_buffer_max_size_bytes)
+          ) > 0.8
+          and on (job, buffer_id, stage)
+          (
+            max by (job, buffer_id, stage) (vector_buffer_max_size_bytes) > 0
+          )
+        for: 10m
+        labels:
+          context: vector
+          severity: warning
+        annotations:
+          summary: "Vector disk buffer {{ $labels.buffer_id }} is over 80% full"
+          description: >-
+            {{ $labels.job }} buffer {{ $labels.buffer_id }} is
+            {{ $value | humanizePercentage }} full. The sink is stalled or slower
+            than its inputs. Investigate before the buffer blocks backpressure.
+
+      - alert: VectorBufferCritical
+        expr: |
+          (
+            max by (job, buffer_id, stage) (vector_buffer_size_bytes)
+            /
+            max by (job, buffer_id, stage) (vector_buffer_max_size_bytes)
+          ) > 0.95
+          and on (job, buffer_id, stage)
+          (
+            max by (job, buffer_id, stage) (vector_buffer_max_size_bytes) > 0
+          )
+        for: 5m
+        labels:
+          context: vector
+          severity: critical
+        annotations:
+          summary: "Vector disk buffer {{ $labels.buffer_id }} is over 95% full"
+          description: >-
+            {{ $labels.job }} buffer {{ $labels.buffer_id }} is
+            {{ $value | humanizePercentage }} full. New events will block or be
+            dropped once the buffer fills.
+
+      - alert: TraefikAccessLogPipelineStalled
+        expr: |
+          (
+            (
+              sum(rate(traefik_entrypoint_requests_total[5m]))
+              or on() vector(0)
+            ) > 0
+          )
+          and on()
+          (
+            (
+              sum(rate(vector_component_sent_events_total{
+                job="vector-aggregator",
+                component_id="quickwit_traefik_access_logs"
+              }[5m]))
+              or on() vector(0)
+            ) == 0
+          )
+        for: 10m
+        labels:
+          context: vector
+          severity: warning
+        annotations:
+          summary: "Traefik traffic is present but access logs are not being sent"
+          description: >-
+            Traefik is receiving requests, but the Vector
+            quickwit_traefik_access_logs sink has not sent any events for
+            10 minutes. Check the dedicated OTLP source, normalizer, sink errors,
+            and buffer. A missing metric is treated as zero.
+
+      - alert: QuickwitAccessLogIndexErrors
+        expr: |
+          sum by (index, docs_processed_status) (
+            increase(quickwit_indexing_processed_docs_total{
+              index="traefik-access_logs-v0_1",
+              docs_processed_status=~"schema_error|parse_error|transform_error"
+            }[5m])
+          ) > 0
+        for: 5m
+        labels:
+          context: quickwit
+          severity: warning
+        annotations:
+          summary: "Quickwit access-log index is rejecting documents"
+          description: >-
+            Index {{ $labels.index }} processed documents with status
+            {{ $labels.docs_processed_status }}. The Vector contract and Quickwit
+            mapping have drifted.
+
+      - alert: QuickwitAccessLogIndexStalled
+        expr: |
+          (
+            (
+              sum(rate(vector_component_sent_events_total{
+                job="vector-aggregator",
+                component_id="quickwit_traefik_access_logs"
+              }[5m]))
+              or on() vector(0)
+            ) > 0
+          )
+          and on()
+          (
+            (
+              sum(rate(quickwit_indexing_processed_docs_total{
+                index="traefik-access_logs-v0_1",
+                docs_processed_status="valid"
+              }[5m]))
+              or on() vector(0)
+            ) == 0
+          )
+        for: 10m
+        labels:
+          context: quickwit
+          severity: warning
+        annotations:
+          summary: "Vector is sending access logs but Quickwit is not indexing them"
+          description: >-
+            The Vector sink is sending events to traefik-access_logs-v0_1, but
+            Quickwit reports no valid processed documents for 10 minutes. Check
+            ingest connectivity, ingester health, and Quickwit logs. A missing
+            series is treated as zero.
+
+      - alert: QuickwitDown
+        expr: up{job="quickwit"} == 0 or absent(up{job="quickwit"})
+        for: 5m
+        labels:
+          context: quickwit
+          severity: warning
+        annotations:
+          summary: "Quickwit metrics target is down or absent"
+          description: "Prometheus cannot find a healthy target for job=quickwit."
+
   livenessProbe:
     grpc:
       port: 8686
@@ -76,6 +284,9 @@ vector:
       protocol: TCP
     - name: otlp-http
       containerPort: 4318
+      protocol: TCP
+    - name: traefik-otlp-http
+      containerPort: 4328
       protocol: TCP
     - name: api
       containerPort: 8686
@@ -97,6 +308,10 @@ vector:
         port: 4317
         protocol: TCP
         targetPort: 4317
+      - name: traefik-otlp-http
+        port: 4328
+        protocol: TCP
+        targetPort: 4328
       - name: prom-exporter
         port: 9090
         protocol: TCP
@@ -113,9 +328,10 @@ vector:
       address: 0.0.0.0:8686
 
     sources:
-      # OTLP ingress for applications and collectors. Quickwit 0.8.2 accepts
-      # OTLP/HTTP binary protobuf; Vector's OpenTelemetry sink handles the
-      # framing and content type.
+      # Generic OTLP ingress for applications and collectors. Logs use native
+      # decoding (no `.resources`/`.attributes` envelope) so other pipelines can
+      # consume them; Vector 0.64's OTLP sink converts them back for Quickwit.
+      # Traces retain OTLP shape because Quickwit's trace sink expects it.
       otel:
         type: opentelemetry
         grpc:
@@ -124,7 +340,19 @@ vector:
           address: 0.0.0.0:4318
         decoding:
           codec: otlp
-          signal_types: [logs, traces]
+          signal_types: [traces]
+
+      # Dedicated Traefik access-log ingress. Keeping it on its own port lets
+      # the NetworkPolicy admit only Traefik pods, prevents other pods from
+      # forging access records, and isolates access-log backpressure from the
+      # generic OTLP log path. No `decoding` block: logs are converted natively
+      # to `.attributes`/`.resources` for the VRL normalizer.
+      traefik_otel:
+        type: opentelemetry
+        grpc:
+          address: 0.0.0.0:4327
+        http:
+          address: 0.0.0.0:4328
 
       # Logs from the node-local Vector agents.
       vector:
@@ -135,6 +363,169 @@ vector:
       # Monitor Vector metrics.
       internal_metrics:
         type: internal_metrics
+
+    transforms:
+      # Build a fresh document from Traefik's typed OTLP attributes. The
+      # formatted JSON body and the OTLP envelope are deliberately discarded:
+      # the body duplicates attributes, and the envelope is not part of the
+      # managed access-log schema. drop_on_error prevents malformed events from
+      # being forwarded unchanged to the JSON index on a VRL runtime error.
+      normalize_traefik_access:
+        type: remap
+        inputs: [traefik_otel.logs]
+        drop_on_error: true
+        drop_on_abort: true
+        source: |
+          # Required OTel/HTTP attributes must be present and non-null. VRL coerces
+          # null with to_* functions, so check presence before converting.
+          if .attributes.RequestMethod == null { abort "missing RequestMethod" }
+          if .attributes.RequestPath == null { abort "missing RequestPath" }
+          if .attributes.RequestProtocol == null { abort "missing RequestProtocol" }
+          if .attributes.RequestScheme == null { abort "missing RequestScheme" }
+          if .attributes.DownstreamStatus == null { abort "missing DownstreamStatus" }
+          if .attributes.RequestContentSize == null { abort "missing RequestContentSize" }
+          if .attributes.DownstreamContentSize == null { abort "missing DownstreamContentSize" }
+          if .attributes.Duration == null { abort "missing Duration" }
+          if .resources."service.name" == null { abort "missing service.name" }
+
+          # OTel HTTP methods are case-sensitive: exact known methods stay as sent;
+          # unknown or non-canonical spellings become _OTHER and keep the original.
+          raw_method = string!(.attributes.RequestMethod)
+          known_methods = ["CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "QUERY", "TRACE"]
+          method = if includes(known_methods, raw_method) { raw_method } else { "_OTHER" }
+
+          path_parts = split(string!(.attributes.RequestPath), "?", limit: 2)
+          path = truncate(string!(path_parts[0]), limit: 4096, suffix: "[TRUNCATED]")
+          query = if length(path_parts) > 1 { string!(path_parts[1]) } else { "" }
+
+          protocol_parts = split(string!(.attributes.RequestProtocol), "/", limit: 2)
+          if length(protocol_parts) != 2 { abort "invalid RequestProtocol" }
+          # OTel examples use 1.0, 1.1, 2, 3 rather than 2.0/3.0.
+          protocol_version = replace(string!(protocol_parts[1]), r'^([23])\.0$', "$1")
+          scheme = string!(.attributes.RequestScheme)
+
+          # RequestHost is optional; omit empty and Traefik's "-" placeholder.
+          host = downcase(to_string(.attributes.RequestHost) ?? "")
+          if host == "-" { host = "" }
+          host = truncate(host, limit: 512, suffix: "[TRUNCATED]")
+
+          # RequestPort falls back to the scheme default when absent or invalid.
+          default_port = if scheme == "https" { 443 } else if scheme == "http" { 80 } else { null }
+          port = to_int(to_string(.attributes.RequestPort) ?? "") ?? default_port
+
+          # ClientAddr is "IP:port", with bracketed IPv6 ("[ip]:port").
+          client_ip = ""
+          addr = to_string(.attributes.ClientAddr) ?? ""
+          if starts_with(addr, "[") {
+            candidate = string!(split(slice!(addr, 1), "]", limit: 2)[0])
+            if is_ipv6(candidate) { client_ip = candidate }
+          } else {
+            candidate = string!(split(addr, ":", limit: 2)[0])
+            if is_ipv4(candidate) { client_ip = candidate }
+          }
+
+          # Traefik uses 0 when its own handler responds; only valid HTTP codes are kept.
+          origin_status = to_int(.attributes.OriginStatus) ?? 0
+          if origin_status < 100 || origin_status > 599 {
+            origin_status = null
+          }
+
+          tls_version = truncate(to_string(.attributes.TLSVersion) ?? "", limit: 32)
+
+          trace_id = to_string(.attributes.trace_id) ?? ""
+          if trace_id == "" { trace_id = to_string(.trace_id) ?? "" }
+          trace_id = truncate(trace_id, limit: 64)
+
+          span_id = to_string(.attributes.span_id) ?? ""
+          if span_id == "" { span_id = to_string(.span_id) ?? "" }
+          span_id = truncate(span_id, limit: 64)
+
+          user_agent = truncate(
+            to_string(.attributes."request_User-Agent") ?? "",
+            limit: 1024,
+            suffix: "[TRUNCATED]"
+          )
+          entrypoint = truncate(to_string(.attributes.entryPointName) ?? "", limit: 512, suffix: "[TRUNCATED]")
+          router = truncate(to_string(.attributes.RouterName) ?? "", limit: 512, suffix: "[TRUNCATED]")
+          service = truncate(to_string(.attributes.ServiceName) ?? "", limit: 512, suffix: "[TRUNCATED]")
+
+          namespace = to_string(.resources."k8s.namespace.name") ?? ""
+          pod = to_string(.resources."k8s.pod.name") ?? ""
+
+          out = {
+            "timestamp": .timestamp,
+            "service": {"name": string!(.resources."service.name")},
+            "http": {
+              "request": {
+                "method": method,
+                "body": {"size": to_int!(.attributes.RequestContentSize)}
+              },
+              "response": {
+                "status_code": to_int!(.attributes.DownstreamStatus),
+                "body": {"size": to_int!(.attributes.DownstreamContentSize)}
+              },
+              "server": {
+                # Seconds, matching the stable OTel http.server.request.duration metric.
+                "request": {"duration": to_float!(.attributes.Duration) / 1_000_000_000}
+              }
+            },
+            "server": {"port": port},
+            "url": {"path": path, "scheme": scheme},
+            "network": {"protocol": {"version": protocol_version}},
+            "traefik": {"retry_attempts": to_int(.attributes.RetryAttempts) ?? 0}
+          }
+
+          if raw_method != method {
+            out.http.request.method_original = truncate(raw_method, limit: 64, suffix: "[TRUNCATED]")
+          }
+          if host != "" { out.server.address = host }
+          if origin_status != null { out.traefik.origin_status_code = origin_status }
+          if entrypoint != "" { out.traefik.entrypoint = entrypoint }
+          if router != "" { out.traefik.router = router }
+          if service != "" { out.traefik.service = service }
+          if client_ip != "" { out.client = {"address": client_ip} }
+          if tls_version != "" { out.tls = {"protocol": {"version": tls_version}} }
+          if trace_id != "" { out.trace_id = trace_id }
+          if span_id != "" { out.span_id = span_id }
+          if user_agent != "" { out.user_agent = {"original": user_agent} }
+          if namespace != "" || pod != "" {
+            out.k8s = {}
+            if namespace != "" { out.k8s.namespace = {"name": namespace} }
+            if pod != "" { out.k8s.pod = {"name": pod} }
+          }
+
+          if query != "" {
+            # Preserve non-sensitive parameters and their raw values, but normalize
+            # parameter keys (case, percent-encoding, bracket suffixes) before matching
+            # the sensitive-key deny-list.
+            sensitive_keys = [
+              "x-amz-signature", "x-amz-credential", "x-amz-security-token",
+              "awsaccesskeyid", "signature", "sig", "x-goog-signature",
+              "access_token", "id_token", "refresh_token", "client_secret",
+              "token", "password", "passwd", "secret", "secret_key",
+              "api_key", "api-key", "apikey", "key", "session", "session_id",
+              "sessionid", "jwt", "authorization", "private_key", "code", "auth"
+            ]
+            redacted_segments = map_values(split(query, r'[&;]')) -> |segment| {
+              parts = split(segment, "=", limit: 2)
+              if length(parts) == 2 {
+                raw_key = string!(parts[0])
+                decoded_key = downcase(strip_whitespace(decode_percent(replace(raw_key, "+", " "))))
+                normalized_key = replace(decoded_key, r'\[.*\]$', "")
+                if includes(sensitive_keys, normalized_key) {
+                  raw_key + "=REDACTED"
+                } else {
+                  segment
+                }
+              } else {
+                segment
+              }
+            }
+
+            out.url.query = truncate(join(redacted_segments, "&"), limit: 8192, suffix: "[TRUNCATED]")
+          }
+
+          . = out
 
     sinks:
       prom_exporter:
@@ -148,6 +539,16 @@ vector:
       drop_otel_metrics:
         type: blackhole
         inputs: [otel.metrics]
+
+      # The dedicated Traefik source can also receive metrics/traces if a
+      # misconfigured client sends them; only logs are part of this pipeline.
+      drop_traefik_otel_metrics:
+        type: blackhole
+        inputs: [traefik_otel.metrics]
+
+      drop_traefik_otel_traces:
+        type: blackhole
+        inputs: [traefik_otel.traces]
 
       # Kubernetes container logs. v0_2 is a new managed index; the old v0_1
       # index keeps its own retention and is no longer written to.
@@ -167,26 +568,60 @@ vector:
           max_size: 8589934592 # 8 GiB
           when_full: block
 
-      # OTel logs are stored separately from Kubernetes container logs.
-      quickwit_otel_logs:
-        type: opentelemetry
-        inputs: [otel.logs]
-        protocol:
-          type: http
-          uri: "http://quickwit-indexer.quickwit-prod.svc.cluster.local:7280/api/v1/otlp/v1/logs"
-          encoding:
-            codec: otlp
-          compression: none
-          batch:
-            max_events: 1000
-            timeout_secs: 1
-          request:
-            retry_attempts: 10
+      # Traefik access logs use a dedicated, schema-managed Quickwit index.
+      # Retries stay unbounded (Vector's default) so an outage fills the disk
+      # buffer instead of dropping batches after ~2 minutes. 404 is retried so
+      # a missing index during rollout does not discard records. max_bytes caps
+      # burst memory and request size.
+      quickwit_traefik_access_logs:
+        type: http
+        method: post
+        inputs: [normalize_traefik_access]
+        encoding:
+          codec: json
+        framing:
+          method: newline_delimited
+        uri: "http://quickwit-indexer.quickwit-prod.svc.cluster.local:7280/api/v1/traefik-access_logs-v0_1/ingest"
+        batch:
+          max_events: 1000
+          timeout_secs: 1
+          max_bytes: 8388608 # 8 MiB
+        retry_strategy:
+          type: custom
+          status_codes:
+            - 404
+            - 408
+            - 429
+            - 500
+            - 501
+            - 502
+            - 503
+            - 504
+            - 505
         acknowledgements:
           enabled: true
         buffer:
           type: disk
-          max_size: 4294967296 # 4 GiB
+          max_size: 2147483648 # 2 GiB
+          when_full: block
+
+      # Other OTel logs are stored separately from Kubernetes container logs.
+      # Native log events are converted to OTLP by the sink; acknowledgements
+      # are not supported on this sink and are intentionally not set.
+      quickwit_otel_logs:
+        type: opentelemetry
+        inputs: [otel.logs]
+        protocol: http
+        uri: "http://quickwit-indexer.quickwit-prod.svc.cluster.local:7280/api/v1/otlp/v1/logs"
+        encoding:
+          codec: otlp
+        compression: none
+        batch:
+          max_events: 1000
+          timeout_secs: 1
+        buffer:
+          type: disk
+          max_size: 3221225472 # 3 GiB
           when_full: block
 
       # OTel traces. Quickwit 0.8.2 owns and auto-creates its OTLP trace index;
@@ -194,21 +629,16 @@ vector:
       quickwit_otel_traces:
         type: opentelemetry
         inputs: [otel.traces]
-        protocol:
-          type: http
-          uri: "http://quickwit-indexer.quickwit-prod.svc.cluster.local:7280/api/v1/otlp/v1/traces"
-          encoding:
-            codec: otlp
-          compression: none
-          batch:
-            max_events: 1000
-            timeout_secs: 2
-            max_bytes: 8388608 # 8 MiB, below Quickwit's 20 MiB gRPC limit
-          request:
-            retry_attempts: 10
-        acknowledgements:
-          enabled: true
+        protocol: http
+        uri: "http://quickwit-indexer.quickwit-prod.svc.cluster.local:7280/api/v1/otlp/v1/traces"
+        encoding:
+          codec: otlp
+        compression: none
+        batch:
+          max_events: 1000
+          timeout_secs: 2
+          max_bytes: 8388608 # 8 MiB, below Quickwit's 20 MiB gRPC limit
         buffer:
           type: disk
-          max_size: 4294967296 # 4 GiB
+          max_size: 3221225472 # 3 GiB
           when_full: block

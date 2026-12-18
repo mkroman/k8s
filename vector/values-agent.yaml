@@ -101,6 +101,12 @@ vector:
   customConfig:
     data_dir: /vector-data-dir
 
+    # Bound high-cardinality kubernetes_logs series (file/pod labels) so
+    # short-lived pods do not grow Vector memory or Prometheus series forever.
+    # Keep this above the 30s scrape interval and the PrometheusRule's 5m
+    # alert windows so expiring counters do not create alert gaps.
+    expire_metrics_secs: 600
+
     # API configuration.
     api:
       enabled: true
@@ -111,6 +117,9 @@ vector:
       # Kubernetes container logs source.
       kubernetes_logs:
         type: kubernetes_logs
+        # Discover new pod log files every 10s instead of the 60s default so
+        # short-lived pods do not rotate/disappear before collection starts.
+        glob_minimum_cooldown_ms: 10000
         node_annotation_fields:
           node_labels: "" # Disable node labels as kubevirt adds a whole lot and we don't care about them
         # Annotations are high-cardinality and are not needed in the log store.
@@ -139,7 +148,7 @@ vector:
             excludes: [binfmt_misc]
           filesystems:
             excludes: [binfmt_misc]
-          mountPoints:
+          mountpoints:
             excludes: ["*/proc/sys/fs/binfmt_misc"]
         type: host_metrics
 
@@ -172,19 +181,14 @@ vector:
       aggregator_otel_logs:
         type: opentelemetry
         inputs: [otel.logs]
-        protocol:
-          type: http
-          uri: "http://vector-aggregator.vector.svc.cluster.local:4318/v1/logs"
-          encoding:
-            codec: otlp
-          compression: none
-          batch:
-            max_events: 1000
-            timeout_secs: 1
-          request:
-            retry_attempts: 10
-        acknowledgements:
-          enabled: true
+        protocol: http
+        uri: "http://vector-aggregator.vector.svc.cluster.local:4318/v1/logs"
+        encoding:
+          codec: otlp
+        compression: none
+        batch:
+          max_events: 1000
+          timeout_secs: 1
         buffer:
           type: disk
           max_size: 1073741824 # 1 GiB
@@ -193,20 +197,15 @@ vector:
       aggregator_otel_traces:
         type: opentelemetry
         inputs: [otel.traces]
-        protocol:
-          type: http
-          uri: "http://vector-aggregator.vector.svc.cluster.local:4318/v1/traces"
-          encoding:
-            codec: otlp
-          compression: none
-          batch:
-            max_events: 1000
-            timeout_secs: 2
-            max_bytes: 8388608 # 8 MiB
-          request:
-            retry_attempts: 10
-        acknowledgements:
-          enabled: true
+        protocol: http
+        uri: "http://vector-aggregator.vector.svc.cluster.local:4318/v1/traces"
+        encoding:
+          codec: otlp
+        compression: none
+        batch:
+          max_events: 1000
+          timeout_secs: 2
+          max_bytes: 8388608 # 8 MiB
         buffer:
           type: disk
           max_size: 1073741824 # 1 GiB

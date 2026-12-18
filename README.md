@@ -33,6 +33,12 @@ the headless Argo CD overlay), not a separate shell harness.
 
 [cluster-bootstrapping]: https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/
 
+### [`docs/`](docs/)
+
+Cross-application observability documentation: the Traefik access-log
+pipeline, Quickwit schema, Vector normalization and buffering, and Grafana
+dashboards and alert rules. Start with [`docs/README.md`](docs/README.md).
+
 ## Applications
 
 | App                         | Path                                            | Status |

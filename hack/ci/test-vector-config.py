@@ -15,6 +15,7 @@ CI reads them from hack/e2e/apps.yaml.
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -181,8 +182,8 @@ AGGREGATOR = Role(
     key="aggregator",
     values_file=VECTOR_CHART / "values-aggregator.yaml",
     workload_kind="StatefulSet",
-    service_ports=frozenset({4317, 4318, 6000, 9090}),
-    network_policy_ports=frozenset({4317, 4318, 6000, 9090}),
+    service_ports=frozenset({4317, 4318, 4328, 6000, 9090}),
+    network_policy_ports=frozenset({4317, 4318, 4328, 6000, 9090}),
     service_local=False,
 )
 ROLES = (AGENT, AGGREGATOR)
@@ -229,7 +230,15 @@ def validate_vector_config(config: VectorConfig, workdir: Path, name: str) -> No
     assert VECTOR is not None
     config_path = workdir / f"{name}.yaml"
     config_path.write_text(config.text, encoding="utf-8")
-    run([VECTOR, "validate", "--no-environment", str(config_path)])
+    run(
+        [
+            VECTOR,
+            "validate",
+            "--no-environment",
+            "--deny-warnings",
+            str(config_path),
+        ]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -403,12 +412,29 @@ def check_common_contracts(release: Release) -> None:
 def check_agent_contracts(release: Release) -> None:
     check_common_contracts(release)
     check_agent_workload(release)
+    require(
+        release.manifests.find("PrometheusRule", release.name) is None,
+        f"{release.name}: PrometheusRule must be enabled only on the aggregator",
+    )
 
 
 def check_aggregator_contracts(release: Release) -> None:
     check_common_contracts(release)
     check_aggregator_workload(release)
     check_persistence(release)
+
+    rule = release.manifests.find("PrometheusRule", release.name)
+    if release.environment.key == PRODUCTION.key:
+        require(rule is not None, f"{release.name}: missing PrometheusRule")
+        groups = rule.get("spec", {}).get("groups", [])
+        require(len(groups) == 1, f"{release.name}: PrometheusRule groups")
+        require_equal(
+            len(groups[0].get("rules", [])),
+            10,
+            f"{release.name}: Vector/Quickwit alert count",
+        )
+    else:
+        require(rule is not None, f"{release.name}: missing PrometheusRule in kind")
 
 
 # ---------------------------------------------------------------------------
@@ -441,6 +467,16 @@ def check_agent_config(config: YamlDocument) -> None:
         require_contains(signal_types, signal, "agent OTel signal types")
 
     require_equal(
+        nested(config, "expire_metrics_secs"),
+        600,
+        "agent internal metric expiry",
+    )
+    require_equal(
+        nested(config, "sources", "kubernetes_logs", "glob_minimum_cooldown_ms"),
+        10000,
+        "agent Kubernetes log discovery cooldown",
+    )
+    require_equal(
         nested(config, "sinks", "aggregator", "inputs"),
         ["kubernetes_logs"],
         "agent aggregator sink inputs",
@@ -448,16 +484,22 @@ def check_agent_config(config: YamlDocument) -> None:
 
 
 def check_otlp_routing(config: YamlDocument) -> None:
-    require(
-        sink_uri(config, "aggregator_otel_logs", "protocol", "uri").endswith(
-            ":4318/v1/logs"
-        ),
-        "agent OTel log sink must target the aggregator OTLP logs endpoint",
+    require_equal(
+        nested(config, "sinks", "aggregator_otel_logs", "protocol"),
+        "http",
+        "agent OTel log sink protocol",
     )
     require(
-        sink_uri(config, "aggregator_otel_traces", "protocol", "uri").endswith(
-            ":4318/v1/traces"
-        ),
+        sink_uri(config, "aggregator_otel_logs", "uri").endswith(":4318/v1/logs"),
+        "agent OTel log sink must target the aggregator OTLP logs endpoint",
+    )
+    require_equal(
+        nested(config, "sinks", "aggregator_otel_traces", "protocol"),
+        "http",
+        "agent OTel trace sink protocol",
+    )
+    require(
+        sink_uri(config, "aggregator_otel_traces", "uri").endswith(":4318/v1/traces"),
         "agent OTel trace sink must target the aggregator OTLP traces endpoint",
     )
 
@@ -468,20 +510,108 @@ def check_aggregator_config(config: YamlDocument) -> None:
         "otlp",
         "aggregator OTel decoding codec",
     )
+    # OTLP preservation for logs hides .resources/.attributes from transforms.
+    # Only traces stay in preserved OTLP form; logs are decoded natively.
+    require_equal(
+        nested(config, "sources", "otel", "decoding", "signal_types"),
+        ["traces"],
+        "aggregator generic OTel signal types must preserve only traces",
+    )
+    require_equal(
+        nested(config, "sources", "traefik_otel", "type"),
+        "opentelemetry",
+        "aggregator dedicated Traefik OTLP source",
+    )
+    require_equal(
+        nested(config, "sources", "traefik_otel", "http", "address"),
+        "0.0.0.0:4328",
+        "aggregator Traefik OTLP HTTP listener",
+    )
+    require(
+        nested(config, "sources", "traefik_otel", "decoding") is None,
+        "Traefik OTLP logs must use native decoding, not OTLP preservation",
+    )
     require(
         sink_uri(config, "quickwit_k8s_logs", "uri").endswith(
             "/api/v1/vector-kubernetes_logs-v0_2/ingest"
         ),
         "Kubernetes logs must use the v0_2 Quickwit index",
     )
+    require_equal(
+        nested(config, "sinks", "quickwit_otel_logs", "protocol"),
+        "http",
+        "Quickwit OTel logs sink protocol",
+    )
     require(
-        sink_uri(config, "quickwit_otel_logs", "protocol", "uri").endswith(
+        sink_uri(config, "quickwit_otel_logs", "uri").endswith(
             "/api/v1/otlp/v1/logs"
         ),
         "OTel logs must use Quickwit's OTLP logs endpoint",
     )
     require(
-        sink_uri(config, "quickwit_otel_traces", "protocol", "uri").endswith(
+        sink_uri(config, "quickwit_traefik_access_logs", "uri").endswith(
+            "/api/v1/traefik-access_logs-v0_1/ingest"
+        ),
+        "Traefik access logs must use the managed Quickwit access-log index",
+    )
+    require_equal(
+        nested(config, "sinks", "quickwit_traefik_access_logs", "retry_strategy", "type"),
+        "custom",
+        "Traefik access-log sink retry strategy",
+    )
+    require_contains(
+        nested(config, "sinks", "quickwit_traefik_access_logs", "retry_strategy", "status_codes") or [],
+        404,
+        "Traefik access-log sink must retry 404 before the index exists",
+    )
+    require(
+        nested(config, "sinks", "quickwit_traefik_access_logs", "request", "retry_attempts") is None,
+        "durable access-log sink must keep unlimited retries",
+    )
+    require(
+        bool(nested(config, "sinks", "quickwit_traefik_access_logs", "batch", "max_bytes")),
+        "Traefik access-log sink must cap batch bytes",
+    )
+    require_equal(
+        nested(config, "sinks", "quickwit_traefik_access_logs", "acknowledgements", "enabled"),
+        True,
+        "Traefik access-log sink acknowledgements",
+    )
+    require(
+        nested(config, "transforms", "route_otel_logs") is None,
+        "Traefik access logs must use their dedicated source, not a shared route",
+    )
+    require_equal(
+        nested(config, "transforms", "normalize_traefik_access", "inputs"),
+        ["traefik_otel.logs"],
+        "Traefik access-log normalizer inputs",
+    )
+    require_equal(
+        nested(config, "transforms", "normalize_traefik_access", "drop_on_error"),
+        True,
+        "Traefik access-log normalizer must drop errored events",
+    )
+    require_equal(
+        nested(config, "transforms", "normalize_traefik_access", "drop_on_abort"),
+        True,
+        "Traefik access-log normalizer must drop aborted events",
+    )
+    require(
+        bool(nested(config, "transforms", "normalize_traefik_access", "source")),
+        "aggregator must define the Traefik access-log VRL normalizer",
+    )
+    require_equal(
+        nested(config, "sinks", "quickwit_otel_logs", "inputs"),
+        ["otel.logs"],
+        "generic OTel logs must stay on the generic OTLP source",
+    )
+    require_equal(
+        nested(config, "sinks", "quickwit_otel_traces", "protocol"),
+        "http",
+        "Quickwit OTel traces sink protocol",
+    )
+    require(
+        sink_uri(config, "quickwit_otel_traces", "uri").endswith(
             "/api/v1/otlp/v1/traces"
         ),
         "OTel traces must use Quickwit's OTLP traces endpoint",
@@ -491,6 +621,7 @@ def check_aggregator_config(config: YamlDocument) -> None:
         "quickwit_k8s_logs",
         "quickwit_otel_logs",
         "quickwit_otel_traces",
+        "quickwit_traefik_access_logs",
     ):
         require_equal(
             nested(config, "sinks", sink_name, "buffer", "type"),
@@ -529,25 +660,110 @@ def check_e2e_probe(agent_kind: Release, aggregator_kind: Release) -> None:
 # ---------------------------------------------------------------------------
 
 
+def collect_mapping_fields(fields: object, path: tuple[str, ...] = ()) -> tuple[list[str], list[dict[str, Any]]]:
+    names: list[str] = []
+    leaves: list[dict[str, Any]] = []
+    assert isinstance(fields, list)
+    for field in fields:
+        assert isinstance(field, dict)
+        name = field["name"]
+        full_path = (*path, name)
+        names.append(".".join(full_path))
+        if field.get("type") == "object":
+            child_names, child_leaves = collect_mapping_fields(field.get("field_mappings") or [], full_path)
+            names.extend(child_names)
+            leaves.extend(child_leaves)
+        else:
+            leaves.append(field)
+    return names, leaves
+
+
 def check_quickwit_values() -> None:
     values = load_yaml_file(REPO_ROOT / "quickwit" / "values.yaml")
     require_equal(len(values), 1, "quickwit/values.yaml must be one document")
     indexes = nested(values[0], "quickwit", "seed", "indexes") or []
-    require_equal(len(indexes), 1, "Quickwit seed index count")
+    require_equal(len(indexes), 2, "Quickwit seed index count")
     require_equal(
-        nested(indexes[0], "index_id"),
-        "vector-kubernetes_logs-v0_2",
-        "Quickwit seed index",
+        nested(values[0], "quickwit", "environment"),
+        [{"name": "QW_DISABLE_TELEMETRY", "value": "1"}],
+        "Quickwit environment must use the upstream list form",
+    )
+    by_id = {nested(index, "index_id"): index for index in indexes}
+    require_equal(
+        set(by_id),
+        {"vector-kubernetes_logs-v0_2", "traefik-access_logs-v0_1"},
+        "Quickwit seed index IDs",
     )
     require(
         "otel-" not in yaml.safe_dump(indexes),
         "Quickwit must not declare auto-created OTel indexes",
     )
+
+    for index_id, index in by_id.items():
+        require(
+            bool(nested(index, "retention", "period")),
+            f"Quickwit index {index_id} must define retention",
+        )
+        require_equal(
+            nested(index, "doc_mapping", "timestamp_field"),
+            "timestamp",
+            f"Quickwit index {index_id} timestamp field",
+        )
+
+    access = by_id["traefik-access_logs-v0_1"]
+    mapping = nested(access, "doc_mapping")
+    require_equal(nested(mapping, "mode"), "strict", "access index mapping mode")
+    all_names, leaves = collect_mapping_fields(mapping.get("field_mappings") or [])
     require(
-        bool(nested(indexes[0], "retention", "period")),
-        "Quickwit seed index must define retention",
+        all("." not in field["name"] for field in leaves),
+        "access index leaves must be declared through nested objects, not literal dotted names",
     )
-    for field in nested(indexes[0], "doc_mapping", "field_mappings") or []:
+    required_leaves = {
+        "http.request.method",
+        "http.request.method_original",
+        "http.request.body.size",
+        "http.response.status_code",
+        "http.response.body.size",
+        "http.server.request.duration",
+        "server.address",
+        "server.port",
+        "client.address",
+        "url.path",
+        "url.query",
+        "url.scheme",
+        "user_agent.original",
+        "network.protocol.version",
+        "tls.protocol.version",
+        "traefik.entrypoint",
+        "traefik.router",
+        "traefik.service",
+        "traefik.origin_status_code",
+        "traefik.retry_attempts",
+        "service.name",
+        "k8s.namespace.name",
+        "k8s.pod.name",
+        "trace_id",
+        "span_id",
+    }
+    require(
+        required_leaves <= set(all_names),
+        f"access index mapping is missing leaves: {sorted(required_leaves - set(all_names))}",
+    )
+    require(
+        any(field.get("name") == "original" and field.get("type") == "text" for field in leaves),
+        "user_agent.original must be a text field",
+    )
+    require(
+        not any(field.get("type") == "json" for field in leaves),
+        "typed access-log fields must use object mappings, not opaque JSON fields",
+    )
+    duration = next(
+        field for field in leaves if field.get("name") == "duration"
+    )
+    require_equal(duration.get("type"), "f64", "http.server.request.duration type")
+    require_equal(duration.get("fast"), True, "http.server.request.duration fast field")
+
+    for field in leaves:
         if field.get("indexed") is not False:
             continue
         require(
@@ -575,11 +791,19 @@ def check_quickwit_bootstrap_job(workdir: Path) -> None:
         "Job",
         "quickwit-index-vector-kubernetes-logs-v0-2",
     )
-    config_map = manifests.require("ConfigMap", "quickwit-bootstrap")
-    require(
-        "vector-kubernetes_logs-v0_2.yaml" in config_map["data"],
-        "Quickwit bootstrap ConfigMap must key the index config by index ID",
+    manifests.require(
+        "Job",
+        "quickwit-index-traefik-access-logs-v0-1",
     )
+    config_map = manifests.require("ConfigMap", "quickwit-bootstrap")
+    for key in (
+        "vector-kubernetes_logs-v0_2.yaml",
+        "traefik-access_logs-v0_1.yaml",
+    ):
+        require(
+            key in config_map["data"],
+            "Quickwit bootstrap ConfigMap must key the index config by index ID",
+        )
 
 
 def check_app_projects() -> None:
@@ -602,6 +826,27 @@ def check_app_projects() -> None:
             any(item.get("kind") == "NetworkPolicy" for item in whitelist),
             f"AppProject/{name} must allow NetworkPolicy",
         )
+    aggregator = projects.require("AppProject", "vector-aggregator")
+    aggregator_whitelist = aggregator["spec"].get("namespaceResourceWhitelist", [])
+    require(
+        any(
+            item.get("group") == "monitoring.coreos.com"
+            and item.get("kind") == "PrometheusRule"
+            for item in aggregator_whitelist
+        ),
+        "AppProject/vector-aggregator must allow PrometheusRule",
+    )
+    e2e_values = load_yaml_file(REPO_ROOT / "hack" / "e2e" / "apps.yaml")
+    e2e_vector = nested(e2e_values[0], "apps", "vector-aggregator", "resources") or []
+    require(
+        any(
+            item.get("kind") == "PrometheusRule"
+            and item.get("namespace") == "vector"
+            and item.get("name") == "vector-aggregator"
+            for item in e2e_vector
+        ),
+        "Vector aggregator e2e resource assertions must include its PrometheusRule",
+    )
 
 
 def check_grafana_datasources() -> None:
@@ -615,6 +860,14 @@ def check_grafana_datasources() -> None:
     require(
         "quickwit-traces" in datasources,
         "Grafana traces datasource is missing",
+    )
+    require(
+        "traefik-access_logs-v0_1" in datasources,
+        "Grafana access-log datasource must use the v0_1 index",
+    )
+    require(
+        "quickwit-traefik-access" in datasources,
+        "Grafana access-log datasource is missing",
     )
     values = load_yaml_file(REPO_ROOT / "grafana" / "values.yaml")
     org_id = nested(
@@ -638,8 +891,380 @@ def check_grafana_datasources() -> None:
     )
     require_equal(
         datasources.count("orgId: {{ $orgId }}"),
-        2,
+        3,
         "Grafana datasources provisioned into the user org",
+    )
+
+
+def vector_vrl(event: dict[str, Any], source: str, workdir: Path, name: str) -> dict[str, Any]:
+    assert VECTOR is not None
+    source_path = workdir / f"{name}.vrl"
+    event_path = workdir / f"{name}.json"
+    source_path.write_text(source, encoding="utf-8")
+    event_path.write_text(json.dumps(event) + "\n", encoding="utf-8")
+    output = run([VECTOR, "vrl", "-o", "-i", str(event_path), "-p", str(source_path)])
+    parsed = json.loads(output)
+    require(isinstance(parsed, dict), f"{name}: normalized event must be an object")
+    return parsed
+
+
+def check_traefik_normalization(config: YamlDocument, workdir: Path) -> None:
+    source = nested(config, "transforms", "normalize_traefik_access", "source")
+    require(isinstance(source, str) and source, "Traefik normalizer VRL source is missing")
+    fixture = json.loads(
+        (REPO_ROOT / "hack" / "ci" / "testdata" / "traefik-access-otel-event.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    normalized = vector_vrl(fixture, source, workdir, "traefik-access")
+    for envelope_key in (
+        "attributes",
+        "resources",
+        "message",
+        "observed_timestamp",
+        "severity_text",
+        "source_type",
+    ):
+        require(
+            envelope_key not in normalized,
+            f"normalized access log must drop the OTLP envelope field {envelope_key!r}",
+        )
+    require_equal(normalized["timestamp"], fixture["timestamp"], "normalized timestamp")
+    require_equal(nested(normalized, "service", "name"), "traefik-access", "service.name")
+    require_equal(nested(normalized, "k8s", "namespace", "name"), "traefik", "k8s.namespace.name")
+    require_equal(
+        nested(normalized, "k8s", "pod", "name"),
+        "traefik-6f8c9d7b5-abcde",
+        "k8s.pod.name",
+    )
+    require_equal(
+        nested(normalized, "http", "request", "method"), "GET", "http.request.method"
+    )
+    require(
+        nested(normalized, "http", "request", "method_original") is None,
+        "canonical methods must not emit http.request.method_original",
+    )
+    require_equal(
+        nested(normalized, "http", "response", "status_code"),
+        200,
+        "http.response.status_code",
+    )
+    require_equal(
+        nested(normalized, "traefik", "origin_status_code"),
+        200,
+        "traefik.origin_status_code",
+    )
+    require_equal(
+        nested(normalized, "http", "server", "request", "duration"),
+        0.01234,
+        "http.server.request.duration",
+    )
+    require_equal(nested(normalized, "url", "path"), "/d/uid", "url.path")
+    require_equal(
+        nested(normalized, "url", "query"),
+        "from=now-6h&token=REDACTED&view=full",
+        "url.query redaction",
+    )
+    require_equal(nested(normalized, "url", "scheme"), "https", "url.scheme")
+    require_equal(
+        nested(normalized, "server", "address"), "grafana.infra.rwx.im", "server.address"
+    )
+    require_equal(nested(normalized, "server", "port"), 443, "server.port")
+    require_equal(nested(normalized, "client", "address"), "203.0.113.10", "client.address")
+    require_equal(nested(normalized, "network", "protocol", "version"), "2", "protocol")
+    require_equal(nested(normalized, "tls", "protocol", "version"), "1.3", "TLS version")
+    require_equal(
+        nested(normalized, "user_agent", "original"), "Mozilla/5.0 test", "user_agent.original"
+    )
+    require_equal(
+        nested(normalized, "traefik", "router"), "grafana@kubernetescrd", "traefik.router"
+    )
+    require_equal(nested(normalized, "traefik", "entrypoint"), "websecure", "traefik.entrypoint")
+    require_equal(nested(normalized, "trace_id"), fixture["trace_id"], "trace_id")
+    require_equal(nested(normalized, "span_id"), fixture["span_id"], "span_id")
+
+    # Optional fields and non-canonical input: IPv6 peer, unknown method,
+    # query-less path, missing TLS/trace/User-Agent/Kubernetes metadata.
+    edge = json.loads(json.dumps(fixture))
+    edge["attributes"]["RequestMethod"] = "acl"
+    edge["attributes"]["ClientAddr"] = "[2001:db8::1]:443"
+    edge["attributes"]["RequestPath"] = "/health"
+    edge["attributes"]["RequestProtocol"] = "HTTP/1.1"
+    edge["attributes"]["OriginStatus"] = 0
+    edge["attributes"]["RequestPort"] = "-"
+    for key in (
+        "TLSVersion",
+        "request_User-Agent",
+        "trace_id",
+        "span_id",
+        "RouterName",
+        "ServiceName",
+        "RequestHost",
+    ):
+        del edge["attributes"][key]
+    for key in ("trace_id", "span_id"):
+        del edge[key]
+    del edge["resources"]["k8s.namespace.name"]
+    del edge["resources"]["k8s.pod.name"]
+
+    edge_out = vector_vrl(edge, source, workdir, "traefik-access-edge")
+    require_equal(
+        nested(edge_out, "http", "request", "method"), "_OTHER", "unknown method normalization"
+    )
+    require_equal(
+        nested(edge_out, "http", "request", "method_original"), "acl", "original method"
+    )
+    require_equal(nested(edge_out, "client", "address"), "2001:db8::1", "IPv6 client address")
+    require_equal(nested(edge_out, "url", "path"), "/health", "query-less path")
+    require(nested(edge_out, "url", "query") is None, "absent query must be omitted")
+    require_equal(nested(edge_out, "network", "protocol", "version"), "1.1", "protocol version")
+    require_equal(
+        nested(edge_out, "server", "port"),
+        443,
+        "scheme default port when RequestPort is '-'",
+    )
+    for path in (
+        ("tls", "protocol", "version"),
+        ("user_agent", "original"),
+        ("k8s", "namespace", "name"),
+        ("k8s", "pod", "name"),
+        ("traefik", "origin_status_code"),
+        ("traefik", "router"),
+        ("traefik", "service"),
+        ("server", "address"),
+        ("trace_id",),
+        ("span_id",),
+    ):
+        require(
+            nested(edge_out, *path) is None,
+            f"optional field {'.'.join(path)} must be omitted when absent",
+        )
+
+    # Query redaction normalizes key case, percent-encoding, bracket suffixes,
+    # and semicolon separators. Lowercase known methods are not canonical OTel
+    # values and become _OTHER.
+    redaction = json.loads(json.dumps(fixture))
+    redaction["attributes"]["RequestMethod"] = "get"
+    redaction["attributes"]["RequestPath"] = (
+        "/p?Token=SECRET1&%74oken=SECRET2&foo=1;api-key=SECRET3"
+        "&token[]=SECRET4&view=full&refresh_token=SECRET5"
+    )
+    redaction_out = vector_vrl(redaction, source, workdir, "traefik-access-redaction")
+    require_equal(
+        nested(redaction_out, "http", "request", "method"), "_OTHER", "lowercase method"
+    )
+    require_equal(
+        nested(redaction_out, "http", "request", "method_original"), "get", "lowercase original"
+    )
+    require_equal(
+        nested(redaction_out, "url", "query"),
+        "Token=REDACTED&%74oken=REDACTED&foo=1&api-key=REDACTED"
+        "&token[]=REDACTED&view=full&refresh_token=REDACTED",
+        "adversarial query redaction",
+    )
+    require(
+        "SECRET" not in json.dumps(redaction_out),
+        "redaction secrets must not survive in normalized output",
+    )
+
+    # Every emitted nested key must exist in the managed Quickwit mapping.
+    quickwit_values = load_yaml_file(QUICKWIT_CHART / "values.yaml")
+    indexes = nested(quickwit_values[0], "quickwit", "seed", "indexes") or []
+    access_index = next(
+        index for index in indexes if nested(index, "index_id") == "traefik-access_logs-v0_1"
+    )
+    mapping_names, _ = collect_mapping_fields(
+        nested(access_index, "doc_mapping", "field_mappings") or []
+    )
+
+    def flatten_keys(value: object, prefix: tuple[str, ...] = ()) -> set[str]:
+        keys: set[str] = set()
+        assert isinstance(value, dict)
+        for key, child in value.items():
+            path = (*prefix, key)
+            if isinstance(child, dict):
+                keys |= flatten_keys(child, path)
+            else:
+                keys.add(".".join(path))
+        return keys
+
+    for label, output in (("base", normalized), ("edge", edge_out), ("redaction", redaction_out)):
+        emitted = flatten_keys(output)
+        unmapped = emitted - set(mapping_names)
+        require(not unmapped, f"{label} normalized output has unmapped fields: {sorted(unmapped)}")
+
+
+def check_traefik_topology_tests(config: VectorConfig, workdir: Path) -> None:
+    assert VECTOR is not None
+    fixture = json.loads(
+        (REPO_ROOT / "hack" / "ci" / "testdata" / "traefik-access-otel-event.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    missing_method = {
+        key: value for key, value in fixture["attributes"].items() if key != "RequestMethod"
+    }
+    tests = {
+        "tests": [
+            {
+                "name": "canonical access event normalizes through the remap topology",
+                "inputs": [
+                    {
+                        "insert_at": "normalize_traefik_access",
+                        "type": "log",
+                        "log_fields": fixture,
+                    }
+                ],
+                "outputs": [
+                    {
+                        "extract_from": "normalize_traefik_access",
+                        "conditions": [
+                            {
+                                "type": "vrl",
+                                "source": (
+                                    'assert_eq!(.http.request.method, "GET")\n'
+                                    'assert_eq!(.url.query, "from=now-6h&token=REDACTED&view=full")\n'
+                                    "assert!(exists(.http.server.request.duration))"
+                                ),
+                            }
+                        ],
+                    }
+                ],
+            },
+            {
+                "name": "missing required attribute aborts and drops the event",
+                "inputs": [
+                    {
+                        "insert_at": "normalize_traefik_access",
+                        "type": "log",
+                        "log_fields": {**fixture, "attributes": missing_method},
+                    }
+                ],
+                "no_outputs_from": ["normalize_traefik_access"],
+            },
+            {
+                "name": "runtime conversion error drops the event",
+                "inputs": [
+                    {
+                        "insert_at": "normalize_traefik_access",
+                        "type": "log",
+                        "log_fields": {
+                            **fixture,
+                            "attributes": {
+                                **fixture["attributes"],
+                                "Duration": "not-a-number",
+                            },
+                        },
+                    }
+                ],
+                "no_outputs_from": ["normalize_traefik_access"],
+            },
+        ]
+    }
+    config_path = workdir / "aggregator-topology.yaml"
+    config_path.write_text(config.text, encoding="utf-8")
+    tests_path = workdir / "aggregator-topology-tests.yaml"
+    tests_path.write_text(yaml.safe_dump(tests, sort_keys=False), encoding="utf-8")
+    run([VECTOR, "test", str(config_path), str(tests_path)])
+
+
+def check_buffer_headroom(config: YamlDocument) -> None:
+    values = load_yaml_file(VECTOR_CHART / "values-aggregator.yaml")
+    persistence = nested(values[0], "vector", "persistence", "size")
+    require(isinstance(persistence, str) and persistence.endswith("Gi"), "aggregator PVC size")
+    pvc_gib = int(persistence.removesuffix("Gi"))
+    total_bytes = 0
+    for sink_name, sink in (nested(config, "sinks") or {}).items():
+        buffer = sink.get("buffer") if isinstance(sink, dict) else None
+        if isinstance(buffer, dict) and buffer.get("type") == "disk":
+            total_bytes += int(buffer.get("max_size") or 0)
+    total_gib = total_bytes / (1024**3)
+    require(
+        pvc_gib - total_gib >= 4,
+        f"aggregator PVC must keep 4 GiB headroom: {pvc_gib} GiB PVC vs {total_gib} GiB disk buffers",
+    )
+
+
+def check_traefik_values() -> None:
+    values = load_yaml_file(REPO_ROOT / "traefik" / "values.yaml")
+    access_log = nested(values[0], "traefik", "accessLog")
+    require_equal(nested(access_log, "enabled"), True, "Traefik accessLog.enabled")
+    require(
+        not nested(access_log, "dualOutput"),
+        "Traefik access logs must not dual-output to stdout",
+    )
+    require_equal(
+        nested(access_log, "otlp", "enabled"), True, "Traefik OTLP access-log exporter"
+    )
+    require_equal(
+        nested(access_log, "otlp", "http", "enabled"),
+        True,
+        "Traefik OTLP HTTP transport",
+    )
+    require_equal(
+        nested(access_log, "otlp", "serviceName"),
+        "traefik-access",
+        "Traefik OTLP access-log service name",
+    )
+    require(
+        str(nested(access_log, "otlp", "http", "endpoint") or "").endswith(":4328/v1/logs"),
+        "Traefik access logs must target the dedicated Vector listener",
+    )
+    require_equal(nested(access_log, "fields", "defaultMode"), "drop", "field allowlist mode")
+    require_equal(
+        nested(access_log, "fields", "headers", "defaultMode"),
+        "drop",
+        "header allowlist mode",
+    )
+    require_equal(
+        nested(access_log, "fields", "headers", "names", "User-Agent"),
+        "keep",
+        "User-Agent header mode",
+    )
+    require_equal(
+        nested(access_log, "fields", "queryParameters", "defaultMode"),
+        "keep",
+        "query parameter mode",
+    )
+    kept_fields = nested(access_log, "fields", "names") or {}
+    for field in (
+        "ClientAddr",
+        "RequestMethod",
+        "RequestHost",
+        "RequestPort",
+        "RequestPath",
+        "RequestProtocol",
+        "RequestScheme",
+        "RequestContentSize",
+        "DownstreamContentSize",
+        "DownstreamStatus",
+        "OriginStatus",
+        "Duration",
+        "RetryAttempts",
+        "TLSVersion",
+        "RouterName",
+        "ServiceName",
+        "entryPointName",
+        "trace_id",
+        "span_id",
+    ):
+        require_equal(kept_fields.get(field), "keep", f"Traefik access-log field {field}")
+
+    metrics = nested(values[0], "traefik", "metrics", "prometheus")
+    require_equal(nested(metrics, "addRoutersLabels"), True, "Traefik router labels")
+    require(
+        isinstance(nested(metrics, "buckets"), str) and "1," in nested(metrics, "buckets"),
+        "Traefik explicit latency buckets",
+    )
+    alerts = {
+        rule.get("alert")
+        for rule in (nested(metrics, "prometheusRule", "rules") or [])
+        if isinstance(rule, dict)
+    }
+    require(
+        {"TraefikDown", "TraefikHigh5xxRate", "TraefikHighLatencyP95"} <= alerts,
+        "Traefik must define down, error-rate, and latency alerts",
     )
 
 
@@ -698,6 +1323,10 @@ def main() -> int:
         check_agent_config(agent_config.document)
         check_otlp_routing(agent_config.document)
         check_aggregator_config(aggregator_config.document)
+        check_traefik_normalization(aggregator_config.document, workdir)
+        check_traefik_topology_tests(aggregator_config, workdir)
+        check_buffer_headroom(aggregator_config.document)
+        check_traefik_values()
 
         check_e2e_probe(agent_kind, aggregator_kind)
         check_app_projects()

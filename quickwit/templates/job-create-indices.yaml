@@ -118,4 +118,4 @@ spec:
       {{- if $quickwit.Values.bootstrap.runtimeClassName }}
       runtimeClassName: {{ $quickwit.Values.bootstrap.runtimeClassName | quote }}
       {{- end }}
-{{- end }}
+{{ end }}

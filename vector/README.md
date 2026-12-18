@@ -25,6 +25,11 @@ OTLP logs / traces (same node)
 OTLP logs / traces (direct)
   application -> vector-aggregator:4317/4318 -> Quickwit OTLP/HTTP
                                              -> Quickwit auto-created OTLP indexes
+
+Traefik access logs (direct)
+  Traefik accessLog OTLP -> aggregator:4328 -> normalize_traefik_access VRL
+                           -> Quickwit JSON ingest
+                           -> traefik-access_logs-v0_1
 ```
 
 Host and Vector metrics are **not** sent to the aggregator. Each agent exposes
@@ -68,10 +73,14 @@ OTEL_RESOURCE_ATTRIBUTES=service.name=my-service,service.version=1.2.3,deploymen
 ## Durable aggregator
 
 The aggregator is an `Aggregator` StatefulSet with a 20 GiB PVC and disk
-buffers for all three Quickwit sinks. In-flight logs and traces survive an
-aggregator restart. If the aggregator is down long enough to fill the disk
-buffers, the sinks block and backpressure the agent/OTLP sources rather than
-silently dropping data.
+buffers for all four Quickwit sinks (8 GiB Kubernetes logs, 3 GiB other OTLP
+logs, 3 GiB OTLP traces, 2 GiB Traefik access logs). In-flight logs and traces
+survive an aggregator restart. Retries use Vector's unlimited default so an
+outage fills the buffers and applies backpressure rather than dropping batches
+after a short retry cap; the Traefik sink also retries 404 while its index is
+bootstrapping. The PVC template stays 20 GiB because StatefulSet
+`volumeClaimTemplates` are immutable; the 16 GiB of buffers leave 4 GiB of
+headroom.
 
 ## Network and container hardening
 
@@ -79,9 +88,10 @@ Both releases create ingress-only NetworkPolicies:
 
 - Agent: OTLP clients may reach `:4317`/`:4318`; only Prometheus in the
   `monitoring` namespace may reach `:9090`.
-- Aggregator: only agent pods may reach `:6000`; OTLP clients may reach
-  `:4317`/`:4318`; Prometheus may reach `:9090`. The Vector API on `:8686` is
-  not exposed to pod traffic.
+- Aggregator: only agent pods may reach `:6000`; generic OTLP clients may
+  reach `:4317`/`:4318`; only Traefik pods in the `traefik` namespace may
+  reach the dedicated access-log listener `:4328`; Prometheus may reach
+  `:9090`. The Vector API on `:8686` is not exposed to pod traffic.
 
 Containers run with a read-only root filesystem, no privilege escalation, all
 Linux capabilities dropped, and the `RuntimeDefault` seccomp profile. The
@@ -96,12 +106,27 @@ The upstream Vector chart's PodMonitor is enabled for both releases:
 - job `vector-agent` (via `jobLabel: app.kubernetes.io/instance`)
 - job `vector-aggregator`
 
-Prometheus scrapes `:9090/metrics` on both roles. Useful alerts:
+Prometheus scrapes `:9090/metrics` on both roles. A `PrometheusRule` is
+rendered by the aggregator release only (see
+`templates/prometheusrule.yaml`), covering both jobs:
 
-- `vector_component_errors_total > 0`
-- unexpected `vector_component_discarded_events_total`
-- `vector_buffer_size_events` close to the buffer limit
-- `up{job=~"vector-.*"} == 0`
+- Vector and Quickwit target down
+- component errors and unintentional discarded events
+- disk-buffer utilization above 80% and 95%
+- Traefik traffic without access-log sends
+- Quickwit access-index rejection and indexing stalls
+
+The agent sets `expire_metrics_secs: 600` so high-cardinality
+`kubernetes_logs` series from short-lived pods do not accumulate in Vector
+memory or Prometheus forever. The expiry stays well above the 30s scrape
+interval and the 5m alert windows. It also sets
+`kubernetes_logs.glob_minimum_cooldown_ms: 10000` (down from the 60s default)
+so newly created short-lived pod log files are discovered sooner.
+
+The alert definitions and thresholds are in
+[`docs/grafana-monitoring.md`](../docs/grafana-monitoring.md). Vector routing,
+VRL and buffering are documented in
+[`docs/vector-access-log-pipeline.md`](../docs/vector-access-log-pipeline.md).
 
 > The upstream PodMonitor uses `jobLabel: app.kubernetes.io/instance`, so the
 > job names are `vector-agent` and `vector-aggregator`. This replaces the old
@@ -130,3 +155,5 @@ exercised.
   change.
 - Quickwit auto-creates its OTLP log/trace indexes. They are not declared in
   the Quickwit Helm values and are not managed by this repository.
+- The `traefik-access_logs-v0_1` schema is managed in `quickwit/values.yaml`
+  and is separate from both the Kubernetes-log and auto-created OTLP indexes.
