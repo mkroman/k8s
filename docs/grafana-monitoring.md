@@ -30,7 +30,28 @@ All dashboards follow the repository convention: Prometheus panels use the
 dashboard variable `$datasource` (defaulting to the default Prometheus
 datasource), and no datasource UID is embedded in dashboard JSON.
 
-### CloudNativePG (`cloudnative-pg.json`, uid `cloudnative-pg`)
+Dashboards are grouped into domain folders under `grafana/dashboards/` and
+named `<service>-<view>.json`, matching the `Service / View` dashboard title.
+The sidecar provider uses the ConfigMap `grafana_folder` annotation and
+`foldersFromFilesStructure: true` to provision them into the matching Grafana
+folders.
+
+| Folder | Dashboards |
+| --- | --- |
+| `observability/` | Grafana / Metrics, Prometheus / Stats, Thanos / Overview, Thanos / Store, Quickwit / Indexers, Quickwit / Metastore, Quickwit / Searchers, Logs / Pipeline health |
+| `platform/` | Argo CD / Overview, Argo CD / Notifications, Longhorn / Overview |
+| `networking/` | Traefik / Overview, Traefik / Access logs |
+| `data/` | CloudNativePG / Overview, Redis / Overview, NATS / Server, NATS / JetStream |
+| `home/` | Home / Climate |
+
+Tags are limited to cross-cutting search dimensions: `prometheus`, `quickwit`,
+and `logs`. The Argo CD, Longhorn, NATS, Quickwit, Redis, Thanos, Grafana, and
+Home dashboards were imported from the live instance and normalized to the
+portable `$datasource` convention; the Longhorn dashboard is the upstream
+example from grafana.com/17626. The legacy manual `Traefik` and old
+`Redis / Overview` dashboards were removed in favor of the managed versions.
+
+### CloudNativePG (`data/cloudnative-pg-overview.json`, uid `cloudnative-pg`)
 
 The CloudNativePG dashboard is provisioned from GitOps and uses `$datasource`.
 It exposes the database namespace, CNPG operator namespace, PostgreSQL cluster,
@@ -42,9 +63,10 @@ CNPG pod name (`<cluster>-<n>`) instead of a metric label, which works with
 historical Thanos blocks and is independent of the platform `cluster` label.
 See [Metric label contract](metric-label-contract.md) for the label scheme.
 
-### Traefik RED (`traefik.json`, uid `traefik-red`)
+### Traefik Overview (`networking/traefik-overview.json`, uid `traefik-red`)
 
-The primary traffic dashboard uses the RED method — Rate, Errors, Duration.
+The primary traffic dashboard presents request rate, errors, and duration
+(the RED method: Rate, Errors, Duration).
 
 - **Headline stats:** total request rate, 5xx ratio, P95 latency across all
   routers, and service retries.
@@ -66,7 +88,7 @@ label combinations, replicas, and histogram buckets; it is manageable in this
 small cluster and gives alerts per route rather than only aggregate
 entrypoint/service metrics. Monitor series count if route diversity grows.
 
-### Log pipeline health (`vector.json`, uid `vector-log-pipeline`)
+### Logs / Pipeline health (`observability/logs-pipeline-health.json`, uid `vector-log-pipeline`)
 
 This dashboard combines Vector and Quickwit metrics to show whether access
 logs are flowing end to end:
@@ -87,7 +109,7 @@ A healthy state has the Traefik request and access-log send lines tracking
 each other, valid docs increasing, no errors, and buffers near zero outside a
 Quickwit outage.
 
-### Traefik access logs (`traefik-access-logs.json`, uid `traefik-access-logs`)
+### Traefik access logs (`networking/traefik-access-logs.json`, uid `traefik-access-logs`)
 
 An investigation dashboard with a small Prometheus header (request rate,
 5xx ratio, P95 latency) and a large Quickwit logs panel for the

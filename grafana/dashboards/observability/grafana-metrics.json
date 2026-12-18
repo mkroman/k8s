@@ -11,7 +11,7 @@
       }
     ]
   },
-  "description": "Metrics about Grafana",
+  "description": "Grafana HTTP, rendering, database, and runtime metrics.",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 0,
@@ -1217,7 +1217,6 @@
   "refresh": "",
   "schemaVersion": 42,
   "tags": [
-    "grafana",
     "prometheus"
   ],
   "templating": {
@@ -1260,6 +1259,6 @@
       "1d"
     ]
   },
-  "title": "Grafana metrics",
+  "title": "Grafana / Metrics",
   "uid": "isFoa0z7k"
 }

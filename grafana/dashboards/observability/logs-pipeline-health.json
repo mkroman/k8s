@@ -1,10 +1,10 @@
 {
   "uid": "vector-log-pipeline",
-  "title": "Log pipeline health",
+  "title": "Logs / Pipeline health",
   "tags": [
-    "vector",
-    "quickwit",
-    "prometheus"
+    "prometheus",
+    "logs",
+    "quickwit"
   ],
   "timezone": "",
   "schemaVersion": 42,
@@ -16,22 +16,22 @@
   "templating": {
     "list": [
       {
-        "name": "datasource",
-        "label": "Prometheus",
-        "type": "datasource",
-        "query": "prometheus",
+        "allowCustomValue": true,
         "current": {
           "text": "default",
           "value": "default"
         },
         "hide": 0,
         "includeAll": false,
+        "label": "Prometheus",
         "multi": false,
+        "name": "datasource",
         "options": [],
+        "query": "prometheus",
         "refresh": 1,
         "regex": "",
         "skipUrlSync": false,
-        "allowCustomValue": true
+        "type": "datasource"
       }
     ]
   },
@@ -324,5 +324,6 @@
       },
       "description": "Any non-valid status means the Vector document and Quickwit mapping have drifted."
     }
-  ]
+  ],
+  "description": "End-to-end Traefik to Vector to Quickwit access-log pipeline health and error metrics."
 }

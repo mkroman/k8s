@@ -3,12 +3,43 @@
 These dashboards are provisioned in production by the Grafana chart's dashboard
 sidecar. The sidecar watches ConfigMaps labelled `grafana.com/dashboard: "true"`
 (see `sidecar.dashboards` in `../values.yaml`). The files in this directory are
-packaged into that ConfigMap by `../templates/configmap-dashboards.yaml`.
+packaged into one ConfigMap per domain folder by
+`../templates/configmap-dashboards.yaml`; each ConfigMap carries a
+`grafana_folder` annotation, and the sidecar provider uses
+`foldersFromFilesStructure: true` to place the dashboards in the matching
+Grafana folder.
 
 The kind values disable the dashboard sidecar, so these dashboards are
 production-only for now. In production the sidecar provider is pinned to
 Grafana org 2 (`grafana.sidecar.dashboards.provider.orgid`), matching
 `users.auto_assign_org_id`.
+
+## Folder and file layout
+
+Folders group dashboards by operational domain, and files are named
+`<service>-<view>.json` in lowercase kebab case. The dashboard title uses the
+matching `Service / View` format.
+
+| Folder | File | Dashboard title | UID |
+| --- | --- | --- | --- |
+| `observability/` | `grafana-metrics.json` | Grafana / Metrics | `isFoa0z7k` |
+| `observability/` | `prometheus-stats.json` | Prometheus / Stats | `UDdpyzz7z` |
+| `observability/` | `thanos-overview.json` | Thanos / Overview | `0cb8830a6e957978796729870f560cda` |
+| `observability/` | `thanos-store.json` | Thanos / Store | `e832e8f26403d95fac0ea1c59837588b` |
+| `observability/` | `quickwit-indexers.json` | Quickwit / Indexers | `quickwit-indexers` |
+| `observability/` | `quickwit-metastore.json` | Quickwit / Metastore | `quickwit-metastore` |
+| `observability/` | `quickwit-searchers.json` | Quickwit / Searchers | `quickwit-searchers` |
+| `observability/` | `logs-pipeline-health.json` | Logs / Pipeline health | `vector-log-pipeline` |
+| `platform/` | `argocd-overview.json` | Argo CD / Overview | `LCAgc9rWz` |
+| `platform/` | `argocd-notifications.json` | Argo CD / Notifications | `3qXvXigMz` |
+| `platform/` | `longhorn-overview.json` | Longhorn / Overview | `2BCgsldGz` |
+| `networking/` | `traefik-overview.json` | Traefik / Overview | `traefik-red` |
+| `networking/` | `traefik-access-logs.json` | Traefik / Access logs | `traefik-access-logs` |
+| `data/` | `cloudnative-pg-overview.json` | CloudNativePG / Overview | `cloudnative-pg` |
+| `data/` | `redis-overview.json` | Redis / Overview | `R7HGKm27z` |
+| `data/` | `nats-server.json` | NATS / Server | `dear6lohh2s5cb` |
+| `data/` | `nats-jetstream.json` | NATS / JetStream | `yQUo5l17k` |
+| `home/` | `home-climate.json` | Home / Climate | `debx8e090jk00f` |
 
 ## Datasource convention
 
@@ -30,12 +61,23 @@ declared in `grafana/templates/configmap.datasources.yaml` and fully match a
 `/regex/`; it never embeds a datasource UID. `validate-dashboards.py` rejects
 `default` for this variable and verifies panel datasource types.
 
+## Tags
+
+Tags are limited to cross-cutting search dimensions:
+
+- `prometheus` for dashboards backed by Prometheus/Thanos metrics
+- `quickwit` for Quickwit-backed or Quickwit-focused dashboards
+- `logs` for log search and log-pipeline dashboards
+
+Service and folder names belong in the title/folder, not in tags. Every
+dashboard has a short description explaining its purpose.
+
 ## Updating a dashboard
 
-1. Edit the JSON file in this directory.
+1. Edit the JSON file in the appropriate domain directory.
 2. Run `./hack/ci/validate-dashboards.py` from the repository root.
 3. Open a pull request and let Argo/Helm sync the change.
-4. Verify the dashboard UID and panels in Grafana after sync.
+4. Verify the dashboard UID, folder, and panels in Grafana after sync.
 
 CI runs the validator unconditionally on every pull request and push to main.
 Do not re-import these dashboards through the Prometheus plugin's "Import
@@ -44,19 +86,17 @@ restore the old `Prometheus` datasource reference.
 
 ## Notes
 
-- `cloudnative-pg.json` is the "CloudNativePG" dashboard (`cloudnative-pg`).
-  Its cluster variable derives the PostgreSQL cluster from the CNPG pod name so
-  it is independent of the platform `cluster` external label; see
-  [`docs/metric-label-contract.md`](../../docs/metric-label-contract.md).
-- `grafana-metrics.json` is the "Grafana metrics" dashboard (`isFoa0z7k`).
-- `prometheus-2.0-stats.json` is the "Prometheus 2.0 Stats" dashboard
-  (`UDdpyzz7z`).
-- `traefik.json` is the "Traefik RED" traffic dashboard (`traefik-red`).
-- `vector.json` is the "Log pipeline health" dashboard (`vector-log-pipeline`).
-- `traefik-access-logs.json` is the "Traefik access logs" Quickwit explorer
-  (`traefik-access-logs`).
+- `longhorn-overview.json` is the upstream Longhorn example dashboard from
+  grafana.com/17626, normalized to the `$datasource` convention and
+  `Longhorn / Overview` title.
+- The CloudNativePG dashboard's cluster variable derives the PostgreSQL cluster
+  from the CNPG pod name so it is independent of the platform `cluster` external
+  label; see [`docs/metric-label-contract.md`](../../docs/metric-label-contract.md).
+- The old manually-imported `Redis / Overview` and legacy `Traefik` dashboards
+  were removed after replacing them with `redis-overview.json` and the
+  repo-managed `traefik-overview.json` / `traefik-access-logs.json`.
 - `id` and `version` are intentionally omitted from the JSON files so the
   dashboard is identified by its stable UID.
 
 See [`docs/grafana-monitoring.md`](../../docs/grafana-monitoring.md) for
-panel descriptions, alert rules, and query examples.
+dashboard descriptions, alert rules, and query examples.

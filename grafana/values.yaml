@@ -85,9 +85,14 @@ grafana:
       labelValue: "true"
       # -- Only monitor ConfigMaps
       resource: configmap
+      # Place each dashboard ConfigMap in the Grafana folder named by its
+      # grafana_folder annotation.
+      folderAnnotation: grafana_folder
       provider:
         # Grafana users and dashboards live in org 2 (auto_assign_org_id).
         orgid: 2
+        # Create folders from the sidecar's per-ConfigMap folder annotation.
+        foldersFromFilesStructure: true
 
     # Provision the Quickwit log/trace datasources from GitOps as well.
     datasources:

@@ -1,10 +1,8 @@
 {
   "uid": "traefik-red",
-  "title": "Traefik RED",
+  "title": "Traefik / Overview",
   "tags": [
-    "traefik",
-    "prometheus",
-    "red"
+    "prometheus"
   ],
   "timezone": "",
   "schemaVersion": 42,
@@ -16,22 +14,22 @@
   "templating": {
     "list": [
       {
-        "name": "datasource",
-        "label": "Prometheus",
-        "type": "datasource",
-        "query": "prometheus",
+        "allowCustomValue": true,
         "current": {
           "text": "default",
           "value": "default"
         },
         "hide": 0,
         "includeAll": false,
+        "label": "Prometheus",
         "multi": false,
+        "name": "datasource",
         "options": [],
+        "query": "prometheus",
         "refresh": 1,
         "regex": "",
         "skipUrlSync": false,
-        "allowCustomValue": true
+        "type": "datasource"
       }
     ]
   },
@@ -304,5 +302,6 @@
         "overrides": []
       }
     }
-  ]
+  ],
+  "description": "Traefik request rate, error rate, latency, and traffic overview."
 }

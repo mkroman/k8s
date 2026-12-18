@@ -1,10 +1,15 @@
 {{- if .Values.grafana.sidecar.dashboards.enabled }}
+{{- range $folder, $dir := dict "Observability" "observability" "Platform" "platform" "Networking" "networking" "Data" "data" "Home" "home" }}
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ .Release.Name }}-dashboards
+  name: {{ $.Release.Name }}-dashboards-{{ $dir }}
   labels:
     grafana.com/dashboard: "true"
+  annotations:
+    grafana_folder: {{ $folder | quote }}
 data:
-{{ (.Files.Glob "dashboards/*.json").AsConfig | indent 2 }}
+{{ ($.Files.Glob (printf "dashboards/%s/*.json" $dir)).AsConfig | indent 2 }}
+{{- end }}
 {{- end }}

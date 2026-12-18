@@ -24,22 +24,6 @@
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
-  "links": [
-    {
-      "asDropdown": false,
-      "icon": "external link",
-      "includeVars": false,
-      "keepTime": false,
-      "tags": [
-        "cloudnativepg"
-      ],
-      "targetBlank": false,
-      "title": "Related Dashboards",
-      "tooltip": "",
-      "type": "dashboards",
-      "url": ""
-    }
-  ],
   "liveNow": false,
   "panels": [
     {
@@ -2678,7 +2662,8 @@
       },
       "id": 793,
       "title": "Server Health",
-      "type": "row"
+      "type": "row",
+      "targets": []
     },
     {
       "gridPos": {
@@ -4430,7 +4415,8 @@
         }
       ],
       "title": "Configuration",
-      "type": "row"
+      "type": "row",
+      "targets": []
     },
     {
       "collapsed": false,
@@ -4442,7 +4428,8 @@
       },
       "id": 795,
       "title": "Operational Stats",
-      "type": "row"
+      "type": "row",
+      "targets": []
     },
     {
       "datasource": {
@@ -5241,7 +5228,8 @@
       },
       "id": 796,
       "title": "Storage & I/O",
-      "type": "row"
+      "type": "row",
+      "targets": []
     },
     {
       "datasource": {
@@ -6392,7 +6380,8 @@
         }
       ],
       "title": "Write Ahead Log",
-      "type": "row"
+      "type": "row",
+      "targets": []
     },
     {
       "collapsed": true,
@@ -6793,7 +6782,8 @@
         }
       ],
       "title": "Replication",
-      "type": "row"
+      "type": "row",
+      "targets": []
     },
     {
       "collapsed": true,
@@ -6981,7 +6971,8 @@
         }
       ],
       "title": "Collector Stats",
-      "type": "row"
+      "type": "row",
+      "targets": []
     },
     {
       "collapsed": true,
@@ -7090,7 +7081,8 @@
         }
       ],
       "title": "Backups",
-      "type": "row"
+      "type": "row",
+      "targets": []
     },
     {
       "collapsed": true,
@@ -7324,7 +7316,8 @@
         }
       ],
       "title": "Checkpoints",
-      "type": "row"
+      "type": "row",
+      "targets": []
     },
     {
       "collapsed": true,
@@ -7486,7 +7479,8 @@
         }
       ],
       "title": "Extensions",
-      "type": "row"
+      "type": "row",
+      "targets": []
     },
     {
       "collapsed": true,
@@ -8639,14 +8633,15 @@
         }
       ],
       "title": "Operator",
-      "type": "row"
+      "type": "row",
+      "targets": []
     }
   ],
   "preload": false,
   "refresh": "30s",
   "schemaVersion": 42,
   "tags": [
-    "cloudnativepg"
+    "prometheus"
   ],
   "templating": {
     "list": [
@@ -8670,10 +8665,7 @@
       },
       {
         "allowCustomValue": true,
-        "current": {
-          "text": "",
-          "value": ""
-        },
+        "current": {},
         "datasource": {
           "type": "prometheus",
           "uid": "$datasource"
@@ -8700,10 +8692,7 @@
       },
       {
         "allowCustomValue": true,
-        "current": {
-          "text": "",
-          "value": ""
-        },
+        "current": {},
         "datasource": {
           "type": "prometheus",
           "uid": "$datasource"
@@ -8729,10 +8718,7 @@
       },
       {
         "allowCustomValue": true,
-        "current": {
-          "text": "",
-          "value": ""
-        },
+        "current": {},
         "datasource": {
           "type": "prometheus",
           "uid": "$datasource"
@@ -8759,10 +8745,7 @@
       {
         "allValue": "$cluster-([1-9][0-9]*)",
         "allowCustomValue": true,
-        "current": {
-          "text": "",
-          "value": ""
-        },
+        "current": {},
         "datasource": {
           "type": "prometheus",
           "uid": "$datasource"
@@ -8808,6 +8791,7 @@
     ]
   },
   "timezone": "browser",
-  "title": "CloudNativePG",
-  "uid": "cloudnative-pg"
+  "title": "CloudNativePG / Overview",
+  "uid": "cloudnative-pg",
+  "description": "CloudNativePG PostgreSQL cluster health, replication, storage, backup, and runtime metrics."
 }

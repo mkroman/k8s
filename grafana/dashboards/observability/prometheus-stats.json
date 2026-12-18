@@ -1454,6 +1454,7 @@
     ]
   },
   "timezone": "browser",
-  "title": "Prometheus 2.0 Stats",
-  "uid": "UDdpyzz7z"
+  "title": "Prometheus / Stats",
+  "uid": "UDdpyzz7z",
+  "description": "Prometheus server runtime, query, ingestion, and rule evaluation metrics."
 }
