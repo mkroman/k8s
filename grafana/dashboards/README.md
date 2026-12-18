@@ -84,8 +84,7 @@ dashboard has a short description explaining its purpose.
 3. Open a pull request and let Argo/Helm sync the change.
 4. Verify the dashboard UID, folder, and panels in Grafana after sync.
 
-CI runs the validator on pull requests and pushes to main when a dashboard,
-datasource, or validator input changes.
+CI runs the validator unconditionally on every pull request and push to main.
 Do not re-import these dashboards through the Prometheus plugin's "Import
 dashboards" action; that would re-create the plugin-managed copies and may
 restore the old `Prometheus` datasource reference.

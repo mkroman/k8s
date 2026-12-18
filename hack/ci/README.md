@@ -8,12 +8,11 @@ locally so failures can be reproduced without pushing.
 | Script | What it does |
 | --- | --- |
 | `lint-yaml.sh` | Plain YAML syntax and duplicate keys. Helm templates are excluded because they contain Go templating. |
-| `detect-changes.sh` | Chooses which path-gated validation or automation steps run from the changed files; fails closed to running the check when the diff is uncertain. |
 | `validate-kustomize.sh` | Every `kustomization.yaml` builds with the pinned `kustomize`, kubeconform validates the rendered manifests, and the app-of-apps sync policy is checked on the rendered production overlay. |
-| `validate-app-of-apps.sh` | The root `apps` Application keeps `ServerSideApply=true` and `ServerSideDiff=true`, so Argo CD's controller-owned delete-hook finalizers stay out of the app-of-apps diff. |
+| `validate-app-of-apps.sh` | The root `apps` Application keeps `ServerSideApply=true` and `ServerSideDiff=true`, so Argo CD's controller-owned delete-hook finalizers stay out of the app-of-apps diff. Without an argument it renders the production overlay itself; `validate-kustomize.sh` passes the already-rendered manifest. |
 | `validate-helm.sh` | Every chart builds its dependencies, lints, and renders with its default values; kubeconform validates the result. Every values file referenced by applications and applicationSets in `apps/values.yaml` is also rendered, and a missing referenced file fails the check. |
-| `validate-chart-cases.sh` | Data-driven render and negative-render cases under `chart-cases/`. |
-| `validate-e2e-contract.sh` | Every Helm app that exposes `e2e` has the standard probe labels, hooks, image, and restricted security context. |
+| `validate-chart-cases.sh` | Data-driven render and negative-render cases under `chart-cases/`. Optional chart arguments filter the cases. |
+| `validate-e2e-contract.sh` | Every Helm app that exposes `e2e` has the standard probe labels, hooks, image, and restricted security context. Optional chart arguments filter the apps. |
 | `validate-ci-images.sh` | The kind node image, compose images, and rendered upgrade-app images exist in the prefixed registry. Uses `docker buildx imagetools inspect`. |
 | `prepare-ci-images.sh` | Pulls host-side images through the prefixed registry and retags them with their original names for kind and compose. |
 | `validate-dashboards.py` | Grafana dashboard JSON: declared datasource name/uid pairs, datasource references, variable convention, nested panel IDs, Quickwit query types, and removed panel types. |
@@ -76,9 +75,8 @@ Rust workspaces. The Rust CI workflow is unconditional; each required job runs
 a workspace action that skips the expensive steps when nothing relevant
 changed, and still reports success for that case.
 
-The manifest and automation jobs keep reporting on every pull request but use
-`hack/ci/detect-changes.sh` to skip tool installation and validation work when
-no relevant path changed. Manual runs and uncertain diffs run every check.
+The validation and automation workflows run unconditionally and report their
+required checks on every pull request.
 
 See [`hack/e2e/README.md`](../e2e/README.md) for the flow, the kind support
 conventions, and how to add an app or a prerequisite.
@@ -170,16 +168,15 @@ every configured tool. If a task needs a new tool, add it to that job's
   updater. It publishes pull requests with `REVENDOR_TOKEN`; without the secret,
   updates are validated but not published.
 - `.github/workflows/validate-automation.yaml` runs `jactionlint` (the
-  `correctness` profile), shellcheck, the Renovate config validator, and zizmor
-  when their inputs change. Trusted runs pull the public
-  `ghcr.io/renovatebot/renovate` digest through the prefixed `registry.rwx.im`
-  cache; fork pull requests have no registry secrets and pull it directly, so
-  the required check still runs.
+  `correctness` profile), shellcheck, the Renovate config validator, and zizmor.
+  Trusted runs pull the public `ghcr.io/renovatebot/renovate` digest through the
+  prefixed `registry.rwx.im` cache; fork pull requests have no registry secrets
+  and pull it directly, so the required check still runs.
 - `.github/workflows/validate-manifests.yaml` runs the YAML, Kustomize
   (including the app-of-apps sync policy), Helm, chart-case, e2e-contract,
-  dashboard JSON, and vendored manifest checks above when their inputs change.
-  The vendored job resolves the newest published Revendor release and verifies
-  its checksum and build provenance when vendored inputs changed.
+  dashboard JSON, and vendored manifest checks above. The vendored job resolves
+  the newest published Revendor release and verifies its checksum and build
+  provenance.
 - Neither Astrarium nor Revendor has a version pin: their workflows resolve
   the newest attested release at run time.
 - `.github/workflows/validate-vector-config.yaml` validates the Vector

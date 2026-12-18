@@ -218,9 +218,8 @@ and also carries the Prometheus selector label.
   `{"type":"logs","id":"1"}`). Non-data panels (`row`, `text`, `alertlist`)
   may omit a datasource and targets.
 
-The dashboard validator runs on pull requests and pushes to main when a
-dashboard, datasource, or validator input changes in the manifest validation
-workflow.
+The dashboard validator runs unconditionally on every pull request and push to
+main in the manifest validation workflow.
 
 Run it directly or through mise:
 

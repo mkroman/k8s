@@ -35,21 +35,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Detect relevant changes
-        id: changes
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PUSH_BEFORE: ${{ github.event.before || '' }}
-          PR_BASE_REF: ${{ github.base_ref || '' }}
-        run: ./hack/ci/detect-changes.sh yaml
       - name: Install yamllint
-        if: steps.changes.outputs.run == 'true'
         run: |
           pipx install "yamllint==${YAMLLINT_VERSION}"
           echo "${HOME}/.local/bin" >>"${GITHUB_PATH}"
       - name: Lint YAML
-        if: steps.changes.outputs.run == 'true'
         run: ./hack/ci/lint-yaml.sh
 
   kustomize:
@@ -61,23 +51,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Detect relevant changes
-        id: changes
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PUSH_BEFORE: ${{ github.event.before || '' }}
-          PR_BASE_REF: ${{ github.base_ref || '' }}
-        run: ./hack/ci/detect-changes.sh kustomize
       - name: Set up mise
-        if: steps.changes.outputs.run == 'true'
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           version: "2026.12.9"
           install_args: "kustomize kubeconform yq"
           cache_save: ${{ github.ref == 'refs/heads/main' }}
       - name: Build and validate
-        if: steps.changes.outputs.run == 'true'
         run: mise run validate:kustomize
 
   helm:
@@ -89,78 +69,25 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Detect relevant changes
-        id: changes
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PUSH_BEFORE: ${{ github.event.before || '' }}
-          PR_BASE_REF: ${{ github.base_ref || '' }}
-        run: ./hack/ci/detect-changes.sh helm
       - name: Set up mise
-        if: steps.changes.outputs.run == 'true'
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           version: "2026.12.9"
           install_args: "helm kubeconform yq"
           cache_save: ${{ github.ref == 'refs/heads/main' }}
       - name: Render and validate every chart
-        if: steps.changes.outputs.run == 'true'
-        env:
-          FULL: ${{ steps.changes.outputs.full }}
-          CHART_DIRS: ${{ steps.changes.outputs.charts }}
-        run: |
-          set -euo pipefail
-          if [[ "${FULL}" == "true" ]]; then
-            mise run validate:helm
-          else
-            if [[ -z "${CHART_DIRS}" ]]; then
-              echo "::error::change detection did not identify charts to validate"
-              exit 1
-            fi
-            mapfile -t charts <<<"${CHART_DIRS}"
-            ./hack/ci/validate-helm.sh "${charts[@]}"
-          fi
+        run: mise run validate:helm
       - name: Validate chart cases
-        if: steps.changes.outputs.run == 'true'
-        env:
-          FULL: ${{ steps.changes.outputs.full }}
-          CHART_DIRS: ${{ steps.changes.outputs.charts }}
-        run: |
-          set -euo pipefail
-          if [[ "${FULL}" == "true" ]]; then
-            mise run validate:chart-cases
-          else
-            if [[ -z "${CHART_DIRS}" ]]; then
-              echo "::error::change detection did not identify charts to validate"
-              exit 1
-            fi
-            mapfile -t charts <<<"${CHART_DIRS}"
-            ./hack/ci/validate-chart-cases.sh "${charts[@]}"
-          fi
+        run: mise run validate:chart-cases
       - name: Validate e2e probe contract
-        if: steps.changes.outputs.run == 'true'
-        env:
-          FULL: ${{ steps.changes.outputs.full }}
-          CHART_DIRS: ${{ steps.changes.outputs.charts }}
-        run: |
-          set -euo pipefail
-          if [[ "${FULL}" == "true" ]]; then
-            mise run validate:e2e-contract
-          else
-            if [[ -z "${CHART_DIRS}" ]]; then
-              echo "::error::change detection did not identify charts to validate"
-              exit 1
-            fi
-            mapfile -t charts <<<"${CHART_DIRS}"
-            ./hack/ci/validate-e2e-contract.sh "${charts[@]}"
-          fi
+        run: mise run validate:e2e-contract
 
   dashboards:
     name: Dashboard JSON
-    # This check is not in the branch ruleset, but keeping the job in the
-    # always-on workflow preserves its name and run history. The dashboard
-    # validator only runs when a dashboard input changed.
+    # Unconditional on purpose: the repository ruleset's required checks cannot
+    # depend on a path filter, so this job must report on every pull request.
+    # The validator is a quick stdlib-only script, so folding it into this
+    # always-on workflow is cheaper than a separate path-filtered workflow.
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -168,24 +95,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Detect relevant changes
-        id: changes
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PUSH_BEFORE: ${{ github.event.before || '' }}
-          PR_BASE_REF: ${{ github.base_ref || '' }}
-        run: ./hack/ci/detect-changes.sh dashboards
       - name: Validate dashboards
-        if: steps.changes.outputs.run == 'true'
         run: ./hack/ci/validate-dashboards.py
 
   vendored:
     name: Validate vendored manifests
     # Unconditional on purpose: the repository ruleset's required checks cannot
     # depend on a path filter, so this job must report on every pull request.
-    # It skips the release resolution, download and check when no vendored
-    # manifest input changed.
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -197,24 +113,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Detect relevant changes
-        id: changes
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PUSH_BEFORE: ${{ github.event.before || '' }}
-          PR_BASE_REF: ${{ github.base_ref || '' }}
-        run: ./hack/ci/detect-changes.sh vendored
       - name: Set up Revendor
         id: revendor
-        if: steps.changes.outputs.run == 'true'
         uses: $/.github/actions/setup-release-binary
         with:
           binary: revendor
           version: latest
           token: ${{ github.token }}
       - name: Check vendored manifests
-        if: steps.changes.outputs.run == 'true'
         env:
           BIN: ${{ steps.revendor.outputs.bin }}
         run: |

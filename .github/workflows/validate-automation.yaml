@@ -34,23 +34,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Detect relevant changes
-        id: changes
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PUSH_BEFORE: ${{ github.event.before || '' }}
-          PR_BASE_REF: ${{ github.base_ref || '' }}
-        run: ./hack/ci/detect-changes.sh automation-actionlint
       - name: Set up mise
-        if: steps.changes.outputs.run == 'true'
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           version: "2026.12.9"
           install_args: "jactionlint"
           cache_save: ${{ github.ref == 'refs/heads/main' }}
       - name: Lint workflows
-        if: steps.changes.outputs.run == 'true'
         run: mise run lint:workflows
 
   shellcheck:
@@ -62,23 +52,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Detect relevant changes
-        id: changes
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PUSH_BEFORE: ${{ github.event.before || '' }}
-          PR_BASE_REF: ${{ github.base_ref || '' }}
-        run: ./hack/ci/detect-changes.sh automation-shellcheck
       - name: Set up mise
-        if: steps.changes.outputs.run == 'true'
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           version: "2026.12.9"
           install_args: "shellcheck"
           cache_save: ${{ github.ref == 'refs/heads/main' }}
       - name: Lint scripts
-        if: steps.changes.outputs.run == 'true'
         run: mise run lint:shell
 
   renovate:
@@ -101,23 +81,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Detect relevant changes
-        id: changes
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PUSH_BEFORE: ${{ github.event.before || '' }}
-          PR_BASE_REF: ${{ github.base_ref || '' }}
-        run: ./hack/ci/detect-changes.sh automation-renovate
       - name: Log in to the registry
-        if: steps.changes.outputs.run == 'true' && env.REGISTRY_USER != ''
+        if: env.REGISTRY_USER != ''
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ env.REGISTRY_USER }}
           password: ${{ env.REGISTRY_PASSWORD }}
       - name: Pull the Renovate image
-        if: steps.changes.outputs.run == 'true'
         run: |
           set -euo pipefail
           if [[ -n "${REGISTRY_USER}" ]]; then
@@ -133,7 +104,6 @@ jobs:
             docker pull "${RENOVATE_IMAGE}@${RENOVATE_DIGEST}"
           fi
       - name: Validate configuration
-        if: steps.changes.outputs.run == 'true'
         run: |
           set -euo pipefail
           # GitHub-hosted runners mount the workspace as 1001:127; the Renovate
@@ -157,23 +127,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Detect relevant changes
-        id: changes
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PUSH_BEFORE: ${{ github.event.before || '' }}
-          PR_BASE_REF: ${{ github.base_ref || '' }}
-        run: ./hack/ci/detect-changes.sh automation-zizmor
       - name: Set up mise
-        if: steps.changes.outputs.run == 'true'
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           version: "2026.12.9"
           install_args: "zizmor"
           cache_save: ${{ github.ref == 'refs/heads/main' }}
       - name: Audit workflows
-        if: steps.changes.outputs.run == 'true'
         env:
           # Recognized by both zizmor and mise for authenticated GitHub requests.
           GITHUB_TOKEN: ${{ github.token }}
