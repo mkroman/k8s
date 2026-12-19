@@ -765,8 +765,9 @@ applications:
 
   # Immich was installed manually with Helm in immich-dev before this
   # Application existed. Adopt those resources with automated sync, but keep
-  # pruning and Application deletion cleanup disabled so the existing media
-  # and model-cache PVCs and any manually managed resources are never deleted.
+  # pruning disabled and omit the default Application deletion finalizer
+  # (useDefaultFinalizers: false) so the existing media and model-cache PVCs
+  # and any manually managed resources are never deleted.
   - name: immich
     project: immich
     useDefaultFinalizers: false
@@ -779,7 +780,6 @@ applications:
       automated:
         prune: false
         selfHeal: true
-      preserveResourcesOnDeletion: true
       syncOptions:
         - ApplyOutOfSyncOnly=true
       retry:
