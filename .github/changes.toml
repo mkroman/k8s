@@ -1,0 +1,182 @@
+# Repository change scopes for `astrarium changes`.
+#
+# Each scope maps a changed path set to one of three decisions:
+#   skip      nothing relevant changed;
+#   run       the sorted `targets` (charts or Kustomizations) need checking;
+#   run_full  the whole scope needs checking (`targets` is empty).
+#
+# `full_on` lists shared inputs that force a full run. A change to this file
+# itself also forces a full run for every scope. Config paths passed to
+# `astrarium changes --config` must be clean relative or absolute paths without
+# `.` or `..` components; dot components are rejected before loading. A clean
+# path that is or traverses a symbolic link in the base/head trees or work
+# tree, or crosses a non-tree/non-blob Git entry, fails closed as an uncertain
+# full run. The selectors discover charts and Kustomizations from the base and
+# head trees; a removed or moved root forces a full run. Patterns are
+# repository-relative and use `/` with `*`, `?`, and whole `**` segments.
+#
+# This file is the declarative replacement for CI path filters. The manifest
+# and automation validation workflows run unconditionally until an Astrarium
+# release publishes this command; workflows can migrate to this policy after
+# that release. Keep the paths aligned with the workflow inputs until then.
+schema_version = 1
+
+# Plain YAML syntax and duplicate-key lint (hack/ci/lint-yaml.sh).
+[scopes.yaml]
+selector = "paths"
+include = ["**/*.yaml", "**/*.yml"]
+exclude = ["**/templates/**", "**/charts/**", ".github/workflows/**"]
+full_on = [
+  ".github/workflows/validate-manifests.yaml",
+  "hack/ci/lint-yaml.sh",
+  "hack/ci/yamllint.yaml",
+]
+
+# Static Helm chart validation, chart cases, and the e2e probe contract.
+[scopes.helm]
+selector = "charts"
+full_on = [
+  ".github/workflows/validate-manifests.yaml",
+  "apps/templates/**",
+  "apps/values.yaml",
+  "hack/ci/chart-cases/**",
+  "hack/ci/validate-*.sh",
+  "hack/e2e/**",
+  "mise.lock",
+  "mise.toml",
+]
+
+# Kustomize builds and the app-of-apps sync policy check.
+[scopes.kustomize]
+selector = "kustomizations"
+full_on = [
+  ".github/workflows/validate-manifests.yaml",
+  "hack/ci/validate-app-of-apps.sh",
+  "hack/ci/validate-kustomize.sh",
+  "mise.lock",
+  "mise.toml",
+]
+
+# Grafana dashboard JSON and datasource validation.
+[scopes.dashboards]
+selector = "paths"
+include = [
+  "grafana/dashboards/**",
+  "grafana/templates/configmap.datasources.yaml",
+]
+full_on = [
+  ".github/workflows/validate-manifests.yaml",
+  "hack/ci/validate-dashboards.py",
+]
+
+# Vendored manifests, locks, and their explicit owned directories.
+[scopes.vendored]
+selector = "paths"
+include = [
+  ".github/actions/setup-release-binary/**",
+  "argo-cd/**",
+  "cloudnative-pg/**",
+  "gateway-api/**",
+  "prometheus-operator/**",
+  "revendor/catalog.toml",
+  "revendor/locks/**",
+  "sealed-secrets/**",
+]
+full_on = [
+  ".github/workflows/validate-manifests.yaml",
+]
+
+# Repository automation linters and validators.
+[scopes.automation-actionlint]
+selector = "paths"
+include = [".github/**", "mise.lock", "mise.toml"]
+
+[scopes.automation-shellcheck]
+selector = "paths"
+include = ["hack/ci/*.sh", "mise.lock", "mise.toml"]
+
+[scopes.automation-renovate]
+selector = "paths"
+include = [
+  ".github/workflows/validate-automation.yaml",
+  "renovate.json",
+]
+
+[scopes.automation-zizmor]
+selector = "paths"
+include = [".github/**", "mise.lock", "mise.toml"]
+
+# Rust workspace checks. Documentation-only changes under the workspace are
+# ignored like the workspace action does today.
+[scopes.rust-astrarium]
+selector = "paths"
+include = [".github/workflows/astrarium-*.yaml", "astrarium/**", "astrarium.toml"]
+exclude = [
+  "astrarium/README.md",
+  "astrarium/compose.yaml",
+  "astrarium/examples/**",
+  "astrarium/rfd/**",
+]
+full_on = [
+  ".github/actions/rust-workspace-ci/**",
+  ".github/actions/setup-release-binary/**",
+  ".github/workflows/rust-ci.yaml",
+  ".github/workflows/rust-release.yaml",
+]
+
+[scopes.rust-revendor]
+selector = "paths"
+include = ["revendor/**", ".github/workflows/revendor-*.yaml"]
+exclude = ["revendor/README.md"]
+full_on = [
+  ".github/actions/rust-workspace-ci/**",
+  ".github/actions/setup-release-binary/**",
+  ".github/workflows/rust-ci.yaml",
+  ".github/workflows/rust-release.yaml",
+]
+
+# Astrarium e2e harness source and smoke-test triggers.
+[scopes.e2e-source]
+selector = "paths"
+include = [
+  "astrarium/.cargo/**",
+  "astrarium/**/build.rs",
+  "astrarium/Cargo.lock",
+  "astrarium/Cargo.toml",
+  "astrarium/clippy.toml",
+  "astrarium/crates/**",
+  "astrarium/rust-toolchain.toml",
+  "astrarium/rustfmt.toml",
+  "astrarium.toml",
+]
+
+[scopes.e2e-smoke]
+selector = "paths"
+include = [
+  ".github/actions/setup-release-binary/**",
+  ".github/workflows/astrarium-e2e.yaml",
+]
+
+# Vector and Quickwit configuration contracts.
+[scopes.vector]
+selector = "paths"
+include = [
+  ".github/workflows/validate-vector-config.yaml",
+  "apps/Chart.yaml",
+  "apps/templates/**",
+  "apps/values.yaml",
+  "grafana/templates/configmap.datasources.yaml",
+  "grafana/values.yaml",
+  "hack/ci/test-vector-config.py",
+  "hack/ci/testdata/**",
+  "hack/e2e/apps.yaml",
+  "mise.lock",
+  "mise.toml",
+  "quickwit/.helmignore",
+  "quickwit/Chart.lock",
+  "quickwit/Chart.yaml",
+  "quickwit/templates/**",
+  "quickwit/values*.yaml",
+  "traefik/values.yaml",
+  "vector/**",
+]

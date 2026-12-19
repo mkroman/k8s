@@ -15,16 +15,22 @@ use crate::cli::{Cli, ClusterCommand, Command, LogFormat, ManifestCommand};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    cli.config = cli.effective_config();
 
     let needs_manifest = match &cli.command {
-        Command::Version | Command::Completions { .. } | Command::Doctor(_) => false,
-        Command::Manifest(args) => !matches!(args.command, ManifestCommand::Schema),
+        Command::Version
+        | Command::Completions { .. }
+        | Command::Doctor(_)
+        | Command::Changes(_) => false,
+        Command::Manifest(args) => !matches!(args.command, ManifestCommand::Schema { .. }),
         Command::Cluster(args) => matches!(args.command, ClusterCommand::Create { .. }),
         Command::Plan(_) | Command::Run(_) | Command::Upgrade(_) | Command::Render(_) => true,
     };
 
-    let manifest = if cli.config.exists() {
+    let manifest = if matches!(&cli.command, Command::Changes(_)) {
+        None
+    } else if cli.config.exists() {
         Some(Manifest::load(&cli.config).into_diagnostic()?)
     } else if needs_manifest {
         return Err(miette!(
