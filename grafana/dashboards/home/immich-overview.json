@@ -1,7 +1,7 @@
 {
   "uid": "immich-overview",
   "title": "Immich / Overview",
-  "description": "Immich health, API traffic and errors, background job queues, process/container resources, storage volumes, repository latency, and error logs.",
+  "description": "Immich deployment health, Traefik ingress traffic and errors, built-in API/job telemetry, process/container resources, storage volumes, pod placement, repository latency, and error logs.",
   "tags": [
     "immich",
     "metrics"
@@ -58,22 +58,21 @@
         "type": "datasource"
       },
       {
-        "allValue": ".*",
         "current": {},
         "datasource": {
           "type": "prometheus",
           "uid": "$datasource"
         },
-        "definition": "label_values(target_info{service_name=\"immich\"}, namespace)",
-        "description": "Namespace containing the Immich metrics targets.",
+        "definition": "label_values(kube_deployment_status_replicas_available{deployment=~\"(.*-)?immich-(server|machine-learning)\"}, exported_namespace)",
+        "description": "Namespace containing the Immich deployments, derived from kube-state-metrics so the dashboard works before built-in metrics are scraped.",
         "hide": 0,
-        "includeAll": true,
+        "includeAll": false,
         "label": "Namespace",
-        "multi": true,
+        "multi": false,
         "name": "namespace",
         "options": [],
         "query": {
-          "query": "label_values(target_info{service_name=\"immich\"}, namespace)",
+          "query": "label_values(kube_deployment_status_replicas_available{deployment=~\"(.*-)?immich-(server|machine-learning)\"}, exported_namespace)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 2,
@@ -83,14 +82,13 @@
         "type": "query"
       },
       {
-        "allValue": ".*",
         "current": {},
         "datasource": {
           "type": "prometheus",
           "uid": "$datasource"
         },
-        "definition": "label_values(target_info{service_name=\"immich\"}, job)",
-        "description": "Prometheus job label of the Immich metrics targets.",
+        "definition": "label_values(target_info{namespace=~\"$namespace\", service_name=\"immich\"}, job)",
+        "description": "Prometheus job label of the Immich built-in metrics targets (available once metrics are scraped).",
         "hide": 0,
         "includeAll": true,
         "label": "Job",
@@ -98,14 +96,15 @@
         "name": "job",
         "options": [],
         "query": {
-          "query": "label_values(target_info{service_name=\"immich\"}, job)",
+          "query": "label_values(target_info{namespace=~\"$namespace\", service_name=\"immich\"}, job)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 2,
         "regex": "",
         "skipUrlSync": false,
         "sort": 1,
-        "type": "query"
+        "type": "query",
+        "allValue": ".*"
       },
       {
         "current": {
@@ -146,7 +145,7 @@
       "id": 1,
       "type": "stat",
       "title": "Metrics targets up",
-      "description": "Percentage of Immich metrics endpoints (API and microservices) reporting up.",
+      "description": "Percentage of Immich built-in metrics endpoints (API and microservices) reporting up. Shows 0% until the metrics ports and ServiceMonitor are deployed and scraped.",
       "gridPos": {
         "h": 4,
         "w": 4,
@@ -283,13 +282,657 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "Users",
-      "description": "Total Immich user count from the built-in immich_users_total gauge.",
+      "title": "Pods ready",
+      "description": "Percentage of selected Immich server and machine-learning pods reporting Ready.",
       "gridPos": {
         "h": 4,
         "w": 4,
         "x": 8,
         "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "100 * (sum(kube_pod_status_ready{condition=\"true\", exported_namespace=~\"$namespace\", exported_pod=~\"(.*-)?immich-(server|machine-learning)-[a-z0-9]+-[a-z0-9]+\"}) or vector(0)) / clamp_min(count(kube_pod_status_ready{condition=\"true\", exported_namespace=~\"$namespace\", exported_pod=~\"(.*-)?immich-(server|machine-learning)-[a-z0-9]+-[a-z0-9]+\"}), 1) or vector(0)",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 99
+              },
+              {
+                "color": "green",
+                "value": 100
+              }
+            ]
+          },
+          "unit": "percent",
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Ingress request rate",
+      "description": "Current requests per second through the Traefik ingress routes serving the selected Immich namespace.",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "sum(rate(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval])) or vector(0)",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "reqps",
+          "decimals": 2
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Ingress 5xx ratio",
+      "description": "Share of Traefik ingress requests returning HTTP 5xx over the rate interval.",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "(100 * (sum(rate(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\", code=~\"5..\"}[$__rate_interval])) or vector(0)) / clamp_min(sum(rate(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval])), 1e-9)) or vector(0)",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "unit": "percent",
+          "decimals": 2
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Ingress P95 latency",
+      "description": "P95 request duration at the Traefik ingress routes serving the selected Immich namespace.",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "(histogram_quantile(0.95, sum by (le) (rate(traefik_router_request_duration_seconds_bucket{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval]))) > 0) or vector(0)",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 2
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "unit": "s",
+          "decimals": 3
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 101,
+      "type": "row",
+      "title": "Ingress (Traefik)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      },
+      "panels": []
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Ingress requests by method and status",
+      "description": "Traefik router requests per second for Immich, grouped by HTTP method and status code.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "sum by (method, code) (rate(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval]))",
+          "refId": "A",
+          "instant": false,
+          "range": true,
+          "legendFormat": "{{method}} {{code}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "reqps",
+          "decimals": 2
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Ingress request rate by router",
+      "description": "Traefik router requests per second for Immich, grouped by router.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "sum by (router) (rate(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval]))",
+          "refId": "A",
+          "instant": false,
+          "range": true,
+          "legendFormat": "{{router}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "reqps",
+          "decimals": 2
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Ingress latency quantiles",
+      "description": "P50, P95 and P99 Traefik router request duration for Immich.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(traefik_router_request_duration_seconds_bucket{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval])))",
+          "refId": "A",
+          "instant": false,
+          "range": true,
+          "legendFormat": "P50"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(traefik_router_request_duration_seconds_bucket{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval])))",
+          "refId": "B",
+          "instant": false,
+          "range": true,
+          "legendFormat": "P95"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(traefik_router_request_duration_seconds_bucket{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval])))",
+          "refId": "C",
+          "instant": false,
+          "range": true,
+          "legendFormat": "P99"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s",
+          "decimals": 3
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "Ingress errors in range",
+      "description": "HTTP methods and status codes with 4xx or 5xx Traefik ingress responses for Immich over the selected dashboard time range.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 14
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "sum by (method, code) (increase(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\", code=~\"[45]..\"}[$__range])) > 0",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "method": "Method",
+              "code": "Status",
+              "Value": "Requests"
+            },
+            "indexByName": {
+              "Method": 0,
+              "Status": 1,
+              "Requests": 2
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 102,
+      "type": "row",
+      "title": "Immich API telemetry (requires metrics scrape)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      },
+      "panels": []
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "Users",
+      "description": "Total Immich user count from the built-in immich_users_total gauge (requires built-in metrics).",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 23
       },
       "datasource": {
         "type": "prometheus",
@@ -344,15 +987,15 @@
       }
     },
     {
-      "id": 4,
+      "id": 15,
       "type": "stat",
       "title": "API request rate",
-      "description": "Current API HTTP request rate observed by the Immich API metrics endpoint.",
+      "description": "Current API HTTP request rate observed by the Immich built-in API metrics endpoint (requires built-in metrics).",
       "gridPos": {
         "h": 4,
         "w": 4,
-        "x": 12,
-        "y": 1
+        "x": 4,
+        "y": 23
       },
       "datasource": {
         "type": "prometheus",
@@ -407,15 +1050,15 @@
       }
     },
     {
-      "id": 5,
+      "id": 16,
       "type": "stat",
       "title": "API 5xx ratio",
-      "description": "Share of Immich API requests returning HTTP 5xx over the rate interval.",
+      "description": "Share of Immich API requests returning HTTP 5xx from the built-in HTTP metric (requires built-in metrics).",
       "gridPos": {
         "h": 4,
         "w": 4,
-        "x": 16,
-        "y": 1
+        "x": 8,
+        "y": 23
       },
       "datasource": {
         "type": "prometheus",
@@ -478,15 +1121,15 @@
       }
     },
     {
-      "id": 6,
+      "id": 17,
       "type": "stat",
       "title": "API P95 latency",
-      "description": "P95 Immich API request duration over the rate interval.",
+      "description": "P95 Immich API request duration from the built-in HTTP histogram (requires built-in metrics).",
       "gridPos": {
         "h": 4,
         "w": 4,
-        "x": 20,
-        "y": 1
+        "x": 12,
+        "y": 23
       },
       "datasource": {
         "type": "prometheus",
@@ -499,7 +1142,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_bucket{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval]))) or vector(0)",
+          "expr": "(histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_bucket{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval]))) > 0) or vector(0)",
           "refId": "A",
           "instant": true,
           "range": false
@@ -549,28 +1192,145 @@
       }
     },
     {
-      "id": 101,
-      "type": "row",
-      "title": "API traffic",
-      "collapsed": false,
+      "id": 18,
+      "type": "stat",
+      "title": "Active queue jobs",
+      "description": "Currently active Immich background jobs summed across queues (requires built-in metrics).",
       "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 5
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 23
       },
-      "panels": []
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "sum({__name__=~\"immich_queues_.+_active\", namespace=~\"$namespace\", job=~\"$job\"}) or vector(0)",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      }
     },
     {
-      "id": 10,
+      "id": 19,
+      "type": "stat",
+      "title": "Failed jobs in range",
+      "description": "Total failed Immich background job increments over the selected dashboard range (requires built-in metrics).",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 23
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase({__name__=~\"immich_jobs_.+_failed_total\", namespace=~\"$namespace\", job=~\"$job\"}[$__range])) or vector(0)",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 20,
       "type": "timeseries",
       "title": "API requests by method and status",
-      "description": "Immich API HTTP requests per second grouped by method and response status code.",
+      "description": "Immich API HTTP requests per second from the built-in HTTP metric, grouped by method and response status code.",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 6
+        "y": 27
       },
       "datasource": {
         "type": "prometheus",
@@ -639,15 +1399,15 @@
       }
     },
     {
-      "id": 11,
+      "id": 21,
       "type": "timeseries",
       "title": "API 5xx error ratio",
-      "description": "Share of Immich API requests returning HTTP 5xx over the rate interval.",
+      "description": "Share of Immich API requests returning HTTP 5xx from the built-in HTTP metric.",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 6
+        "y": 27
       },
       "datasource": {
         "type": "prometheus",
@@ -716,7 +1476,7 @@
       }
     },
     {
-      "id": 12,
+      "id": 22,
       "type": "timeseries",
       "title": "API latency quantiles",
       "description": "P50, P95 and P99 Immich API request duration from the built-in HTTP histogram.",
@@ -724,7 +1484,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 14
+        "y": 35
       },
       "datasource": {
         "type": "prometheus",
@@ -817,15 +1577,15 @@
       }
     },
     {
-      "id": 13,
+      "id": 23,
       "type": "table",
       "title": "API errors by status in range",
-      "description": "HTTP methods and status codes with 4xx or 5xx responses over the selected dashboard time range.",
+      "description": "HTTP methods and status codes with 4xx or 5xx responses in the Immich built-in HTTP metric over the selected dashboard time range.",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 14
+        "y": 35
       },
       "datasource": {
         "type": "prometheus",
@@ -904,20 +1664,20 @@
       }
     },
     {
-      "id": 102,
+      "id": 103,
       "type": "row",
-      "title": "Background jobs and queues",
+      "title": "Background jobs and queues (requires metrics scrape)",
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 22
+        "y": 43
       },
       "panels": []
     },
     {
-      "id": 20,
+      "id": 24,
       "type": "timeseries",
       "title": "Active jobs by queue",
       "description": "Currently active background jobs per Immich queue, extracted from the immich_queues_<queue>_active metrics.",
@@ -925,7 +1685,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 23
+        "y": 44
       },
       "datasource": {
         "type": "prometheus",
@@ -994,7 +1754,7 @@
       }
     },
     {
-      "id": 21,
+      "id": 25,
       "type": "timeseries",
       "title": "Completed jobs by queue",
       "description": "Completed background jobs per second per Immich queue.",
@@ -1002,7 +1762,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 23
+        "y": 44
       },
       "datasource": {
         "type": "prometheus",
@@ -1071,7 +1831,7 @@
       }
     },
     {
-      "id": 22,
+      "id": 26,
       "type": "timeseries",
       "title": "Job outcomes",
       "description": "Background job completion rate grouped by outcome (success, failed, skipped).",
@@ -1079,7 +1839,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 31
+        "y": 52
       },
       "datasource": {
         "type": "prometheus",
@@ -1148,7 +1908,7 @@
       }
     },
     {
-      "id": 23,
+      "id": 27,
       "type": "table",
       "title": "Failed jobs in range",
       "description": "Immich jobs with a failed-job counter increase over the selected dashboard time range.",
@@ -1156,7 +1916,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 31
+        "y": 52
       },
       "datasource": {
         "type": "prometheus",
@@ -1234,7 +1994,7 @@
       }
     },
     {
-      "id": 103,
+      "id": 104,
       "type": "row",
       "title": "Resources and pods",
       "collapsed": false,
@@ -1242,7 +2002,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 39
+        "y": 60
       },
       "panels": []
     },
@@ -1255,7 +2015,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 40
+        "y": 61
       },
       "datasource": {
         "type": "prometheus",
@@ -1332,7 +2092,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 40
+        "y": 61
       },
       "datasource": {
         "type": "prometheus",
@@ -1404,12 +2164,12 @@
       "id": 32,
       "type": "timeseries",
       "title": "Immich process CPU utilization",
-      "description": "Process CPU utilization reported by Immich's built-in host metrics, per endpoint and CPU state.",
+      "description": "Process CPU utilization reported by Immich's built-in host metrics, per endpoint and CPU state (requires built-in metrics).",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 48
+        "y": 69
       },
       "datasource": {
         "type": "prometheus",
@@ -1481,12 +2241,12 @@
       "id": 33,
       "type": "timeseries",
       "title": "Immich process memory usage",
-      "description": "Resident process memory reported by Immich's built-in host metrics per metrics endpoint.",
+      "description": "Resident process memory reported by Immich's built-in host metrics per metrics endpoint (requires built-in metrics).",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 48
+        "y": 69
       },
       "datasource": {
         "type": "prometheus",
@@ -1563,7 +2323,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 56
+        "y": 77
       },
       "datasource": {
         "type": "prometheus",
@@ -1647,12 +2407,12 @@
       "id": 35,
       "type": "table",
       "title": "Container restarts in range",
-      "description": "Immich containers with a restart count increase over the selected dashboard time range.",
+      "description": "Immich containers and their restart count increases over the selected dashboard time range.",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 56
+        "y": 77
       },
       "datasource": {
         "type": "prometheus",
@@ -1665,7 +2425,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "sum by (exported_pod, exported_container) (increase(kube_pod_container_status_restarts_total{exported_namespace=~\"$namespace\", exported_pod=~\"(.*-)?immich-(server|machine-learning)-[a-z0-9]+-[a-z0-9]+\"}[$__range])) > 0",
+          "expr": "sum by (exported_pod, exported_container) (increase(kube_pod_container_status_restarts_total{exported_namespace=~\"$namespace\", exported_pod=~\"(.*-)?immich-(server|machine-learning)-[a-z0-9]+-[a-z0-9]+\"}[$__range]))",
           "refId": "A",
           "instant": true,
           "range": false,
@@ -1739,7 +2499,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 64
+        "y": 85
       },
       "datasource": {
         "type": "prometheus",
@@ -1813,12 +2573,12 @@
       "id": 37,
       "type": "table",
       "title": "Immich metrics targets",
-      "description": "Immich metrics endpoints and reported Immich version from the OpenTelemetry target_info metric.",
+      "description": "Immich built-in metrics endpoints and reported Immich version from the OpenTelemetry target_info metric (requires built-in metrics).",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 64
+        "y": 85
       },
       "datasource": {
         "type": "prometheus",
@@ -1905,7 +2665,7 @@
       }
     },
     {
-      "id": 104,
+      "id": 105,
       "type": "row",
       "title": "Logs and repository telemetry",
       "collapsed": false,
@@ -1913,7 +2673,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 72
+        "y": 93
       },
       "panels": []
     },
@@ -1921,12 +2681,12 @@
       "id": 40,
       "type": "logs",
       "title": "Recent Immich error logs",
-      "description": "Container error logs from Immich pods in Quickwit. The query assumes the immich namespace; adjust kubernetes.pod_namespace in the panel editor or Explore if Immich is deployed elsewhere.",
+      "description": "Container error logs from Immich pods in Quickwit, scoped to the selected namespace. Adjust the Lucene query in the panel editor or Explore to narrow further.",
       "gridPos": {
         "h": 10,
         "w": 16,
         "x": 0,
-        "y": 73
+        "y": 94
       },
       "datasource": {
         "type": "quickwit-quickwit-datasource",
@@ -1939,7 +2699,7 @@
             "uid": "$logs_datasource"
           },
           "refId": "A",
-          "query": "kubernetes.pod_namespace:immich AND message:error",
+          "query": "kubernetes.pod_namespace:$namespace AND message:error",
           "metrics": [
             {
               "type": "logs",
@@ -1974,7 +2734,7 @@
         "h": 10,
         "w": 8,
         "x": 16,
-        "y": 73
+        "y": 94
       },
       "datasource": {
         "type": "prometheus",
