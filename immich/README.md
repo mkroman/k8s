@@ -40,10 +40,10 @@ both to be provided externally.
 The chart is deployed by the app-of-apps `immich` Application in
 `apps/values.yaml` (project `immich`, namespace `immich-dev`) with the chart's
 default values. The Application adopts the existing manually Helm-installed
-release; automated sync keeps it in sync, while pruning and Application
-deletion cleanup are disabled (`prune: false`,
-`preserveResourcesOnDeletion: true`) so existing PVCs and other resources are
-not deleted.
+release; automated sync keeps it in sync, while pruning is disabled
+(`prune: false`) and the default Application deletion finalizer is omitted
+(`useDefaultFinalizers: false`) so existing PVCs and other resources are not
+deleted.
 
 The `immich-creds` Secret must already exist in `immich-dev` with the database
 and Redis credential keys referenced by `values.yaml`.
