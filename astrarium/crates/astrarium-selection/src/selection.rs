@@ -8,6 +8,7 @@
 //! executable. Pure path-to-app matching lives in the private `paths`
 //! submodule.
 
+mod catalog;
 mod git;
 mod paths;
 mod select;

@@ -20,6 +20,20 @@ pub(super) struct ResolvedSource {
     pub(super) watch: Vec<PathBuf>,
 }
 
+/// Returns the catalog-declared Helm value files in merge order.
+pub(super) fn catalog_values(application: &CatalogApplication) -> Vec<PathBuf> {
+    application
+        .source
+        .helm
+        .as_ref()
+        .map_or_else(Vec::new, |helm| {
+            helm.value_files
+                .iter()
+                .map(|path| manifest::normalize_lexically(path))
+                .collect()
+        })
+}
+
 pub(super) fn resolve_source(
     root: &Path,
     application: &CatalogApplication,
@@ -39,16 +53,7 @@ pub(super) fn resolve_source(
         });
     };
 
-    let mut values = application
-        .source
-        .helm
-        .as_ref()
-        .map_or_else(Vec::new, |helm| {
-            helm.value_files
-                .iter()
-                .map(|path| manifest::normalize_lexically(path))
-                .collect()
-        });
+    let mut values = catalog_values(application);
     if renderer == RendererKind::Helm {
         let kind_values = PathBuf::from("values-kind.yaml");
         if source_path.join(&kind_values).is_file() && !values.contains(&kind_values) {

@@ -102,6 +102,40 @@ impl Repository {
         Ok(parent)
     }
 
+    /// Reads a repository-relative file from a commit tree.
+    ///
+    /// Returns `Ok(None)` when the path is not present in the tree.
+    pub(super) fn file_at(
+        &self,
+        commit: ObjectId,
+        path: &Path,
+    ) -> Result<Option<Vec<u8>>, SelectionError> {
+        let tree = self
+            .inner
+            .find_object(commit)
+            .map_err(git_error("read a revision tree"))?
+            .peel_to_tree()
+            .map_err(git_error("peel a revision to a tree"))?;
+        let Some(entry) = tree
+            .lookup_entry_by_path(path)
+            .map_err(git_error("look up a repository path"))?
+        else {
+            return Ok(None);
+        };
+        if !entry.mode().is_blob() {
+            return Err(SelectionError::Git(format!(
+                "repository path {} is not a file",
+                path.display()
+            )));
+        }
+        let blob = entry
+            .object()
+            .map_err(git_error("read a repository file"))?
+            .try_into_blob()
+            .map_err(git_error("read a repository file as a blob"))?;
+        Ok(Some(blob.data.clone()))
+    }
+
     /// Returns the repository paths changed between `base` and `head`.
     pub(super) fn changed_paths(
         &self,

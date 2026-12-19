@@ -47,6 +47,12 @@ impl<T> Indexed<T> {
     pub(super) fn get(&self, name: &str) -> Option<&T> {
         self.items.get(name)
     }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&str, &T)> {
+        self.items
+            .iter()
+            .map(|(name, value)| (name.as_str(), value))
+    }
 }
 
 /// Projects keyed by name, preserving the declaration order that decides the
