@@ -207,11 +207,12 @@ built-in metrics are scraped. The `job` variable is derived from `target_info`
 (`service_name="immich"`) and is only populated once built-in metrics exist.
 `logs_datasource` is scoped to the provisioned `quickwit-prod` datasource.
 
-The chart is not currently listed in `apps/values.yaml`; when it is deployed,
-its values enable telemetry, the metrics endpoints (8081/8082), a
-ServiceMonitor, and the Immich PrometheusRule by default. Existing deployments
-must be upgraded/redeployed with those metrics ports and scrape configuration
-to populate the built-in telemetry panels.
+The Immich chart is deployed through the app-of-apps `immich` Application in
+`apps/values.yaml` (project `immich`, namespace `immich-dev`). Its default
+values enable telemetry, the metrics endpoints (8081/8082), a ServiceMonitor,
+and the Immich PrometheusRule. The Application adopts the existing manually
+Helm-installed release with pruning disabled and resources preserved on
+deletion so existing PVCs are not deleted.
 
 ### Spegel (`platform/spegel-overview.json`, uid `spegel-overview`)
 

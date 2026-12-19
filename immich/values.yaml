@@ -297,7 +297,9 @@ ingress:
   #    https://immich.app/docs/install/environment-variables
   enabled: true
   # -- Ingress class name (e.g. "nginx"). Empty omits the annotation.
-  className: ""
+  #    The cluster's ingress controller is Traefik; keep this explicit so
+  #    Argo CD adoption preserves the existing ingressClassName.
+  className: "traefik"
   # -- Additional annotations for the Ingress.
   annotations: {}
   # -- Ingress hosts. Only the immich-server (web + API) is exposed.

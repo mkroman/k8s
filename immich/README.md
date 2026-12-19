@@ -35,6 +35,19 @@ both to be provided externally.
   or provide `server.persistence.library.existingClaim` as the official chart
   recommends).
 
+## Deploying with GitOps
+
+The chart is deployed by the app-of-apps `immich` Application in
+`apps/values.yaml` (project `immich`, namespace `immich-dev`) with the chart's
+default values. The Application adopts the existing manually Helm-installed
+release; automated sync keeps it in sync, while pruning and Application
+deletion cleanup are disabled (`prune: false`,
+`preserveResourcesOnDeletion: true`) so existing PVCs and other resources are
+not deleted.
+
+The `immich-creds` Secret must already exist in `immich-dev` with the database
+and Redis credential keys referenced by `values.yaml`.
+
 ## Installing the chart
 
 ```console
@@ -78,7 +91,8 @@ Key values (see `values.yaml` for the full, documented set):
 | `server.persistence.library` | 50Gi RWO | Media library at `/data`; `existingClaim` for a pre-created PVC. |
 | `machineLearning.enabled` | `true` | `false` + `machineLearning.url` for external ML; `false` + empty URL disables ML. |
 | `machineLearning.image.tag` | appVersion | Append `-cuda`/`-rocm`/`-openvino`/`-armnn`/`-rknn` for [hardware acceleration](https://immich.app/docs/features/ml-hardware-acceleration). |
-| `ingress.enabled` | `false` | Ingress for the web UI; HTTPS recommended. |
+| `ingress.enabled` | `true` | Ingress for the web UI; HTTPS recommended. |
+| `ingress.className` | `traefik` | Ingress controller class for the cluster's Traefik ingress. |
 | `networkPolicy.enabled` | `false` | Per-component policies: server egress is DNS + HTTPS + DB/Redis ports; ML ingress is limited to this release's server pods and egress to DNS + HTTPS (model downloads). Server ingress includes the enabled metrics ports. |
 | `metrics.enabled` | `true` | Enable Immich telemetry (`IMMICH_TELEMETRY_INCLUDE`) and expose `/metrics` on ports 8081 (`metrics-api`) and 8082 (`metrics-ms`). |
 | `metrics.telemetryInclude` | `api,host,job` | Telemetry groups passed to Immich. Add `repo` for per-repository method histograms (high cardinality) or use `all`. |

@@ -101,6 +101,17 @@ projects:
         group: ""
         name: cnpg-system
 
+  - name: immich
+    description: "Self-hosted photo and video backup solution"
+    destinations:
+      - namespace: immich-dev
+    sourceRepos:
+      - https://github.com/mkroman/k8s
+    # The chart renders PVCs, Ingress, Certificate, ServiceMonitor and
+    # PrometheusRule resources (plus an optional NetworkPolicy); opt out of the
+    # default namespace blacklist so Argo CD can manage all of them.
+    namespaceResourceBlacklist: []
+
   - name: longhorn
     description: "Longhorn distributed block storage"
     destinations:
@@ -568,6 +579,16 @@ namespaces:
   - name: chadgpt-gork
   - name: chadgpt-magistr
   - name: grafana
+  - name: immich-dev
+    labels:
+      # The chart runs non-root pods with RuntimeDefault seccomp and dropped
+      # capabilities; enforce the restricted Pod Security Standard.
+      pod-security.kubernetes.io/enforce: restricted
+      pod-security.kubernetes.io/enforce-version: latest
+      pod-security.kubernetes.io/audit: restricted
+      pod-security.kubernetes.io/audit-version: latest
+      pod-security.kubernetes.io/warn: restricted
+      pod-security.kubernetes.io/warn-version: latest
   - name: longhorn-system
   - name: monitoring
   - name: magistr-prod
@@ -735,6 +756,32 @@ applications:
         # Dashboard ConfigMaps exceed the 262144-byte annotation limit for
         # client-side apply's last-applied-configuration metadata.
         - ServerSideApply=true
+      retry:
+        limit: 5
+        backoff:
+          duration: 5s
+          factor: 2
+          maxDuration: 3m
+
+  # Immich was installed manually with Helm in immich-dev before this
+  # Application existed. Adopt those resources with automated sync, but keep
+  # pruning and Application deletion cleanup disabled so the existing media
+  # and model-cache PVCs and any manually managed resources are never deleted.
+  - name: immich
+    project: immich
+    useDefaultFinalizers: false
+    destination:
+      namespace: immich-dev
+    source:
+      repoURL: https://github.com/mkroman/k8s
+      path: immich
+    syncPolicy:
+      automated:
+        prune: false
+        selfHeal: true
+      preserveResourcesOnDeletion: true
+      syncOptions:
+        - ApplyOutOfSyncOnly=true
       retry:
         limit: 5
         backoff:

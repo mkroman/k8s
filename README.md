@@ -52,6 +52,7 @@ dashboards and alert rules. Start with [`docs/README.md`](docs/README.md).
 | cluster-exporters           | [`monitoring/cluster-exporters`](monitoring/cluster-exporters/) | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=cluster-exporters)](https://argo-cd.infra.rwx.im/applications/cluster-exporters) |
 | gateway-api                 | [`gateway-api`](gateway-api/)                    | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=gateway-api)](https://argo-cd.infra.rwx.im/applications/gateway-api) |
 | grafana                     | [`grafana`](grafana/)                           | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=grafana)](https://argo-cd.infra.rwx.im/applications/grafana) |
+| immich                      | [`immich`](immich/)                             | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=immich)](https://argo-cd.infra.rwx.im/applications/immich) |
 | longhorn                    | [`longhorn`](longhorn/)                         | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=longhorn)](https://argo-cd.infra.rwx.im/applications/longhorn) |
 | magistr                     | [`magistr`](magistr/)                           | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=magistr)](https://argo-cd.infra.rwx.im/applications/magistr) |
 | monitoring                  | [`monitoring`](monitoring/)                     | [![App Status](https://argo-cd.infra.rwx.im/api/badge?name=monitoring)](https://argo-cd.infra.rwx.im/applications/monitoring) |
