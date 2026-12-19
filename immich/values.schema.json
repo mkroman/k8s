@@ -327,10 +327,6 @@
             "enabled": {
               "type": "boolean"
             },
-            "jobLabel": {
-              "type": "string",
-              "minLength": 1
-            },
             "interval": {
               "type": "string"
             },

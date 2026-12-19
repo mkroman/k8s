@@ -169,8 +169,11 @@ The Immich dashboard is provisioned from GitOps and uses `$datasource`:
   and P95 latency.
 - **API traffic** panels use the OpenTelemetry stable HTTP metric
   `http_server_request_duration_*` (labels `http_request_method`,
-  `http_response_status_code`, `http_route`, endpoint `metrics-api`) for request
-  rates, top routes, P50/P95/P99 latency, and a 4xx/5xx table.
+  `http_response_status_code`, endpoint `metrics-api`) for request rate by
+  method/status, 5xx ratio over time, P50/P95/P99 latency, and a 4xx/5xx table
+  by method/status. Immich v4 does not populate the stable `http_route` metric
+  label (Nest instrumentation only sets it on its own spans), so the dashboard
+  avoids route-level panels.
 - **Background jobs and queues** extract queue and job names from Immich's
   encoded metric names (`immich_queues_<queue>_{active,completed_total}` and
   `immich_jobs_<job>_<status>_total`) with `label_replace`. Failed jobs are
@@ -185,6 +188,10 @@ The Immich dashboard is provisioned from GitOps and uses `$datasource`:
   histograms. The repository panel needs `repo` in
   `metrics.telemetryInclude`; the chart defaults to `api,host,job` because
   repository method histograms add hundreds of series per pod.
+
+The `namespace` and `job` variables are derived from the OpenTelemetry
+`target_info` metric (`service_name="immich"`), and `logs_datasource` is scoped
+to the provisioned `quickwit-prod` datasource.
 
 The chart is not currently listed in `apps/values.yaml`; when it is deployed,
 its values enable telemetry, the metrics endpoints (8081/8082), a
@@ -284,7 +291,7 @@ series through `exported_namespace`/`exported_pod`.
 | `SpegelTargetDown` | Metrics target `up == 0` or absent for the Spegel job | 5m |
 | `SpegelDaemonSetNotReady` | `kube_daemonset_status_number_unavailable > 0` | 5m |
 | `SpegelPodNotReady` | A Spegel pod reports Ready condition 0 | 2m |
-| `SpegelContainerRestarting` | Registry or configuration container restart increase > 0 in 15m | 1m |
+| `SpegelContainerRestarting` | Registry container or configuration init container restart increase > 0 in 15m | 1m |
 | `SpegelHighResolveLatencyP95` | P95 `spegel_resolve_duration_seconds` above 0.1s (configurable) while resolution rate is above 0.01/s | 10m |
 | `SpegelNoAdvertisedKeys` | Sum of `spegel_advertised_keys` is 0 | 30m |
 
@@ -300,7 +307,7 @@ cannot produce a 100% error-rate alert. Kube-state selectors use
 
 | Alert | Condition | For |
 | --- | --- | --- |
-| `ImmichMetricsDown` | Metrics target `up == 0` for `metrics-api`/`metrics-ms` or absent | 5m |
+| `ImmichMetricsDown` | Any `metrics-api`/`metrics-ms` endpoint has a target `up == 0`, or either endpoint is absent | 5m |
 | `ImmichNoAvailableReplicas` | Server (and machine-learning, when enabled) Deployment has 0 available replicas | 5m |
 | `ImmichPodNotReady` | A server or machine-learning pod reports Ready condition 0 | 2m |
 | `ImmichContainerRestarting` | Server or machine-learning container restart increase > 0 in 15m | 1m |

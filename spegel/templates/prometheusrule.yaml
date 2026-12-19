@@ -54,7 +54,13 @@ spec:
             increase(kube_pod_container_status_restarts_total{
               exported_namespace="{{ $namespace }}",
               exported_pod=~"{{ $fullname }}-[a-z0-9]+",
-              exported_container=~"registry|configuration"
+              exported_container="registry"
+            }[15m]) > 0
+            or
+            increase(kube_pod_init_container_status_restarts_total{
+              exported_namespace="{{ $namespace }}",
+              exported_pod=~"{{ $fullname }}-[a-z0-9]+",
+              exported_container="configuration"
             }[15m]) > 0
           for: 1m
           labels:

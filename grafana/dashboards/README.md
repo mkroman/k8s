@@ -107,10 +107,10 @@ restore the old `Prometheus` datasource reference.
   labels.
 - `spegel-overview.json` selects namespaces, Prometheus jobs, and pods from the
   Spegel metrics themselves and joins `kube_pod_info` to map pods to nodes.
-  `immich-overview.json` selects namespaces from the OpenTelemetry
-  `target_info` metric (`service_name="immich"`). Its repository-latency panel
-  requires the opt-in `repo` telemetry group; the chart defaults to
-  `api,host,job` to avoid per-method histogram cardinality.
+  `immich-overview.json` selects its namespace and Prometheus job from the
+  OpenTelemetry `target_info` metric (`service_name="immich"`). Its
+  repository-latency panel requires the opt-in `repo` telemetry group; the
+  chart defaults to `api,host,job` to avoid per-method histogram cardinality.
 - `longhorn-overview.json` is the upstream Longhorn example dashboard from
   grafana.com/17626, normalized to the `$datasource` convention and
   `Longhorn / Overview` title.

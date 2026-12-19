@@ -11,7 +11,7 @@ metadata:
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:
-  jobLabel: {{ .Values.metrics.serviceMonitor.jobLabel }}
+  jobLabel: app.kubernetes.io/name
   selector:
     matchLabels:
       {{- include "immich.selectorLabels" . | nindent 6 }}

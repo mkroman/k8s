@@ -29,7 +29,8 @@ spec:
         - alert: ImmichMetricsDown
           expr: |
             up{namespace="{{ $namespace }}", job="{{ $job }}", endpoint=~"metrics-api|metrics-ms"} == 0
-            or absent(up{namespace="{{ $namespace }}", job="{{ $job }}"})
+            or absent(up{namespace="{{ $namespace }}", job="{{ $job }}", endpoint="metrics-api"})
+            or absent(up{namespace="{{ $namespace }}", job="{{ $job }}", endpoint="metrics-ms"})
           for: 5m
           labels:
             severity: warning

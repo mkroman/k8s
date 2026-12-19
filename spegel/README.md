@@ -334,8 +334,8 @@ The wrapper alerts cover:
 - `SpegelDaemonSetNotReady` — the DaemonSet reports unavailable pods for 5
   minutes.
 - `SpegelPodNotReady` — a Spegel pod has been not Ready for 2 minutes.
-- `SpegelContainerRestarting` — a registry or configuration container restarted
-  in the last 15 minutes.
+- `SpegelContainerRestarting` — the registry container or configuration init
+  container restarted in the last 15 minutes.
 - `SpegelHighResolveLatencyP95` — P95 `spegel_resolve_duration_seconds` above
   `monitoring.prometheusRule.resolveLatencyP95ThresholdSeconds` (default
   `0.1`s) with at least 0.01 resolutions/s for 10 minutes.

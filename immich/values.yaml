@@ -207,9 +207,9 @@ metrics:
   microservicesPort: 8082
   serviceMonitor:
     # -- Render a Prometheus Operator ServiceMonitor for both metrics endpoints.
+    #    The job label is fixed to app.kubernetes.io/name so the Immich
+    #    PrometheusRule and dashboard selectors stay in sync.
     enabled: true
-    # -- Label on the server Service used as the Prometheus job label.
-    jobLabel: "app.kubernetes.io/name"
     interval: "30s"
     scrapeTimeout: "10s"
     # -- Additional labels for the ServiceMonitor.
