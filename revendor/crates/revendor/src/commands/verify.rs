@@ -8,6 +8,11 @@ use super::plan;
 use crate::context::Context;
 
 /// Re-downloads locked artifacts and proves the recorded digests.
+///
+/// # Errors
+///
+/// Returns an error when a locked version cannot be parsed or loading a lock
+/// or source client fails.
 pub(super) async fn run(context: &Context, only: Option<&str>) -> Result<i32> {
     use miette::IntoDiagnostic as _;
 

@@ -52,6 +52,7 @@ pub(super) struct TreeEntry {
 ///
 /// Writes point at the blob just uploaded; deletes use a null SHA, which is how
 /// the Git Data API removes a path from the base tree.
+#[must_use]
 pub(super) fn tree_entry(change: &FileChange, blob_sha: Option<&str>) -> TreeEntry {
     let sha = match change {
         FileChange::Write { .. } => blob_sha.map(str::to_owned),
@@ -94,10 +95,8 @@ impl Client {
             "ref": format!("refs/heads/{branch}"),
             "sha": commit,
         });
-        match self
-            .request_json::<RawRef>(Method::POST, &url, Some(&body))
-            .await
-        {
+        let result: Result<RawRef> = self.request_json(Method::POST, &url, Some(&body)).await;
+        match result {
             Ok(_) => Ok(()),
             Err(GithubError::Http { status: 422, .. }) => {
                 let pulls = self.open_pulls(repo).await?;

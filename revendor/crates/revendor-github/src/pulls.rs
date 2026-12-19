@@ -24,6 +24,7 @@ struct RawPull {
 }
 
 impl RawPull {
+    #[must_use]
     fn into_pull(self) -> PullInfo {
         PullInfo {
             number: self.number,

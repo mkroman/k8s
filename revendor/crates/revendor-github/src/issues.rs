@@ -92,6 +92,7 @@ impl Client {
 }
 
 /// Canonicalizes issue numbers into the sorted, unique subset GitHub can address.
+#[must_use]
 pub(crate) fn canonical_issue_numbers(numbers: &BTreeSet<u64>) -> Vec<u64> {
     numbers
         .iter()
@@ -100,6 +101,7 @@ pub(crate) fn canonical_issue_numbers(numbers: &BTreeSet<u64>) -> Vec<u64> {
         .collect()
 }
 
+#[must_use]
 fn issue_query(numbers: &[u64]) -> String {
     use std::fmt::Write as _;
 
@@ -170,6 +172,7 @@ fn decode_issue_lookup(
     Ok(details)
 }
 
+#[must_use]
 fn is_missing_alias_error(error: &RawGraphQlError, requested: usize) -> bool {
     if error.kind.as_deref() != Some("NOT_FOUND") {
         return false;

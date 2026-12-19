@@ -38,6 +38,12 @@ pub(in crate::commands) fn build_changeset(
 }
 
 /// Builds one change set for a component or group from fetched updates.
+///
+/// # Errors
+///
+/// Returns an error when any upstream digest, catalog assertion, edit or
+/// reference does not match, when a release removes CRDs and
+/// `allow_crd_removal` is false, or when a repository file cannot be read.
 pub(in crate::commands) fn build_unit_changeset(
     context: &Context,
     unit: Unit,

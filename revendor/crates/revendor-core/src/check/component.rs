@@ -6,16 +6,21 @@ use super::CheckIssue;
 use super::edit;
 use super::files;
 use crate::catalog::Component;
+use crate::error::Result;
 use crate::lock::{DigestKind, Lock};
 use crate::path;
 
 /// Checks a component against its lock and the worktree.
+///
+/// # Errors
+///
+/// Returns an error when an owned glob cannot be compiled or evaluated.
 pub(super) fn check_component(
     root: &Path,
     component: &Component,
     lock: &Lock,
     issues: &mut Vec<CheckIssue>,
-) {
+) -> Result<()> {
     let name = component.name.as_str();
     check_identity(name, component, lock, issues);
     check_file(root, name, lock, issues);
@@ -23,7 +28,8 @@ pub(super) fn check_component(
     for edit in &component.edits {
         edit::check_edit(root, name, lock, edit, issues);
     }
-    check_owned(root, name, component, lock, issues);
+    check_owned(root, name, component, lock, issues)?;
+    Ok(())
 }
 
 /// Checks the file name, tag and source kind recorded in the lock.
@@ -107,28 +113,24 @@ fn check_owned(
     component: &Component,
     lock: &Lock,
     issues: &mut Vec<CheckIssue>,
-) {
+) -> Result<()> {
     for pattern in &component.owned {
-        match files::list_pattern(root, pattern) {
-            Ok(files) => {
-                for file in files {
-                    if file != lock.file {
-                        issues.push(CheckIssue::new(
-                            Some(name),
-                            format!("{file} matches {pattern:?} but is not the locked file"),
-                        ));
-                    }
-                }
-                if let Some((_, file_pattern)) = pattern.rsplit_once('/')
-                    && !path::glob_match(file_pattern, path::basename(&lock.file))
-                {
-                    issues.push(CheckIssue::new(
-                        Some(name),
-                        format!("{} does not match the owned pattern {pattern}", lock.file),
-                    ));
-                }
+        let matcher = path::compile_glob(pattern)?;
+        let files = files::list_pattern(root, pattern, &matcher)?;
+        for file in files {
+            if file != lock.file {
+                issues.push(CheckIssue::new(
+                    Some(name),
+                    format!("{file} matches {pattern:?} but is not the locked file"),
+                ));
             }
-            Err(error) => issues.push(CheckIssue::new(Some(name), error.to_string())),
+        }
+        if pattern.contains('/') && !matcher.is_match(&lock.file) {
+            issues.push(CheckIssue::new(
+                Some(name),
+                format!("{} does not match the owned pattern {pattern}", lock.file),
+            ));
         }
     }
+    Ok(())
 }

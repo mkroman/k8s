@@ -49,13 +49,15 @@ pub fn check(root: &Path, catalog: &Catalog) -> Result<Vec<CheckIssue>> {
             }
         }
         Err(error) if error.kind() == ErrorKind::NotFound => {
-            issues.push(CheckIssue::new(
-                None,
-                format!(
-                    "lock directory {} does not exist",
-                    catalog.settings.lock_dir
-                ),
-            ));
+            if !catalog.components.is_empty() {
+                issues.push(CheckIssue::new(
+                    None,
+                    format!(
+                        "lock directory {} does not exist",
+                        catalog.settings.lock_dir
+                    ),
+                ));
+            }
         }
         Err(source) => {
             return Err(CoreError::Read {
@@ -81,7 +83,7 @@ pub fn check(root: &Path, catalog: &Catalog) -> Result<Vec<CheckIssue>> {
 
     for component in &catalog.components {
         match locks.get(&component.name) {
-            Some(lock) => component::check_component(root, component, lock, &mut issues),
+            Some(lock) => component::check_component(root, component, lock, &mut issues)?,
             None => issues.push(CheckIssue::new(
                 Some(&component.name),
                 format!(
@@ -102,8 +104,9 @@ mod tests {
 
     use tempfile::TempDir;
 
-    use crate::catalog::{Catalog, Component, Settings};
+    use crate::catalog::{Catalog, Component, Managers, Settings};
     use crate::digest;
+    use crate::error::CoreError;
     use crate::lock::{DigestKind, LOCK_FORMAT, Lock};
 
     fn component() -> Component {
@@ -164,6 +167,8 @@ source = { kind = "release-asset", asset = "demo.yaml" }
             settings: Settings::default(),
             components: vec![component()],
             groups: Vec::new(),
+            managers: Managers::default(),
+            declarations: Vec::new(),
         }
     }
 
@@ -207,6 +212,55 @@ source = { kind = "release-asset", asset = "demo.yaml" }
                 .iter()
                 .any(|issue| issue.message.contains("is not the locked file")),
             "expected a stray-file issue: {issues:?}"
+        );
+    }
+
+    #[test]
+    fn declaration_only_catalog_allows_missing_lock_directory() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut catalog = catalog();
+        catalog.components.clear();
+        let issues = super::check(directory.path(), &catalog).expect("check");
+        assert!(issues.is_empty(), "{issues:?}");
+    }
+
+    #[test]
+    fn declaration_only_catalog_validates_existing_lock_files() {
+        let (directory, _lock) = set_up();
+        let mut catalog = catalog();
+        catalog.components.clear();
+        let issues = super::check(directory.path(), &catalog).expect("check");
+        assert!(
+            issues.iter().any(|issue| {
+                issue.component.as_deref() == Some("demo")
+                    && issue.message.contains("no matching catalog component")
+            }),
+            "expected an orphan-lock issue: {issues:?}"
+        );
+
+        std::fs::write(
+            directory.path().join("revendor/locks/broken.toml"),
+            "not toml [[[",
+        )
+        .expect("malformed lock");
+        let issues = super::check(directory.path(), &catalog).expect("check");
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.component.as_deref() == Some("broken")),
+            "expected a malformed-lock issue: {issues:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_an_invalid_owned_glob_with_a_typed_error() {
+        let (directory, _lock) = set_up();
+        let mut catalog = catalog();
+        catalog.components[0].owned = vec!["demo/[bad".to_owned()];
+        let error = super::check(directory.path(), &catalog).expect_err("invalid owned glob");
+        assert!(
+            matches!(error, CoreError::InvalidGlob { .. }),
+            "expected an invalid glob error, got {error:?}"
         );
     }
 }

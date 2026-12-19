@@ -32,6 +32,7 @@ impl RawPull {
 }
 
 /// Finds the bot's open pull request for `branch` targeting `default_branch`.
+#[must_use]
 pub(super) fn bot_pull<'a>(
     pulls: &'a [PullInfo],
     repo: &str,

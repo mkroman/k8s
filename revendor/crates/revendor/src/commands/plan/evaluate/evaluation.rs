@@ -54,6 +54,12 @@ impl EvaluationStatus {
     }
 }
 
+/// Evaluates a component's upstream position against its lock and policy.
+///
+/// # Errors
+///
+/// Returns an error when loading the lock or upstream releases, parsing the
+/// locked version, or checking candidate readiness fails.
 pub(in crate::commands) async fn evaluate(
     context: &Context,
     component: &Component,
@@ -63,11 +69,11 @@ pub(in crate::commands) async fn evaluate(
     use miette::IntoDiagnostic as _;
 
     let lock = context.lock(&component.name)?;
-    let current = lock
+    let current: Option<Version> = lock
         .as_ref()
         .map(|lock| {
             lock.version
-                .parse::<Version>()
+                .parse()
                 .map_err(|error| miette::miette!("{}: {error}", component.name))
         })
         .transpose()?;
@@ -144,6 +150,7 @@ pub(in crate::commands) async fn evaluate(
     ))
 }
 
+#[must_use]
 fn evaluation(
     component: &Component,
     current: Option<Version>,

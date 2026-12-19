@@ -33,6 +33,7 @@ fn decode_release_page(bytes: &[u8]) -> Result<Vec<ReleaseInfo>> {
 }
 
 impl RawRelease {
+    #[must_use]
     fn into_release(self) -> ReleaseInfo {
         let Self {
             tag_name,
@@ -64,6 +65,7 @@ struct RawAsset {
 }
 
 impl RawAsset {
+    #[must_use]
     fn into_asset(self) -> AssetInfo {
         let Self {
             name,
@@ -143,6 +145,7 @@ impl Client {
 }
 
 /// Parses a GitHub timestamp, returning `None` when the value is malformed.
+#[must_use]
 fn parse_timestamp(value: Option<&str>) -> Option<Timestamp> {
     value.and_then(|value| value.parse::<Timestamp>().ok())
 }

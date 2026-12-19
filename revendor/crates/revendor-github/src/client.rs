@@ -6,6 +6,8 @@ use std::process::Command;
 use reqwest::redirect::Policy;
 use reqwest::{Client as ReqwestClient, RequestBuilder};
 use revendor_fetch::CacheHandle;
+use secrecy::SecretString;
+use zeroize::Zeroizing;
 
 use crate::error::Result;
 
@@ -15,7 +17,7 @@ use crate::error::Result;
 pub struct Client {
     pub(crate) http: ReqwestClient,
     pub(crate) cache: CacheHandle,
-    token: Option<String>,
+    token: Option<SecretString>,
 }
 
 impl Client {
@@ -32,7 +34,7 @@ impl Client {
     /// Returns [`GithubError`](crate::GithubError) when a `reqwest` client
     /// cannot be constructed, for example when the TLS backend cannot be
     /// initialised.
-    pub fn try_new(token: Option<String>, cache: CacheHandle) -> Result<Self> {
+    pub fn try_new(token: Option<SecretString>, cache: CacheHandle) -> Result<Self> {
         let http = ReqwestClient::builder()
             .user_agent(concat!("revendor/", env!("CARGO_PKG_VERSION")))
             .redirect(Policy::none())
@@ -40,9 +42,10 @@ impl Client {
         Ok(Self { http, cache, token })
     }
 
-    /// Builds a client, kept for backwards compatibility.
+    /// Builds a client.
     ///
-    /// Prefer [`Client::try_new`].
+    /// Prefer [`Client::try_new`], which is the same constructor under the
+    /// clearer name used by the rest of the workspace.
     ///
     /// # Errors
     ///
@@ -50,7 +53,7 @@ impl Client {
     /// cannot be constructed, for example when the TLS backend cannot be
     /// initialised.
     #[deprecated(note = "use Client::try_new instead")]
-    pub fn new(token: Option<String>, cache: CacheHandle) -> Result<Self> {
+    pub fn new(token: Option<SecretString>, cache: CacheHandle) -> Result<Self> {
         Self::try_new(token, cache)
     }
 
@@ -70,14 +73,17 @@ impl Client {
     }
 
     /// Returns the token, if one was configured.
-    fn token(&self) -> Option<&str> {
-        self.token.as_deref()
+    #[must_use]
+    const fn token(&self) -> Option<&SecretString> {
+        self.token.as_ref()
     }
 
     /// Adds authentication to an API request when a token is configured.
     pub(crate) fn authenticated(&self, request: RequestBuilder) -> RequestBuilder {
+        use secrecy::ExposeSecret as _;
+
         match self.token() {
-            Some(token) => request.bearer_auth(token),
+            Some(token) => request.bearer_auth(token.expose_secret()),
             None => request,
         }
     }
@@ -97,21 +103,25 @@ impl Debug for Client {
 /// This is the only place `revendor` shells out; the token never appears in
 /// logs or command output.
 #[must_use]
-pub fn discover_token() -> Option<String> {
+pub fn discover_token() -> Option<SecretString> {
     for variable in ["REVENDOR_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"] {
         if let Ok(value) = std::env::var(variable)
             && !value.trim().is_empty()
         {
-            return Some(value);
+            return Some(SecretString::from(value));
         }
     }
     let output = Command::new("gh").args(["auth", "token"]).output().ok()?;
+    let stdout = Zeroizing::new(output.stdout);
     if !output.status.success() {
         return None;
     }
-    let token = String::from_utf8(output.stdout).ok()?;
-    let token = token.trim().to_owned();
-    (!token.is_empty()).then_some(token)
+    let text = std::str::from_utf8(&stdout).ok()?;
+    let token = text.trim();
+    if token.is_empty() {
+        return None;
+    }
+    Some(SecretString::from(token.to_owned()))
 }
 
 #[cfg(test)]
@@ -119,6 +129,7 @@ mod tests {
     use std::sync::Arc;
 
     use revendor_fetch::{CacheHandle, ImmutableCache};
+    use secrecy::{ExposeSecret, SecretString};
 
     use super::Client;
     use crate::error::Result;
@@ -126,9 +137,12 @@ mod tests {
     #[test]
     fn with_cache_shares_the_token_and_replaces_the_cache() -> Result<()> {
         let cache = CacheHandle::enabled(Arc::new(ImmutableCache::new()));
-        let client = Client::try_new(Some("secret".to_owned()), cache)?;
+        let client = Client::try_new(Some(SecretString::from("secret")), cache)?;
         let uncached = client.with_cache(CacheHandle::disabled());
-        assert_eq!(uncached.token(), Some("secret"));
+        assert_eq!(
+            uncached.token().map(ExposeSecret::expose_secret),
+            Some("secret")
+        );
         assert!(
             client.cache.is_enabled(),
             "the original client should keep its enabled cache"
@@ -142,7 +156,7 @@ mod tests {
 
     #[test]
     fn debug_redacts_the_token_on_all_cache_views() -> Result<()> {
-        let client = Client::try_new(Some("secret".to_owned()), CacheHandle::disabled())?;
+        let client = Client::try_new(Some(SecretString::from("secret")), CacheHandle::disabled())?;
         let uncached = client.with_cache(CacheHandle::enabled(Arc::new(ImmutableCache::new())));
         for client in [&client, &uncached] {
             let debug = format!("{client:?}");

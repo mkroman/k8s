@@ -8,6 +8,10 @@ use super::plan::{self, EvaluationStatus};
 use crate::context::Context;
 
 /// Reports upstream versions and whether an update is available.
+///
+/// # Errors
+///
+/// Returns an error when evaluation or JSON serialization fails.
 pub(super) async fn run(
     context: &Context,
     only: Option<&str>,
@@ -40,9 +44,18 @@ pub(super) async fn run(
                     "latest": row.latest.as_ref().map(|candidate| candidate.version.to_string()),
                     "allowed": row.allowed.as_ref().map(|candidate| candidate.version.to_string()),
                     "status": row.status.label(),
-                    "reason": match &row.status { EvaluationStatus::NotReady(reason) => Some(reason), _ => None },
-                    "tag": row.allowed.as_ref().map(|candidate| candidate.tag.clone()),
-                    "release_url": row.allowed.as_ref().and_then(|candidate| candidate.release_url.clone()),
+                    "reason": match &row.status {
+                        EvaluationStatus::NotReady(reason) => Some(reason),
+                        _ => None,
+                    },
+                    "tag": row
+                        .allowed
+                        .as_ref()
+                        .map(|candidate| candidate.tag.as_str()),
+                    "release_url": row
+                        .allowed
+                        .as_ref()
+                        .and_then(|candidate| candidate.release_url.as_deref()),
                 })
             })
             .collect();

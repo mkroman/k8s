@@ -2,16 +2,13 @@
 
 use std::path::Path;
 
-use super::output::{self, Member};
-use super::repository::{self, Overlay};
+use super::output::{self, BuildOptions, Member};
+use super::repository::{self, Overlay, Upstream};
 use crate::catalog::Component;
 use crate::changeset::ChangeSetError;
 use crate::changeset::model::{ChangeSet, FileChange, Unit};
 use crate::error::Result;
 use crate::lock::Lock;
-
-use super::output::BuildOptions;
-use super::repository::Upstream;
 
 /// One component update to include in a change set.
 #[derive(Debug)]

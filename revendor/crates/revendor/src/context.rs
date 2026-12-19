@@ -1,18 +1,23 @@
 //! Process-wide state shared by the command implementations.
 
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::fs::{self, Metadata};
+use std::io::ErrorKind;
+use std::path::{Component as PathComponent, Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
 use miette::Result;
 use revendor_core::RepositoryId;
 use revendor_core::catalog::{Catalog, Component};
+use revendor_core::dependency_lock::DependencyLock;
 use revendor_core::lock::Lock;
 use revendor_core::path;
 use revendor_fetch::{
     CacheHandle, DiskStore, ImmutableCache, SourceClient, SourceError, SourceRegistry,
 };
 use revendor_github::Client;
+use secrecy::SecretString;
 
 use crate::cli::Cli;
 
@@ -23,7 +28,7 @@ pub(crate) struct Context {
     /// Parsed and validated catalog.
     pub(crate) catalog: Catalog,
     /// GitHub token, when one was discovered.
-    pub(crate) token: Option<String>,
+    pub(crate) token: Option<SecretString>,
     /// GitHub client used for publishing and GitHub-specific operations.
     pub(crate) client: Client,
     /// Source clients backed by the configured cache.
@@ -36,6 +41,11 @@ pub(crate) struct Context {
 
 impl Context {
     /// Loads the catalog and builds the upstream clients.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the catalog cannot be loaded, the cache cannot be
+    /// opened or the GitHub client cannot be created.
     pub(crate) fn load(cli: &Cli) -> Result<Self> {
         use miette::IntoDiagnostic as _;
 
@@ -104,6 +114,10 @@ impl Context {
     }
 
     /// Looks up a catalog component by name.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the catalog has no component with `name`.
     pub(crate) fn component(&self, name: &str) -> Result<&Component> {
         self.catalog
             .component(name)
@@ -111,6 +125,10 @@ impl Context {
     }
 
     /// Returns the planning base commit, defaulting to the local `HEAD`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `git rev-parse HEAD` cannot be run or fails.
     pub(crate) fn base(&self) -> Result<String> {
         if let Some(base) = &self.base {
             return Ok(base.clone());
@@ -129,6 +147,11 @@ impl Context {
     }
 
     /// Loads a component's lock, when it has one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the lock path escapes the repository or the lock
+    /// cannot be loaded.
     pub(crate) fn lock(&self, name: &str) -> Result<Option<Lock>> {
         use miette::IntoDiagnostic as _;
 
@@ -139,12 +162,113 @@ impl Context {
         }
         Ok(Some(Lock::load(&path, name).into_diagnostic()?))
     }
+
+    /// Loads a dependency's lock, when it has one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the lock path is unsafe or not a regular file, or
+    /// when the lock cannot be loaded.
+    pub(crate) fn dependency_lock(&self, name: &str) -> Result<Option<DependencyLock>> {
+        use miette::IntoDiagnostic as _;
+
+        let relative = DependencyLock::path_for(&self.catalog.settings.dependency_lock_dir, name);
+        let Some((path, metadata)) = resolve_repo_path_without_symlinks(&self.root, &relative)?
+        else {
+            return Ok(None);
+        };
+        if !metadata.is_file() {
+            return Err(miette::miette!(
+                "dependency lock path {relative} is not a regular file"
+            ));
+        }
+        Ok(Some(DependencyLock::load(&path, name).into_diagnostic()?))
+    }
+}
+
+/// Resolves a repository-relative path without following symlinks.
+///
+/// Returns `Ok(None)` when the path or one of its components does not exist.
+///
+/// # Errors
+///
+/// Returns an error when any component is a symlink, an intermediate component
+/// is not a directory, or the canonical path escapes `root`.
+pub(crate) fn resolve_repo_path_without_symlinks(
+    root: &Path,
+    relative: &str,
+) -> Result<Option<(PathBuf, Metadata)>> {
+    use miette::IntoDiagnostic as _;
+
+    path::safe_join(root, relative).into_diagnostic()?;
+    let components: Vec<&OsStr> = Path::new(relative)
+        .components()
+        .filter_map(|component| match component {
+            PathComponent::Normal(part) => Some(part),
+            _ => None,
+        })
+        .collect();
+    if components.is_empty() {
+        return Err(miette::miette!(
+            "dependency lock path {relative:?} has no usable path components"
+        ));
+    }
+    let last_index = components.len() - 1;
+    let mut current = root.to_path_buf();
+    for (index, part) in components.iter().enumerate() {
+        current.push(part);
+        let metadata = match fs::symlink_metadata(&current) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                let shown = current.strip_prefix(root).unwrap_or(&current);
+                return Err(miette::miette!(
+                    "cannot inspect dependency lock path {}: {error}",
+                    shown.display()
+                ));
+            }
+        };
+        if metadata.file_type().is_symlink() {
+            let shown = current.strip_prefix(root).unwrap_or(&current);
+            return Err(miette::miette!(
+                "refusing to follow symlink at {} while resolving dependency lock path {relative}",
+                shown.display()
+            ));
+        }
+        if index == last_index {
+            let canonical_root = fs::canonicalize(root)
+                .map_err(|error| miette::miette!("cannot canonicalize repository root: {error}"))?;
+            let canonical_path = fs::canonicalize(&current).map_err(|error| {
+                miette::miette!("cannot canonicalize dependency lock path {relative}: {error}")
+            })?;
+            if !canonical_path.starts_with(&canonical_root) {
+                return Err(miette::miette!(
+                    "dependency lock path {relative} resolves outside the repository root"
+                ));
+            }
+            return Ok(Some((current, metadata)));
+        }
+        if !metadata.is_dir() {
+            let shown = current.strip_prefix(root).unwrap_or(&current);
+            return Err(miette::miette!(
+                "dependency lock path {relative} traverses non-directory {}",
+                shown.display()
+            ));
+        }
+    }
+    Err(miette::miette!(
+        "dependency lock path {relative:?} has no usable path components"
+    ))
 }
 
 /// Builds the cache handle selected by the command line.
 ///
 /// `--no-cache` wins over `--cache-dir`: the persistent store is not opened at
 /// all when caching is explicitly disabled.
+///
+/// # Errors
+///
+/// Returns an error when the persistent cache directory cannot be opened.
 fn cache_handle(cli: &Cli) -> Result<CacheHandle> {
     use miette::IntoDiagnostic as _;
 

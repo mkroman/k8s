@@ -13,6 +13,7 @@ use crate::error::SourceError;
 #[async_trait]
 pub trait SourceClient: Debug + Send + Sync {
     /// Returns the platform this client serves.
+    #[must_use]
     fn platform(&self) -> SourcePlatform;
 
     /// Lists up to `pages` pages of releases, newest first.

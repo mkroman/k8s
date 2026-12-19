@@ -6,6 +6,7 @@ use revendor_core::PullInfo;
 use crate::context::Context;
 
 /// Finds an open human pull request for `name` against the update repository.
+#[must_use]
 pub(super) fn find_human_pull<'a>(
     pulls: &'a [PullInfo],
     name: &str,
@@ -19,11 +20,13 @@ pub(super) fn find_human_pull<'a>(
 }
 
 /// Returns whether `pull` is the bot pull request on `branch`.
+#[must_use]
 fn matches_bot_pull(pull: &PullInfo, branch: &str, target: &str, default_branch: &str) -> bool {
     pull.head == branch && same_repository(pull, target, default_branch)
 }
 
 /// Returns whether `pull` targets `target` from `default_branch`.
+#[must_use]
 fn same_repository(pull: &PullInfo, target: &str, default_branch: &str) -> bool {
     pull.head_repo.as_deref() == Some(target) && pull.base_ref == default_branch
 }
@@ -74,16 +77,19 @@ pub(super) async fn skip_existing_pull(
     else {
         return Ok(false);
     };
-    let pull = if candidate.mergeable.is_none() {
-        context
-            .client
-            .pull(target, candidate.number)
-            .await
-            .into_diagnostic()?
+    let refreshed = if candidate.mergeable.is_none() {
+        Some(
+            context
+                .client
+                .pull(target, candidate.number)
+                .await
+                .into_diagnostic()?,
+        )
     } else {
-        candidate.clone()
+        None
     };
-    if !matches_bot_pull(&pull, branch, target, default_branch) {
+    let pull = refreshed.as_ref().unwrap_or(candidate);
+    if !matches_bot_pull(pull, branch, target, default_branch) {
         println!("skip: {name} pull request changed while planning");
         return Ok(true);
     }
@@ -91,8 +97,8 @@ pub(super) async fn skip_existing_pull(
         println!("skip: {name} mergeability is not computed yet; leaving it for the next run");
         return Ok(true);
     }
-    let same_target = carries_target(&pull, marker);
-    if !needs_refresh(&pull, refresh) && same_target {
+    let same_target = carries_target(pull, marker);
+    if !needs_refresh(pull, refresh) && same_target {
         println!("skip: {name} already has an open update pull request for {title}");
         return Ok(true);
     }
@@ -110,12 +116,14 @@ pub(super) async fn skip_existing_pull(
     Ok(false)
 }
 
+#[must_use]
 fn carries_target(pull: &PullInfo, marker: &str) -> bool {
     pull.body
         .as_deref()
         .is_some_and(|body| body.lines().any(|line| line == marker))
 }
 
+#[must_use]
 fn needs_refresh(pull: &PullInfo, force: bool) -> bool {
     force || pull.merge_state_status.as_deref() == Some("dirty")
 }

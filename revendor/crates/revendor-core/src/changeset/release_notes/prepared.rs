@@ -96,6 +96,8 @@ fn finish_rendered_body(
     verified_issues: &BTreeSet<u64>,
     output: &mut String,
 ) {
+    use std::fmt::Write as _;
+
     let mut rest = input;
     while let Some(position) = rest.find(marker) {
         output.push_str(&rest[..position]);
@@ -108,17 +110,12 @@ fn finish_rendered_body(
             && let Ok(number) = number_text.parse::<u64>()
         {
             if verified_issues.contains(&number) {
-                output.push_str("[#");
-                output.push_str(number_text);
-                output.push_str("](https://github.com/");
-                output.push_str(repository);
-                output.push_str("/issues/");
-                output.push_str(number_text);
-                output.push(')');
+                let _ = write!(
+                    output,
+                    "[#{number_text}](https://github.com/{repository}/issues/{number_text})"
+                );
             } else {
-                output.push('\\');
-                output.push('#');
-                output.push_str(number_text);
+                let _ = write!(output, "\\#{number_text}");
             }
             rest = &close_marker[marker.len()..];
         } else {
@@ -265,11 +262,7 @@ fn rewrite_git_hashes<'a>(arena: &'a Arena<'a>, node: &'a AstNode<'a>, repositor
 }
 
 fn marker_node<'a>(arena: &'a Arena<'a>, marker: &str, number: u64) -> &'a AstNode<'a> {
-    let number = number.to_string();
-    let mut placeholder = String::with_capacity(marker.len() * 2 + number.len());
-    placeholder.push_str(marker);
-    placeholder.push_str(&number);
-    placeholder.push_str(marker);
+    let placeholder = format!("{marker}{number}{marker}");
     arena.alloc(NodeValue::Raw(placeholder).into())
 }
 

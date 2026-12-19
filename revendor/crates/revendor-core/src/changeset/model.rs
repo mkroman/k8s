@@ -79,12 +79,16 @@ pub fn target_marker<'a>(
     unit: &Unit,
     updates: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> String {
+    use std::fmt::Write as _;
+
     let updates: BTreeMap<&str, &str> = updates.into_iter().collect();
-    let rendered = updates
-        .into_iter()
-        .map(|(component, version)| format!("{component}={version}"))
-        .collect::<Vec<_>>()
-        .join(",");
+    let mut rendered = String::new();
+    for (component, version) in updates {
+        if !rendered.is_empty() {
+            rendered.push(',');
+        }
+        let _ = write!(rendered, "{component}={version}");
+    }
     format!(
         "<!-- revendor-target unit={} updates={rendered} -->",
         unit.id()

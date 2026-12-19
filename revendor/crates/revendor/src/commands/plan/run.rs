@@ -7,7 +7,8 @@ use jiff::Timestamp;
 use miette::Result;
 use revendor_core::PullInfo;
 use revendor_core::catalog::{Component, Preflight};
-use revendor_core::changeset::{ChangeSet, Unit, UnitKind, UpdateSpec, target_marker};
+use revendor_core::changeset as core_changeset;
+use revendor_core::changeset::{ChangeSet, Unit, UnitKind, UpdateSpec};
 use revendor_core::lock::Lock;
 use revendor_core::template;
 use semver::Version;
@@ -17,12 +18,17 @@ use super::fetch::{self, Fetched};
 use super::notes::{self, CollectedReleaseNotes};
 use super::pull::{self, PullCheck};
 use super::request::PlanRequest;
-use super::target;
+use super::target::{self, Target};
 use crate::commands::changeset;
 use crate::commands::summary;
 use crate::context::Context;
 
 /// Builds a change set and prints or writes it.
+///
+/// # Errors
+///
+/// Returns an error when planning, writing the change set or serializing JSON
+/// fails.
 pub(in crate::commands) async fn run(
     context: &Context,
     request: &PlanRequest<'_>,
@@ -53,6 +59,12 @@ pub(in crate::commands) async fn run(
     Ok(0)
 }
 
+/// Plans one component or group update.
+///
+/// # Errors
+///
+/// Returns an error when the request is invalid or selection, fetching or
+/// change-set staging fails.
 pub(in crate::commands) async fn plan(
     context: &Context,
     request: &PlanRequest<'_>,
@@ -63,11 +75,15 @@ pub(in crate::commands) async fn plan(
     if request.to.is_none() && !request.latest {
         return Err(miette::miette!("pass --to <version> or --latest"));
     }
-    let (unit, members) = resolve_unit(context, name)?;
-    let target = context.catalog.settings.publish_repository.as_deref();
+    let ResolvedUnit { unit, members } = resolve_unit(context, name)?;
+    let publish_repository = context.catalog.settings.publish_repository.as_deref();
     let default_branch = context.catalog.settings.default_branch.as_str();
-    let pulls = match target {
-        Some(repo) => context.client.open_pulls(repo).await.into_diagnostic()?,
+    let pulls = match publish_repository {
+        Some(repository) => context
+            .client
+            .open_pulls(repository)
+            .await
+            .into_diagnostic()?,
         None => Vec::new(),
     };
     let base = context.base()?;
@@ -78,29 +94,29 @@ pub(in crate::commands) async fn plan(
         return Ok(None);
     }
     let title = planned_title(&unit, &candidates);
-    let versions: Vec<(String, String)> = candidates
+    let versions: Vec<(&str, String)> = candidates
         .iter()
         .map(|candidate| {
             (
-                candidate.component.name.clone(),
+                candidate.component.name.as_str(),
                 candidate.version.to_string(),
             )
         })
         .collect();
-    let marker = target_marker(
+    let marker = core_changeset::target_marker(
         &unit,
         versions
             .iter()
-            .map(|(component, version)| (component.as_str(), version.as_str())),
+            .map(|(component, version)| (*component, version.as_str())),
     );
-    if let Some(target) = target
+    if let Some(repository) = publish_repository
         && pull::skip_existing_pull(
             context,
             &pulls,
             &PullCheck {
                 name: &unit.name,
                 branch: &unit.branch(),
-                target,
+                target: repository,
                 default_branch,
                 title: &title,
                 marker: &marker,
@@ -139,14 +155,14 @@ async fn collect_candidates<'component>(
     pulls: &[PullInfo],
 ) -> Result<Vec<Candidate<'component>>> {
     let grouped = unit.kind == UnitKind::Group;
-    let target = context.catalog.settings.publish_repository.as_deref();
+    let publish_repository = context.catalog.settings.publish_repository.as_deref();
     let default_branch = context.catalog.settings.default_branch.as_str();
-    let mut candidates = Vec::new();
-    for component in members {
+    let mut candidates: Vec<Candidate<'component>> = Vec::new();
+    for &component in members {
         if !request.ignore_in_flight
-            && let Some(target) = target
+            && let Some(repository) = publish_repository
             && let Some(pull) =
-                pull::find_human_pull(pulls, &component.name, target, default_branch)
+                pull::find_human_pull(pulls, &component.name, repository, default_branch)
         {
             println!(
                 "skip: {} already has an open pull request #{} ({})",
@@ -163,7 +179,7 @@ async fn collect_candidates<'component>(
         } else {
             target::resolve_target(context, component, request, Timestamp::now()).await?
         };
-        let Some((version, tag)) = resolved else {
+        let Some(target) = resolved else {
             if !grouped {
                 return Ok(Vec::new());
             }
@@ -172,8 +188,8 @@ async fn collect_candidates<'component>(
         candidates.push(Candidate {
             component,
             lock,
-            version,
-            tag,
+            version: target.version,
+            tag: target.tag,
         });
     }
     Ok(candidates)
@@ -183,14 +199,14 @@ async fn fetch_selected<'component>(
     context: &Context,
     candidates: Vec<Candidate<'component>>,
 ) -> Result<Vec<Selected<'component>>> {
-    let mut selected = Vec::with_capacity(candidates.len());
+    let mut selected: Vec<Selected<'component>> = Vec::with_capacity(candidates.len());
     for candidate in candidates {
-        let current = candidate
+        let current: Option<Version> = candidate
             .lock
             .as_ref()
             .map(|lock| {
                 lock.version
-                    .parse::<Version>()
+                    .parse()
                     .map_err(|error| miette::miette!("{}: {error}", candidate.component.name))
             })
             .transpose()?;
@@ -233,17 +249,26 @@ struct Selected<'component> {
     fetched: Fetched,
 }
 
+/// A resolved component or group and the components that belong to it.
+struct ResolvedUnit<'context> {
+    unit: Unit,
+    members: Vec<&'context Component>,
+}
+
 fn resolve_unit<'context>(
     context: &'context Context,
     name: &str,
-) -> Result<(Unit, Vec<&'context Component>)> {
+) -> Result<ResolvedUnit<'context>> {
     if let Some(group) = context.catalog.group(name) {
         let members = group
             .components
             .iter()
             .map(|component| context.component(component))
             .collect::<Result<Vec<_>>>()?;
-        return Ok((Unit::group(&group.name), members));
+        return Ok(ResolvedUnit {
+            unit: Unit::group(&group.name),
+            members,
+        });
     }
     let component = context.component(name)?;
     if let Some(group) = context.catalog.group_for_component(name) {
@@ -252,11 +277,18 @@ fn resolve_unit<'context>(
             .iter()
             .map(|component| context.component(component))
             .collect::<Result<Vec<_>>>()?;
-        return Ok((Unit::group(&group.name), members));
+        return Ok(ResolvedUnit {
+            unit: Unit::group(&group.name),
+            members,
+        });
     }
-    Ok((Unit::component(name), vec![component]))
+    Ok(ResolvedUnit {
+        unit: Unit::component(name),
+        members: vec![component],
+    })
 }
 
+#[must_use]
 fn planned_title(unit: &Unit, candidates: &[Candidate<'_>]) -> String {
     if unit.kind == UnitKind::Component
         && let Some(candidate) = candidates.first()
@@ -282,7 +314,7 @@ fn explicit_group_target(
     component: &Component,
     lock: Option<&Lock>,
     text: &str,
-) -> Result<Option<(Version, String)>> {
+) -> Result<Option<Target>> {
     let name = component.name.as_str();
     if lock.is_some_and(|lock| lock.hold) {
         println!("skip: {name} is held in its lock");
@@ -294,8 +326,8 @@ fn explicit_group_target(
             .version
             .parse()
             .map_err(|error| miette::miette!("{name}: {error}"))?;
-        if target.0 <= current {
-            println!("skip: {name} is already at or past {}", target.0);
+        if target.version <= current {
+            println!("skip: {name} is already at or past {}", target.version);
             return Ok(None);
         }
     }
@@ -303,6 +335,11 @@ fn explicit_group_target(
 }
 
 /// Fetches the upstream artifact and validates its preflight requirement.
+///
+/// # Errors
+///
+/// Returns an error when fetching fails or the required preflight tag does not
+/// exist.
 async fn fetch_upstream(
     context: &Context,
     component: &Component,
@@ -319,8 +356,9 @@ async fn fetch_upstream(
         tag: template_text,
     }) = &component.preflight
     {
-        let current = lock.map_or_else(|| version.to_string(), |lock| lock.version.clone());
-        let tag = template::render(template_text, &current, &version.to_string());
+        let version_text = version.to_string();
+        let current = lock.map_or(version_text.as_str(), |lock| lock.version.as_str());
+        let tag = template::render(template_text, current, &version_text);
         if !context
             .client
             .quay_tag_exists(repository, &tag)
@@ -339,8 +377,6 @@ async fn fetch_upstream(
 mod tests {
     use revendor_core::catalog::{Breaking, Component, Source, SourcePlatform};
     use revendor_core::lock::{DigestKind, LOCK_FORMAT, Lock};
-
-    use super::explicit_group_target;
 
     fn component() -> Component {
         Component {
@@ -386,7 +422,7 @@ mod tests {
     #[test]
     fn explicit_group_target_skips_held_members() {
         let component = component();
-        let result = explicit_group_target(&component, Some(&lock("1.0.0", true)), "1.1.0")
+        let result = super::explicit_group_target(&component, Some(&lock("1.0.0", true)), "1.1.0")
             .expect("target resolution");
         assert!(result.is_none(), "held members must be omitted");
     }
@@ -395,8 +431,9 @@ mod tests {
     fn explicit_group_target_skips_current_or_newer_members() {
         let component = component();
         for version in ["1.1.0", "1.2.0"] {
-            let result = explicit_group_target(&component, Some(&lock(version, false)), "1.1.0")
-                .expect("target resolution");
+            let result =
+                super::explicit_group_target(&component, Some(&lock(version, false)), "1.1.0")
+                    .expect("target resolution");
             assert!(
                 result.is_none(),
                 "member at {version} must not be moved to 1.1.0"
@@ -407,14 +444,25 @@ mod tests {
     #[test]
     fn explicit_group_target_includes_older_and_unlocked_members() {
         let component = component();
-        let older = explicit_group_target(&component, Some(&lock("1.0.0", false)), "1.1.0")
+        let older = super::explicit_group_target(&component, Some(&lock("1.0.0", false)), "1.1.0")
             .expect("target resolution")
             .expect("older member updated");
-        assert_eq!(older.0.to_string(), "1.1.0");
-        assert_eq!(older.1, "v1.1.0");
-        let unlocked = explicit_group_target(&component, None, "1.1.0")
+        assert_eq!(
+            older.version.to_string(),
+            "1.1.0",
+            "older member should update to the requested target"
+        );
+        assert_eq!(
+            older.tag, "v1.1.0",
+            "tag should include the component tag prefix"
+        );
+        let unlocked = super::explicit_group_target(&component, None, "1.1.0")
             .expect("target resolution")
             .expect("unlocked member included");
-        assert_eq!(unlocked.0.to_string(), "1.1.0");
+        assert_eq!(
+            unlocked.version.to_string(),
+            "1.1.0",
+            "unlocked member should update to the requested target"
+        );
     }
 }

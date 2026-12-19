@@ -1,46 +1,38 @@
 //! Command dispatch.
-
-use miette::Result;
-
-use crate::cli::{Cli, Command};
-use crate::context::Context;
+//!
+//! The root re-exports the command entry point; each leaf owns one command or
+//! concern:
+//!
+//! - `adopt` records the current vendored file in a lock.
+//! - `apply` applies a change set to the worktree.
+//! - `changeset` reads and writes change set documents at the CLI boundary.
+//! - `check` checks the catalog, locks, files, references and owned globs offline.
+//! - `discover` discovers live dependency candidates.
+//! - `explain` explains one discovered live dependency.
+//! - `live` renders human-readable live dependency discovery and explanation.
+//! - `outdated` reports upstream versions and whether an update is available.
+//! - `plan` shares planning helpers across commands.
+//! - `publish` publishes a change set as a branch and pull request.
+//! - `run` dispatches parsed commands to their implementations.
+//! - `summary` prints human-readable change set summaries.
+//! - `update` plans, applies and validates an update.
+//! - `validate` runs catalog validation tasks.
+//! - `verify` re-downloads locked artifacts and proves the recorded digests.
 
 mod adopt;
 mod apply;
 mod changeset;
 mod check;
+mod discover;
+mod explain;
+mod live;
 mod outdated;
 mod plan;
 mod publish;
+mod run;
 mod summary;
 mod update;
 mod validate;
 mod verify;
 
-use plan::PlanRequest;
-
-/// Runs the requested command and returns its exit code.
-pub(crate) async fn run(cli: Cli) -> Result<i32> {
-    let context = Context::load(&cli)?;
-    match cli.command {
-        Command::Check => check::run(&context),
-        Command::Outdated {
-            component,
-            allow_major,
-        } => outdated::run(&context, component.as_deref(), allow_major, cli.json).await,
-        Command::Plan { plan, changeset } => {
-            let request = PlanRequest::from_args(&plan);
-            plan::run(&context, &request, changeset.as_deref(), cli.json).await
-        }
-        Command::Apply { changeset } => apply::run(&context, &changeset),
-        Command::Update { plan, no_validate } => {
-            let request = PlanRequest::from_args(&plan);
-            update::run(&context, &request, no_validate).await
-        }
-        Command::Adopt { component, to } => adopt::run(&context, &component, &to).await,
-        Command::Verify { component } => verify::run(&context, component.as_deref()).await,
-        Command::Publish { changeset, dry_run } => {
-            publish::run(&context, &changeset, dry_run).await
-        }
-    }
-}
+pub(crate) use run::run;
