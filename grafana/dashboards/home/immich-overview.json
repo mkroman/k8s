@@ -1,7 +1,7 @@
 {
   "uid": "immich-overview",
   "title": "Immich / Overview",
-  "description": "Immich deployment health, Traefik ingress traffic and errors, built-in API/job telemetry, process/container resources, storage volumes, pod placement, repository latency, and error logs.",
+  "description": "Immich deployment health, Traefik ingress traffic and errors, container resources and storage volumes, recent logs, and collapsed built-in telemetry sections for deployments that scrape the Immich metrics endpoints.",
   "tags": [
     "immich",
     "metrics"
@@ -353,8 +353,8 @@
     {
       "id": 4,
       "type": "stat",
-      "title": "Ingress request rate",
-      "description": "Current requests per second through the Traefik ingress routes serving the selected Immich namespace.",
+      "title": "Ingress requests",
+      "description": "Total Traefik ingress requests for Immich over the selected dashboard time range.",
       "gridPos": {
         "h": 4,
         "w": 4,
@@ -372,7 +372,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "sum(rate(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval])) or vector(0)",
+          "expr": "sum(increase(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\"}[$__range])) or vector(0)",
           "refId": "A",
           "instant": true,
           "range": false
@@ -407,8 +407,8 @@
               }
             ]
           },
-          "unit": "reqps",
-          "decimals": 2
+          "unit": "short",
+          "decimals": 0
         },
         "overrides": []
       }
@@ -417,7 +417,7 @@
       "id": 5,
       "type": "stat",
       "title": "Ingress 5xx ratio",
-      "description": "Share of Traefik ingress requests returning HTTP 5xx over the rate interval.",
+      "description": "Share of Traefik ingress requests for Immich returning HTTP 5xx over the selected dashboard time range.",
       "gridPos": {
         "h": 4,
         "w": 4,
@@ -435,7 +435,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "(100 * (sum(rate(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\", code=~\"5..\"}[$__rate_interval])) or vector(0)) / clamp_min(sum(rate(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval])), 1e-9)) or vector(0)",
+          "expr": "(100 * (sum(increase(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\", code=~\"5..\"}[$__range])) or vector(0)) / clamp_min(sum(increase(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\"}[$__range])), 1e-9)) or vector(0)",
           "refId": "A",
           "instant": true,
           "range": false
@@ -488,7 +488,7 @@
       "id": 6,
       "type": "stat",
       "title": "Ingress P95 latency",
-      "description": "P95 request duration at the Traefik ingress routes serving the selected Immich namespace.",
+      "description": "P95 request duration at the Traefik ingress routes serving Immich over the selected dashboard time range.",
       "gridPos": {
         "h": 4,
         "w": 4,
@@ -506,7 +506,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "(histogram_quantile(0.95, sum by (le) (rate(traefik_router_request_duration_seconds_bucket{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval]))) > 0) or vector(0)",
+          "expr": "(histogram_quantile(0.95, sum by (le) (rate(traefik_router_request_duration_seconds_bucket{exported_service=~\"$namespace-.*immich.*\"}[$__range]))) > 0) or vector(0)",
           "refId": "A",
           "instant": true,
           "range": false
@@ -905,1090 +905,8 @@
             ]
           },
           "unit": "short",
-          "decimals": 0
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 102,
-      "type": "row",
-      "title": "Immich API telemetry (requires metrics scrape)",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 22
-      },
-      "panels": []
-    },
-    {
-      "id": 14,
-      "type": "stat",
-      "title": "Users",
-      "description": "Total Immich user count from the built-in immich_users_total gauge (requires built-in metrics).",
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 0,
-        "y": 23
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "max(immich_users_total{namespace=~\"$namespace\", job=~\"$job\"}) or vector(0)",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "unit": "short",
-          "decimals": 0
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 15,
-      "type": "stat",
-      "title": "API request rate",
-      "description": "Current API HTTP request rate observed by the Immich built-in API metrics endpoint (requires built-in metrics).",
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 4,
-        "y": 23
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])) or vector(0)",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "unit": "reqps",
-          "decimals": 2
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 16,
-      "type": "stat",
-      "title": "API 5xx ratio",
-      "description": "Share of Immich API requests returning HTTP 5xx from the built-in HTTP metric (requires built-in metrics).",
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 8,
-        "y": 23
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "(100 * (sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\", http_response_status_code=~\"5..\"}[$__rate_interval])) or vector(0)) / clamp_min(sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])), 1e-9)) or vector(0)",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 1
-              },
-              {
-                "color": "red",
-                "value": 5
-              }
-            ]
-          },
-          "unit": "percent",
-          "decimals": 2
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 17,
-      "type": "stat",
-      "title": "API P95 latency",
-      "description": "P95 Immich API request duration from the built-in HTTP histogram (requires built-in metrics).",
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 12,
-        "y": 23
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "(histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_bucket{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval]))) > 0) or vector(0)",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 2
-              },
-              {
-                "color": "red",
-                "value": 5
-              }
-            ]
-          },
-          "unit": "s",
-          "decimals": 3
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 18,
-      "type": "stat",
-      "title": "Active queue jobs",
-      "description": "Currently active Immich background jobs summed across queues (requires built-in metrics).",
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 16,
-        "y": 23
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "sum({__name__=~\"immich_queues_.+_active\", namespace=~\"$namespace\", job=~\"$job\"}) or vector(0)",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "unit": "short",
-          "decimals": 0
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 19,
-      "type": "stat",
-      "title": "Failed jobs in range",
-      "description": "Total failed Immich background job increments over the selected dashboard range (requires built-in metrics).",
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 20,
-        "y": 23
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "sum(increase({__name__=~\"immich_jobs_.+_failed_total\", namespace=~\"$namespace\", job=~\"$job\"}[$__range])) or vector(0)",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 1
-              }
-            ]
-          },
-          "unit": "short",
-          "decimals": 0
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 20,
-      "type": "timeseries",
-      "title": "API requests by method and status",
-      "description": "Immich API HTTP requests per second from the built-in HTTP metric, grouped by method and response status code.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 27
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "sum by (http_request_method, http_response_status_code) (rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval]))",
-          "refId": "A",
-          "instant": false,
-          "range": true,
-          "legendFormat": "{{http_request_method}} {{http_response_status_code}}"
-        }
-      ],
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull"
-          ],
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "axisPlacement": "auto",
-            "drawStyle": "line",
-            "lineInterpolation": "linear",
-            "lineWidth": 1,
-            "fillOpacity": 0,
-            "showPoints": "never",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "unit": "reqps",
-          "decimals": 2
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 21,
-      "type": "timeseries",
-      "title": "API 5xx error ratio",
-      "description": "Share of Immich API requests returning HTTP 5xx from the built-in HTTP metric.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 27
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "(100 * (sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\", http_response_status_code=~\"5..\"}[$__rate_interval])) or vector(0)) / clamp_min(sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])), 1e-9)) or vector(0)",
-          "refId": "A",
-          "instant": false,
-          "range": true,
-          "legendFormat": "5xx ratio"
-        }
-      ],
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull"
-          ],
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "axisPlacement": "auto",
-            "drawStyle": "line",
-            "lineInterpolation": "linear",
-            "lineWidth": 1,
-            "fillOpacity": 0,
-            "showPoints": "never",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "unit": "percent",
-          "decimals": 2
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 22,
-      "type": "timeseries",
-      "title": "API latency quantiles",
-      "description": "P50, P95 and P99 Immich API request duration from the built-in HTTP histogram.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 35
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "histogram_quantile(0.50, sum by (le) (rate(http_server_request_duration_bucket{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])))",
-          "refId": "A",
-          "instant": false,
-          "range": true,
-          "legendFormat": "P50"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_bucket{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])))",
-          "refId": "B",
-          "instant": false,
-          "range": true,
-          "legendFormat": "P95"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(http_server_request_duration_bucket{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])))",
-          "refId": "C",
-          "instant": false,
-          "range": true,
-          "legendFormat": "P99"
-        }
-      ],
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull"
-          ],
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "axisPlacement": "auto",
-            "drawStyle": "line",
-            "lineInterpolation": "linear",
-            "lineWidth": 1,
-            "fillOpacity": 0,
-            "showPoints": "never",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "unit": "s",
-          "decimals": 3
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 23,
-      "type": "table",
-      "title": "API errors by status in range",
-      "description": "HTTP methods and status codes with 4xx or 5xx responses in the Immich built-in HTTP metric over the selected dashboard time range.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 35
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "sum by (http_request_method, http_response_status_code) (increase(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\", http_response_status_code=~\"[45]..\"}[$__range])) > 0",
-          "refId": "A",
-          "instant": true,
-          "range": false,
-          "format": "table"
-        }
-      ],
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true
-            },
-            "renameByName": {
-              "http_request_method": "Method",
-              "http_response_status_code": "Status",
-              "Value": "Requests"
-            },
-            "indexByName": {
-              "Method": 0,
-              "Status": 1,
-              "Requests": 2
-            }
-          }
-        }
-      ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false,
-          "reducer": [
-            "sum"
-          ],
-          "fields": ""
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "custom": {
-            "align": "auto",
-            "cellOptions": {
-              "type": "auto"
-            }
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "unit": "short",
-          "decimals": 0
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 103,
-      "type": "row",
-      "title": "Background jobs and queues (requires metrics scrape)",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 43
-      },
-      "panels": []
-    },
-    {
-      "id": 24,
-      "type": "timeseries",
-      "title": "Active jobs by queue",
-      "description": "Currently active background jobs per Immich queue, extracted from the immich_queues_<queue>_active metrics.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 44
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "sum by (queue) (label_replace({__name__=~\"immich_queues_.+_active\", namespace=~\"$namespace\", job=~\"$job\"}, \"queue\", \"$1\", \"__name__\", \"immich_queues_(.+)_active\"))",
-          "refId": "A",
-          "instant": false,
-          "range": true,
-          "legendFormat": "{{queue}}"
-        }
-      ],
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull"
-          ],
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "axisPlacement": "auto",
-            "drawStyle": "line",
-            "lineInterpolation": "linear",
-            "lineWidth": 1,
-            "fillOpacity": 0,
-            "showPoints": "never",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "unit": "short",
-          "decimals": 0
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 25,
-      "type": "timeseries",
-      "title": "Completed jobs by queue",
-      "description": "Completed background jobs per second per Immich queue.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 44
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "sum by (queue) (rate(label_replace({__name__=~\"immich_queues_.+_completed_total\", namespace=~\"$namespace\", job=~\"$job\"}, \"queue\", \"$1\", \"__name__\", \"immich_queues_(.+)_completed_total\")[$__rate_interval:$__interval]))",
-          "refId": "A",
-          "instant": false,
-          "range": true,
-          "legendFormat": "{{queue}}"
-        }
-      ],
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull"
-          ],
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "axisPlacement": "auto",
-            "drawStyle": "line",
-            "lineInterpolation": "linear",
-            "lineWidth": 1,
-            "fillOpacity": 0,
-            "showPoints": "never",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "unit": "ops",
-          "decimals": 2
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 26,
-      "type": "timeseries",
-      "title": "Job outcomes",
-      "description": "Background job completion rate grouped by outcome (success, failed, skipped).",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 52
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "sum by (status) (rate(label_replace({__name__=~\"immich_jobs_.+_(success|failed|skipped)_total\", namespace=~\"$namespace\", job=~\"$job\"}, \"status\", \"$1\", \"__name__\", \"immich_jobs_.+_(success|failed|skipped)_total\")[$__rate_interval:$__interval]))",
-          "refId": "A",
-          "instant": false,
-          "range": true,
-          "legendFormat": "{{status}}"
-        }
-      ],
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull"
-          ],
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "axisPlacement": "auto",
-            "drawStyle": "line",
-            "lineInterpolation": "linear",
-            "lineWidth": 1,
-            "fillOpacity": 0,
-            "showPoints": "never",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "unit": "ops",
-          "decimals": 2
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 27,
-      "type": "table",
-      "title": "Failed jobs in range",
-      "description": "Immich jobs with a failed-job counter increase over the selected dashboard time range.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 52
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "sum by (immich_job) (increase(label_replace({__name__=~\"immich_jobs_.+_failed_total\", namespace=~\"$namespace\", job=~\"$job\"}, \"immich_job\", \"$1\", \"__name__\", \"immich_jobs_(.+)_failed_total\")[$__range:$__interval])) > 0",
-          "refId": "A",
-          "instant": true,
-          "range": false,
-          "format": "table"
-        }
-      ],
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "__name__": true
-            },
-            "renameByName": {
-              "immich_job": "Job",
-              "Value": "Failures"
-            },
-            "indexByName": {
-              "Job": 0,
-              "Failures": 1
-            }
-          }
-        }
-      ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false,
-          "reducer": [
-            "sum"
-          ],
-          "fields": ""
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "custom": {
-            "align": "auto",
-            "cellOptions": {
-              "type": "auto"
-            }
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "unit": "short",
-          "decimals": 0
+          "decimals": 0,
+          "noValue": "No 4xx/5xx responses in range"
         },
         "overrides": []
       }
@@ -2002,7 +920,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 60
+        "y": 22
       },
       "panels": []
     },
@@ -2015,7 +933,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 61
+        "y": 23
       },
       "datasource": {
         "type": "prometheus",
@@ -2092,7 +1010,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 61
+        "y": 23
       },
       "datasource": {
         "type": "prometheus",
@@ -2161,160 +1079,6 @@
       }
     },
     {
-      "id": 32,
-      "type": "timeseries",
-      "title": "Immich process CPU utilization",
-      "description": "Process CPU utilization reported by Immich's built-in host metrics, per endpoint and CPU state (requires built-in metrics).",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 69
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "sum by (pod, endpoint, process_cpu_state) (process_cpu_utilization{namespace=~\"$namespace\", job=~\"$job\"})",
-          "refId": "A",
-          "instant": false,
-          "range": true,
-          "legendFormat": "{{pod}} / {{endpoint}} / {{process_cpu_state}}"
-        }
-      ],
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull"
-          ],
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "axisPlacement": "auto",
-            "drawStyle": "line",
-            "lineInterpolation": "linear",
-            "lineWidth": 1,
-            "fillOpacity": 0,
-            "showPoints": "never",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "unit": "percentunit",
-          "decimals": 2
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 33,
-      "type": "timeseries",
-      "title": "Immich process memory usage",
-      "description": "Resident process memory reported by Immich's built-in host metrics per metrics endpoint (requires built-in metrics).",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 69
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "sum by (pod, endpoint) (process_memory_usage{namespace=~\"$namespace\", job=~\"$job\"})",
-          "refId": "A",
-          "instant": false,
-          "range": true,
-          "legendFormat": "{{pod}} / {{endpoint}}"
-        }
-      ],
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull"
-          ],
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "axisPlacement": "auto",
-            "drawStyle": "line",
-            "lineInterpolation": "linear",
-            "lineWidth": 1,
-            "fillOpacity": 0,
-            "showPoints": "never",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "unit": "bytes",
-          "decimals": 0
-        },
-        "overrides": []
-      }
-    },
-    {
       "id": 34,
       "type": "table",
       "title": "Pods",
@@ -2323,7 +1087,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 77
+        "y": 31
       },
       "datasource": {
         "type": "prometheus",
@@ -2412,7 +1176,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 77
+        "y": 31
       },
       "datasource": {
         "type": "prometheus",
@@ -2496,10 +1260,10 @@
       "title": "Volume usage",
       "description": "Immich PersistentVolumeClaim utilization (media library and model cache).",
       "gridPos": {
-        "h": 8,
-        "w": 12,
+        "h": 6,
+        "w": 24,
         "x": 0,
-        "y": 85
+        "y": 39
       },
       "datasource": {
         "type": "prometheus",
@@ -2570,123 +1334,28 @@
       }
     },
     {
-      "id": 37,
-      "type": "table",
-      "title": "Immich metrics targets",
-      "description": "Immich built-in metrics endpoints and reported Immich version from the OpenTelemetry target_info metric (requires built-in metrics).",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 85
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "$datasource"
-          },
-          "editorMode": "code",
-          "expr": "max by (pod, endpoint, service_version) (target_info{namespace=~\"$namespace\", job=~\"$job\"})",
-          "refId": "A",
-          "instant": true,
-          "range": false,
-          "format": "table"
-        }
-      ],
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "__name__": true,
-              "cluster": true,
-              "container": true,
-              "environment": true,
-              "instance": true,
-              "job": true,
-              "namespace": true,
-              "prometheus": true,
-              "service": true,
-              "Value": true
-            },
-            "renameByName": {
-              "pod": "Pod",
-              "endpoint": "Endpoint",
-              "service_version": "Version"
-            },
-            "indexByName": {
-              "Pod": 0,
-              "Endpoint": 1,
-              "Version": 2
-            }
-          }
-        }
-      ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false,
-          "reducer": [
-            "sum"
-          ],
-          "fields": ""
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "custom": {
-            "align": "auto",
-            "cellOptions": {
-              "type": "auto"
-            }
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      }
-    },
-    {
       "id": 105,
       "type": "row",
-      "title": "Logs and repository telemetry",
+      "title": "Logs",
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 93
+        "y": 45
       },
       "panels": []
     },
     {
       "id": 40,
       "type": "logs",
-      "title": "Recent Immich error logs",
-      "description": "Container error logs from Immich pods in Quickwit, scoped to the selected namespace. Adjust the Lucene query in the panel editor or Explore to narrow further.",
+      "title": "Recent Immich logs",
+      "description": "Recent container logs from Immich pods in Quickwit, scoped to the selected namespace. Edit the Lucene query in the panel editor or Explore to filter for errors.",
       "gridPos": {
         "h": 10,
-        "w": 16,
+        "w": 24,
         "x": 0,
-        "y": 94
+        "y": 46
       },
       "datasource": {
         "type": "quickwit-quickwit-datasource",
@@ -2699,7 +1368,7 @@
             "uid": "$logs_datasource"
           },
           "refId": "A",
-          "query": "kubernetes.pod_namespace:$namespace AND message:error",
+          "query": "kubernetes.pod_namespace:$namespace",
           "metrics": [
             {
               "type": "logs",
@@ -2726,100 +1395,1450 @@
       }
     },
     {
-      "id": 41,
-      "type": "table",
-      "title": "Slowest repository operations (P95)",
-      "description": "Top repository-method histograms from Immich's repo telemetry group (P95 in milliseconds). Requires repo in metrics.telemetryInclude; the chart omits repo by default because per-method histograms are high cardinality.",
+      "id": 102,
+      "type": "row",
+      "title": "Immich API telemetry (requires metrics scrape)",
+      "collapsed": true,
       "gridPos": {
-        "h": 10,
-        "w": 8,
-        "x": 16,
-        "y": 94
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 56
       },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "targets": [
+      "panels": [
         {
+          "id": 14,
+          "type": "stat",
+          "title": "Users",
+          "description": "Total Immich user count from the built-in immich_users_total gauge (requires built-in metrics).",
+          "gridPos": {
+            "h": 4,
+            "w": 4,
+            "x": 0,
+            "y": 57
+          },
           "datasource": {
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "editorMode": "code",
-          "expr": "topk(10, histogram_quantile(0.95, sum by (le, operation) (rate(label_replace({__name__=~\"immich_.+_duration_bucket\", namespace=~\"$namespace\", job=~\"$job\"}, \"operation\", \"$1\", \"__name__\", \"immich_(.+)_duration_bucket\")[$__rate_interval:$__interval]))))",
-          "refId": "A",
-          "instant": true,
-          "range": false,
-          "format": "table"
-        }
-      ],
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "__name__": true,
-              "cluster": true,
-              "container": true,
-              "endpoint": true,
-              "environment": true,
-              "instance": true,
-              "job": true,
-              "namespace": true,
-              "pod": true,
-              "prometheus": true,
-              "service": true
-            },
-            "renameByName": {
-              "operation": "Operation",
-              "Value": "P95"
-            },
-            "indexByName": {
-              "Operation": 0,
-              "P95": 1
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "max(immich_users_total{namespace=~\"$namespace\", job=~\"$job\"}) or vector(0)",
+              "refId": "A",
+              "instant": true,
+              "range": false
             }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "orientation": "auto",
+            "textMode": "auto",
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "auto"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "short",
+              "decimals": 0
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 15,
+          "type": "stat",
+          "title": "API request rate",
+          "description": "Current API HTTP request rate observed by the Immich built-in API metrics endpoint (requires built-in metrics).",
+          "gridPos": {
+            "h": 4,
+            "w": 4,
+            "x": 4,
+            "y": 57
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])) or vector(0)",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "orientation": "auto",
+            "textMode": "auto",
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "auto"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "reqps",
+              "decimals": 2
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 16,
+          "type": "stat",
+          "title": "API 5xx ratio",
+          "description": "Share of Immich API requests returning HTTP 5xx from the built-in HTTP metric (requires built-in metrics).",
+          "gridPos": {
+            "h": 4,
+            "w": 4,
+            "x": 8,
+            "y": 57
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "(100 * (sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\", http_response_status_code=~\"5..\"}[$__rate_interval])) or vector(0)) / clamp_min(sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])), 1e-9)) or vector(0)",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "orientation": "auto",
+            "textMode": "auto",
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "auto"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1
+                  },
+                  {
+                    "color": "red",
+                    "value": 5
+                  }
+                ]
+              },
+              "unit": "percent",
+              "decimals": 2
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 17,
+          "type": "stat",
+          "title": "API P95 latency",
+          "description": "P95 Immich API request duration from the built-in HTTP histogram (requires built-in metrics).",
+          "gridPos": {
+            "h": 4,
+            "w": 4,
+            "x": 12,
+            "y": 57
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "(histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_bucket{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval]))) > 0) or vector(0)",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "orientation": "auto",
+            "textMode": "auto",
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "auto"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 2
+                  },
+                  {
+                    "color": "red",
+                    "value": 5
+                  }
+                ]
+              },
+              "unit": "s",
+              "decimals": 3
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 18,
+          "type": "stat",
+          "title": "Active queue jobs",
+          "description": "Currently active Immich background jobs summed across queues (requires built-in metrics).",
+          "gridPos": {
+            "h": 4,
+            "w": 4,
+            "x": 16,
+            "y": 57
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum({__name__=~\"immich_queues_.+_active\", namespace=~\"$namespace\", job=~\"$job\"}) or vector(0)",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "orientation": "auto",
+            "textMode": "auto",
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "auto"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "short",
+              "decimals": 0
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 19,
+          "type": "stat",
+          "title": "Failed jobs in range",
+          "description": "Total failed Immich background job increments over the selected dashboard range (requires built-in metrics).",
+          "gridPos": {
+            "h": 4,
+            "w": 4,
+            "x": 20,
+            "y": 57
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum(increase({__name__=~\"immich_jobs_.+_failed_total\", namespace=~\"$namespace\", job=~\"$job\"}[$__range])) or vector(0)",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "orientation": "auto",
+            "textMode": "auto",
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "auto"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              },
+              "unit": "short",
+              "decimals": 0
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 20,
+          "type": "timeseries",
+          "title": "API requests by method and status",
+          "description": "Immich API HTTP requests per second from the built-in HTTP metric, grouped by method and response status code.",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 61
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum by (http_request_method, http_response_status_code) (rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval]))",
+              "refId": "A",
+              "instant": false,
+              "range": true,
+              "legendFormat": "{{http_request_method}} {{http_response_status_code}}"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisPlacement": "auto",
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 0,
+                "showPoints": "never",
+                "spanNulls": false,
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "reqps",
+              "decimals": 2
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 21,
+          "type": "timeseries",
+          "title": "API 5xx error ratio",
+          "description": "Share of Immich API requests returning HTTP 5xx from the built-in HTTP metric.",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 61
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "(100 * (sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\", http_response_status_code=~\"5..\"}[$__rate_interval])) or vector(0)) / clamp_min(sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])), 1e-9)) or vector(0)",
+              "refId": "A",
+              "instant": false,
+              "range": true,
+              "legendFormat": "5xx ratio"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisPlacement": "auto",
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 0,
+                "showPoints": "never",
+                "spanNulls": false,
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "percent",
+              "decimals": 2
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 22,
+          "type": "timeseries",
+          "title": "API latency quantiles",
+          "description": "P50, P95 and P99 Immich API request duration from the built-in HTTP histogram.",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 69
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "histogram_quantile(0.50, sum by (le) (rate(http_server_request_duration_bucket{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])))",
+              "refId": "A",
+              "instant": false,
+              "range": true,
+              "legendFormat": "P50"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_bucket{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])))",
+              "refId": "B",
+              "instant": false,
+              "range": true,
+              "legendFormat": "P95"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(http_server_request_duration_bucket{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])))",
+              "refId": "C",
+              "instant": false,
+              "range": true,
+              "legendFormat": "P99"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisPlacement": "auto",
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 0,
+                "showPoints": "never",
+                "spanNulls": false,
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "s",
+              "decimals": 3
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 23,
+          "type": "table",
+          "title": "API errors by status in range",
+          "description": "HTTP methods and status codes with 4xx or 5xx responses in the Immich built-in HTTP metric over the selected dashboard time range.",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 69
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum by (http_request_method, http_response_status_code) (increase(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\", http_response_status_code=~\"[45]..\"}[$__range])) > 0",
+              "refId": "A",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            }
+          ],
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true
+                },
+                "renameByName": {
+                  "http_request_method": "Method",
+                  "http_response_status_code": "Status",
+                  "Value": "Requests"
+                },
+                "indexByName": {
+                  "Method": 0,
+                  "Status": 1,
+                  "Requests": 2
+                }
+              }
+            }
+          ],
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "footer": {
+              "show": false,
+              "reducer": [
+                "sum"
+              ],
+              "fields": ""
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "short",
+              "decimals": 0,
+              "noValue": "No 4xx/5xx responses in range"
+            },
+            "overrides": []
           }
         }
-      ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false,
-          "reducer": [
-            "sum"
-          ],
-          "fields": ""
-        }
+      ]
+    },
+    {
+      "id": 103,
+      "type": "row",
+      "title": "Background jobs and queues (requires metrics scrape)",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 57
       },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
+      "panels": [
+        {
+          "id": 24,
+          "type": "timeseries",
+          "title": "Active jobs by queue",
+          "description": "Currently active background jobs per Immich queue, extracted from the immich_queues_<queue>_active metrics.",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 58
           },
-          "custom": {
-            "align": "auto",
-            "cellOptions": {
-              "type": "auto"
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum by (queue) (label_replace({__name__=~\"immich_queues_.+_active\", namespace=~\"$namespace\", job=~\"$job\"}, \"queue\", \"$1\", \"__name__\", \"immich_queues_(.+)_active\"))",
+              "refId": "A",
+              "instant": false,
+              "range": true,
+              "legendFormat": "{{queue}}"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
             }
           },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "unit": "ms",
-          "decimals": 1
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisPlacement": "auto",
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 0,
+                "showPoints": "never",
+                "spanNulls": false,
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "short",
+              "decimals": 0
+            },
+            "overrides": []
+          }
         },
-        "overrides": []
-      }
+        {
+          "id": 25,
+          "type": "timeseries",
+          "title": "Completed jobs by queue",
+          "description": "Completed background jobs per second per Immich queue.",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 58
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum by (queue) (rate(label_replace({__name__=~\"immich_queues_.+_completed_total\", namespace=~\"$namespace\", job=~\"$job\"}, \"queue\", \"$1\", \"__name__\", \"immich_queues_(.+)_completed_total\")[$__rate_interval:$__interval]))",
+              "refId": "A",
+              "instant": false,
+              "range": true,
+              "legendFormat": "{{queue}}"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisPlacement": "auto",
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 0,
+                "showPoints": "never",
+                "spanNulls": false,
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "ops",
+              "decimals": 2
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 26,
+          "type": "timeseries",
+          "title": "Job outcomes",
+          "description": "Background job completion rate grouped by outcome (success, failed, skipped).",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 66
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum by (status) (rate(label_replace({__name__=~\"immich_jobs_.+_(success|failed|skipped)_total\", namespace=~\"$namespace\", job=~\"$job\"}, \"status\", \"$1\", \"__name__\", \"immich_jobs_.+_(success|failed|skipped)_total\")[$__rate_interval:$__interval]))",
+              "refId": "A",
+              "instant": false,
+              "range": true,
+              "legendFormat": "{{status}}"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisPlacement": "auto",
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 0,
+                "showPoints": "never",
+                "spanNulls": false,
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "ops",
+              "decimals": 2
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 27,
+          "type": "table",
+          "title": "Failed jobs in range",
+          "description": "Immich jobs with a failed-job counter increase over the selected dashboard time range.",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 66
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum by (immich_job) (increase(label_replace({__name__=~\"immich_jobs_.+_failed_total\", namespace=~\"$namespace\", job=~\"$job\"}, \"immich_job\", \"$1\", \"__name__\", \"immich_jobs_(.+)_failed_total\")[$__range:$__interval])) > 0",
+              "refId": "A",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            }
+          ],
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true
+                },
+                "renameByName": {
+                  "immich_job": "Job",
+                  "Value": "Failures"
+                },
+                "indexByName": {
+                  "Job": 0,
+                  "Failures": 1
+                }
+              }
+            }
+          ],
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "footer": {
+              "show": false,
+              "reducer": [
+                "sum"
+              ],
+              "fields": ""
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "short",
+              "decimals": 0,
+              "noValue": "No failed jobs in range"
+            },
+            "overrides": []
+          }
+        }
+      ]
+    },
+    {
+      "id": 106,
+      "type": "row",
+      "title": "Process and repository telemetry (requires metrics scrape)",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 58
+      },
+      "panels": [
+        {
+          "id": 32,
+          "type": "timeseries",
+          "title": "Immich process CPU utilization",
+          "description": "Process CPU utilization reported by Immich's built-in host metrics, per endpoint and CPU state (requires built-in metrics).",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 59
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum by (pod, endpoint, process_cpu_state) (process_cpu_utilization{namespace=~\"$namespace\", job=~\"$job\"})",
+              "refId": "A",
+              "instant": false,
+              "range": true,
+              "legendFormat": "{{pod}} / {{endpoint}} / {{process_cpu_state}}"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisPlacement": "auto",
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 0,
+                "showPoints": "never",
+                "spanNulls": false,
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "percentunit",
+              "decimals": 2
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 33,
+          "type": "timeseries",
+          "title": "Immich process memory usage",
+          "description": "Resident process memory reported by Immich's built-in host metrics per metrics endpoint (requires built-in metrics).",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 59
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum by (pod, endpoint) (process_memory_usage{namespace=~\"$namespace\", job=~\"$job\"})",
+              "refId": "A",
+              "instant": false,
+              "range": true,
+              "legendFormat": "{{pod}} / {{endpoint}}"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisPlacement": "auto",
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 0,
+                "showPoints": "never",
+                "spanNulls": false,
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "bytes",
+              "decimals": 0
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 37,
+          "type": "table",
+          "title": "Immich metrics targets",
+          "description": "Immich built-in metrics endpoints and reported Immich version from the OpenTelemetry target_info metric (requires built-in metrics).",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 67
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "max by (pod, endpoint, service_version) (target_info{namespace=~\"$namespace\", job=~\"$job\"})",
+              "refId": "A",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            }
+          ],
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true,
+                  "cluster": true,
+                  "container": true,
+                  "environment": true,
+                  "instance": true,
+                  "job": true,
+                  "namespace": true,
+                  "prometheus": true,
+                  "service": true,
+                  "Value": true
+                },
+                "renameByName": {
+                  "pod": "Pod",
+                  "endpoint": "Endpoint",
+                  "service_version": "Version"
+                },
+                "indexByName": {
+                  "Pod": 0,
+                  "Endpoint": 1,
+                  "Version": 2
+                }
+              }
+            }
+          ],
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "footer": {
+              "show": false,
+              "reducer": [
+                "sum"
+              ],
+              "fields": ""
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 41,
+          "type": "table",
+          "title": "Slowest repository operations (P95)",
+          "description": "Top repository-method histograms from Immich's repo telemetry group (P95 in milliseconds). Requires repo in metrics.telemetryInclude; the chart omits repo by default because per-method histograms are high cardinality.",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 67
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "topk(10, histogram_quantile(0.95, sum by (le, operation) (rate(label_replace({__name__=~\"immich_.+_duration_bucket\", namespace=~\"$namespace\", job=~\"$job\"}, \"operation\", \"$1\", \"__name__\", \"immich_(.+)_duration_bucket\")[$__rate_interval:$__interval]))))",
+              "refId": "A",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            }
+          ],
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true,
+                  "cluster": true,
+                  "container": true,
+                  "endpoint": true,
+                  "environment": true,
+                  "instance": true,
+                  "job": true,
+                  "namespace": true,
+                  "pod": true,
+                  "prometheus": true,
+                  "service": true
+                },
+                "renameByName": {
+                  "operation": "Operation",
+                  "Value": "P95"
+                },
+                "indexByName": {
+                  "Operation": 0,
+                  "P95": 1
+                }
+              }
+            }
+          ],
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "footer": {
+              "show": false,
+              "reducer": [
+                "sum"
+              ],
+              "fields": ""
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "ms",
+              "decimals": 1
+            },
+            "overrides": []
+          }
+        }
+      ]
     }
   ]
 }

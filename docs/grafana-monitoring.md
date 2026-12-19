@@ -166,39 +166,44 @@ The Immich dashboard is provisioned from GitOps and uses `$datasource`:
 
 - **Health stats** show built-in metrics target up state, available
   `immich-server` replicas, Ready pod percentage, and Traefik ingress request
-  rate, 5xx ratio, and P95 latency.
+  totals, 5xx ratio, and P95 latency over the selected dashboard range.
 - **Ingress (Traefik)** panels use `traefik_router_requests_total` and
   `traefik_router_request_duration_seconds_bucket` filtered by
   `exported_service=~"$namespace-.*immich.*"` for requests by method/status,
   request rate by router, P50/P95/P99 latency, and a 4xx/5xx table. These
   panels work without Immich's built-in telemetry being scraped.
-- **Immich API telemetry** stats and panels use the built-in OpenTelemetry
-  metrics (`immich_users_total`, `http_server_request_duration_*` with labels
-  `http_request_method`, `http_response_status_code`, endpoint `metrics-api`).
-  They require the chart's metrics endpoints (8081/8082) and ServiceMonitor to
-  be deployed and scraped; Immich v4 does not populate the stable `http_route`
-  metric label (Nest instrumentation only sets it on its own spans), so the
-  dashboard avoids route-level panels.
-- **Background jobs and queues** extract queue and job names from Immich's
-  encoded metric names (`immich_queues_<queue>_{active,completed_total}` and
-  `immich_jobs_<job>_<status>_total`) with `label_replace`. Failed jobs are
-  listed over the selected range; these panels also require the built-in
-  metrics scrape.
-- **Resources and pods** cover container CPU/memory, built-in host-metrics
-  process CPU/memory (`process_cpu_utilization`, `process_memory_usage`),
-  kube-state pod placement/readiness, container restarts, PVC usage, and
-  `target_info` versions. Kube-state series use `exported_namespace` and
-  `exported_pod`; kubelet series keep `namespace`/`pod`.
-- **Logs and repository telemetry** shows Quickwit container errors scoped to
-  the selected namespace (`kubernetes.pod_namespace:$namespace AND
-  message:error`) and the slowest repository method histograms. The repository
-  panel needs `repo` in `metrics.telemetryInclude`; the chart defaults to
-  `api,host,job` because repository method histograms add hundreds of series
-  per pod.
+- **Resources and pods** cover container CPU/memory, kube-state pod
+  placement/readiness, container restarts, and PVC usage. Kube-state series use
+  `exported_namespace` and `exported_pod`; kubelet series keep
+  `namespace`/`pod`.
+- **Logs** shows recent Quickwit container logs scoped to the selected
+  namespace (`kubernetes.pod_namespace:$namespace`); edit the Lucene query to
+  filter for errors.
+- **Collapsed telemetry rows** keep un-scraped built-in metrics out of the
+  default view:
+  - **Immich API telemetry (requires metrics scrape)** contains the built-in
+    OpenTelemetry metrics (`immich_users_total`,
+    `http_server_request_duration_*` with labels `http_request_method`,
+    `http_response_status_code`, endpoint `metrics-api`) and queue/job
+    summaries. They require the chart's metrics endpoints (8081/8082) and
+    ServiceMonitor to be deployed and scraped; Immich v4 does not populate the
+    stable `http_route` metric label (Nest instrumentation only sets it on its
+    own spans), so the dashboard avoids route-level panels.
+  - **Background jobs and queues (requires metrics scrape)** extracts queue
+    and job names from Immich's encoded metric names
+    (`immich_queues_<queue>_{active,completed_total}` and
+    `immich_jobs_<job>_<status>_total`) with `label_replace`. Failed jobs are
+    listed over the selected range.
+  - **Process and repository telemetry (requires metrics scrape)** contains
+    built-in host-metrics process CPU/memory (`process_cpu_utilization`,
+    `process_memory_usage`), `target_info` versions, and the slowest repository
+    method histograms. The repository panel needs `repo` in
+    `metrics.telemetryInclude`; the chart defaults to `api,host,job` because
+    repository method histograms add hundreds of series per pod.
 
 The `namespace` variable is derived from kube-state deployment metrics
-(single-select), so Kubernetes and ingress panels keep working before built-in
-metrics are scraped. The `job` variable is derived from `target_info`
+(single-select), so Kubernetes, ingress, and log panels keep working before
+built-in metrics are scraped. The `job` variable is derived from `target_info`
 (`service_name="immich"`) and is only populated once built-in metrics exist.
 `logs_datasource` is scoped to the provisioned `quickwit-prod` datasource.
 

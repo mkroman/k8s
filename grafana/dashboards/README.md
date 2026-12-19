@@ -111,11 +111,11 @@ restore the old `Prometheus` datasource reference.
   expand to other workloads.
 - `immich-overview.json` selects its namespace from kube-state deployment
   metrics and its job from the OpenTelemetry `target_info` metric
-  (`service_name="immich"`). Traefik ingress panels use
-  `traefik_router_*` metrics filtered to the selected namespace, while the
-  built-in API/job/process panels require the chart's metrics endpoints and
-  ServiceMonitor to be scraped. The repository-latency panel requires the
-  opt-in `repo` telemetry group; the chart defaults to `api,host,job` to avoid
+  (`service_name="immich"`). Traefik ingress and Kubernetes/log panels stay
+  visible, while built-in API/job/process/repository telemetry lives in
+  collapsed rows that require the chart's metrics endpoints and ServiceMonitor
+  to be scraped. The repository-latency panel additionally requires the opt-in
+  `repo` telemetry group; the chart defaults to `api,host,job` to avoid
   per-method histogram cardinality.
 - `longhorn-overview.json` is the upstream Longhorn example dashboard from
   grafana.com/17626, normalized to the `$datasource` convention and
