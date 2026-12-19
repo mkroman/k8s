@@ -194,6 +194,7 @@ by `validate-helm.sh`.
 | `spegel.spegel.containerd*` | Kubespray defaults (see file header) | Socket, namespace, certs.d path, content store |
 | `spegel.spegel.persistence` | `/var/lib/spegel` | Libp2p host key: stable DHT identities across restarts |
 | `spegel.spegel.debugWebEnabled` | `true` | `/debug/web` stats page used by the runbook |
+| `monitoring.prometheusRule.*` | enabled, 0.1s P95 threshold | Wrapper-rendered `PrometheusRule` alerts, rendered only when the upstream ServiceMonitor is enabled |
 | `e2e.*` | disabled | Kind-only PostSync P2P pull test (`values-kind.yaml`) |
 
 ---
@@ -312,6 +313,37 @@ Continuous coverage via Prometheus:
 rate(spegel_mirror_requests_total{cache="hit"}[5m])   # P2P hits across the fleet
 spegel_advertised_keys                                # keys advertised per node
 ```
+
+### 4.4 Monitoring and alerts
+
+The production ServiceMonitor scrapes each Spegel pod on port `9090` with the
+`metrics.uplink.io/monitor: prometheus` discovery label. The wrapper chart also
+renders a `PrometheusRule` (`spegel/templates/prometheusrule.yaml`, configured
+under `monitoring.prometheusRule`) with the same discovery label. It is only
+rendered when `spegel.serviceMonitor.enabled` is true, so the kind e2e values
+(which disable the ServiceMonitor) do not require the Prometheus Operator CRDs.
+The spegel AppProject whitelists `monitoring.coreos.com/PrometheusRule`.
+
+The `Spegel / Overview` Grafana dashboard (Platform folder, UID
+`spegel-overview`) visualizes target and pod readiness, mirror hit/miss rates
+by registry and pod, advertised keys, last-success age, peer-resolution
+latency, container resources, pod-to-node mapping, and Quickwit error logs.
+The wrapper alerts cover:
+
+- `SpegelTargetDown` — any metrics target down or absent for 5 minutes.
+- `SpegelDaemonSetNotReady` — the DaemonSet reports unavailable pods for 5
+  minutes.
+- `SpegelPodNotReady` — a Spegel pod has been not Ready for 2 minutes.
+- `SpegelContainerRestarting` — a registry or configuration container restarted
+  in the last 15 minutes.
+- `SpegelHighResolveLatencyP95` — P95 `spegel_resolve_duration_seconds` above
+  `monitoring.prometheusRule.resolveLatencyP95ThresholdSeconds` (default
+  `0.1`s) with at least 0.01 resolutions/s for 10 minutes.
+- `SpegelNoAdvertisedKeys` — every instance advertises zero keys for 30
+  minutes, indicating broken content-store scanning or DHT participation.
+
+See [`docs/grafana-monitoring.md`](../docs/grafana-monitoring.md) for dashboard
+and rule details.
 
 ---
 

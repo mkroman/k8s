@@ -156,3 +156,16 @@ e2e:
   probeNamespace: ""
   probeImage: ""
   pullImage: ""
+
+# -- Wrapper-only monitoring resources. The PrometheusRule is rendered only
+#    when the upstream ServiceMonitor is enabled as well, so environments
+#    without monitoring.coreos.com CRDs (such as the kind e2e cluster) do not
+#    try to apply it.
+monitoring:
+  prometheusRule:
+    enabled: true
+    # -- Additional labels on the PrometheusRule. The repository's Prometheus
+    #    discovery label metrics.uplink.io/monitor: prometheus is always added.
+    additionalLabels: {}
+    # -- P95 libp2p peer-resolution latency threshold in seconds.
+    resolveLatencyP95ThresholdSeconds: 0.1

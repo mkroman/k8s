@@ -138,6 +138,18 @@ spec:
                   key: {{ .Values.redis.passwordKey | quote }}
             - name: IMMICH_LOG_FORMAT
               value: json
+            {{- if .Values.metrics.enabled }}
+            - name: IMMICH_TELEMETRY_INCLUDE
+              value: {{ .Values.metrics.telemetryInclude | quote }}
+            {{- with .Values.metrics.telemetryExclude }}
+            - name: IMMICH_TELEMETRY_EXCLUDE
+              value: {{ . | quote }}
+            {{- end }}
+            - name: IMMICH_API_METRICS_PORT
+              value: {{ .Values.metrics.apiPort | quote }}
+            - name: IMMICH_MICROSERVICES_METRICS_PORT
+              value: {{ .Values.metrics.microservicesPort | quote }}
+            {{- end }}
             {{- if or .Values.machineLearning.enabled .Values.machineLearning.url }}
             - name: IMMICH_MACHINE_LEARNING_URL
               value: {{ include "immich.machineLearningUrl" . | quote }}
@@ -153,6 +165,14 @@ spec:
             - name: http
               containerPort: {{ .Values.server.port }}
               protocol: TCP
+            {{- if .Values.metrics.enabled }}
+            - name: metrics-api
+              containerPort: {{ .Values.metrics.apiPort }}
+              protocol: TCP
+            - name: metrics-ms
+              containerPort: {{ .Values.metrics.microservicesPort }}
+              protocol: TCP
+            {{- end }}
           startupProbe:
             httpGet:
               path: /api/server/ping

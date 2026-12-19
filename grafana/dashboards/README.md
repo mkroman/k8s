@@ -35,6 +35,7 @@ matching `Service / View` format.
 | `platform/` | `cert-manager-overview.json` | cert-manager / Overview | `cert-manager-overview` |
 | `platform/` | `cert-manager-controller.json` | cert-manager / Controller | `cert-manager-controller` |
 | `platform/` | `longhorn-overview.json` | Longhorn / Overview | `2BCgsldGz` |
+| `platform/` | `spegel-overview.json` | Spegel / Overview | `spegel-overview` |
 | `networking/` | `traefik-overview.json` | Traefik / Overview | `traefik-red` |
 | `networking/` | `traefik-access-logs.json` | Traefik / Access logs | `traefik-access-logs` |
 | `data/` | `cloudnative-pg-overview.json` | CloudNativePG / Overview | `cloudnative-pg` |
@@ -42,6 +43,7 @@ matching `Service / View` format.
 | `data/` | `nats-server.json` | NATS / Server | `dear6lohh2s5cb` |
 | `data/` | `nats-jetstream.json` | NATS / JetStream | `yQUo5l17k` |
 | `home/` | `home-climate.json` | Home / Climate | `debx8e090jk00f` |
+| `home/` | `immich-overview.json` | Immich / Overview | `immich-overview` |
 
 ## Datasource convention
 
@@ -68,8 +70,9 @@ declared in `grafana/templates/configmap.datasources.yaml` and fully match a
 Every dashboard carries:
 
 - **Component tags** naming the software it monitors or relies on:
-  `argocd`, `cert-manager`, `cloudnativepg`, `grafana`, `home`, `longhorn`,
-  `nats`, `prometheus`, `quickwit`, `redis`, `thanos`, `traefik`, `vector`
+  `argocd`, `cert-manager`, `cloudnativepg`, `grafana`, `home`, `immich`,
+  `longhorn`, `nats`, `prometheus`, `quickwit`, `redis`, `spegel`, `thanos`,
+  `traefik`, `vector`
 - **Capability tags** for cross-cutting search:
   - `logs` for log search and log-pipeline dashboards
   - `metrics` for metric-backed dashboards
@@ -98,6 +101,16 @@ restore the old `Prometheus` datasource reference.
   cert-manager metrics. `cert-manager / Overview` links to
   `cert-manager / Controller` for controller, webhook, and cainjector runtime
   health; the controller dashboard links back.
+- The Spegel and Immich workload panels use `exported_namespace` and
+  `exported_pod` on kube-state-metrics series for the same target-label reason;
+  pod metrics from kubelet/cAdvisor keep the normal `namespace` and `pod`
+  labels.
+- `spegel-overview.json` selects namespaces, Prometheus jobs, and pods from the
+  Spegel metrics themselves and joins `kube_pod_info` to map pods to nodes.
+  `immich-overview.json` selects namespaces from the OpenTelemetry
+  `target_info` metric (`service_name="immich"`). Its repository-latency panel
+  requires the opt-in `repo` telemetry group; the chart defaults to
+  `api,host,job` to avoid per-method histogram cardinality.
 - `longhorn-overview.json` is the upstream Longhorn example dashboard from
   grafana.com/17626, normalized to the `$datasource` convention and
   `Longhorn / Overview` title.

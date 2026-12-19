@@ -439,6 +439,34 @@
           "description": "Additional init containers run before Spegel's configuration init container."
         }
       }
+    },
+    "monitoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Wrapper-only monitoring resources.",
+      "properties": {
+        "prometheusRule": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "PrometheusRule alerts rendered when the upstream ServiceMonitor is enabled.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Render the Spegel PrometheusRule."
+            },
+            "additionalLabels": {
+              "type": "object",
+              "additionalProperties": { "type": "string" },
+              "description": "Additional labels on the PrometheusRule."
+            },
+            "resolveLatencyP95ThresholdSeconds": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "P95 peer-resolution latency alert threshold in seconds."
+            }
+          }
+        }
+      }
     }
   }
 }
