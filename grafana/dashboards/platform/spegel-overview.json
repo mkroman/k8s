@@ -1,7 +1,7 @@
 {
   "uid": "spegel-overview",
   "title": "Spegel / Overview",
-  "description": "Spegel P2P OCI registry mirror health, mirror hit/miss activity, advertised keys, peer resolution latency, DaemonSet resource usage, and error logs.",
+  "description": "Spegel P2P OCI registry mirror health, mirror hit/miss activity, advertised keys, peer resolution latency, Spegel pod/node state, and error logs.",
   "tags": [
     "spegel",
     "metrics"
@@ -58,18 +58,17 @@
         "type": "datasource"
       },
       {
-        "allValue": ".*",
         "current": {},
         "datasource": {
           "type": "prometheus",
           "uid": "$datasource"
         },
         "definition": "label_values(spegel_advertised_keys, namespace)",
-        "description": "Namespace containing the Spegel metrics targets.",
+        "description": "Namespace containing the Spegel metrics targets. Single-select so runtime and pod panels stay scoped to Spegel.",
         "hide": 0,
-        "includeAll": true,
+        "includeAll": false,
         "label": "Namespace",
-        "multi": true,
+        "multi": false,
         "name": "namespace",
         "options": [],
         "query": {
@@ -83,7 +82,6 @@
         "type": "query"
       },
       {
-        "allValue": ".*",
         "current": {},
         "datasource": {
           "type": "prometheus",
@@ -92,9 +90,9 @@
         "definition": "label_values(spegel_advertised_keys, job)",
         "description": "Prometheus job label of the Spegel metrics targets.",
         "hide": 0,
-        "includeAll": true,
+        "includeAll": false,
         "label": "Job",
-        "multi": true,
+        "multi": false,
         "name": "job",
         "options": [],
         "query": {
@@ -108,7 +106,6 @@
         "type": "query"
       },
       {
-        "allValue": ".*",
         "current": {},
         "datasource": {
           "type": "prometheus",
@@ -130,7 +127,8 @@
         "regex": "",
         "skipUrlSync": false,
         "sort": 1,
-        "type": "query"
+        "type": "query",
+        "allValue": ".*"
       },
       {
         "current": {
@@ -927,7 +925,7 @@
       "id": 20,
       "type": "timeseries",
       "title": "Advertised keys per node",
-      "description": "Number of image digests advertised in the DHT by each Spegel pod. Pods map to nodes in the Pods table below.",
+      "description": "Number of image digests advertised in the DHT by each Spegel pod. Pods map to nodes in the Spegel pods table below.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -1258,7 +1256,7 @@
     {
       "id": 103,
       "type": "row",
-      "title": "Runtime",
+      "title": "Spegel runtime",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -1271,8 +1269,8 @@
     {
       "id": 30,
       "type": "timeseries",
-      "title": "Container CPU usage",
-      "description": "CPU cores used by the Spegel container in each pod.",
+      "title": "Spegel container CPU usage",
+      "description": "CPU cores used by the Spegel container in each selected Spegel pod.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -1348,8 +1346,8 @@
     {
       "id": 31,
       "type": "timeseries",
-      "title": "Container memory usage",
-      "description": "Working set memory of the Spegel container in each pod.",
+      "title": "Spegel container memory usage",
+      "description": "Working set memory of the Spegel container in each selected Spegel pod.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -1425,8 +1423,8 @@
     {
       "id": 32,
       "type": "table",
-      "title": "Pods",
-      "description": "Spegel pods, their Kubernetes nodes, pod IPs and Ready state (1 = Ready, 0 = not Ready).",
+      "title": "Spegel pods",
+      "description": "Selected Spegel pods, their Kubernetes nodes, pod IPs and Ready state (1 = Ready, 0 = not Ready).",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -1514,8 +1512,8 @@
     {
       "id": 33,
       "type": "table",
-      "title": "Container restarts in range",
-      "description": "Spegel containers with a restart count increase over the selected dashboard time range.",
+      "title": "Spegel container restarts in range",
+      "description": "Selected Spegel pods with a container restart count increase over the selected dashboard time range.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -1533,7 +1531,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "sum by (exported_pod, exported_container) (increase(kube_pod_container_status_restarts_total{exported_namespace=~\"$namespace\", exported_pod=~\"$pod\"}[$__range])) > 0",
+          "expr": "sum by (exported_pod, exported_container) (increase(kube_pod_container_status_restarts_total{exported_namespace=~\"$namespace\", exported_pod=~\"$pod\"}[$__range]))",
           "refId": "A",
           "instant": true,
           "range": false,
