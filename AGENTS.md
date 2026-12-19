@@ -19,7 +19,7 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
     Element names are the Application names; renaming or removing an element
     deletes that Application and its resources.
 - A chart directory with no `applications` or `applicationSets` entry is not
-  deployed (for example `immich`, `kanidm`, `flaresolverr`).
+  deployed (for example `kanidm`, `flaresolverr`).
 - AppProject defaults in `apps/templates/appproject.yaml`: if
   `clusterResourceWhitelist` is omitted it renders `[]`, so no cluster-scoped
   kinds are allowed. If neither namespace list is set, ResourceQuota,
