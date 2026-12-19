@@ -65,10 +65,13 @@ controller runtime health, with links between them:
   cert-manager's own `namespace` metric label is renamed by the scrape target's
   `namespace` label.
 - **cert-manager / Controller** (`cert-manager-controller`) shows scrape target
-  health, controller sync call/error rates and totals, cainjector
-  controller-runtime reconciles and workqueue depth, webhook serving/CA
-  certificate expiry and signing rates, component versions, and container CPU
-  and memory usage.
+  health, controller sync call/error rates and totals, per-controller sync
+  error increase within the selected range, recent cert-manager error logs from
+  Quickwit, cainjector controller-runtime reconciles and workqueue depth,
+  webhook serving/CA certificate expiry and signing rates, component versions,
+  and container CPU and memory usage. The logs panel uses the provisioned
+  `quickwit-prod` datasource (`logs_datasource` variable) and shows
+  `kubernetes.pod_namespace:cert-manager AND message:error` by default.
 
 ### CloudNativePG (`data/cloudnative-pg-overview.json`, uid `cloudnative-pg`)
 

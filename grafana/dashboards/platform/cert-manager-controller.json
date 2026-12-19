@@ -80,6 +80,24 @@
         "skipUrlSync": false,
         "sort": 1,
         "type": "query"
+      },
+      {
+        "current": {
+          "selected": true,
+          "text": "quickwit-prod",
+          "value": "quickwit-prod"
+        },
+        "hide": 0,
+        "includeAll": false,
+        "label": "Quickwit logs",
+        "multi": false,
+        "name": "logs_datasource",
+        "options": [],
+        "query": "quickwit-quickwit-datasource",
+        "refresh": 1,
+        "regex": "/^quickwit-prod$/",
+        "skipUrlSync": false,
+        "type": "datasource"
       }
     ]
   },
@@ -249,7 +267,7 @@
       "id": 22,
       "type": "stat",
       "title": "Sync errors (range)",
-      "description": "Cert-manager controller sync errors across the selected dashboard time range.",
+      "description": "Cert-manager controller sync errors across the selected dashboard time range. See Sync errors and logs below for the controller and error messages.",
       "gridPos": {
         "h": 4,
         "w": 4,
@@ -1540,6 +1558,183 @@
           "decimals": 0
         },
         "overrides": []
+      }
+    },
+    {
+      "id": 205,
+      "type": "row",
+      "title": "Sync errors and logs",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 47
+      },
+      "panels": []
+    },
+    {
+      "id": 38,
+      "type": "table",
+      "title": "Sync errors by controller (range)",
+      "description": "Controllers with a sync error count increase over the selected dashboard time range. Use Recent cert-manager error logs for the underlying messages.",
+      "gridPos": {
+        "h": 10,
+        "w": 8,
+        "x": 0,
+        "y": 48
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "sum by (controller) (increase(certmanager_controller_sync_error_count{namespace=~\"$controllerNamespace\"}[$__range])) > 0",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "cluster": true,
+              "container": true,
+              "endpoint": true,
+              "environment": true,
+              "instance": true,
+              "job": true,
+              "namespace": true,
+              "pod": true,
+              "prometheus": true,
+              "service": true
+            },
+            "indexByName": {
+              "Controller": 0,
+              "Errors": 1
+            },
+            "renameByName": {
+              "controller": "Controller",
+              "Value": "Errors"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Errors"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 39,
+      "type": "logs",
+      "title": "Recent cert-manager error logs",
+      "description": "Container error logs from cert-manager pods in Quickwit. Adjust the Lucene query in the panel editor or Explore; for example add resource_name or resource_namespace from the log fields to narrow to one Certificate, Order, or Challenge.",
+      "gridPos": {
+        "h": 10,
+        "w": 16,
+        "x": 8,
+        "y": 48
+      },
+      "datasource": {
+        "type": "quickwit-quickwit-datasource",
+        "uid": "$logs_datasource"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "quickwit-quickwit-datasource",
+            "uid": "$logs_datasource"
+          },
+          "refId": "A",
+          "query": "kubernetes.pod_namespace:cert-manager AND message:error",
+          "metrics": [
+            {
+              "type": "logs",
+              "id": "1",
+              "settings": {
+                "limit": "200"
+              }
+            }
+          ],
+          "bucketAggs": []
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "prettifyLogMessage": false
       }
     }
   ]
