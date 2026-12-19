@@ -39,7 +39,7 @@ folders.
 | Folder | Dashboards |
 | --- | --- |
 | `observability/` | Grafana / Metrics, Prometheus / Stats, Thanos / Overview, Thanos / Store, Quickwit / Indexers, Quickwit / Metastore, Quickwit / Searchers, Logs / Pipeline health |
-| `platform/` | Argo CD / Overview, Argo CD / Notifications, Longhorn / Overview |
+| `platform/` | Argo CD / Overview, Argo CD / Notifications, cert-manager / Overview, cert-manager / Controller, Longhorn / Overview |
 | `networking/` | Traefik / Overview, Traefik / Access logs |
 | `data/` | CloudNativePG / Overview, Redis / Overview, NATS / Server, NATS / JetStream |
 | `home/` | Home / Climate |
@@ -52,6 +52,23 @@ live instance and normalized to the portable `$datasource` convention; the
 Longhorn dashboard is the upstream example from grafana.com/17626. The legacy
 manual `Traefik` and old `Redis / Overview` dashboards were removed in favor of
 the managed versions.
+
+### cert-manager (`platform/cert-manager-overview.json`, `platform/cert-manager-controller.json`)
+
+The two cert-manager dashboards split certificate lifecycle health from
+controller runtime health, with links between them:
+
+- **cert-manager / Overview** (`cert-manager-overview`) shows certificate
+  readiness, expiry and renewal horizons, expiry/readiness tables, Issuer and
+  ClusterIssuer status, and active ACME challenge state/reasons. The
+  `namespace` variable filters certificates by `exported_namespace` because
+  cert-manager's own `namespace` metric label is renamed by the scrape target's
+  `namespace` label.
+- **cert-manager / Controller** (`cert-manager-controller`) shows scrape target
+  health, controller sync call/error rates and totals, cainjector
+  controller-runtime reconciles and workqueue depth, webhook serving/CA
+  certificate expiry and signing rates, component versions, and container CPU
+  and memory usage.
 
 ### CloudNativePG (`data/cloudnative-pg-overview.json`, uid `cloudnative-pg`)
 

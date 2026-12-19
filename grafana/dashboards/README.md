@@ -32,6 +32,8 @@ matching `Service / View` format.
 | `observability/` | `logs-pipeline-health.json` | Logs / Pipeline health | `vector-log-pipeline` |
 | `platform/` | `argocd-overview.json` | Argo CD / Overview | `LCAgc9rWz` |
 | `platform/` | `argocd-notifications.json` | Argo CD / Notifications | `3qXvXigMz` |
+| `platform/` | `cert-manager-overview.json` | cert-manager / Overview | `cert-manager-overview` |
+| `platform/` | `cert-manager-controller.json` | cert-manager / Controller | `cert-manager-controller` |
 | `platform/` | `longhorn-overview.json` | Longhorn / Overview | `2BCgsldGz` |
 | `networking/` | `traefik-overview.json` | Traefik / Overview | `traefik-red` |
 | `networking/` | `traefik-access-logs.json` | Traefik / Access logs | `traefik-access-logs` |
@@ -66,8 +68,8 @@ declared in `grafana/templates/configmap.datasources.yaml` and fully match a
 Every dashboard carries:
 
 - **Component tags** naming the software it monitors or relies on:
-  `argocd`, `cloudnativepg`, `grafana`, `home`, `longhorn`, `nats`,
-  `prometheus`, `quickwit`, `redis`, `thanos`, `traefik`, `vector`
+  `argocd`, `cert-manager`, `cloudnativepg`, `grafana`, `home`, `longhorn`,
+  `nats`, `prometheus`, `quickwit`, `redis`, `thanos`, `traefik`, `vector`
 - **Capability tags** for cross-cutting search:
   - `logs` for log search and log-pipeline dashboards
   - `metrics` for metric-backed dashboards
@@ -91,6 +93,11 @@ restore the old `Prometheus` datasource reference.
 
 ## Notes
 
+- The cert-manager dashboards use `exported_namespace` for Certificate and
+  Issuer namespaces because the scrape target owns the `namespace` label on
+  cert-manager metrics. `cert-manager / Overview` links to
+  `cert-manager / Controller` for controller, webhook, and cainjector runtime
+  health; the controller dashboard links back.
 - `longhorn-overview.json` is the upstream Longhorn example dashboard from
   grafana.com/17626, normalized to the `$datasource` convention and
   `Longhorn / Overview` title.
