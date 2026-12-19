@@ -39,17 +39,18 @@ folders.
 | Folder | Dashboards |
 | --- | --- |
 | `observability/` | Grafana / Metrics, Prometheus / Stats, Thanos / Overview, Thanos / Store, Quickwit / Indexers, Quickwit / Metastore, Quickwit / Searchers, Logs / Pipeline health |
-| `platform/` | Argo CD / Overview, Argo CD / Notifications, cert-manager / Overview, cert-manager / Controller, Longhorn / Overview |
+| `platform/` | Argo CD / Overview, Argo CD / Notifications, cert-manager / Overview, cert-manager / Controller, Longhorn / Overview, Spegel / Overview |
 | `networking/` | Traefik / Overview, Traefik / Access logs |
 | `data/` | CloudNativePG / Overview, Redis / Overview, NATS / Server, NATS / JetStream |
-| `home/` | Home / Climate |
+| `home/` | Home / Climate, Immich / Overview |
 
-Tags combine component names (`argocd`, `cloudnativepg`, `traefik`, etc.) with
-cross-cutting capability tags `metrics` and `logs`; implementation or
-methodology tags such as `red` are not used. The Argo CD, Longhorn, NATS,
-Quickwit, Redis, Thanos, Grafana, and Home dashboards were imported from the
-live instance and normalized to the portable `$datasource` convention; the
-Longhorn dashboard is the upstream example from grafana.com/17626. The legacy
+Tags combine component names (`argocd`, `cloudnativepg`, `traefik`, `spegel`,
+`immich`, etc.) with cross-cutting capability tags `metrics` and `logs`;
+implementation or methodology tags such as `red` are not used. The Argo CD,
+Longhorn, NATS, Quickwit, Redis, Thanos, Grafana, and Home dashboards were
+imported from the live instance and normalized to the portable `$datasource`
+convention; the Longhorn dashboard is the upstream example from
+grafana.com/17626. The legacy
 manual `Traefik` and old `Redis / Overview` dashboards were removed in favor of
 the managed versions.
 
@@ -159,6 +160,65 @@ The text fields use the default tokenizer with `record: basic`, so phrase
 queries (quoted multi-token strings) are not supported. The panel displays up
 to 200 records in descending time order and enables the log details view.
 
+### Immich (`home/immich-overview.json`, uid `immich-overview`)
+
+The Immich dashboard is provisioned from GitOps and uses `$datasource`:
+
+- **Health stats** show metrics target up state, available `immich-server`
+  replicas, total users from `immich_users_total`, API request rate, 5xx ratio,
+  and P95 latency.
+- **API traffic** panels use the OpenTelemetry stable HTTP metric
+  `http_server_request_duration_*` (labels `http_request_method`,
+  `http_response_status_code`, endpoint `metrics-api`) for request rate by
+  method/status, 5xx ratio over time, P50/P95/P99 latency, and a 4xx/5xx table
+  by method/status. Immich v4 does not populate the stable `http_route` metric
+  label (Nest instrumentation only sets it on its own spans), so the dashboard
+  avoids route-level panels.
+- **Background jobs and queues** extract queue and job names from Immich's
+  encoded metric names (`immich_queues_<queue>_{active,completed_total}` and
+  `immich_jobs_<job>_<status>_total`) with `label_replace`. Failed jobs are
+  listed over the selected range.
+- **Resources and pods** cover container CPU/memory, built-in host-metrics
+  process CPU/memory (`process_cpu_utilization`, `process_memory_usage`),
+  kube-state pod placement/readiness, container restarts, PVC usage, and
+  `target_info` versions. Kube-state series use `exported_namespace` and
+  `exported_pod`; kubelet series keep `namespace`/`pod`.
+- **Logs and repository telemetry** shows Quickwit container errors from
+  `kubernetes.pod_namespace:immich` and the slowest repository method
+  histograms. The repository panel needs `repo` in
+  `metrics.telemetryInclude`; the chart defaults to `api,host,job` because
+  repository method histograms add hundreds of series per pod.
+
+The `namespace` and `job` variables are derived from the OpenTelemetry
+`target_info` metric (`service_name="immich"`), and `logs_datasource` is scoped
+to the provisioned `quickwit-prod` datasource.
+
+The chart is not currently listed in `apps/values.yaml`; when it is deployed,
+its values enable telemetry, the metrics endpoints (8081/8082), a
+ServiceMonitor, and the Immich PrometheusRule by default.
+
+### Spegel (`platform/spegel-overview.json`, uid `spegel-overview`)
+
+The Spegel dashboard tracks the P2P registry mirror across all nodes:
+
+- **Fleet health** shows metrics target up percentage, Ready pod percentage,
+  five-minute mirror hit ratio, mirror request rate, total advertised keys, and
+  P95 peer-resolution latency.
+- **Mirror activity** plots `spegel_mirror_requests_total` by `registry` and
+  `cache` (`hit` vs `miss`), per-pod hit rates, and range totals by registry or
+  pod.
+- **Peer and node health** shows `spegel_advertised_keys` per node, age of
+  `spegel_mirror_last_success_timestamp_seconds`, and quantiles/rate of
+  `spegel_resolve_duration_seconds`.
+- **Runtime** shows Spegel container CPU/memory, a pod-to-node table from
+  `kube_pod_info` joined with readiness, and restart counts.
+- **Logs** queries Quickwit for `kubernetes.pod_namespace:spegel AND
+  message:error`.
+
+The `namespace`, `job`, and `pod` variables are derived from Spegel metrics;
+the `logs_datasource` variable is scoped to the provisioned `quickwit-prod`
+datasource.
+
 ## Alert rules
 
 Alerts are PrometheusRules selected by the repository's
@@ -214,6 +274,47 @@ not `vector-agent`, and cover metrics from both roles. The
 The existing `QuickwitSustainedHighThroughput` rule in
 [`quickwit/values.yaml`](../quickwit/values.yaml) remains enabled separately
 and also carries the Prometheus selector label.
+
+### Spegel rules
+
+Defined in [`spegel/templates/prometheusrule.yaml`](../spegel/templates/prometheusrule.yaml)
+and controlled by `monitoring.prometheusRule` in
+[`spegel/values.yaml`](../spegel/values.yaml). The wrapper renders the
+PrometheusRule only when the upstream `spegel.serviceMonitor.enabled` is true,
+so the kind e2e values (which disable the ServiceMonitor because the CRDs are
+absent) do not try to apply it. The rule uses the daemonset fullname for the
+Prometheus job/daemonset and the release namespace, and selects kube-state
+series through `exported_namespace`/`exported_pod`.
+
+| Alert | Condition | For |
+| --- | --- | --- |
+| `SpegelTargetDown` | Metrics target `up == 0` or absent for the Spegel job | 5m |
+| `SpegelDaemonSetNotReady` | `kube_daemonset_status_number_unavailable > 0` | 5m |
+| `SpegelPodNotReady` | A Spegel pod reports Ready condition 0 | 2m |
+| `SpegelContainerRestarting` | Registry container or configuration init container restart increase > 0 in 15m | 1m |
+| `SpegelHighResolveLatencyP95` | P95 `spegel_resolve_duration_seconds` above 0.1s (configurable) while resolution rate is above 0.01/s | 10m |
+| `SpegelNoAdvertisedKeys` | Sum of `spegel_advertised_keys` is 0 | 30m |
+
+### Immich rules
+
+Defined in [`immich/templates/prometheusrule.yaml`](../immich/templates/prometheusrule.yaml)
+and controlled by `metrics.prometheusRule` in
+[`immich/values.yaml`](../immich/values.yaml). They render when metrics,
+ServiceMonitor, and PrometheusRule are enabled. HTTP alerts target the
+`metrics-api` endpoint and require at least 0.02 req/s so a single request
+cannot produce a 100% error-rate alert. Kube-state selectors use
+`exported_namespace`/`exported_pod`; PVC usage uses the kubelet labels.
+
+| Alert | Condition | For |
+| --- | --- | --- |
+| `ImmichMetricsDown` | Any `metrics-api`/`metrics-ms` endpoint has a target `up == 0`, or either endpoint is absent | 5m |
+| `ImmichNoAvailableReplicas` | Server (and machine-learning, when enabled) Deployment has 0 available replicas | 5m |
+| `ImmichPodNotReady` | A server or machine-learning pod reports Ready condition 0 | 2m |
+| `ImmichContainerRestarting` | Server or machine-learning container restart increase > 0 in 15m | 1m |
+| `ImmichHigh5xxRate` | API 5xx ratio > 5% with total traffic > 0.02 req/s | 10m |
+| `ImmichHighLatencyP95` | API P95 request duration > 5s with total traffic > 0.02 req/s | 10m |
+| `ImmichJobFailures` | Any `immich_jobs_*_failed_total` counter increases over 15m | 5m |
+| `ImmichLibraryVolumeAlmostFull` | Chart-managed library PVC usage > 0.85 (configurable) | 15m |
 
 ## Dashboard validation
 

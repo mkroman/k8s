@@ -20,6 +20,9 @@ both to be provided externally.
 ## Prerequisites
 
 - Kubernetes >= 1.25, Helm >= 3.
+- Prometheus Operator CRDs when the default `metrics.serviceMonitor` or
+  `metrics.prometheusRule` resources are enabled (disable them in clusters
+  without the operator).
 - **PostgreSQL** with the VectorChord extension available (`pgvector` is
   detected as a fallback). The recommended setup is
   [CloudNativePG](https://cloudnative-pg.io/) with the
@@ -76,7 +79,11 @@ Key values (see `values.yaml` for the full, documented set):
 | `machineLearning.enabled` | `true` | `false` + `machineLearning.url` for external ML; `false` + empty URL disables ML. |
 | `machineLearning.image.tag` | appVersion | Append `-cuda`/`-rocm`/`-openvino`/`-armnn`/`-rknn` for [hardware acceleration](https://immich.app/docs/features/ml-hardware-acceleration). |
 | `ingress.enabled` | `false` | Ingress for the web UI; HTTPS recommended. |
-| `networkPolicy.enabled` | `false` | Per-component policies: server egress is DNS + HTTPS + DB/Redis ports; ML ingress is limited to this release's server pods and egress to DNS + HTTPS (model downloads). |
+| `networkPolicy.enabled` | `false` | Per-component policies: server egress is DNS + HTTPS + DB/Redis ports; ML ingress is limited to this release's server pods and egress to DNS + HTTPS (model downloads). Server ingress includes the enabled metrics ports. |
+| `metrics.enabled` | `true` | Enable Immich telemetry (`IMMICH_TELEMETRY_INCLUDE`) and expose `/metrics` on ports 8081 (`metrics-api`) and 8082 (`metrics-ms`). |
+| `metrics.telemetryInclude` | `api,host,job` | Telemetry groups passed to Immich. Add `repo` for per-repository method histograms (high cardinality) or use `all`. |
+| `metrics.serviceMonitor.enabled` | `true` | Render the Prometheus Operator ServiceMonitor for both endpoints (`metrics.uplink.io/monitor: prometheus`). |
+| `metrics.prometheusRule.enabled` | `true` | Render Immich `PrometheusRule` alerts; requires metrics and the ServiceMonitor. |
 | `podSecurityContext` | UID/GID 1000 | Matches the official rootless compose (`user: 1000:1000`). |
 
 ### Environment variables
@@ -100,6 +107,37 @@ machineLearning:
   nodeSelector:
     nvidia.com/gpu.present: "true"
 ```
+
+### Metrics and monitoring
+
+Immich exposes opt-in OpenTelemetry Prometheus metrics on the server
+container. The chart enables them by default (`metrics.enabled: true`), sets
+`IMMICH_TELEMETRY_INCLUDE=api,host,job`, exposes the API metrics endpoint on
+`metrics.apiPort` (8081) and the microservices endpoint on
+`metrics.microservicesPort` (8082), adds them to the server Service (and to its
+NetworkPolicy ingress when enabled), and renders:
+
+- A `ServiceMonitor` (`templates/servicemonitor.server.yaml`) selecting the
+  server Service, with job label `app.kubernetes.io/name` (`immich`) and both
+  metrics endpoints. Additional labels default to
+  `metrics.uplink.io/monitor: prometheus`.
+- A `PrometheusRule` (`templates/prometheusrule.yaml`) with the same discovery
+  label, when `metrics.prometheusRule.enabled` is true. Alerts cover metrics
+  target availability, server/ML pod availability and readiness, container
+  restarts, API 5xx ratio and P95 latency, failed background jobs, and the
+  chart-managed library PVC usage.
+
+The `repo` telemetry group instruments every repository method with a
+histogram (hundreds of series per pod), so it is not in the default include
+list. Set `metrics.telemetryInclude: all` or add `repo` when repository-level
+latency is needed; the Grafana `Immich / Overview` dashboard (Home folder,
+UID `immich-overview`) includes an opt-in repository-latency panel. See
+[`docs/grafana-monitoring.md`](../docs/grafana-monitoring.md) for dashboard,
+metric, and alert details.
+
+If the chart is installed in an environment without the Prometheus Operator
+CRDs (for example kind), disable `metrics.serviceMonitor.enabled` and
+`metrics.prometheusRule.enabled`; metrics remain available on the pod ports.
 
 ## Security
 
@@ -130,5 +168,8 @@ machineLearning:
 ```console
 helm lint --strict immich/
 helm template r ./immich --set database.host=postgres
+helm template r ./immich --set database.host=postgres \
+  --set metrics.enabled=false --set metrics.serviceMonitor.enabled=false \
+  --set metrics.prometheusRule.enabled=false
 helm package immich/ --destination /tmp
 ```

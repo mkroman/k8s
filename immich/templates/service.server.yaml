@@ -16,6 +16,16 @@ spec:
       port: {{ .Values.server.service.port }}
       targetPort: http
       protocol: TCP
+    {{- if .Values.metrics.enabled }}
+    - name: metrics-api
+      port: {{ .Values.metrics.apiPort }}
+      targetPort: metrics-api
+      protocol: TCP
+    - name: metrics-ms
+      port: {{ .Values.metrics.microservicesPort }}
+      targetPort: metrics-ms
+      protocol: TCP
+    {{- end }}
   selector:
     {{- include "immich.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: server

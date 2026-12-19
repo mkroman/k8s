@@ -1,0 +1,97 @@
+{{- $rule := .Values.monitoring.prometheusRule | default dict }}
+{{- if and $rule.enabled .Values.spegel.serviceMonitor.enabled }}
+{{- $fullname := include "spegel.monitoring.fullname" . }}
+{{- $namespace := include "spegel.monitoring.namespace" . }}
+{{- $resolveThreshold := $rule.resolveLatencyP95ThresholdSeconds | default 0.1 }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $fullname }}
+  namespace: {{ $namespace }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    metrics.uplink.io/monitor: prometheus
+    {{- with $rule.additionalLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: spegel
+      rules:
+        - alert: SpegelTargetDown
+          expr: |
+            up{namespace="{{ $namespace }}", job="{{ $fullname }}"} == 0
+            or absent(up{namespace="{{ $namespace }}", job="{{ $fullname }}"})
+          for: 5m
+          labels:
+            severity: warning
+            context: spegel
+          annotations:
+            summary: "A Spegel metrics target is down or absent"
+            description: "Prometheus cannot scrape one or more Spegel daemonset pods. Check the DaemonSet, pod events, the containerd socket/content store mounts, the ServiceMonitor, and the DHT NetworkPolicy."
+        - alert: SpegelDaemonSetNotReady
+          expr: kube_daemonset_status_number_unavailable{exported_namespace="{{ $namespace }}", daemonset="{{ $fullname }}"} > 0
+          for: 5m
+          labels:
+            severity: warning
+            context: spegel
+          annotations:
+            summary: "Spegel DaemonSet has unavailable pods"
+            description: "At least one node is missing a ready Spegel pod, so pulls on that node cannot use the local P2P mirror. Check DaemonSet status, pod events, and node containerd settings."
+        - alert: SpegelPodNotReady
+          expr: kube_pod_status_ready{exported_namespace="{{ $namespace }}", exported_pod=~"{{ $fullname }}-[a-z0-9]+", condition="true"} == 0
+          for: 2m
+          labels:
+            severity: warning
+            context: spegel
+          annotations:
+            summary: "Spegel pod is not Ready"
+            description: "A Spegel pod has been not Ready for two minutes. Check its startup probe, containerd content store mounts, and logs."
+        - alert: SpegelContainerRestarting
+          expr: |
+            increase(kube_pod_container_status_restarts_total{
+              exported_namespace="{{ $namespace }}",
+              exported_pod=~"{{ $fullname }}-[a-z0-9]+",
+              exported_container="registry"
+            }[15m]) > 0
+            or
+            increase(kube_pod_init_container_status_restarts_total{
+              exported_namespace="{{ $namespace }}",
+              exported_pod=~"{{ $fullname }}-[a-z0-9]+",
+              exported_container="configuration"
+            }[15m]) > 0
+          for: 1m
+          labels:
+            severity: warning
+            context: spegel
+          annotations:
+            summary: "Spegel container restarted"
+            description: "A Spegel registry or configuration container restarted in the last 15 minutes. Check previous logs, liveness failures, OOM kills, and container runtime errors."
+        - alert: SpegelHighResolveLatencyP95
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le) (
+                rate(spegel_resolve_duration_seconds_bucket{namespace="{{ $namespace }}", job="{{ $fullname }}"}[5m])
+              )
+            ) > {{ $resolveThreshold }}
+            and on()
+            sum(rate(spegel_resolve_duration_seconds_count{namespace="{{ $namespace }}", job="{{ $fullname }}"}[5m])) > 0.01
+          for: 10m
+          labels:
+            severity: warning
+            context: spegel
+          annotations:
+            summary: "Spegel peer resolution latency is high"
+            description: "The P95 libp2p peer-resolution duration exceeded {{ $resolveThreshold }}s for ten minutes. Check DHT peer reachability, network policy, and node CPU pressure."
+        - alert: SpegelNoAdvertisedKeys
+          expr: sum(spegel_advertised_keys{namespace="{{ $namespace }}", job="{{ $fullname }}"}) == 0
+          for: 30m
+          labels:
+            severity: warning
+            context: spegel
+          annotations:
+            summary: "No Spegel node is advertising image keys"
+            description: "Every Spegel instance reports zero advertised keys. Check the containerd content store path, discard_unpacked_layers, and containerd socket access on the nodes."
+{{- end }}

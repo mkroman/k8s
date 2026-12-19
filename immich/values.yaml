@@ -185,6 +185,46 @@ machineLearning:
   # -- Additional volumeMounts for the machine learning container.
   extraVolumeMounts: []
 
+# -- Immich built-in OpenTelemetry Prometheus metrics, ServiceMonitor, and
+#    alerts. Metrics are opt-in upstream and are enabled here on the
+#    immich-server container; both metrics endpoints are scraped through the
+#    server Service.
+#    https://immich.app/docs/features/monitoring
+metrics:
+  # -- Enable Immich telemetry and expose the API/microservices /metrics
+  #    endpoints on the server container and Service.
+  enabled: true
+  # -- Telemetry groups passed as IMMICH_TELEMETRY_INCLUDE. The upstream
+  #    default is all; this chart defaults to api,host,job to avoid the
+  #    per-repository method histograms in the repo group (hundreds of
+  #    histogram series per pod). Use all or add repo to include them.
+  telemetryInclude: "api,host,job"
+  # -- Optional telemetry groups passed as IMMICH_TELEMETRY_EXCLUDE.
+  telemetryExclude: ""
+  # -- IMMICH_API_METRICS_PORT for the API worker metrics endpoint.
+  apiPort: 8081
+  # -- IMMICH_MICROSERVICES_METRICS_PORT for the microservices metrics endpoint.
+  microservicesPort: 8082
+  serviceMonitor:
+    # -- Render a Prometheus Operator ServiceMonitor for both metrics endpoints.
+    #    The job label is fixed to app.kubernetes.io/name so the Immich
+    #    PrometheusRule and dashboard selectors stay in sync.
+    enabled: true
+    interval: "30s"
+    scrapeTimeout: "10s"
+    # -- Additional labels for the ServiceMonitor.
+    additionalLabels: {}
+    relabelings: []
+    metricRelabelings: []
+  prometheusRule:
+    # -- Render Immich PrometheusRule alerts. Requires metrics.enabled and
+    #    metrics.serviceMonitor.enabled.
+    enabled: true
+    # -- Additional labels for the PrometheusRule.
+    additionalLabels: {}
+    # -- Alert when the media library PVC is used above this fraction.
+    libraryVolumeUsageThreshold: 0.85
+
 # External PostgreSQL connection for all Immich workers.
 #
 # The database MUST have the VectorChord extension available (pgvector works

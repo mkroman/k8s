@@ -361,7 +361,8 @@ projects:
     # Opt out of the default namespace blacklist (which forbids NetworkPolicy,
     # ResourceQuota and LimitRange) with an explicit allowlist of what the
     # chart deploys: the DHT NetworkPolicy requires it. Pod covers the
-    # post-delete cleanup hook, Job/Role/RoleBinding the kind e2e probe.
+    # post-delete cleanup hook, Job/Role/RoleBinding the kind e2e probe, and
+    # PrometheusRule the wrapper's alert rules.
     namespaceResourceWhitelist:
       - group: ""
         kind: Pod
@@ -381,6 +382,8 @@ projects:
         kind: RoleBinding
       - group: monitoring.coreos.com
         kind: ServiceMonitor
+      - group: monitoring.coreos.com
+        kind: PrometheusRule
       # Optional upstream VerticalPodAutoscaler, rendered only when enabled
       # and the VPA CRD is installed.
       - group: autoscaling.k8s.io

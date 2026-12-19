@@ -295,6 +295,75 @@
         }
       }
     },
+    "metrics": {
+      "type": "object",
+      "description": "Built-in OpenTelemetry metrics, Prometheus Operator ServiceMonitor, and PrometheusRule alerts.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable Immich telemetry and expose the metrics ports."
+        },
+        "telemetryInclude": {
+          "type": "string",
+          "description": "Comma-separated telemetry groups or all (IMMICH_TELEMETRY_INCLUDE)."
+        },
+        "telemetryExclude": {
+          "type": "string",
+          "description": "Comma-separated telemetry groups to exclude (IMMICH_TELEMETRY_EXCLUDE)."
+        },
+        "apiPort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "microservicesPort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "serviceMonitor": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "interval": {
+              "type": "string"
+            },
+            "scrapeTimeout": {
+              "type": "string"
+            },
+            "additionalLabels": {
+              "type": "object",
+              "additionalProperties": { "type": "string" }
+            },
+            "relabelings": {
+              "type": "array"
+            },
+            "metricRelabelings": {
+              "type": "array"
+            }
+          }
+        },
+        "prometheusRule": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "additionalLabels": {
+              "type": "object",
+              "additionalProperties": { "type": "string" }
+            },
+            "libraryVolumeUsageThreshold": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
+        }
+      }
+    },
     "database": {
       "type": "object",
       "description": "External PostgreSQL connection (VectorChord extension required).",

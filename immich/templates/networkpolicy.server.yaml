@@ -21,6 +21,12 @@ spec:
     - ports:
         - port: http
           protocol: TCP
+        {{- if .Values.metrics.enabled }}
+        - port: metrics-api
+          protocol: TCP
+        - port: metrics-ms
+          protocol: TCP
+        {{- end }}
     {{- with .Values.networkPolicy.server.extraIngress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
