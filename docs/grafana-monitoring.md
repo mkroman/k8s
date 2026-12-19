@@ -186,9 +186,11 @@ The Immich dashboard is provisioned from GitOps and uses `$datasource`:
     `http_server_request_duration_*` with labels `http_request_method`,
     `http_response_status_code`, endpoint `metrics-api`) and queue/job
     summaries. They require the chart's metrics endpoints (8081/8082) and
-    ServiceMonitor to be deployed and scraped; Immich v4 does not populate the
-    stable `http_route` metric label (Nest instrumentation only sets it on its
-    own spans), so the dashboard avoids route-level panels.
+    ServiceMonitor to be deployed and scraped; when metrics are missing the
+    stats show explicit no-telemetry states instead of fabricated zeros.
+    Immich v4 does not populate the stable `http_route` metric label (Nest
+    instrumentation only sets it on its own spans), so the dashboard avoids
+    route-level panels.
   - **Background jobs and queues (requires metrics scrape)** extracts queue
     and job names from Immich's encoded metric names
     (`immich_queues_<queue>_{active,completed_total}` and

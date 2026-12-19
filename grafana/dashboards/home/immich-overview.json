@@ -1428,7 +1428,7 @@
                 "uid": "$datasource"
               },
               "editorMode": "code",
-              "expr": "max(immich_users_total{namespace=~\"$namespace\", job=~\"$job\"}) or vector(0)",
+              "expr": "max(immich_users_total{namespace=~\"$namespace\", job=~\"$job\"})",
               "refId": "A",
               "instant": true,
               "range": false
@@ -1464,7 +1464,8 @@
                 ]
               },
               "unit": "short",
-              "decimals": 0
+              "decimals": 0,
+              "noValue": "No telemetry"
             },
             "overrides": []
           }
@@ -1491,7 +1492,7 @@
                 "uid": "$datasource"
               },
               "editorMode": "code",
-              "expr": "sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])) or vector(0)",
+              "expr": "sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval]))",
               "refId": "A",
               "instant": true,
               "range": false
@@ -1527,7 +1528,8 @@
                 ]
               },
               "unit": "reqps",
-              "decimals": 2
+              "decimals": 2,
+              "noValue": "No telemetry or no traffic"
             },
             "overrides": []
           }
@@ -1554,7 +1556,7 @@
                 "uid": "$datasource"
               },
               "editorMode": "code",
-              "expr": "(100 * (sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\", http_response_status_code=~\"5..\"}[$__rate_interval])) or vector(0)) / clamp_min(sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])), 1e-9)) or vector(0)",
+              "expr": "(100 * (sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\", http_response_status_code=~\"5..\"}[$__rate_interval])) or (sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])) * 0)) / clamp_min(sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])), 1e-9))",
               "refId": "A",
               "instant": true,
               "range": false
@@ -1598,7 +1600,8 @@
                 ]
               },
               "unit": "percent",
-              "decimals": 2
+              "decimals": 2,
+              "noValue": "No telemetry or no traffic"
             },
             "overrides": []
           }
@@ -1625,7 +1628,7 @@
                 "uid": "$datasource"
               },
               "editorMode": "code",
-              "expr": "(histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_bucket{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval]))) > 0) or vector(0)",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_bucket{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])))",
               "refId": "A",
               "instant": true,
               "range": false
@@ -1669,7 +1672,8 @@
                 ]
               },
               "unit": "s",
-              "decimals": 3
+              "decimals": 3,
+              "noValue": "No telemetry or no traffic"
             },
             "overrides": []
           }
@@ -1696,7 +1700,7 @@
                 "uid": "$datasource"
               },
               "editorMode": "code",
-              "expr": "sum({__name__=~\"immich_queues_.+_active\", namespace=~\"$namespace\", job=~\"$job\"}) or vector(0)",
+              "expr": "sum({__name__=~\"immich_queues_.+_active\", namespace=~\"$namespace\", job=~\"$job\"})",
               "refId": "A",
               "instant": true,
               "range": false
@@ -1732,7 +1736,8 @@
                 ]
               },
               "unit": "short",
-              "decimals": 0
+              "decimals": 0,
+              "noValue": "No telemetry or no active jobs"
             },
             "overrides": []
           }
@@ -1759,7 +1764,7 @@
                 "uid": "$datasource"
               },
               "editorMode": "code",
-              "expr": "sum(increase({__name__=~\"immich_jobs_.+_failed_total\", namespace=~\"$namespace\", job=~\"$job\"}[$__range])) or vector(0)",
+              "expr": "sum(increase({__name__=~\"immich_jobs_.+_failed_total\", namespace=~\"$namespace\", job=~\"$job\"}[$__range]))",
               "refId": "A",
               "instant": true,
               "range": false
@@ -1799,7 +1804,8 @@
                 ]
               },
               "unit": "short",
-              "decimals": 0
+              "decimals": 0,
+              "noValue": "No telemetry or no failures"
             },
             "overrides": []
           }
@@ -1903,7 +1909,7 @@
                 "uid": "$datasource"
               },
               "editorMode": "code",
-              "expr": "(100 * (sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\", http_response_status_code=~\"5..\"}[$__rate_interval])) or vector(0)) / clamp_min(sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])), 1e-9)) or vector(0)",
+              "expr": "(100 * (sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\", http_response_status_code=~\"5..\"}[$__rate_interval])) or (sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])) * 0)) / clamp_min(sum(rate(http_server_request_duration_count{namespace=~\"$namespace\", job=~\"$job\", endpoint=\"metrics-api\"}[$__rate_interval])), 1e-9))",
               "refId": "A",
               "instant": false,
               "range": true,
@@ -1953,7 +1959,8 @@
                 ]
               },
               "unit": "percent",
-              "decimals": 2
+              "decimals": 2,
+              "noValue": "No telemetry or no traffic"
             },
             "overrides": []
           }
