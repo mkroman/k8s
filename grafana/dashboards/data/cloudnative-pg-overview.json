@@ -18,6 +18,31 @@
           "type": "dashboard"
         },
         "type": "dashboard"
+      },
+      {
+        "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "red",
+        "name": "Alerts firing",
+        "tagKeys": "severity,alertname",
+        "target": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "expr": "max by (alertname, severity) (ALERTS{alertstate=\"firing\"})",
+          "format": "time_series",
+          "instant": false,
+          "interval": "30s",
+          "range": true,
+          "refId": "Anno"
+        },
+        "textFormat": "Alert {{alertname}} firing (severity: {{severity}})",
+        "titleFormat": "{{alertname}} ({{severity}})"
       }
     ]
   },
@@ -8740,5 +8765,15 @@
   "timezone": "browser",
   "title": "CloudNativePG / Overview",
   "uid": "cloudnative-pg",
-  "description": "CloudNativePG PostgreSQL cluster health, replication, storage, backup, and runtime metrics."
+  "description": "CloudNativePG PostgreSQL cluster health, replication, storage, backup, and runtime metrics.",
+  "links": [
+    {
+      "title": "Cluster / Overview",
+      "type": "link",
+      "url": "/d/cluster-overview",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    }
+  ]
 }
