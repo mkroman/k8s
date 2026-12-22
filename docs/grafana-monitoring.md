@@ -50,7 +50,10 @@ implementation or methodology tags such as `red` are not used. The Argo CD,
 Longhorn, NATS, Quickwit, Redis, Thanos, Grafana, and Home dashboards were
 imported from the live instance and normalized to the portable `$datasource`
 convention; the Longhorn dashboard is the upstream example from
-grafana.com/17626. The legacy
+grafana.com/17626; Longhorn / Overview has been migrated to `timeseries` panels
+with thresholds, PVC-name legends, and `state`-label filters on
+`longhorn_volume_state`/`longhorn_volume_robustness` (both export 0/1 series
+per `state` label rather than numeric enum values). The legacy
 manual `Traefik` and old `Redis / Overview` dashboards were removed in favor of
 the managed versions.
 
