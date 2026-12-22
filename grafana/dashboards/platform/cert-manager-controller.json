@@ -689,8 +689,8 @@
     {
       "id": 28,
       "type": "timeseries",
-      "title": "Sync error count total",
-      "description": "Cumulative cert-manager controller sync error count by controller since process start.",
+      "title": "Sync errors rate",
+      "description": "Controller sync errors per second (rate of cumulative sync error counter). Use Sync errors (range) for total increase over the selected range.",
       "gridPos": {
         "h": 7,
         "w": 12,
@@ -708,7 +708,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "sum by (controller) (certmanager_controller_sync_error_count{namespace=~\"$controllerNamespace\"})",
+          "expr": "sum by (controller) (rate(certmanager_controller_sync_error_count{namespace=~\"$controllerNamespace\"}[$__rate_interval]))",
           "refId": "A",
           "instant": false,
           "range": true,
@@ -754,10 +754,14 @@
               {
                 "color": "green",
                 "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.01
               }
             ]
           },
-          "unit": "short",
+          "unit": "ops",
           "decimals": 1
         },
         "overrides": []

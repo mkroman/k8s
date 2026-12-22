@@ -379,7 +379,7 @@
     {
       "id": 5,
       "type": "stat",
-      "title": "Expiring ≤ 30d",
+      "title": "Expiring \u2264 30d",
       "description": "Certificates expiring within 30 days. Renewal should normally happen earlier.",
       "gridPos": {
         "h": 4,
@@ -450,7 +450,7 @@
     {
       "id": 6,
       "type": "stat",
-      "title": "Renewals ≤ 30d",
+      "title": "Renewals \u2264 30d",
       "description": "Certificates whose scheduled renewal timestamp is within 30 days.",
       "gridPos": {
         "h": 4,
@@ -1170,8 +1170,8 @@
     {
       "id": 14,
       "type": "stat",
-      "title": "Challenge problems",
-      "description": "Active challenges not in valid or ready state.",
+      "title": "ClusterIssuers not Ready",
+      "description": "Number of ClusterIssuers reporting Ready=False (replaces ACME challenge count: certmanager_certificate_challenge_status is not exported by this cert-manager version). 0 = all ClusterIssuers Ready.",
       "gridPos": {
         "h": 4,
         "w": 6,
@@ -1189,7 +1189,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "count(certmanager_certificate_challenge_status{status!~\"valid|ready\"} == 1) or vector(0)",
+          "expr": "count(sum by (name) (certmanager_clusterissuer_ready_status{condition=\"True\"}) == 0) or vector(0)",
           "refId": "A",
           "instant": true,
           "range": false
@@ -1223,12 +1223,8 @@
                 "value": null
               },
               {
-                "color": "orange",
-                "value": 1
-              },
-              {
                 "color": "red",
-                "value": 3
+                "value": 1
               }
             ]
           },
