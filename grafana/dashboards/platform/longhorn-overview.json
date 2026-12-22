@@ -9,13 +9,46 @@
         "iconColor": "rgba(0, 211, 255, 1)",
         "name": "Annotations & Alerts",
         "type": "dashboard"
+      },
+      {
+        "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "red",
+        "name": "Alerts firing",
+        "tagKeys": "severity,alertname",
+        "target": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "expr": "max by (alertname, severity) (ALERTS{alertstate=\"firing\"})",
+          "format": "time_series",
+          "instant": false,
+          "interval": "30s",
+          "range": true,
+          "refId": "Anno"
+        },
+        "textFormat": "Alert {{alertname}} firing (severity: {{severity}})",
+        "titleFormat": "{{alertname}} ({{severity}})"
       }
     ]
   },
-  "description": "Longhorn cluster storage health: node scheduling and readiness, disk and node capacity usage, volume robustness and attach state, and per-volume I/O and manager resource usage. Adapted from grafana.com/17626 for Longhorn 1.13 metrics, where longhorn_volume_state and longhorn_volume_robustness are 0/1 series per state label.",
+  "description": "Longhorn cluster storage health: node scheduling and readiness, disk and node capacity usage, volume robustness and attach state, and per-volume I/O and manager resource usage. Adapted from grafana.com/17626 for Longhorn 1.13 metrics, where longhorn_volume_state and longhorn_volume_robustness are 0/1 series per state label. One Wi-Fi-only node is intentionally kept SchedulingDisabled, so 5 schedulable of 6 nodes is expected.",
   "editable": true,
   "graphTooltip": 0,
   "links": [
+    {
+      "title": "Cluster / Overview",
+      "type": "link",
+      "url": "/d/cluster-overview",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
     {
       "title": "CloudNativePG / Overview",
       "type": "link",
@@ -117,18 +150,15 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "thresholds"
+            "mode": "none"
           },
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green"
-              },
-              {
-                "color": "yellow",
-                "value": 1
+                "color": "green",
+                "value": null
               }
             ]
           },
@@ -173,7 +203,7 @@
       ],
       "title": "Disabled nodes",
       "type": "stat",
-      "description": "Nodes with Longhorn allowScheduling condition false (0). Yellow at 1+. Currently 1 node has scheduling disabled; check Longhorn node settings if unexpected."
+      "description": "Nodes with Longhorn allowScheduling condition false (0). This is informational: one cluster node is intentionally kept SchedulingDisabled because it is only reachable over unreliable Wi-Fi, so 1 disabled and 5 schedulable of 6 total nodes is the expected steady state. Re-enable only when intentionally returning that node to scheduling."
     },
     {
       "datasource": {
@@ -235,7 +265,7 @@
       ],
       "title": "Schedulable nodes",
       "type": "stat",
-      "description": "Nodes reporting Longhorn schedulable condition true (sum of the 0/1 schedulable condition series). Previously double-subtracted disabled nodes."
+      "description": "Nodes reporting Longhorn schedulable condition true (sum of the 0/1 schedulable condition series). 5 of 6 is expected: one Wi-Fi-only node is intentionally kept SchedulingDisabled. Previously double-subtracted disabled nodes."
     },
     {
       "datasource": {

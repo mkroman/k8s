@@ -34,6 +34,31 @@
           "type": "dashboard"
         },
         "type": "dashboard"
+      },
+      {
+        "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "red",
+        "name": "Alerts firing",
+        "tagKeys": "severity,alertname",
+        "target": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "expr": "max by (alertname, severity) (ALERTS{alertstate=\"firing\"})",
+          "format": "time_series",
+          "instant": false,
+          "interval": "30s",
+          "range": true,
+          "refId": "Anno"
+        },
+        "textFormat": "Alert {{alertname}} firing (severity: {{severity}})",
+        "titleFormat": "{{alertname}} ({{severity}})"
       }
     ]
   },
@@ -102,6 +127,14 @@
     ]
   },
   "links": [
+    {
+      "title": "Cluster / Overview",
+      "type": "link",
+      "url": "/d/cluster-overview",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
     {
       "title": "cert-manager / Overview",
       "type": "link",
