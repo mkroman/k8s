@@ -8,8 +8,10 @@ spec:
   groups:
     - name: renovate
       rules:
+        # kube-state-metrics `namespace` is the KSM pod namespace (monitoring);
+        # the CronJob/Job namespace is exported as `exported_namespace`.
         - alert: RenovateJobFailed
-          expr: kube_job_status_failed{namespace="renovate", job_name=~"renovate-.*"} > 0
+          expr: kube_job_status_failed{exported_namespace="renovate", job_name=~"renovate-.*"} > 0
           for: 5m
           labels:
             severity: warning
@@ -17,7 +19,7 @@ spec:
             summary: 'Renovate job {{ $labels.job_name }} failed'
             description: 'Check `kubectl -n renovate logs job/{{ $labels.job_name }}` for the failure cause.'
         - alert: RenovateStale
-          expr: time() - kube_cronjob_status_last_successful_time{namespace="renovate", cronjob="renovate"} > 10800
+          expr: time() - kube_cronjob_status_last_successful_time{exported_namespace="renovate", cronjob="renovate"} > 10800
           for: 10m
           labels:
             severity: critical

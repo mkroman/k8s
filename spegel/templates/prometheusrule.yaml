@@ -30,7 +30,8 @@ spec:
             context: spegel
           annotations:
             summary: "A Spegel metrics target is down or absent"
-            description: "Prometheus cannot scrape one or more Spegel daemonset pods. Check the DaemonSet, pod events, the containerd socket/content store mounts, the ServiceMonitor, and the DHT NetworkPolicy."
+            description: "Prometheus cannot scrape one or more Spegel daemonset pods. Check the DaemonSet, pod events, the containerd socket/content store mounts, the ServiceMonitor, and the DHT NetworkPolicy. Dashboard: https://grafana.infra.rwx.im/d/spegel-overview"
+            dashboard: "https://grafana.infra.rwx.im/d/spegel-overview"
         - alert: SpegelDaemonSetNotReady
           expr: kube_daemonset_status_number_unavailable{exported_namespace="{{ $namespace }}", daemonset="{{ $fullname }}"} > 0
           for: 5m
@@ -39,7 +40,8 @@ spec:
             context: spegel
           annotations:
             summary: "Spegel DaemonSet has unavailable pods"
-            description: "At least one node is missing a ready Spegel pod, so pulls on that node cannot use the local P2P mirror. Check DaemonSet status, pod events, and node containerd settings."
+            description: "At least one node is missing a ready Spegel pod, so pulls on that node cannot use the local P2P mirror. Check DaemonSet status, pod events, and node containerd settings. Dashboard: https://grafana.infra.rwx.im/d/spegel-overview"
+            dashboard: "https://grafana.infra.rwx.im/d/spegel-overview"
         - alert: SpegelPodNotReady
           expr: kube_pod_status_ready{exported_namespace="{{ $namespace }}", exported_pod=~"{{ $fullname }}-[a-z0-9]+", condition="true"} == 0
           for: 2m
@@ -48,7 +50,8 @@ spec:
             context: spegel
           annotations:
             summary: "Spegel pod is not Ready"
-            description: "A Spegel pod has been not Ready for two minutes. Check its startup probe, containerd content store mounts, and logs."
+            description: "A Spegel pod has been not Ready for two minutes. Check its startup probe, containerd content store mounts, and logs. Dashboard: https://grafana.infra.rwx.im/d/spegel-overview"
+            dashboard: "https://grafana.infra.rwx.im/d/spegel-overview"
         - alert: SpegelContainerRestarting
           expr: |
             increase(kube_pod_container_status_restarts_total{
@@ -68,7 +71,8 @@ spec:
             context: spegel
           annotations:
             summary: "Spegel container restarted"
-            description: "A Spegel registry or configuration container restarted in the last 15 minutes. Check previous logs, liveness failures, OOM kills, and container runtime errors."
+            description: "A Spegel registry or configuration container restarted in the last 15 minutes. Check previous logs, liveness failures, OOM kills, and container runtime errors. Dashboard: https://grafana.infra.rwx.im/d/spegel-overview"
+            dashboard: "https://grafana.infra.rwx.im/d/spegel-overview"
         - alert: SpegelHighResolveLatencyP95
           expr: |
             histogram_quantile(0.95,
@@ -84,7 +88,8 @@ spec:
             context: spegel
           annotations:
             summary: "Spegel peer resolution latency is high"
-            description: "The P95 libp2p peer-resolution duration exceeded {{ $resolveThreshold }}s for ten minutes. Check DHT peer reachability, network policy, and node CPU pressure."
+            description: "The P95 libp2p peer-resolution duration exceeded {{ $resolveThreshold }}s for ten minutes. Check DHT peer reachability, network policy, and node CPU pressure. Dashboard: https://grafana.infra.rwx.im/d/spegel-overview"
+            dashboard: "https://grafana.infra.rwx.im/d/spegel-overview"
         - alert: SpegelNoAdvertisedKeys
           expr: sum(spegel_advertised_keys{namespace="{{ $namespace }}", job="{{ $fullname }}"}) == 0
           for: 30m
@@ -93,5 +98,6 @@ spec:
             context: spegel
           annotations:
             summary: "No Spegel node is advertising image keys"
-            description: "Every Spegel instance reports zero advertised keys. Check the containerd content store path, discard_unpacked_layers, and containerd socket access on the nodes."
+            description: "Every Spegel instance reports zero advertised keys. Check the containerd content store path, discard_unpacked_layers, and containerd socket access on the nodes. Dashboard: https://grafana.infra.rwx.im/d/spegel-overview"
+            dashboard: "https://grafana.infra.rwx.im/d/spegel-overview"
 {{- end }}

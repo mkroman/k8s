@@ -27,7 +27,7 @@ spec:
             summary: "1Password Connect is not being scraped"
             description: "Prometheus has no healthy target for the Connect API. Check the pod, the ServiceMonitor, and the NetworkPolicy."
         - alert: OnePasswordConnectNoAvailableReplicas
-          expr: kube_deployment_status_replicas_available{namespace="{{ .Release.Namespace }}", deployment="{{ .Values.connect.connect.applicationName }}"} == 0
+          expr: kube_deployment_status_replicas_available{exported_namespace="{{ .Release.Namespace }}", deployment="{{ .Values.connect.connect.applicationName }}"} == 0
           for: 5m
           labels:
             severity: critical
@@ -36,7 +36,7 @@ spec:
             summary: "1Password Connect has no available replicas"
             description: "The Connect Deployment has no available pods. Check pod events, the op-credentials Secret, and the image tag."
         - alert: OnePasswordConnectPodNotReady
-          expr: kube_pod_status_ready{namespace="{{ .Release.Namespace }}", condition="true", pod=~"{{ .Values.connect.connect.applicationName }}-[a-z0-9]+-[a-z0-9]+$"} == 0
+          expr: kube_pod_status_ready{exported_namespace="{{ .Release.Namespace }}", condition="true", exported_pod=~"{{ .Values.connect.connect.applicationName }}-[a-z0-9]+-[a-z0-9]+$"} == 0
           for: 2m
           labels:
             severity: warning
@@ -45,7 +45,7 @@ spec:
             summary: "1Password Connect pod is not Ready"
             description: "A Connect pod has been not Ready for two minutes. Check the pod logs, the credentials Secret, and the NetworkPolicy."
         - alert: OnePasswordConnectContainerRestarting
-          expr: increase(kube_pod_container_status_restarts_total{namespace="{{ .Release.Namespace }}", container=~"connect-api|connect-sync"}[15m]) > 0
+          expr: increase(kube_pod_container_status_restarts_total{exported_namespace="{{ .Release.Namespace }}", exported_container=~"connect-api|connect-sync"}[15m]) > 0
           for: 1m
           labels:
             severity: warning
@@ -54,7 +54,7 @@ spec:
             summary: "1Password Connect container restarted"
             description: "A Connect container restarted in the last 15 minutes. Check the previous logs, liveness failures, and OOM kills."
         - alert: OnePasswordOperatorPodNotReady
-          expr: kube_pod_status_ready{namespace="{{ .Release.Namespace }}", condition="true", pod=~"{{ .Values.connect.operator.applicationName }}-[a-z0-9]+-[a-z0-9]+$"} == 0
+          expr: kube_pod_status_ready{exported_namespace="{{ .Release.Namespace }}", condition="true", exported_pod=~"{{ .Values.connect.operator.applicationName }}-[a-z0-9]+-[a-z0-9]+$"} == 0
           for: 5m
           labels:
             severity: warning
@@ -63,7 +63,7 @@ spec:
             summary: "1Password Operator pod is not Ready"
             description: "The Operator pod has been not Ready for five minutes. Check its logs, the onepassword-token Secret, and RBAC."
         - alert: OnePasswordConnectPodWaiting
-          expr: kube_pod_container_status_waiting_reason{namespace="{{ .Release.Namespace }}", pod=~"onepassword-connect-[a-z0-9-]+", reason=~"CreateContainerConfigError|CreateContainerError|ImagePullBackOff|ErrImagePull"} > 0
+          expr: kube_pod_container_status_waiting_reason{exported_namespace="{{ .Release.Namespace }}", exported_pod=~"onepassword-connect-[a-z0-9-]+", reason=~"CreateContainerConfigError|CreateContainerError|ImagePullBackOff|ErrImagePull"} > 0
           for: 5m
           labels:
             severity: critical

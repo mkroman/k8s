@@ -36,8 +36,9 @@ spec:
             severity: warning
             context: immich
           annotations:
+            dashboard: "https://grafana.infra.rwx.im/d/immich-overview"
             summary: "Immich metrics target is down or absent"
-            description: "Prometheus cannot scrape the Immich metrics endpoints (job={{ $job }}). Check the immich-server pod, the ServiceMonitor, the metrics ports, and the NetworkPolicy."
+            description: "Prometheus cannot scrape the Immich metrics endpoints (job={{ $job }}). Check the immich-server pod, the ServiceMonitor, the metrics ports, and the NetworkPolicy. Dashboard: https://grafana.infra.rwx.im/d/immich-overview"
         - alert: ImmichNoAvailableReplicas
           expr: kube_deployment_status_replicas_available{exported_namespace="{{ $namespace }}", deployment=~"{{ $deploymentRegex }}"} == 0
           for: 5m
@@ -45,8 +46,9 @@ spec:
             severity: critical
             context: immich
           annotations:
+            dashboard: "https://grafana.infra.rwx.im/d/immich-overview"
             summary: "An Immich deployment has no available replicas"
-            description: "An Immich deployment has no available pods. Check pod events, the database/Redis connections, Secrets, and the image tag."
+            description: "An Immich deployment has no available pods. Check pod events, the database/Redis connections, Secrets, and the image tag. Dashboard: https://grafana.infra.rwx.im/d/immich-overview"
         - alert: ImmichPodNotReady
           expr: kube_pod_status_ready{exported_namespace="{{ $namespace }}", exported_pod=~"{{ $podRegex }}", condition="true"} == 0
           for: 2m
@@ -54,8 +56,9 @@ spec:
             severity: warning
             context: immich
           annotations:
+            dashboard: "https://grafana.infra.rwx.im/d/immich-overview"
             summary: "Immich pod is not Ready"
-            description: "An Immich pod has been not Ready for two minutes. Check startup/readiness probes, database and Redis connectivity, and pod logs."
+            description: "An Immich pod has been not Ready for two minutes. Check startup/readiness probes, database and Redis connectivity, and pod logs. Dashboard: https://grafana.infra.rwx.im/d/immich-overview"
         - alert: ImmichContainerRestarting
           expr: |
             increase(kube_pod_container_status_restarts_total{
@@ -68,69 +71,67 @@ spec:
             severity: warning
             context: immich
           annotations:
+            dashboard: "https://grafana.infra.rwx.im/d/immich-overview"
             summary: "Immich container restarted"
-            description: "An Immich container restarted in the last 15 minutes. Check previous logs, liveness failures, OOM kills, and database migrations."
+            description: "An Immich container restarted in the last 15 minutes. Check previous logs, liveness failures, OOM kills, and database migrations. Dashboard: https://grafana.infra.rwx.im/d/immich-overview"
+        # The deployed Immich version's /metrics endpoints do not emit
+        # http_server_request_duration_* (only system_*, job and queue
+        # metrics); measure API RED through Traefik ingress, like the
+        # Immich dashboard's Ingress row.
         - alert: ImmichHigh5xxRate
           expr: |
             (
-              sum(
-                rate(http_server_request_duration_count{
-                  namespace="{{ $namespace }}",
-                  job="{{ $job }}",
-                  endpoint="metrics-api",
-                  http_response_status_code=~"5.."
-                }[5m])
+              (
+                sum by (exported_service) (
+                  rate(traefik_router_requests_total{exported_service=~"{{ $namespace }}-.*immich.*", code=~"5.."}[5m])
+                ) or sum by (exported_service) (
+                  rate(traefik_router_requests_total{exported_service=~"{{ $namespace }}-.*immich.*"}[5m]) * 0
+                )
               )
-              /
-              sum(
-                rate(http_server_request_duration_count{
-                  namespace="{{ $namespace }}",
-                  job="{{ $job }}",
-                  endpoint="metrics-api"
-                }[5m])
+              / clamp_min(
+                sum by (exported_service) (
+                  rate(traefik_router_requests_total{exported_service=~"{{ $namespace }}-.*immich.*"}[5m])
+                ),
+                1e-9
               )
             ) > 0.05
-            and on()
-            sum(
-              rate(http_server_request_duration_count{
-                namespace="{{ $namespace }}",
-                job="{{ $job }}",
-                endpoint="metrics-api"
-              }[5m])
+            and on (exported_service)
+            sum by (exported_service) (
+              rate(traefik_router_requests_total{exported_service=~"{{ $namespace }}-.*immich.*"}[5m])
             ) > 0.02
           for: 10m
           labels:
             severity: warning
             context: immich
           annotations:
-            summary: "Immich API 5xx error rate above 5%"
-            description: "The Immich API 5xx response ratio exceeded 5% over the last 5 minutes. Check server logs and dependency health."
+            dashboard: "https://grafana.infra.rwx.im/d/immich-overview"
+            summary: "Immich ingress 5xx error ratio above 5%"
+            description: >-
+              Traefik ingress 5xx response ratio to Immich (exported_service={{ "{{ $labels.exported_service }}" }})
+              exceeded 5% over the last 5 minutes. Check server logs, pod health, and
+              dependency health. Dashboard: https://grafana.infra.rwx.im/d/immich-overview
         - alert: ImmichHighLatencyP95
           expr: |
             histogram_quantile(0.95,
-              sum by (le) (
-                rate(http_server_request_duration_bucket{
-                  namespace="{{ $namespace }}",
-                  job="{{ $job }}",
-                  endpoint="metrics-api"
-                }[5m])
+              sum by (le, exported_service) (
+                rate(traefik_router_request_duration_seconds_bucket{exported_service=~"{{ $namespace }}-.*immich.*"}[5m])
               )
             ) > 5
-            and on()
-            sum(
-              rate(http_server_request_duration_count{
-                namespace="{{ $namespace }}",
-                job="{{ $job }}",
-                endpoint="metrics-api"
-              }[5m])
+            and on (exported_service)
+            sum by (exported_service) (
+              rate(traefik_router_requests_total{exported_service=~"{{ $namespace }}-.*immich.*"}[5m])
             ) > 0.02
           for: 10m
           labels:
             severity: warning
             context: immich
           annotations:
-            summary: "Immich API P95 latency is above 5s"
-            description: "The Immich API P95 request duration exceeded 5 seconds for ten minutes. Check database latency, storage, machine learning, and server CPU/memory pressure."
+            dashboard: "https://grafana.infra.rwx.im/d/immich-overview"
+            summary: "Immich ingress P95 latency is above 5s"
+            description: >-
+              Traefik ingress P95 request duration to Immich (exported_service={{ "{{ $labels.exported_service }}" }})
+              exceeded 5 seconds for ten minutes. Check database latency, storage,
+              machine learning, and server CPU/memory pressure. Dashboard: https://grafana.infra.rwx.im/d/immich-overview
         - alert: ImmichJobFailures
           expr: sum(increase({__name__=~"immich_jobs_.+_failed_total", namespace="{{ $namespace }}"}[15m])) > 0
           for: 5m
@@ -138,8 +139,9 @@ spec:
             severity: warning
             context: immich
           annotations:
+            dashboard: "https://grafana.infra.rwx.im/d/immich-overview"
             summary: "Immich background jobs are failing"
-            description: "One or more Immich background job failure counters increased in the last 15 minutes. Check the Immich dashboard Jobs panels and server logs for the failing job."
+            description: "One or more Immich background job failure counters increased in the last 15 minutes. Check the Immich dashboard Jobs panels and server logs for the failing job. Dashboard: https://grafana.infra.rwx.im/d/immich-overview"
         {{- if and .Values.server.persistence.library.enabled (not .Values.server.persistence.library.existingClaim) }}
         - alert: ImmichLibraryVolumeAlmostFull
           expr: |
@@ -160,7 +162,8 @@ spec:
             severity: warning
             context: immich
           annotations:
+            dashboard: "https://grafana.infra.rwx.im/d/immich-overview"
             summary: "Immich library volume is almost full"
-            description: "The Immich media library PVC is above the configured usage threshold. Expand it or free space before uploads and transcoding fail."
+            description: "The Immich media library PVC is above the configured usage threshold. Expand it or free space before uploads and transcoding fail. Dashboard: https://grafana.infra.rwx.im/d/immich-overview"
         {{- end }}
 {{- end }}

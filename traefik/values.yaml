@@ -116,21 +116,26 @@ traefik:
               severity: warning
             annotations:
               summary: "Traefik metrics target is down or absent"
-              description: "Prometheus cannot scrape a Traefik metrics target (job=traefik)."
+              description: "Prometheus cannot scrape a Traefik metrics target (job=traefik). Dashboard: https://grafana.infra.rwx.im/d/traefik-red"
+              dashboard: "https://grafana.infra.rwx.im/d/traefik-red"
           - alert: TraefikHigh5xxRate
+            # Group by exported_service: the scrape target's `service` label
+            # ("traefik-metrics") renames Traefik's exporter `service` label to
+            # `exported_service` (see docs/metric-label-contract.md).
             expr: |
-              (
-                sum by (router, service) (
-                  rate(traefik_router_requests_total{code=~"5.."}[5m])
-                )
-                /
-                sum by (router, service) (
+              sum by (router, exported_service) (
+                rate(traefik_router_requests_total{code=~"5.."}[5m])
+              )
+              /
+              clamp_min(
+                sum by (router, exported_service) (
                   rate(traefik_router_requests_total[5m])
-                )
+                ),
+                1e-9
               ) > 0.05
-              and on (router, service)
+              and on (router, exported_service)
               (
-                sum by (router, service) (
+                sum by (router, exported_service) (
                   rate(traefik_router_requests_total[5m])
                 ) > 0.02
               )
@@ -141,18 +146,20 @@ traefik:
             annotations:
               summary: "Traefik 5xx error rate above 5%"
               description: >-
-                Router {{ $labels.router }} (service {{ $labels.service }}) returned
+                Router {{ $labels.router }} (service {{ $labels.exported_service }}) returned
                 {{ $value | humanizePercentage }} 5xx responses over the last 5 minutes.
+                Dashboard: https://grafana.infra.rwx.im/d/traefik-red
+              dashboard: "https://grafana.infra.rwx.im/d/traefik-red"
           - alert: TraefikHighLatencyP95
             expr: |
               histogram_quantile(0.95,
-                sum by (le, router, service) (
+                sum by (le, router, exported_service) (
                   rate(traefik_router_request_duration_seconds_bucket[5m])
                 )
               ) > 1
-              and on (router, service)
+              and on (router, exported_service)
               (
-                sum by (router, service) (
+                sum by (router, exported_service) (
                   rate(traefik_router_requests_total[5m])
                 ) > 0.02
               )
@@ -163,8 +170,10 @@ traefik:
             annotations:
               summary: "Traefik P95 request latency above 1s"
               description: >-
-                Router {{ $labels.router }} (service {{ $labels.service }}) has a
+                Router {{ $labels.router }} (service {{ $labels.exported_service }}) has a
                 P95 request duration of {{ $value | humanize }}s over the last 5 minutes.
+                Dashboard: https://grafana.infra.rwx.im/d/traefik-red
+              dashboard: "https://grafana.infra.rwx.im/d/traefik-red"
 
   ports:
     web:
