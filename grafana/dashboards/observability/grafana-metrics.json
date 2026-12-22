@@ -135,7 +135,8 @@
         }
       ],
       "title": "Active instances",
-      "type": "stat"
+      "type": "stat",
+      "description": "Number of Grafana replicas with up == 1 (job=grafana)."
     },
     {
       "datasource": {
@@ -213,7 +214,8 @@
         }
       ],
       "title": "Dashboard count",
-      "type": "stat"
+      "type": "stat",
+      "description": "Dashboard count from Grafana self-metrics (job=grafana)."
     },
     {
       "datasource": {
@@ -291,7 +293,8 @@
         }
       ],
       "title": "User count",
-      "type": "stat"
+      "type": "stat",
+      "description": "User count from Grafana self-metrics (job=grafana)."
     },
     {
       "datasource": {
@@ -369,7 +372,8 @@
         }
       ],
       "title": "Playlist count",
-      "type": "stat"
+      "type": "stat",
+      "description": "Playlist count from Grafana self-metrics (job=grafana)."
     },
     {
       "datasource": {
@@ -440,7 +444,11 @@
         }
       ],
       "title": "Grafana version",
-      "type": "table"
+      "type": "table",
+      "fieldConfig": {
+        "defaults": {}
+      },
+      "description": "Grafana version from Grafana self-metrics (job=grafana)."
     },
     {
       "datasource": {
@@ -493,7 +501,7 @@
               }
             ]
           },
-          "unit": "short"
+          "unit": "reqps"
         },
         "overrides": [
           {
@@ -553,7 +561,7 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "sum by (status_code) (irate(grafana_http_request_duration_seconds_count[5m]))",
+          "expr": "sum by (status_code) (rate(grafana_http_request_duration_seconds_count[$__rate_interval]))",
           "format": "time_series",
           "intervalFactor": 3,
           "legendFormat": "{{status_code}}",
@@ -563,7 +571,8 @@
         }
       ],
       "title": "http status codes",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "HTTP requests per second handled by Grafana, split by HTTP status code."
     },
     {
       "datasource": {
@@ -616,7 +625,7 @@
               }
             ]
           },
-          "unit": "short"
+          "unit": "reqps"
         },
         "overrides": [
           {
@@ -676,7 +685,7 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "sum(irate(grafana_api_response_status_total[5m]))",
+          "expr": "sum(rate(grafana_api_response_status_total[$__rate_interval]))",
           "format": "time_series",
           "intervalFactor": 4,
           "legendFormat": "api",
@@ -688,7 +697,7 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "sum(irate(grafana_proxy_response_status_total[5m]))",
+          "expr": "sum(rate(grafana_proxy_response_status_total[$__rate_interval]))",
           "format": "time_series",
           "intervalFactor": 4,
           "legendFormat": "proxy",
@@ -700,16 +709,17 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "sum(irate(grafana_page_response_status_total[5m]))",
+          "expr": "sum(rate(grafana_page_response_status_total[$__rate_interval]))",
           "format": "time_series",
           "intervalFactor": 4,
-          "legendFormat": "web",
+          "legendFormat": "page",
           "refId": "C",
           "step": 20
         }
       ],
       "title": "Requests by routing group",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Grafana request rates per second by routing group (API, datasource proxy, page). Uses rate() rather than irate() for smooth trends."
     },
     {
       "datasource": {
@@ -771,7 +781,7 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "sort(topk(8, sum by (handler) (grafana_http_request_duration_seconds_count)))",
+          "expr": "topk(8, sum by (handler) (rate(grafana_http_request_duration_seconds_count[$__rate_interval])))",
           "format": "time_series",
           "instant": true,
           "intervalFactor": 10,
@@ -781,7 +791,13 @@
         }
       ],
       "title": "Most used handlers",
-      "type": "table"
+      "type": "table",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      },
+      "description": "Top 8 Grafana HTTP handlers by request rate (req/s) over the dashboard time range (rate over counter, not cumulative count)."
     },
     {
       "datasource": {
@@ -791,7 +807,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisLabel": "",
@@ -825,12 +841,12 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "red",
                 "value": null
               },
               {
-                "color": "red",
-                "value": 80
+                "color": "green",
+                "value": 1
               }
             ]
           },
@@ -894,7 +910,7 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "sum(grafana_alerting_active_alerts)",
+          "expr": "avg(prometheus_notifications_alertmanagers_discovered) or vector(0)",
           "format": "time_series",
           "intervalFactor": 3,
           "legendFormat": "active alerts",
@@ -902,8 +918,9 @@
           "step": 15
         }
       ],
-      "title": "Grafana active alerts",
-      "type": "timeseries"
+      "title": "Alertmanager endpoints discovered",
+      "type": "timeseries",
+      "description": "Average number of Alertmanager endpoints discovered by Prometheus. 0 (red) means Prometheus cannot deliver alerts to Alertmanager. Replaces Grafana-managed alert count, which is always 0 because alerts are evaluated by Prometheus."
     },
     {
       "datasource": {
@@ -1055,14 +1072,15 @@
         }
       ],
       "title": "Prometheus alerts",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Prometheus alerts from Grafana self-metrics (job=grafana)."
     },
     {
       "datasource": {
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "Aggregated over all Grafana nodes.",
+      "description": "Goroutine count per Grafana pod (left axis) and resident memory in bytes per pod (right axis).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1159,6 +1177,22 @@
                 "value": "decbytes"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byRefId",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
           }
         ]
       },
@@ -1187,10 +1221,10 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "sum(go_goroutines{job=\"grafana\"})",
+          "expr": "sum by (pod) (go_goroutines{job=\"grafana\"})",
           "format": "time_series",
           "intervalFactor": 4,
-          "legendFormat": "go routines",
+          "legendFormat": "{{pod}} goroutines",
           "refId": "A",
           "step": 8,
           "target": "select metric",
@@ -1201,10 +1235,10 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "sum(process_resident_memory_bytes{job=\"grafana\"})",
+          "expr": "sum by (pod) (process_resident_memory_bytes{job=\"grafana\"})",
           "format": "time_series",
           "intervalFactor": 4,
-          "legendFormat": "memory usage",
+          "legendFormat": "{{pod}} RSS",
           "refId": "B",
           "step": 8
         }

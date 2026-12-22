@@ -16,28 +16,20 @@
   "graphTooltip": 1,
   "links": [
     {
-      "asDropdown": false,
-      "icon": "info",
-      "includeVars": false,
-      "keepTime": false,
-      "tags": [],
-      "targetBlank": true,
-      "title": "Grafana Docs",
-      "tooltip": "",
+      "title": "Thanos / Overview",
       "type": "link",
-      "url": "https://grafana.com/docs/grafana/latest/"
+      "url": "/d/0cb8830a6e957978796729870f560cda",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
     },
     {
-      "asDropdown": false,
-      "icon": "info",
-      "includeVars": false,
-      "keepTime": false,
-      "tags": [],
-      "targetBlank": true,
-      "title": "Prometheus Docs",
-      "tooltip": "",
+      "title": "Grafana / Metrics",
       "type": "link",
-      "url": "http://prometheus.io/docs/introduction/overview/"
+      "url": "/d/isFoa0z7k",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
     }
   ],
   "liveNow": false,
@@ -87,14 +79,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
-          "unit": "short"
+          "unit": "ops"
         },
         "overrides": [
           {
@@ -154,18 +142,19 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "sum(irate(prometheus_tsdb_head_samples_appended_total{job=\"prometheus\"}[5m]))",
+          "expr": "sum(rate(prometheus_tsdb_head_samples_appended_total{job=\"prometheus\"}[$__rate_interval]))",
           "format": "time_series",
           "interval": "",
           "intervalFactor": 2,
-          "legendFormat": "samples",
+          "legendFormat": "samples/s",
           "metric": "",
           "refId": "A",
           "step": 20
         }
       ],
       "title": "Samples Appended",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "TSDB head samples ingested per second."
     },
     {
       "datasource": {
@@ -211,10 +200,6 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
@@ -257,7 +242,8 @@
         }
       ],
       "title": "Scrape Duration",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Top 5 scrape durations by job over the selected window."
     },
     {
       "datasource": {
@@ -304,10 +290,6 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
@@ -339,11 +321,11 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "sum(process_resident_memory_bytes{job=\"prometheus\"})",
+          "expr": "sum by (pod) (process_resident_memory_bytes{job=\"prometheus\"})",
           "format": "time_series",
           "interval": "",
           "intervalFactor": 2,
-          "legendFormat": "p8s process resident memory",
+          "legendFormat": "{{pod}} RSS",
           "refId": "D",
           "step": 20
         },
@@ -352,16 +334,17 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "process_virtual_memory_bytes{job=\"prometheus\"}",
+          "expr": "sum by (pod) (process_virtual_memory_bytes{job=\"prometheus\"})",
           "format": "time_series",
           "intervalFactor": 2,
-          "legendFormat": "virtual memory",
+          "legendFormat": "{{pod}} virtual",
           "refId": "C",
           "step": 20
         }
       ],
       "title": "Memory Profile",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Resident memory (RSS) and virtual memory per Prometheus replica in bytes."
     },
     {
       "datasource": {
@@ -387,20 +370,16 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "rgba(50, 172, 45, 0.97)",
+                "color": "green",
                 "value": null
               },
               {
-                "color": "rgba(237, 129, 40, 0.89)",
-                "value": 0.1
-              },
-              {
-                "color": "rgba(245, 54, 54, 0.9)",
+                "color": "red",
                 "value": 1
               }
             ]
           },
-          "unit": "none"
+          "unit": "short"
         }
       },
       "gridPos": {
@@ -433,16 +412,17 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "prometheus_tsdb_wal_corruptions_total{job=\"prometheus\"}",
+          "expr": "sum(increase(prometheus_tsdb_wal_corruptions_total{job=\"prometheus\"}[$__rate_interval])) or vector(0)",
           "format": "time_series",
           "intervalFactor": 2,
-          "legendFormat": "",
+          "legendFormat": "corruptions",
           "refId": "A",
           "step": 60
         }
       ],
       "title": "WAL Corruptions",
-      "type": "stat"
+      "type": "stat",
+      "description": "WAL corruptions observed in the selected time window. Must stay 0 (green); red at >= 1."
     },
     {
       "datasource": {
@@ -488,15 +468,29 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
           "unit": "short"
-        }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRefId",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "short"
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 6,
@@ -523,11 +517,11 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "sum(prometheus_tsdb_head_active_appenders{job=\"prometheus\"})",
+          "expr": "sum by (pod) (prometheus_tsdb_head_active_appenders{job=\"prometheus\"})",
           "format": "time_series",
           "interval": "",
           "intervalFactor": 2,
-          "legendFormat": "active_appenders",
+          "legendFormat": "{{pod}} appenders",
           "metric": "",
           "refId": "A",
           "step": 20
@@ -537,17 +531,18 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "sum(process_open_fds{job=\"prometheus\"})",
+          "expr": "sum by (pod) (process_open_fds{job=\"prometheus\"})",
           "format": "time_series",
           "interval": "",
           "intervalFactor": 2,
-          "legendFormat": "open_fds",
+          "legendFormat": "{{pod}} open fds",
           "refId": "B",
           "step": 20
         }
       ],
       "title": "Active Appenders",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Active TSDB head appenders (left axis) and open file descriptors (right axis) per replica."
     },
     {
       "datasource": {
@@ -593,10 +588,6 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
@@ -669,7 +660,8 @@
         }
       ],
       "title": "Blocks Loaded",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Prometheus TSDB blocks loaded per replica."
     },
     {
       "datasource": {
@@ -715,10 +707,6 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
@@ -760,7 +748,8 @@
         }
       ],
       "title": "Head Chunks",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Prometheus TSDB head chunks per replica."
     },
     {
       "datasource": {
@@ -807,14 +796,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
-          "unit": "short"
+          "unit": "s"
         },
         "overrides": [
           {
@@ -826,6 +811,22 @@
               {
                 "id": "unit",
                 "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRefId",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "ops"
               }
             ]
           }
@@ -856,10 +857,10 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "prometheus_tsdb_head_gc_duration_seconds{job=\"prometheus\",quantile=\"0.99\"}",
+          "expr": "sum(rate(prometheus_tsdb_head_gc_duration_seconds_sum{job=\"prometheus\"}[$__rate_interval])) / clamp_min(sum(rate(prometheus_tsdb_head_gc_duration_seconds_count{job=\"prometheus\"}[$__rate_interval])), 1e-9)",
           "format": "time_series",
           "intervalFactor": 2,
-          "legendFormat": "duration-p99",
+          "legendFormat": "avg GC duration",
           "refId": "A",
           "step": 20
         },
@@ -868,16 +869,17 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "irate(prometheus_tsdb_head_gc_duration_seconds_count{job=\"prometheus\"}[5m])",
+          "expr": "sum(rate(prometheus_tsdb_head_gc_duration_seconds_count{job=\"prometheus\"}[$__rate_interval]))",
           "format": "time_series",
           "intervalFactor": 2,
-          "legendFormat": "collections",
+          "legendFormat": "collections/s",
           "refId": "B",
           "step": 20
         }
       ],
       "title": "Head Block GC Activity",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Average head-block garbage collection duration in seconds (left axis) and GC runs per second (right axis). Summary quantiles are not exported by this Prometheus version."
     },
     {
       "datasource": {
@@ -924,14 +926,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
-          "unit": "short"
+          "unit": "s"
         },
         "overrides": [
           {
@@ -943,6 +941,54 @@
               {
                 "id": "unit",
                 "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRefId",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "ops"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRefId",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "ops"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRefId",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "ops"
               }
             ]
           }
@@ -973,11 +1019,11 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "histogram_quantile(0.99, sum(rate(prometheus_tsdb_compaction_duration_bucket{job=\"prometheus\"}[5m])) by (le))",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(prometheus_tsdb_compaction_duration_seconds_bucket{job=\"prometheus\"}[$__rate_interval]))) and on() (sum(rate(prometheus_tsdb_compaction_duration_seconds_count{job=\"prometheus\"}[$__rate_interval])) > 0)",
           "format": "time_series",
           "interval": "",
           "intervalFactor": 2,
-          "legendFormat": "duration-{{p99}}",
+          "legendFormat": "p99 duration",
           "refId": "A",
           "step": 20
         },
@@ -986,10 +1032,10 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "irate(prometheus_tsdb_compactions_total{job=\"prometheus\"}[5m])",
+          "expr": "sum(rate(prometheus_tsdb_compactions_total{job=\"prometheus\"}[$__rate_interval]))",
           "format": "time_series",
           "intervalFactor": 2,
-          "legendFormat": "compactions",
+          "legendFormat": "compactions/s",
           "refId": "B",
           "step": 20
         },
@@ -998,10 +1044,10 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "irate(prometheus_tsdb_compactions_failed_total{job=\"prometheus\"}[5m])",
+          "expr": "sum(rate(prometheus_tsdb_compactions_failed_total{job=\"prometheus\"}[$__rate_interval]))",
           "format": "time_series",
           "intervalFactor": 2,
-          "legendFormat": "failed",
+          "legendFormat": "failed/s",
           "refId": "C",
           "step": 20
         },
@@ -1010,16 +1056,17 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "irate(prometheus_tsdb_compactions_triggered_total{job=\"prometheus\"}[5m])",
+          "expr": "sum(rate(prometheus_tsdb_compactions_triggered_total{job=\"prometheus\"}[$__rate_interval]))",
           "format": "time_series",
           "intervalFactor": 2,
-          "legendFormat": "triggered",
+          "legendFormat": "triggered/s",
           "refId": "D",
           "step": 20
         }
       ],
       "title": "Compaction Activity",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "TSDB compaction p99 duration in seconds (left axis) and compaction rates per second (right axis). Uses prometheus_tsdb_compaction_duration_seconds_bucket."
     },
     {
       "datasource": {
@@ -1065,14 +1112,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
-          "unit": "short"
+          "unit": "ops"
         }
       },
       "gridPos": {
@@ -1121,7 +1164,8 @@
         }
       ],
       "title": "Reload Count",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Config reload and reload failure rates per second."
     },
     {
       "datasource": {
@@ -1167,14 +1211,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
-          "unit": "short"
+          "unit": "s"
         }
       },
       "gridPos": {
@@ -1211,7 +1251,8 @@
         }
       ],
       "title": "Query Durations",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Prometheus query engine p99 duration in seconds by query slice."
     },
     {
       "datasource": {
@@ -1257,10 +1298,6 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
@@ -1302,7 +1339,8 @@
         }
       ],
       "title": "Rule Group Eval Duration",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Max rule group evaluation duration quantiles in seconds across groups."
     },
     {
       "datasource": {
@@ -1348,14 +1386,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
-          "unit": "short"
+          "unit": "ops"
         }
       },
       "gridPos": {
@@ -1404,7 +1438,8 @@
         }
       ],
       "title": "Rule Group Eval Activity",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Rule group evaluation iterations and missed iterations per second."
     }
   ],
   "preload": false,
