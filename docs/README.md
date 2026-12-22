@@ -10,6 +10,7 @@ owned by a single Helm chart README.
 | [Vector access-log pipeline](vector-access-log-pipeline.md) | OTLP routing, the VRL normalization contract, data-quality rules, disk buffering, and pipeline health alerts |
 | [Grafana monitoring](grafana-monitoring.md) | Folder-organized dashboards (observability, platform, networking, data, home), datasources, and alert rules |
 | [Metric label contract](metric-label-contract.md) | Reserved platform labels, avoiding exporter collisions, relabeling rules, and dashboard conventions for Prometheus/Thanos/Grafana |
+| [Platform baseline alert rules](../monitoring/prometheus/rules/README.md) | Production-only PrometheusRules for alerting pipeline liveness, Longhorn, cert-manager, PostgreSQL, Argo CD, Prometheus/Thanos, Redis, and NATS |
 | [Vector and VRL best practices](vector-vrl-best-practices.md) | Knowledge base from official docs, production articles, success stories, and VRL optimization/refactoring research for maintainable/performant VRL and Vector configuration |
 
 ```mermaid

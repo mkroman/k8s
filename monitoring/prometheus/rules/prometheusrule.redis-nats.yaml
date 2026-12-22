@@ -1,0 +1,88 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: redis-nats-baseline
+  labels:
+    app.kubernetes.io/name: data-services
+spec:
+  groups:
+    - name: redis-baseline
+      rules:
+        - alert: RedisTargetDown
+          expr: up{job="redis-metrics"} == 0 or absent(up{job="redis-metrics"})
+          for: 5m
+          labels:
+            severity: warning
+            context: redis
+          annotations:
+            summary: "Redis metrics target is down or absent"
+            description: >-
+              Prometheus cannot scrape the Redis exporter (job=redis-metrics). Check
+              redis-master-0 and redis-exporter pods in rwx-redis-prod. Dashboard: https://grafana.infra.rwx.im/d/R7HGKm27z
+            dashboard: "https://grafana.infra.rwx.im/d/R7HGKm27z"
+        - alert: RedisEvictingKeys
+          expr: sum(increase(redis_evicted_keys_total[15m])) > 0
+          for: 15m
+          labels:
+            severity: warning
+            context: redis
+          annotations:
+            summary: "Redis is evicting keys"
+            description: >-
+              Redis evicted keys over the last 15 minutes, indicating memory pressure
+              at maxmemory. Check Redis memory usage and maxmemory policy.
+              Dashboard: https://grafana.infra.rwx.im/d/R7HGKm27z
+            dashboard: "https://grafana.infra.rwx.im/d/R7HGKm27z"
+        - alert: RedisRejectingConnections
+          expr: sum(increase(redis_rejected_connections_total[15m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+            context: redis
+          annotations:
+            summary: "Redis is rejecting client connections"
+            description: >-
+              Redis rejected connections in the last 15 minutes (maxclients reached
+              or memory limit hit). Check connected clients and maxmemory settings.
+              Dashboard: https://grafana.infra.rwx.im/d/R7HGKm27z
+            dashboard: "https://grafana.infra.rwx.im/d/R7HGKm27z"
+    - name: nats-baseline
+      rules:
+        - alert: NATSTargetDown
+          expr: up{job="nats/nats"} == 0 or absent(up{job="nats/nats"})
+          for: 5m
+          labels:
+            severity: warning
+            context: nats
+          annotations:
+            summary: "NATS metrics target is down or absent"
+            description: >-
+              Prometheus cannot scrape NATS prometheus-nats-exporter (job=nats/nats).
+              Check NATS pods and the exporter in namespace nats. Dashboard: https://grafana.infra.rwx.im/d/dear6lohh2s5cb
+            dashboard: "https://grafana.infra.rwx.im/d/dear6lohh2s5cb"
+        - alert: NATSSlowConsumers
+          expr: sum(increase(nats_varz_slow_consumers[15m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+            context: nats
+          annotations:
+            summary: "NATS slow consumer events are occurring"
+            description: >-
+              NATS slow-consumer counters increased over the last 15 minutes.
+              Subscribers are falling behind and messages may be dropped. Check
+              JetStream consumer lag and subscriber health. Dashboard: https://grafana.infra.rwx.im/d/dear6lohh2s5cb
+            dashboard: "https://grafana.infra.rwx.im/d/dear6lohh2s5cb"
+        - alert: NATSJetStreamStorageHigh
+          expr: sum(nats_varz_jetstream_stats_storage) / clamp_min(sum(nats_varz_jetstream_config_max_storage), 1) > 0.85
+          for: 15m
+          labels:
+            severity: warning
+            context: nats
+          annotations:
+            summary: "NATS JetStream storage is over 85%"
+            description: >-
+              JetStream storage utilization exceeds 85% (JetStream dashboard red
+              threshold is 90%). Streams at limits will start shedding or capping
+              messages. Dashboard: https://grafana.infra.rwx.im/d/yQUo5l17k
+            dashboard: "https://grafana.infra.rwx.im/d/yQUo5l17k"

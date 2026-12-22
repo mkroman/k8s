@@ -1,0 +1,51 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: argocd-baseline
+  labels:
+    app.kubernetes.io/name: argocd
+spec:
+  groups:
+    - name: argocd-baseline
+      rules:
+        # argocd_app_info has one series per Application carrying current
+        # health_status/sync_status labels (namespace="argocd" is the CR
+        # namespace on argocd_app_info).
+        - alert: ArgoCDApplicationDegraded
+          expr: argocd_app_info{health_status="Degraded"} == 1
+          for: 15m
+          labels:
+            severity: warning
+            context: argocd
+          annotations:
+            summary: "Argo CD Application {{ $labels.name }} is Degraded"
+            description: >-
+              Application {{ $labels.name }} (destination namespace
+              {{ $labels.dest_namespace }}) has been Degraded for 15 minutes. Check
+              workload pods and Argo CD resource tree. Dashboard: https://grafana.infra.rwx.im/d/LCAgc9rWz
+            dashboard: "https://grafana.infra.rwx.im/d/LCAgc9rWz"
+        - alert: ArgoCDApplicationOutOfSync
+          expr: argocd_app_info{sync_status="OutOfSync"} == 1
+          for: 6h
+          labels:
+            severity: warning
+            context: argocd
+          annotations:
+            summary: "Argo CD Application {{ $labels.name }} is OutOfSync"
+            description: >-
+              Application {{ $labels.name }} has been OutOfSync for 6 hours. Review
+              whether a sync is needed or a diff is expected. Dashboard: https://grafana.infra.rwx.im/d/LCAgc9rWz
+            dashboard: "https://grafana.infra.rwx.im/d/LCAgc9rWz"
+        - alert: ArgoCDComponentTargetDown
+          expr: up{job=~"argocd-metrics|argocd-server-metrics|argocd-repo-server|argocd-applicationset-controller"} == 0
+          for: 10m
+          labels:
+            severity: warning
+            context: argocd
+          annotations:
+            summary: "Argo CD metrics target is down ({{ $labels.job }})"
+            description: >-
+              Prometheus cannot scrape Argo CD component (job={{ $labels.job }},
+              pod={{ $labels.pod }}). Check the Argo CD component pod in namespace
+              argocd. Dashboard: https://grafana.infra.rwx.im/d/LCAgc9rWz
+            dashboard: "https://grafana.infra.rwx.im/d/LCAgc9rWz"

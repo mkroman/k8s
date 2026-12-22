@@ -1,0 +1,85 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: prometheus-thanos-baseline
+  labels:
+    app.kubernetes.io/name: prometheus
+spec:
+  groups:
+    - name: prometheus-thanos-baseline
+      rules:
+        - alert: PrometheusTargetDown
+          expr: up{job="prometheus"} == 0 or absent(up{job="prometheus"})
+          for: 5m
+          labels:
+            severity: critical
+            context: prometheus
+          annotations:
+            summary: "Prometheus metrics target is down or absent"
+            description: >-
+              A Prometheus replica is unreachable (or all Prometheus targets are
+              absent from scrape discovery). Check StatefulSet pods and alert
+              evaluation. Dashboard: https://grafana.infra.rwx.im/d/UDdpyzz7z
+            dashboard: "https://grafana.infra.rwx.im/d/UDdpyzz7z"
+        - alert: PrometheusWALCorruption
+          expr: increase(prometheus_tsdb_wal_corruptions_total{job="prometheus"}[15m]) > 0
+          for: 5m
+          labels:
+            severity: critical
+            context: prometheus
+          annotations:
+            summary: "Prometheus TSDB WAL corruption detected"
+            description: >-
+              prometheus_tsdb_wal_corruptions_total increased on a Prometheus
+              replica. Check logs and storage health immediately. Dashboard: https://grafana.infra.rwx.im/d/UDdpyzz7z
+            dashboard: "https://grafana.infra.rwx.im/d/UDdpyzz7z"
+        - alert: PrometheusRuleEvaluationsFailing
+          expr: increase(prometheus_rule_evaluation_failures_total{job="prometheus"}[15m]) > 0
+          for: 15m
+          labels:
+            severity: warning
+            context: prometheus
+          annotations:
+            summary: "Prometheus rule evaluations are failing"
+            description: >-
+              Alerting/recording rule evaluations failed over the last 15 minutes
+              (can leave alerts silently unevaluated). Check rule group status and
+              Prometheus logs. Dashboard: https://grafana.infra.rwx.im/d/UDdpyzz7z
+            dashboard: "https://grafana.infra.rwx.im/d/UDdpyzz7z"
+        - alert: PrometheusCompactionFailing
+          expr: increase(prometheus_tsdb_compactions_failed_total{job="prometheus"}[15m]) > 0
+          for: 15m
+          labels:
+            severity: warning
+            context: prometheus
+          annotations:
+            summary: "Prometheus TSDB compactions are failing"
+            description: >-
+              TSDB compactions failed in the last 15 minutes. Uncompacted head blocks
+              increase memory usage and query latency. Dashboard: https://grafana.infra.rwx.im/d/UDdpyzz7z
+            dashboard: "https://grafana.infra.rwx.im/d/UDdpyzz7z"
+        - alert: ThanosTargetDown
+          expr: up{job=~"thanos-compact|thanos-query|thanos-sidecar|thanos-store"} == 0
+          for: 10m
+          labels:
+            severity: warning
+            context: thanos
+          annotations:
+            summary: "Thanos component target is down ({{ $labels.job }})"
+            description: >-
+              Prometheus cannot scrape a Thanos component (job={{ $labels.job }}).
+              Check Thanos pods in namespace monitoring. Dashboard: https://grafana.infra.rwx.im/d/0cb8830a6e957978796729870f560cda
+            dashboard: "https://grafana.infra.rwx.im/d/0cb8830a6e957978796729870f560cda"
+        - alert: ThanosCompactorFailing
+          expr: increase(thanos_compact_group_compactions_failures_total[15m]) > 0
+          for: 15m
+          labels:
+            severity: warning
+            context: thanos
+          annotations:
+            summary: "Thanos compactor compaction groups are failing"
+            description: >-
+              Thanos compaction group failures increased over the last 15 minutes.
+              Backlog in compaction degrades query performance over older blocks.
+              Dashboard: https://grafana.infra.rwx.im/d/0cb8830a6e957978796729870f560cda
+            dashboard: "https://grafana.infra.rwx.im/d/0cb8830a6e957978796729870f560cda"

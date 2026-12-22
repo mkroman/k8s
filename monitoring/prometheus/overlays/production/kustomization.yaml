@@ -6,6 +6,7 @@ namespace: monitoring
 resources:
   - ../../base
   - ../../scrape
+  - ../../rules
 
 patches:
   # Add the production-only features on top of the minimal base. Omitting a
