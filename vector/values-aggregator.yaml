@@ -83,6 +83,8 @@ vector:
           description: >-
             Prometheus cannot find a healthy target for one of the Vector jobs
             (vector-agent or vector-aggregator).
+            Dashboard: https://grafana.infra.rwx.im/d/vector-log-pipeline
+          dashboard: "https://grafana.infra.rwx.im/d/vector-log-pipeline"
 
       - alert: VectorComponentErrors
         expr: |
@@ -101,6 +103,8 @@ vector:
             satisfy this hold; check discarded-event and normalization alerts for
             isolated loss. Check the Vector logs and Quickwit endpoint before the
             disk buffer fills.
+            Dashboard: https://grafana.infra.rwx.im/d/vector-log-pipeline
+          dashboard: "https://grafana.infra.rwx.im/d/vector-log-pipeline"
 
       - alert: VectorEventsDiscarded
         expr: |
@@ -116,6 +120,8 @@ vector:
           description: >-
             {{ $labels.job }} component {{ $labels.component_id }} discarded events
             unintentionally. Inspect transform errors and buffer configuration.
+            Dashboard: https://grafana.infra.rwx.im/d/vector-log-pipeline
+          dashboard: "https://grafana.infra.rwx.im/d/vector-log-pipeline"
 
       - alert: TraefikAccessLogNormalizationDiscarded
         expr: |
@@ -133,6 +139,8 @@ vector:
           description: >-
             The Traefik access-log normalizer aborted on malformed or incomplete
             OTLP records. Inspect the field contract and the component logs.
+            Dashboard: https://grafana.infra.rwx.im/d/vector-log-pipeline
+          dashboard: "https://grafana.infra.rwx.im/d/vector-log-pipeline"
 
       - alert: VectorBufferNearFull
         expr: |
@@ -155,6 +163,8 @@ vector:
             {{ $labels.job }} buffer {{ $labels.buffer_id }} is
             {{ $value | humanizePercentage }} full. The sink is stalled or slower
             than its inputs. Investigate before the buffer blocks backpressure.
+            Dashboard: https://grafana.infra.rwx.im/d/vector-log-pipeline
+          dashboard: "https://grafana.infra.rwx.im/d/vector-log-pipeline"
 
       - alert: VectorBufferCritical
         expr: |
@@ -177,6 +187,8 @@ vector:
             {{ $labels.job }} buffer {{ $labels.buffer_id }} is
             {{ $value | humanizePercentage }} full. New events will block or be
             dropped once the buffer fills.
+            Dashboard: https://grafana.infra.rwx.im/d/vector-log-pipeline
+          dashboard: "https://grafana.infra.rwx.im/d/vector-log-pipeline"
 
       - alert: TraefikAccessLogPipelineStalled
         expr: |
@@ -207,6 +219,8 @@ vector:
             quickwit_traefik_access_logs sink has not sent any events for
             10 minutes. Check the dedicated OTLP source, normalizer, sink errors,
             and buffer. A missing metric is treated as zero.
+            Dashboard: https://grafana.infra.rwx.im/d/vector-log-pipeline
+          dashboard: "https://grafana.infra.rwx.im/d/vector-log-pipeline"
 
       - alert: QuickwitAccessLogIndexErrors
         expr: |
@@ -226,6 +240,8 @@ vector:
             Index {{ $labels.index }} processed documents with status
             {{ $labels.docs_processed_status }}. The Vector contract and Quickwit
             mapping have drifted.
+            Dashboard: https://grafana.infra.rwx.im/d/vector-log-pipeline
+          dashboard: "https://grafana.infra.rwx.im/d/vector-log-pipeline"
 
       - alert: QuickwitAccessLogIndexStalled
         expr: |
@@ -260,6 +276,8 @@ vector:
             (2-minute rate window plus 8-minute hold). This confirms parsing/mapping,
             not split publication/searchability; check ingest connectivity, ingester
             health, and Quickwit logs. A missing series is treated as zero.
+            Dashboard: https://grafana.infra.rwx.im/d/vector-log-pipeline
+          dashboard: "https://grafana.infra.rwx.im/d/vector-log-pipeline"
 
       - alert: QuickwitDown
         expr: up{job="quickwit"} == 0 or absent(up{job="quickwit"})
@@ -269,8 +287,8 @@ vector:
           severity: warning
         annotations:
           summary: "Quickwit metrics target is down or absent"
-          description: "Prometheus cannot find a healthy target for job=quickwit."
-
+          description: "Prometheus cannot find a healthy target for job=quickwit. Dashboard: https://grafana.infra.rwx.im/d/vector-log-pipeline"
+          dashboard: "https://grafana.infra.rwx.im/d/vector-log-pipeline"
   livenessProbe:
     grpc:
       port: 8686

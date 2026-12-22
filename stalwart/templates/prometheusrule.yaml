@@ -34,7 +34,7 @@ spec:
             description: "Messages are accumulating in the Stalwart outbound queue. Check delivery errors, DNS, port 25, and relay configuration."
         {{- end }}
         - alert: StalwartPodNotReady
-          expr: kube_pod_status_ready{namespace="{{ .Release.Namespace }}",pod=~"{{ include "stalwart.fullname" . }}-[0-9]+",condition="true"} == 0
+          expr: kube_pod_status_ready{exported_namespace="{{ .Release.Namespace }}",exported_pod=~"{{ include "stalwart.fullname" . }}-[0-9]+",condition="true"} == 0
           for: 2m
           labels:
             severity: critical
@@ -43,7 +43,7 @@ spec:
             summary: "Stalwart pod is not Ready"
             description: "The Stalwart pod has been not Ready for two minutes. Check pod events, startup logs, PVC attachment, and resources."
         - alert: StalwartPodRestarting
-          expr: increase(kube_pod_container_status_restarts_total{namespace="{{ .Release.Namespace }}",pod=~"{{ include "stalwart.fullname" . }}-[0-9]+"}[15m]) > 0
+          expr: increase(kube_pod_container_status_restarts_total{exported_namespace="{{ .Release.Namespace }}",exported_pod=~"{{ include "stalwart.fullname" . }}-[0-9]+"}[15m]) > 0
           for: 1m
           labels:
             severity: warning
@@ -52,7 +52,7 @@ spec:
             summary: "Stalwart container restarted"
             description: "The Stalwart container restarted in the last 15 minutes. Check the previous logs, liveness failures, OOM kills, and the RocksDB LOCK state."
         - alert: StalwartImagePullBackOff
-          expr: kube_pod_container_status_waiting_reason{namespace="{{ .Release.Namespace }}",pod=~"{{ include "stalwart.fullname" . }}-[0-9]+",reason=~"ImagePullBackOff|ErrImagePull"} > 0
+          expr: kube_pod_container_status_waiting_reason{exported_namespace="{{ .Release.Namespace }}",exported_pod=~"{{ include "stalwart.fullname" . }}-[0-9]+",reason=~"ImagePullBackOff|ErrImagePull"} > 0
           for: 2m
           labels:
             severity: critical
@@ -77,18 +77,19 @@ spec:
         {{- end }}
         {{- if and .Values.certificate.enabled .Values.certificate.create }}
         - alert: StalwartCertificateExpiringSoon
-          expr: certmanager_certificate_expiration_timestamp_seconds{namespace="{{ .Release.Namespace }}",name="{{ include "stalwart.fullname" . }}"} - time() < {{ mul (int .Values.metrics.prometheusRule.certificateExpiryDays) 86400 }}
+          expr: certmanager_certificate_expiration_timestamp_seconds{exported_namespace="{{ .Release.Namespace }}",name="{{ include "stalwart.fullname" . }}"} - time() < {{ mul (int .Values.metrics.prometheusRule.certificateExpiryDays) 86400 }}
           for: 1h
           labels:
             severity: warning
             context: stalwart
           annotations:
             summary: "Stalwart TLS certificate expires soon"
-            description: "The cert-manager Certificate for Stalwart expires within the configured number of days. Check the issuer and renewal status."
+            description: "The cert-manager Certificate for Stalwart expires within the configured number of days. Check the issuer and renewal status. Dashboard: https://grafana.infra.rwx.im/d/cert-manager-overview"
+            dashboard: "https://grafana.infra.rwx.im/d/cert-manager-overview"
         {{- end }}
         {{- if .Values.certificate.reload.enabled }}
         - alert: StalwartCertificateReloadFailed
-          expr: kube_job_status_failed{namespace="{{ .Release.Namespace }}",job_name=~"{{ include "stalwart.fullname" . }}-reload-tls-.*"} > 0
+          expr: kube_job_status_failed{exported_namespace="{{ .Release.Namespace }}",job_name=~"{{ include "stalwart.fullname" . }}-reload-tls-.*"} > 0
           for: 5m
           labels:
             severity: warning

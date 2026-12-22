@@ -120,6 +120,8 @@ quickwit:
             The Quickwit index '{{ $labels.index }}' has experienced a sustained indexing throughput
             of over 100 docs/sec for more than 30 minutes.  Current rate is {{ $value | humanize }}
             docs/sec.
+            Dashboard: https://grafana.infra.rwx.im/d/quickwit-indexers
+          dashboard: "https://grafana.infra.rwx.im/d/quickwit-indexers"
 
   # Create the managed log indexes with explicit mappings and retention.
   # Quickwit's OTLP trace/log indexes are auto-created by Quickwit itself and

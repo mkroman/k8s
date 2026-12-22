@@ -246,6 +246,21 @@ Alerts are PrometheusRules selected by the repository's
 Alertmanager. Grafana dashboards visualize the underlying metrics; they do not
 own alert evaluation.
 
+Label conventions that alert selectors must respect (see
+[Metric label contract](metric-label-contract.md)):
+
+- **kube-state-metrics (`kube_*` resource metrics):** the scrape target owns
+  `namespace` (`monitoring`), `pod`, and `container`; the monitored object is
+  `exported_namespace`, `exported_pod`, and `exported_container`.
+- **cert-manager (`certmanager_certificate_*`):** `namespace` is the cert-manager
+  target namespace; the Certificate's namespace is `exported_namespace`.
+- **kubelet (`kubelet_volume_stats_*`) and `up`:** `namespace` is the real target
+  namespace.
+- Rules backed by a Grafana dashboard carry a `dashboard` annotation with the
+  dashboard URL (`https://grafana.infra.rwx.im/d/<uid>`) and include that URL in
+  their `description` so Alertmanager's ntfy template displays a clickable link
+  (ntfy's built-in `alertmanager` template renders `summary` and `description`).
+
 ### Traefik rules
 
 Defined in [`traefik/values.yaml`](../traefik/values.yaml) under
@@ -254,8 +269,13 @@ Defined in [`traefik/values.yaml`](../traefik/values.yaml) under
 | Alert | Condition | For |
 | --- | --- | --- |
 | `TraefikDown` | `up{job="traefik"} == 0 or absent(...)` | 5m |
-| `TraefikHigh5xxRate` | Per router/service, 5xx ratio > 5% and total request rate > 0.02 req/s | 10m |
-| `TraefikHighLatencyP95` | Per router/service, P95 request duration > 1s and total request rate > 0.02 req/s | 10m |
+| `TraefikHigh5xxRate` | Per `(router, exported_service)`, 5xx ratio > 5% and total request rate > 0.02 req/s | 10m |
+| `TraefikHighLatencyP95` | Per `(router, exported_service)`, P95 request duration > 1s and total request rate > 0.02 req/s | 10m |
+
+Per-route rules group by `exported_service` (Traefik's backend service) rather
+than `service`, because the scrape target sets `service="traefik-metrics"` and
+renames the exporter's label to `exported_service`. All three link to the
+`Traefik / Overview` dashboard via `dashboard` annotations.
 
 The minimum traffic condition prevents a single failed request from producing
 a 100% error-rate or latency alert. Thresholds are tuning candidates after the
@@ -320,10 +340,16 @@ series through `exported_namespace`/`exported_pod`.
 Defined in [`immich/templates/prometheusrule.yaml`](../immich/templates/prometheusrule.yaml)
 and controlled by `metrics.prometheusRule` in
 [`immich/values.yaml`](../immich/values.yaml). They render when metrics,
-ServiceMonitor, and PrometheusRule are enabled. HTTP alerts target the
-`metrics-api` endpoint and require at least 0.02 req/s so a single request
-cannot produce a 100% error-rate alert. Kube-state selectors use
-`exported_namespace`/`exported_pod`; PVC usage uses the kubelet labels.
+ServiceMonitor, and PrometheusRule are enabled. HTTP alerts use **Traefik
+ingress metrics** (`traefik_router_*` filtered by
+`exported_service=~"<namespace>-.*immich.*"`, matching the dashboard's Ingress
+row) because the deployed Immich build's `/metrics` endpoints emit `system_*`,
+`immich_jobs_*_{success,skipped}_total`, and `immich_queues_*` rather than
+`http_server_request_duration_*`. HTTP alerts require at least 0.02 req/s so a
+single request cannot produce a 100% error-rate or P95 alert. Kube-state
+selectors use `exported_namespace`/`exported_pod`; PVC usage uses the kubelet
+labels. All rules carry a `dashboard` annotation for `Immich / Overview`
+(`/d/immich-overview`).
 
 | Alert | Condition | For |
 | --- | --- | --- |
@@ -331,9 +357,9 @@ cannot produce a 100% error-rate alert. Kube-state selectors use
 | `ImmichNoAvailableReplicas` | Server (and machine-learning, when enabled) Deployment has 0 available replicas | 5m |
 | `ImmichPodNotReady` | A server or machine-learning pod reports Ready condition 0 | 2m |
 | `ImmichContainerRestarting` | Server or machine-learning container restart increase > 0 in 15m | 1m |
-| `ImmichHigh5xxRate` | API 5xx ratio > 5% with total traffic > 0.02 req/s | 10m |
-| `ImmichHighLatencyP95` | API P95 request duration > 5s with total traffic > 0.02 req/s | 10m |
-| `ImmichJobFailures` | Any `immich_jobs_*_failed_total` counter increases over 15m | 5m |
+| `ImmichHigh5xxRate` | Traefik ingress 5xx ratio to Immich > 5% with total traffic > 0.02 req/s | 10m |
+| `ImmichHighLatencyP95` | Traefik ingress P95 latency to Immich > 5s with total traffic > 0.02 req/s | 10m |
+| `ImmichJobFailures` | Any `immich_jobs_*_failed_total` counter increases over 15m (counter appears when failures occur) | 5m |
 | `ImmichLibraryVolumeAlmostFull` | Chart-managed library PVC usage > 0.85 (configurable) | 15m |
 
 ## Dashboard validation
