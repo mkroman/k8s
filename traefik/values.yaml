@@ -151,6 +151,10 @@ traefik:
                 Dashboard: https://grafana.infra.rwx.im/d/traefik-red
               dashboard: "https://grafana.infra.rwx.im/d/traefik-red"
           - alert: TraefikHighLatencyP95
+            # Higher traffic guard than TraefikHigh5xxRate: low-traffic apps
+            # can legitimately take 1-2s on large index-page requests or when
+            # the app refreshes its cache. 0.2 req/s (~12 req/min) keeps the
+            # alert focused on actively used routes; 5xx stays at 0.02 req/s.
             expr: |
               histogram_quantile(0.95,
                 sum by (le, router, exported_service) (
@@ -161,7 +165,7 @@ traefik:
               (
                 sum by (router, exported_service) (
                   rate(traefik_router_requests_total[5m])
-                ) > 0.02
+                ) > 0.2
               )
             for: 10m
             labels:

@@ -1248,7 +1248,7 @@
       ],
       "title": "Traefik P95 latency",
       "type": "stat",
-      "description": "Cluster-wide P95 Traefik router request duration in seconds across routers with traffic returned. Yellow 0.5s, red 1s aligns with TraefikHighLatencyP95, which evaluates per route with a traffic guard (currently firing for the low-traffic magistr route \u2014 see Traefik / Overview)."
+      "description": "Cluster-wide P95 Traefik router request duration in seconds across routers with traffic returned. Yellow 0.5s, red 1s aligns with TraefikHighLatencyP95, which evaluates per route with a 0.2 req/s traffic guard so low-traffic apps whose index-page or cache-refresh requests can legitimately take 1-2s do not trigger it (see Traefik / Overview for per-route detail)."
     },
     {
       "datasource": {

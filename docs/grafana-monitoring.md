@@ -323,7 +323,7 @@ Defined in [`traefik/values.yaml`](../traefik/values.yaml) under
 | --- | --- | --- |
 | `TraefikDown` | `up{job="traefik"} == 0 or absent(...)` | 5m |
 | `TraefikHigh5xxRate` | Per `(router, exported_service)`, 5xx ratio > 5% and total request rate > 0.02 req/s | 10m |
-| `TraefikHighLatencyP95` | Per `(router, exported_service)`, P95 request duration > 1s and total request rate > 0.02 req/s | 10m |
+| `TraefikHighLatencyP95` | Per `(router, exported_service)`, P95 request duration > 1s and total request rate > 0.2 req/s | 10m |
 
 Per-route rules group by `exported_service` (Traefik's backend service) rather
 than `service`, because the scrape target sets `service="traefik-metrics"` and
@@ -331,9 +331,15 @@ renames the exporter's label to `exported_service`. All three link to the
 `Traefik / Overview` dashboard via `dashboard` annotations.
 
 The minimum traffic condition prevents a single failed request from producing
-a 100% error-rate or latency alert. Thresholds are tuning candidates after the
-first baseline period; the expressions intentionally stay per-route so one
-failing application does not hide behind healthy traffic.
+a 100% error-rate or latency alert. The latency guard is higher
+(`0.2 req/s`, ~12 req/min) than the 5xx guard (`0.02 req/s`): low-traffic
+applications can legitimately take 1–2s on large index-page requests or when
+the app refreshes its cache, while sustained latency on an actively used route
+still alerts. 5xx errors remain sensitive at `0.02 req/s`, so a failing route
+on low traffic still alerts once the 5% ratio exceeds the threshold for 10m.
+Thresholds are tuning candidates after the first baseline period; the
+expressions intentionally stay per-route so one failing application does not
+hide behind healthy traffic.
 
 ### Vector and Quickwit rules
 
