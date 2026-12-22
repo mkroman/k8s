@@ -61,7 +61,8 @@ controller runtime health, with links between them:
 
 - **cert-manager / Overview** (`cert-manager-overview`) shows certificate
   readiness, expiry and renewal horizons, expiry/readiness tables, Issuer and
-  ClusterIssuer status, and active ACME challenge state/reasons. The
+  ClusterIssuer status, and a ClusterIssuers not Ready count (this cert-manager
+  version does not export `certmanager_certificate_challenge_status`). The
   `namespace` variable filters certificates by `exported_namespace` because
   cert-manager's own `namespace` metric label is renamed by the scrape target's
   `namespace` label.
@@ -91,8 +92,9 @@ See [Metric label contract](metric-label-contract.md) for the label scheme.
 The primary traffic dashboard presents request rate, errors, and duration
 (the RED method: Rate, Errors, Duration).
 
-- **Headline stats:** total request rate, 5xx ratio, P95 latency across all
-  routers, and service retries.
+- **Headline stats:** total request rate, 5xx ratio (yellow 1%, red 5% matching
+  `TraefikHigh5xxRate`), P95 latency (yellow 0.5s, red 1s matching
+  `TraefikHighLatencyP95`) across all routers, and 4xx ratio (informational).
 - **Requests by router:** `traefik_router_requests_total` grouped by `router`.
 - **5xx ratio by router and service:** division of 5xx rate by total rate per
   router/service. A route with no 5xx series renders as 0 instead of “No data”,

@@ -58,7 +58,16 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "reqps"
+          "unit": "reqps",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -87,7 +96,27 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percentunit"
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.01
+              },
+              {
+                "color": "red",
+                "value": 0.05
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
         },
         "overrides": []
       },
@@ -116,7 +145,27 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "s"
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.5
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
         },
         "overrides": []
       },
@@ -125,7 +174,7 @@
     {
       "id": 4,
       "type": "stat",
-      "title": "Retries",
+      "title": "4xx ratio",
       "gridPos": {
         "h": 4,
         "w": 6,
@@ -139,17 +188,29 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rate(traefik_service_retries_total[$__rate_interval]))",
+          "expr": "(sum(rate(traefik_router_requests_total{code=~\"4..\"}[$__rate_interval])) or on() vector(0)) / clamp_min((sum(rate(traefik_router_requests_total[$__rate_interval])) or on() vector(0)), 1e-9)",
           "legendFormat": ""
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "reqps"
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
         },
         "overrides": []
       },
-      "description": "Backend retries per second across all services."
+      "description": "Share of requests returning 4xx client error status codes (replaces Retries, which has no series because retry middleware is unused)."
     },
     {
       "id": 5,
@@ -168,13 +229,22 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (router) (rate(traefik_router_requests_total[$__rate_interval]))",
-          "legendFormat": "{{router}}"
+          "expr": "sum by (router_short) (label_replace(label_replace(rate(traefik_router_requests_total[$__rate_interval]), \"router_short\", \"$1\", \"router\", \"([^@]+)@.*\"), \"router_short\", \"$1\", \"router_short\", \"(.*)-[0-9a-f]{20}$\"))",
+          "legendFormat": "{{router_short}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "reqps"
+          "unit": "reqps",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       }
@@ -196,17 +266,39 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(sum by (router, service) (rate(traefik_router_requests_total{code=~\"5..\"}[$__rate_interval])) or (sum by (router, service) (rate(traefik_router_requests_total[$__rate_interval])) * 0)) / clamp_min(sum by (router, service) (rate(traefik_router_requests_total[$__rate_interval])), 1e-9)",
-          "legendFormat": "{{router}} / {{service}}"
+          "expr": "(sum by (router_short, exported_service) (label_replace(label_replace(rate(traefik_router_requests_total{code=~\"5..\"}[$__rate_interval]), \"router_short\", \"$1\", \"router\", \"([^@]+)@.*\"), \"router_short\", \"$1\", \"router_short\", \"(.*)-[0-9a-f]{20}$\")) or (sum by (router_short, exported_service) (label_replace(label_replace(rate(traefik_router_requests_total[$__rate_interval]), \"router_short\", \"$1\", \"router\", \"([^@]+)@.*\"), \"router_short\", \"$1\", \"router_short\", \"(.*)-[0-9a-f]{20}$\")) * 0)) / clamp_min(sum by (router_short, exported_service) (label_replace(label_replace(rate(traefik_router_requests_total[$__rate_interval]), \"router_short\", \"$1\", \"router\", \"([^@]+)@.*\"), \"router_short\", \"$1\", \"router_short\", \"(.*)-[0-9a-f]{20}$\")), 1e-9)",
+          "legendFormat": "{{router_short}} / {{exported_service}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percentunit"
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.01
+              },
+              {
+                "color": "red",
+                "value": 0.05
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          }
         },
         "overrides": []
       },
-      "description": "All routers with request data appear; routers without a 5xx series are shown as 0."
+      "description": "5xx response ratio per router and backend service (grouped by exported_service; the service label is the scrape target traefik-metrics). Lines drawn at 1% (yellow) and 5% (red alert threshold)."
     },
     {
       "id": 7,
@@ -225,27 +317,41 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.50, sum by (le, router, service) (rate(traefik_router_request_duration_seconds_bucket[$__rate_interval])))",
-          "legendFormat": "p50 {{router}} / {{service}}"
+          "expr": "histogram_quantile(0.50, sum by (le, router_short, exported_service) (label_replace(label_replace(rate(traefik_router_request_duration_seconds_bucket[$__rate_interval]), \"router_short\", \"$1\", \"router\", \"([^@]+)@.*\"), \"router_short\", \"$1\", \"router_short\", \"(.*)-[0-9a-f]{20}$\"))) and on (router_short, exported_service) (sum by (router_short, exported_service) (label_replace(label_replace(rate(traefik_router_requests_total[$__rate_interval]), \"router_short\", \"$1\", \"router\", \"([^@]+)@.*\"), \"router_short\", \"$1\", \"router_short\", \"(.*)-[0-9a-f]{20}$\")) > 0)",
+          "legendFormat": "p50 {{router_short}} / {{exported_service}}"
         },
         {
           "refId": "B",
-          "expr": "histogram_quantile(0.95, sum by (le, router, service) (rate(traefik_router_request_duration_seconds_bucket[$__rate_interval])))",
-          "legendFormat": "p95 {{router}} / {{service}}"
+          "expr": "histogram_quantile(0.95, sum by (le, router_short, exported_service) (label_replace(label_replace(rate(traefik_router_request_duration_seconds_bucket[$__rate_interval]), \"router_short\", \"$1\", \"router\", \"([^@]+)@.*\"), \"router_short\", \"$1\", \"router_short\", \"(.*)-[0-9a-f]{20}$\"))) and on (router_short, exported_service) (sum by (router_short, exported_service) (label_replace(label_replace(rate(traefik_router_requests_total[$__rate_interval]), \"router_short\", \"$1\", \"router\", \"([^@]+)@.*\"), \"router_short\", \"$1\", \"router_short\", \"(.*)-[0-9a-f]{20}$\")) > 0)",
+          "legendFormat": "p95 {{router_short}} / {{exported_service}}"
         },
         {
           "refId": "C",
-          "expr": "histogram_quantile(0.99, sum by (le, router, service) (rate(traefik_router_request_duration_seconds_bucket[$__rate_interval])))",
-          "legendFormat": "p99 {{router}} / {{service}}"
+          "expr": "histogram_quantile(0.99, sum by (le, router_short, exported_service) (label_replace(label_replace(rate(traefik_router_request_duration_seconds_bucket[$__rate_interval]), \"router_short\", \"$1\", \"router\", \"([^@]+)@.*\"), \"router_short\", \"$1\", \"router_short\", \"(.*)-[0-9a-f]{20}$\"))) and on (router_short, exported_service) (sum by (router_short, exported_service) (label_replace(label_replace(rate(traefik_router_requests_total[$__rate_interval]), \"router_short\", \"$1\", \"router\", \"([^@]+)@.*\"), \"router_short\", \"$1\", \"router_short\", \"(.*)-[0-9a-f]{20}$\")) > 0)",
+          "legendFormat": "p99 {{router_short}} / {{exported_service}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "s"
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          }
         },
         "overrides": []
       },
-      "description": "Histogram quantiles are interpolated from the configured buckets (0.05s through 30s)."
+      "description": "p50/p95/p99 request latency in seconds per router and backend service (exported_service) for routers with traffic in the window. Red line marks the 1s P95 alert threshold (TraefikHighLatencyP95)."
     },
     {
       "id": 8,
@@ -270,7 +376,16 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "reqps"
+          "unit": "reqps",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       }
@@ -298,11 +413,38 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "Bps"
+          "unit": "Bps",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       }
     }
   ],
-  "description": "Traefik request rate, error rate, latency, and traffic overview."
+  "description": "Traefik request rate, error rate, latency, and traffic overview.",
+  "links": [
+    {
+      "title": "Traefik / Access logs",
+      "type": "link",
+      "url": "/d/traefik-access-logs",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Logs / Pipeline health",
+      "type": "link",
+      "url": "/d/vector-log-pipeline",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    }
+  ]
 }
