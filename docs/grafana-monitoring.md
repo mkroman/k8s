@@ -57,6 +57,40 @@ per `state` label rather than numeric enum values). The legacy
 manual `Traefik` and old `Redis / Overview` dashboards were removed in favor of
 the managed versions.
 
+### Cluster Overview (`platform/cluster-overview.json`, uid `cluster-overview`)
+
+The Layer-1 entry dashboard answers "what is broken right now?" across the
+platform in one view, using only `$datasource` Prometheus panels (no
+Grafana-managed Alertmanager/alerts datasource required):
+
+- **Alerts** row: critical/warning firing counts from `ALERTS`, target-down
+  alerts (`.*TargetDown`), Alertmanager delivery failures and discovered
+  Alertmanager count (prometheus → Alertmanager → ntfy pipeline health), and
+  Prometheus rule evaluation failures. A `Firing alerts` table lists firing
+  alerts with their identifying labels (`alertname`, `severity`, `context`,
+  `exported_service`, `router`, `name`, ...), alongside an `Alerts by state`
+  timeline.
+- **Platform golden signals** row: Argo CD degraded and OutOfSync app counts
+  (`argocd_app_info`), Longhorn degraded/faulted volume counts
+  (`longhorn_volume_robustness` filtered by `state`), soonest certificate
+  expiry in days (yellow <7d `CertificateExpiringSoon`, red <2d
+  `CertificateExpiringCriticallySoon`), PostgreSQL base backup age in hours
+  from `barman_cloud_cloudnative_pg_io_last_available_backup_timestamp`
+  (yellow 26h `PostgresBackupStale`), Traefik 5xx ratio and P95 latency, plus
+  timeseries for ingress rate, 5xx ratio, Thanos query P99 latency, and maximum
+  Vector disk-buffer utilization (80% `VectorBufferNearFull`, 95%
+  `VectorBufferCritical`).
+- **Scrape targets** (collapsed) row lists `up == 0` targets. The
+  `stalwart-admin` `/metrics` target is intentionally down while Stalwart's DB
+  Prometheus exporter is disabled (`StalwartDown` is intentionally off); any
+  other row is a real scrape failure.
+- **Annotations:** `Alerts firing` draws red shaded bands from
+  `max by (alertname, severity) (ALERTS{alertstate="firing"})` and
+  `Argo CD syncs` draws blue bands from successful `argocd_app_sync_total`
+  increases, both using a 30s Prometheus annotation step. Dashboard links jump
+  to Argo CD, Traefik, CloudNativePG, and Prometheus dashboards with
+  `keepTime` and without carrying template variables.
+
 ### cert-manager (`platform/cert-manager-overview.json`, `platform/cert-manager-controller.json`)
 
 The two cert-manager dashboards split certificate lifecycle health from

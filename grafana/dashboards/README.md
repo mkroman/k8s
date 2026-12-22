@@ -30,6 +30,7 @@ matching `Service / View` format.
 | `observability/` | `quickwit-metastore.json` | Quickwit / Metastore | `quickwit-metastore` |
 | `observability/` | `quickwit-searchers.json` | Quickwit / Searchers | `quickwit-searchers` |
 | `observability/` | `logs-pipeline-health.json` | Logs / Pipeline health | `vector-log-pipeline` |
+| `platform/` | `cluster-overview.json` | Cluster / Overview | `cluster-overview` |
 | `platform/` | `argocd-overview.json` | Argo CD / Overview | `LCAgc9rWz` |
 | `platform/` | `argocd-notifications.json` | Argo CD / Notifications | `3qXvXigMz` |
 | `platform/` | `cert-manager-overview.json` | cert-manager / Overview | `cert-manager-overview` |
