@@ -19,7 +19,16 @@
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 0,
-  "links": [],
+  "links": [
+    {
+      "title": "NATS / JetStream",
+      "type": "link",
+      "url": "/d/yQUo5l17k",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    }
+  ],
   "panels": [
     {
       "collapsed": false,
@@ -43,7 +52,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -84,11 +93,15 @@
             "steps": [
               {
                 "color": "green",
-                "value": 0
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 70
               },
               {
                 "color": "red",
-                "value": 80
+                "value": 85
               }
             ]
           },
@@ -129,14 +142,15 @@
           },
           "expr": "nats_varz_cpu",
           "intervalFactor": 2,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{pod}}",
           "metric": "nats_varz_cpu",
           "refId": "A",
           "step": 4
         }
       ],
       "title": "Server CPU",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "NATS server process CPU usage in percent per pod."
     },
     {
       "datasource": {
@@ -146,7 +160,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -187,11 +201,7 @@
             "steps": [
               {
                 "color": "green",
-                "value": 0
-              },
-              {
-                "color": "red",
-                "value": 80
+                "value": null
               }
             ]
           },
@@ -232,14 +242,15 @@
           },
           "expr": "nats_varz_mem",
           "intervalFactor": 2,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{pod}}",
           "metric": "nats_varz_mem",
           "refId": "A",
           "step": 4
         }
       ],
       "title": "Server Memory",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "NATS server process memory in bytes per pod."
     },
     {
       "collapsed": false,
@@ -263,7 +274,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -304,15 +315,11 @@
             "steps": [
               {
                 "color": "green",
-                "value": 0
-              },
-              {
-                "color": "red",
-                "value": 80
+                "value": null
               }
             ]
           },
-          "unit": "bytes"
+          "unit": "Bps"
         },
         "overrides": []
       },
@@ -345,16 +352,17 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "nats_varz_in_bytes",
+          "expr": "sum by (pod) (rate(nats_varz_in_bytes[$__rate_interval]))",
           "intervalFactor": 2,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{pod}}",
           "metric": "nats_varz_in_bytes",
           "refId": "A",
           "step": 10
         }
       ],
       "title": "Bytes In",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Inbound NATS bytes per second per server pod (rate of cumulative counter)."
     },
     {
       "datasource": {
@@ -364,7 +372,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -405,15 +413,11 @@
             "steps": [
               {
                 "color": "green",
-                "value": 0
-              },
-              {
-                "color": "red",
-                "value": 80
+                "value": null
               }
             ]
           },
-          "unit": "short"
+          "unit": "ops"
         },
         "overrides": []
       },
@@ -446,16 +450,17 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "nats_varz_in_msgs",
+          "expr": "sum by (pod) (rate(nats_varz_in_msgs[$__rate_interval]))",
           "intervalFactor": 2,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{pod}}",
           "metric": "nats_varz_in_msgs",
           "refId": "A",
           "step": 10
         }
       ],
       "title": "NATS Msgs In",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Inbound NATS messages per second per server pod (rate of cumulative counter)."
     },
     {
       "datasource": {
@@ -465,7 +470,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -506,15 +511,11 @@
             "steps": [
               {
                 "color": "green",
-                "value": 0
-              },
-              {
-                "color": "red",
-                "value": 80
+                "value": null
               }
             ]
           },
-          "unit": "bytes"
+          "unit": "Bps"
         },
         "overrides": []
       },
@@ -547,16 +548,17 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "nats_varz_out_bytes",
+          "expr": "sum by (pod) (rate(nats_varz_out_bytes[$__rate_interval]))",
           "intervalFactor": 2,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{pod}}",
           "metric": "nats_varz_out_bytes",
           "refId": "A",
           "step": 10
         }
       ],
       "title": "Bytes Out",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Outbound NATS bytes per second per server pod (rate of cumulative counter)."
     },
     {
       "datasource": {
@@ -566,7 +568,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -607,15 +609,11 @@
             "steps": [
               {
                 "color": "green",
-                "value": 0
-              },
-              {
-                "color": "red",
-                "value": 80
+                "value": null
               }
             ]
           },
-          "unit": "short"
+          "unit": "ops"
         },
         "overrides": []
       },
@@ -648,16 +646,17 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "nats_varz_out_msgs",
+          "expr": "sum by (pod) (rate(nats_varz_out_msgs[$__rate_interval]))",
           "intervalFactor": 2,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{pod}}",
           "metric": "nats_varz_out_msgs",
           "refId": "A",
           "step": 10
         }
       ],
       "title": "NATS Msgs Out",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Outbound NATS messages per second per server pod (rate of cumulative counter)."
     },
     {
       "collapsed": false,
@@ -681,7 +680,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -723,11 +722,7 @@
             "steps": [
               {
                 "color": "green",
-                "value": 0
-              },
-              {
-                "color": "red",
-                "value": 80
+                "value": null
               }
             ]
           },
@@ -768,14 +763,15 @@
           },
           "expr": "nats_varz_connections",
           "intervalFactor": 1,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{pod}}",
           "metric": "nats_varz_connections",
           "refId": "A",
           "step": 2
         }
       ],
       "title": "Connections",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Current client connections per NATS server pod."
     },
     {
       "datasource": {
@@ -785,7 +781,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -827,11 +823,7 @@
             "steps": [
               {
                 "color": "green",
-                "value": 0
-              },
-              {
-                "color": "red",
-                "value": 80
+                "value": null
               }
             ]
           },
@@ -873,14 +865,15 @@
           "expr": "nats_varz_subscriptions",
           "hide": false,
           "intervalFactor": 2,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{pod}}",
           "metric": "nats_varz_subscriptions",
           "refId": "A",
           "step": 4
         }
       ],
       "title": "Subscriptions",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Current subscriptions per NATS server pod."
     },
     {
       "datasource": {
@@ -890,7 +883,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -932,11 +925,11 @@
             "steps": [
               {
                 "color": "green",
-                "value": 0
+                "value": null
               },
               {
                 "color": "red",
-                "value": 80
+                "value": 1
               }
             ]
           },
@@ -975,20 +968,21 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "expr": "nats_varz_slow_consumers",
+          "expr": "sum by (pod) (increase(nats_varz_slow_consumers[$__rate_interval]))",
           "intervalFactor": 1,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{pod}}",
           "metric": "nats_varz_slow_consumers",
           "refId": "A",
           "step": 2
         }
       ],
       "title": "Slow Consumers",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Slow consumer events per pod in the step window. Nonzero values mean subscribers are falling behind and NATS may drop messages."
     }
   ],
   "preload": false,
-  "refresh": false,
+  "refresh": "30s",
   "schemaVersion": 41,
   "tags": [
     "nats",
@@ -1017,7 +1011,7 @@
     ]
   },
   "time": {
-    "from": "now-5m",
+    "from": "now-1h",
     "to": "now"
   },
   "timepicker": {},

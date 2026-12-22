@@ -101,7 +101,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_up{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "",
@@ -166,7 +165,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_uptime_in_seconds{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "",
@@ -181,7 +179,7 @@
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "redis_version from redis_instance_info.",
+      "description": "Redis server version from redis_instance_info (displayed via legend name).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -231,10 +229,9 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_instance_info{instance=\"$instance\"}",
           "interval": "",
-          "legendFormat": "",
+          "legendFormat": "{{redis_version}}",
           "refId": "A"
         }
       ],
@@ -246,7 +243,7 @@
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "master or slave (redis_instance_info role label).",
+      "description": "Redis replication role from redis_instance_info (displayed via legend name).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -296,10 +293,9 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_instance_info{instance=\"$instance\"}",
           "interval": "",
-          "legendFormat": "",
+          "legendFormat": "{{role}}",
           "refId": "A"
         }
       ],
@@ -311,7 +307,7 @@
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "Eviction policy applied when maxmemory is reached (maxmemory-policy).",
+      "description": "Redis maxmemory eviction policy from redis_instance_info (displayed via legend name).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -361,10 +357,9 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_instance_info{instance=\"$instance\"}",
           "interval": "",
-          "legendFormat": "",
+          "legendFormat": "{{maxmemory_policy}}",
           "refId": "A"
         }
       ],
@@ -426,7 +421,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "rate(redis_commands_processed_total{instance=\"$instance\"}[1m])",
           "interval": "",
           "legendFormat": "",
@@ -441,7 +435,7 @@
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "keyspace hits / (hits + misses) over 5m. Below 90% usually means the working set exceeds available memory.",
+      "description": "Keyspace cache hit ratio. Shows No data when no keyspace lookups occurred in the window instead of NaN.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -511,8 +505,7 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
-          "expr": "100 * rate(redis_keyspace_hits_total{instance=\"$instance\"}[5m]) / (rate(redis_keyspace_misses_total{instance=\"$instance\"}[5m]) + rate(redis_keyspace_hits_total{instance=\"$instance\"}[5m]))",
+          "expr": "(rate(redis_keyspace_hits_total{instance=\"$instance\"}[5m]) / (rate(redis_keyspace_hits_total{instance=\"$instance\"}[5m]) + rate(redis_keyspace_misses_total{instance=\"$instance\"}[5m]))) and on (instance) ((rate(redis_keyspace_hits_total{instance=\"$instance\"}[5m]) + rate(redis_keyspace_misses_total{instance=\"$instance\"}[5m])) > 0)",
           "interval": "",
           "legendFormat": "",
           "refId": "A"
@@ -576,7 +569,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "sum(redis_db_keys{instance=\"$instance\"})",
           "interval": "",
           "legendFormat": "",
@@ -591,7 +583,7 @@
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "used_memory / maxmemory. Requires maxmemory > 0. At 100% with noeviction, writes start failing.",
+      "description": "Percentage of maxmemory used. Shows No data when maxmemory is 0 (unbounded) to avoid divide-by-zero; rely on Host Memory Usage for unbounded Redis.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -661,8 +653,7 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
-          "expr": "100 * redis_memory_used_bytes{instance=\"$instance\"} / redis_memory_max_bytes{instance=\"$instance\"}",
+          "expr": "100 * redis_memory_used_bytes{instance=\"$instance\"} / (redis_memory_max_bytes{instance=\"$instance\"} > 0)",
           "interval": "",
           "legendFormat": "",
           "refId": "A"
@@ -746,7 +737,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "100 * redis_connected_clients{instance=\"$instance\"} / redis_config_maxclients{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "",
@@ -819,7 +809,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_blocked_clients{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "",
@@ -892,7 +881,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "rate(redis_evicted_keys_total{instance=\"$instance\"}[5m])",
           "interval": "",
           "legendFormat": "",
@@ -907,7 +895,7 @@
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "used_memory_rss / used_memory. >1.5 means fragmentation, <1 suggests the OS is swapping.",
+      "description": "Redis memory allocator fragmentation ratio (allocator RSS divided by logical memory used; 1.0\u20131.5 healthy, >2.0 high fragmentation). Shown as plain ratio, not percentunit.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -935,7 +923,7 @@
               }
             ]
           },
-          "unit": "percentunit"
+          "unit": "short"
         }
       },
       "gridPos": {
@@ -970,7 +958,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_mem_fragmentation_ratio{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "",
@@ -985,7 +972,7 @@
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "Memory usage of the host running Redis (node_exporter :9100 or windows_exporter :9182).",
+      "description": "Host memory utilization on cluster nodes running Redis, using node-exporter memory joined with kube_node_info.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -996,7 +983,7 @@
             "steps": [
               {
                 "color": "green",
-                "value": 0
+                "value": null
               },
               {
                 "color": "yellow",
@@ -1043,10 +1030,9 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
-          "expr": "(100 - (windows_os_physical_memory_free_bytes{instance=\"$host:9182\"} / windows_cs_physical_memory_bytes{instance=\"$host:9182\"}) * 100) or (100 - (node_memory_MemAvailable_bytes{instance=\"$host:9100\"} * 100) / node_memory_MemTotal_bytes{instance=\"$host:9100\"}) or ((1 - ((node_memory_MemFree_bytes{instance=\"$host:9100\"} + node_memory_Buffers_bytes{instance=\"$host:9100\"} + node_memory_Cached_bytes{instance=\"$host:9100\"}) / node_memory_MemTotal_bytes{instance=\"$host:9100\"})) * 100)",
+          "expr": "(100 * (1 - sum by (instance) (node_memory_MemAvailable_bytes) / sum by (instance) (node_memory_MemTotal_bytes))) and on (instance) label_replace(kube_node_info, \"instance\", \"$1:9100\", \"internal_ip\", \"(.*)\")",
           "interval": "",
-          "legendFormat": "",
+          "legendFormat": "{{instance}}",
           "refId": "A"
         }
       ],
@@ -1142,7 +1128,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "rate(redis_commands_processed_total{instance=\"$instance\"}[1m])",
           "interval": "",
           "legendFormat": "Total",
@@ -1241,7 +1226,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "topk(5, sum by (cmd) (irate(redis_commands_total{instance=\"$instance\"}[5m])))",
           "interval": "",
           "legendFormat": "{{cmd}}",
@@ -1340,7 +1324,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "sum(rate(redis_commands_duration_seconds_total{instance=\"$instance\"}[5m])) / sum(rate(redis_commands_processed_total{instance=\"$instance\"}[5m]))",
           "interval": "",
           "legendFormat": "Avg",
@@ -1439,7 +1422,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "rate(redis_net_input_bytes_total{instance=\"$instance\"}[5m])",
           "interval": "",
           "legendFormat": "Inbound",
@@ -1450,7 +1432,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "rate(redis_net_output_bytes_total{instance=\"$instance\"}[5m])",
           "interval": "",
           "legendFormat": "Outbound",
@@ -1558,7 +1539,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "100 * rate(redis_keyspace_hits_total{instance=\"$instance\"}[5m]) / (rate(redis_keyspace_misses_total{instance=\"$instance\"}[5m]) + rate(redis_keyspace_hits_total{instance=\"$instance\"}[5m]))",
           "interval": "",
           "legendFormat": "Hit Rate",
@@ -1657,7 +1637,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_db_keys{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "{{db}}",
@@ -1756,7 +1735,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "rate(redis_expired_keys_total{instance=\"$instance\"}[5m])",
           "interval": "",
           "legendFormat": "Expired",
@@ -1767,7 +1745,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "rate(redis_evicted_keys_total{instance=\"$instance\"}[5m])",
           "interval": "",
           "legendFormat": "Evicted",
@@ -1866,7 +1843,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_db_avg_ttl_seconds{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "{{db}}",
@@ -1965,7 +1941,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_connected_clients{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "Clients",
@@ -1976,7 +1951,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_config_maxclients{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "Max Clients",
@@ -2075,7 +2049,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_blocked_clients{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "Blocked",
@@ -2086,7 +2059,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "rate(redis_rejected_connections_total{instance=\"$instance\"}[5m])",
           "interval": "",
           "legendFormat": "Rejected",
@@ -2185,7 +2157,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "rate(redis_connections_received_total{instance=\"$instance\"}[5m])",
           "interval": "",
           "legendFormat": "New Connections",
@@ -2284,7 +2255,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "100 * (rate(redis_cpu_sys_children_seconds_total{instance=\"$instance\"}[5m]) + rate(redis_cpu_sys_seconds_total{instance=\"$instance\"}[5m]))",
           "interval": "",
           "legendFormat": "System",
@@ -2295,7 +2265,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "100 * (rate(redis_cpu_user_children_seconds_total{instance=\"$instance\"}[5m]) + rate(redis_cpu_user_seconds_total{instance=\"$instance\"}[5m]))",
           "interval": "",
           "legendFormat": "User",
@@ -2367,7 +2336,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_memory_used_bytes{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "Used",
@@ -2378,7 +2346,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_memory_used_rss_bytes{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "RSS",
@@ -2389,7 +2356,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_memory_used_peak_bytes{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "Peak",
@@ -2400,7 +2366,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_memory_used_dataset_bytes{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "Dataset",
@@ -2411,7 +2376,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_memory_used_overhead_bytes{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "Overhead",
@@ -2422,7 +2386,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_memory_used_lua_bytes{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "Lua scripts",
@@ -2521,7 +2484,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "rate(redis_slowlog_length{instance=\"$instance\"}[5m])",
           "interval": "",
           "legendFormat": "Slow commands",
@@ -2620,7 +2582,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_memory_used_bytes{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "Used",
@@ -2631,7 +2592,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_memory_used_rss_bytes{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "RSS",
@@ -2642,7 +2602,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_memory_used_peak_bytes{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "Peak",
@@ -2653,7 +2612,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_memory_max_bytes{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "Maxmemory",
@@ -2726,7 +2684,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "time() - redis_rdb_last_save_timestamp_seconds{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "",
@@ -2741,7 +2698,7 @@
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "Writes since the last RDB save — the data-loss window if the process dies.",
+      "description": "Writes since the last RDB save \u2014 the data-loss window if the process dies.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2799,7 +2756,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_rdb_changes_since_last_save{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "",
@@ -2883,7 +2839,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_rdb_last_bgsave_status{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "",
@@ -2952,7 +2907,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_rdb_last_bgsave_duration_sec{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "",
@@ -3036,7 +2990,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_aof_enabled{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "",
@@ -3105,7 +3058,6 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "exemplar": true,
           "expr": "redis_connected_slaves{instance=\"$instance\"}",
           "interval": "",
           "legendFormat": "",
@@ -3188,31 +3140,6 @@
         },
         "refresh": 1,
         "regex": "",
-        "regexApplyTo": "value",
-        "skipUrlSync": false,
-        "sort": 0,
-        "type": "query"
-      },
-      {
-        "allowCustomValue": true,
-        "current": {},
-        "datasource": {
-          "type": "prometheus",
-          "uid": "$datasource"
-        },
-        "definition": "label_values(redis_up{instance=~\"$instance\"},instance)",
-        "hide": 0,
-        "includeAll": false,
-        "label": "Host",
-        "multi": false,
-        "name": "host",
-        "options": [],
-        "query": {
-          "query": "label_values(redis_up{instance=~\"$instance\"},instance)",
-          "refId": "StandardVariableQuery"
-        },
-        "refresh": 1,
-        "regex": "/(.*):.*/",
         "regexApplyTo": "value",
         "skipUrlSync": false,
         "sort": 0,
