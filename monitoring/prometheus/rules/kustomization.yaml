@@ -1,0 +1,24 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Platform baseline PrometheusRules live in namespace monitoring (part of the
+# monitoring Argo CD Application) and target workloads via namespace/job label
+# matchers in PromQL. Prometheus selects them via ruleSelector
+# (metrics.uplink.io/monitor: prometheus) and ruleNamespaceSelector (all
+# namespaces).
+namespace: monitoring
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: monitoring
+      metrics.uplink.io/monitor: prometheus
+    includeSelectors: false
+
+resources:
+  - ./prometheusrule.alerting.yaml
+  - ./prometheusrule.longhorn.yaml
+  - ./prometheusrule.cert-manager.yaml
+  - ./prometheusrule.cloudnative-pg.yaml
+  - ./prometheusrule.argocd.yaml
+  - ./prometheusrule.prometheus-thanos.yaml
+  - ./prometheusrule.redis-nats.yaml

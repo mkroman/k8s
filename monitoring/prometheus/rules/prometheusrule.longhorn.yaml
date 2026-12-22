@@ -1,0 +1,24 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: longhorn-baseline
+  labels:
+    app.kubernetes.io/name: longhorn
+spec:
+  groups:
+    - name: longhorn-baseline
+      rules:
+        - alert: LonghornTargetDown
+          expr: up{job="longhorn-backend"} == 0 or absent(up{job="longhorn-backend"})
+          for: 10m
+          labels:
+            severity: warning
+            context: longhorn
+          annotations:
+            summary: "Longhorn metrics target is down or absent"
+            description: >-
+              Prometheus cannot scrape Longhorn manager metrics (job=longhorn-backend).
+              Longhorn dashboards show no metrics while this alert is firing. Check
+              NetworkPolicies on longhorn-system port 9500 and longhorn-manager health.
+              Dashboard: https://grafana.infra.rwx.im/d/2BCgsldGz
+            dashboard: "https://grafana.infra.rwx.im/d/2BCgsldGz"

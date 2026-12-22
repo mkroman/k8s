@@ -1,0 +1,51 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: alerting-pipeline-baseline
+  labels:
+    app.kubernetes.io/name: alertmanager
+spec:
+  groups:
+    - name: alerting-pipeline-baseline
+      rules:
+        # Guards the alert delivery path itself: if Prometheus loses track of
+        # Alertmanager endpoints, nobody gets notified of anything else.
+        - alert: AlertmanagerDiscoveryMissing
+          expr: prometheus_notifications_alertmanagers_discovered == 0
+          for: 5m
+          labels:
+            severity: critical
+            context: alerting
+          annotations:
+            summary: "Prometheus has no Alertmanager endpoints configured/discovered"
+            description: >-
+              Prometheus reports zero discovered Alertmanager instances on a replica.
+              Alerts cannot be delivered. Check Prometheus spec.alerting.alertmanagers
+              and the Alertmanager Service/Endpoints. Dashboard: https://grafana.infra.rwx.im/d/UDdpyzz7z
+            dashboard: "https://grafana.infra.rwx.im/d/UDdpyzz7z"
+        - alert: AlertmanagerDown
+          expr: up{job="alertmanager"} == 0 or absent(up{job="alertmanager"})
+          for: 5m
+          labels:
+            severity: critical
+            context: alerting
+          annotations:
+            summary: "Alertmanager target is down or absent"
+            description: >-
+              Prometheus cannot scrape an Alertmanager replica (or all Alertmanager
+              scrape targets are absent). Check the Alertmanager pods and Service.
+              Dashboard: https://grafana.infra.rwx.im/d/UDdpyzz7z
+            dashboard: "https://grafana.infra.rwx.im/d/UDdpyzz7z"
+        - alert: AlertmanagerNotificationsFailing
+          expr: sum(increase(alertmanager_notifications_failed_total[15m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+            context: alerting
+          annotations:
+            summary: "Alertmanager failed to deliver notifications"
+            description: >-
+              Alertmanager notification attempts failed over the last 15 minutes.
+              Check ntfy.sh reachability from Alertmanager pods and the configured
+              webhook receiver. Alertmanager UI: https://alertmanager.infra.rwx.im Dashboard: https://grafana.infra.rwx.im/d/UDdpyzz7z
+            dashboard: "https://grafana.infra.rwx.im/d/UDdpyzz7z"

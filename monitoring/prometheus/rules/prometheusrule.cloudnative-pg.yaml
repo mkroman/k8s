@@ -1,0 +1,77 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cloudnative-pg-baseline
+  labels:
+    app.kubernetes.io/name: cloudnative-pg
+spec:
+  groups:
+    - name: cloudnative-pg-baseline
+      rules:
+        # Postgres backups run daily at 03:37 via ScheduledBackup using the
+        # barman-cloud plugin (the legacy cnpg_collector_*_backup_timestamp
+        # metrics stay 0 in plugin mode; use the plugin's metric).
+        - alert: PostgresBackupStale
+          expr: time() - max(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="rwx"}) > 26 * 3600
+          for: 30m
+          labels:
+            severity: warning
+            context: postgres
+          annotations:
+            summary: "PostgreSQL last successful base backup is older than 26h"
+            description: >-
+              No barman-cloud backup has completed successfully in over 26 hours
+              (expected daily at 03:37, or never recorded). Check the Backup and
+              ScheduledBackup resources and barman plugin logs. Dashboard: https://grafana.infra.rwx.im/d/cloudnative-pg
+            dashboard: "https://grafana.infra.rwx.im/d/cloudnative-pg"
+        - alert: PostgresWALArchiveFailures
+          expr: sum(increase(cnpg_pg_stat_archiver_failed_count{namespace="rwx"}[15m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+            context: postgres
+          annotations:
+            summary: "PostgreSQL WAL archiver is failing"
+            description: >-
+              WAL archive failures increased over the last 15 minutes. A stuck
+              WAL archiver eventually fills the WAL volume. Check object-store
+              connectivity, credentials, and pg_stat_archiver. Dashboard: https://grafana.infra.rwx.im/d/cloudnative-pg
+            dashboard: "https://grafana.infra.rwx.im/d/cloudnative-pg"
+        - alert: PostgresVolumeAlmostFull
+          expr: max by (namespace, persistentvolumeclaim) (1 - kubelet_volume_stats_available_bytes{namespace="rwx"} / kubelet_volume_stats_capacity_bytes{namespace="rwx"}) > 0.85
+          for: 15m
+          labels:
+            severity: warning
+            context: postgres
+          annotations:
+            summary: "PostgreSQL PVC {{ $labels.persistentvolumeclaim }} is over 85% full"
+            description: >-
+              PersistentVolumeClaim {{ $labels.persistentvolumeclaim }} in namespace
+              rwx is above 85% capacity. Free space or expand the PVC before
+              PostgreSQL halts on disk-full. Dashboard: https://grafana.infra.rwx.im/d/cloudnative-pg
+            dashboard: "https://grafana.infra.rwx.im/d/cloudnative-pg"
+        - alert: PostgresTargetDown
+          expr: up{job="rwx/postgres-cluster"} == 0 or absent(up{job="rwx/postgres-cluster"})
+          for: 5m
+          labels:
+            severity: warning
+            context: postgres
+          annotations:
+            summary: "PostgreSQL metrics target is down or absent"
+            description: >-
+              Prometheus cannot scrape CloudNativePG instance metrics (job=rwx/postgres-cluster).
+              Check postgres pods and the PodMonitor. Dashboard: https://grafana.infra.rwx.im/d/cloudnative-pg
+            dashboard: "https://grafana.infra.rwx.im/d/cloudnative-pg"
+        - alert: PostgresOperatorTargetDown
+          expr: up{job="cnpg-system/cnpg-controller-manager"} == 0 or absent(up{job="cnpg-system/cnpg-controller-manager"})
+          for: 5m
+          labels:
+            severity: warning
+            context: postgres
+          annotations:
+            summary: "CloudNativePG operator metrics target is down or absent"
+            description: >-
+              Prometheus cannot scrape the CloudNativePG operator controller
+              (job=cnpg-system/cnpg-controller-manager). Check the operator pod in
+              cnpg-system. Dashboard: https://grafana.infra.rwx.im/d/cloudnative-pg
+            dashboard: "https://grafana.infra.rwx.im/d/cloudnative-pg"
