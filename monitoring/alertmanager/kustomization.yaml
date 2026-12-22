@@ -4,3 +4,5 @@ resources:
   - ./manifests/alertmanager.yaml
   - ./manifests/service.yaml
   - ./manifests/servicemonitor.yaml
+  - ./manifests/alertmanagerconfig.yaml
+  - ./manifests/onepassworditem.yaml

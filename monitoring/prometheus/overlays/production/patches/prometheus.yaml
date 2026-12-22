@@ -15,7 +15,10 @@ spec:
 
   alerting:
     alertmanagers:
-      - name: cluster
+      # name is the Endpoints object name, not the Alertmanager CR name:
+      # service.yaml creates Service/Endpoints "alertmanager", so referencing
+      # "cluster" discovered zero Alertmanager endpoints.
+      - name: alertmanager
         namespace: monitoring
         port: web
 

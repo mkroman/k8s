@@ -1,0 +1,68 @@
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: cluster
+  labels:
+    app.kubernetes.io/name: alertmanager
+    app.kubernetes.io/instance: cluster
+    app.kubernetes.io/component: alert-router
+    app.kubernetes.io/part-of: monitoring
+spec:
+  route:
+    # Root route catches any alert without a severity label so nothing is
+    # silently dropped. Grouping uses labels common to all rules (context is
+    # not present on Renovate/Quickwit throughput rules).
+    receiver: default
+    groupBy:
+      - alertname
+      - severity
+      - cluster
+    groupWait: 30s
+    groupInterval: 5m
+    repeatInterval: 6h
+    routes:
+      - receiver: critical
+        matchers:
+          - name: severity
+            value: critical
+            matchType: "="
+        repeatInterval: 2h
+      - receiver: warning
+        matchers:
+          - name: severity
+            value: warning
+            matchType: "="
+        repeatInterval: 12h
+  inhibitRules:
+    - sourceMatchers:
+        - name: severity
+          value: critical
+          matchType: "="
+      targetMatchers:
+        - name: severity
+          value: warning
+          matchType: "="
+      equal:
+        - alertname
+  receivers:
+    - name: default
+      webhookConfigs:
+        - urlSecret:
+            name: alertmanager-notify
+            key: url
+          sendResolved: true
+          timeout: 15s
+    - name: critical
+      webhookConfigs:
+        - urlSecret:
+            name: alertmanager-notify
+            key: url
+          sendResolved: true
+          timeout: 15s
+    - name: warning
+      webhookConfigs:
+        - urlSecret:
+            name: alertmanager-notify
+            key: url
+          sendResolved: true
+          timeout: 15s

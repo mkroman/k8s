@@ -13,7 +13,12 @@ spec:
   podMetadata:
     labels:
       app.kubernetes.io/part-of: monitoring
-  externalUrl: http://127.0.0.1:8001/api/v1/proxy/namespaces/monitoring/services/alertmanager:web/
+  externalUrl: https://alertmanager.infra.rwx.im
+  # Use the global AlertmanagerConfig named below in the same namespace so
+  # routes and inhibition rules apply cluster-wide rather than being scoped to
+  # namespace="monitoring".
+  alertmanagerConfiguration:
+    name: cluster
   resources:
     requests:
       memory: 400Mi

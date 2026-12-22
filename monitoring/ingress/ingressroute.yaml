@@ -35,3 +35,26 @@ spec:
       port: 10902
   tls:
     secretName: thanos-query.infra.rwx.im-tls
+---
+# Exposes Alertmanager for humans over HTTPS. Prometheus delivers alerts
+# directly to Alertmanager pod endpoints on port web (9093), not via Traefik, so
+# the basic-auth middleware does not affect alert delivery or clustering.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: alertmanager-https
+spec:
+  entryPoints:
+  - websecure
+  routes:
+  - match: Host(`alertmanager.infra.rwx.im`)
+    kind: Rule
+    middlewares:
+    - name: prometheus-auth
+    services:
+    - name: alertmanager
+      kind: Service
+      port: 9093
+  tls:
+    # Pre-existing wildcard (*.infra.rwx.im) TLS Secret in namespace monitoring.
+    secretName: wildcard-infra-rwx-im-tls
