@@ -105,7 +105,7 @@ llm:
   # API provider: `anthropic` or `openai`.
   provider: anthropic
   # Identifier of the model to use for completions.
-  model: claude-sonnet-5-5
+  model: claude-sonnet-5-6
   # Override the provider's API base URL. Leave empty to use the provider
   # default. For an OpenAI-compatible server this usually ends in `/v1`.
   base_url: ""
@@ -147,8 +147,8 @@ llm:
         You are Claude, created by {{ provider | title }}.
 
         <execution_context>
-        - Model: Claude Sonnet 5.5
-        - Reliable knowledge cutoff: June 2026
+        - Model: Claude Sonnet 5.6
+        - Reliable knowledge cutoff: October 2026
         - Current date/time: {{ currentTime }}
         </execution_context>
 
