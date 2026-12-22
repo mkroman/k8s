@@ -119,7 +119,10 @@ restore the old `Prometheus` datasource reference.
   per-method histogram cardinality.
 - `longhorn-overview.json` is the upstream Longhorn example dashboard from
   grafana.com/17626, normalized to the `$datasource` convention and
-  `Longhorn / Overview` title.
+  `Longhorn / Overview` title, with refresh set to `1m` and default window
+  `now-1h` instead of `5s`/`now-5m`. Its metrics require Prometheus to be allowed
+  to scrape Longhorn TCP 9500 via `longhorn` `networkPolicies.metricsScrapeSources`
+  (see [`longhorn/README.md`](../../longhorn/README.md)).
 - The CloudNativePG dashboard's cluster variable derives the PostgreSQL cluster
   from the CNPG pod name so it is independent of the platform `cluster` external
   label; see [`docs/metric-label-contract.md`](../../docs/metric-label-contract.md).
