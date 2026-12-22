@@ -93,6 +93,16 @@ Renovate Jobs and on a missing successful run. It carries the
 `base/` rather than the labelled `scrape/` directory. The base and kind
 overlays both deploy it; only the production overlay adds Alertmanager.
 
+`RenovateJobFailed` only matches failed Jobs whose start time was within the
+last hour. CronJob history keeps failed Job objects (`failedJobsHistoryLimit`,
+default 3) for hours or longer when later runs succeed, so an unbounded
+`kube_job_status_failed > 0` would keep firing long after the CronJob recovered.
+With the default hourly schedule and `activeDeadlineSeconds: 1800` (30m), a
+one-hour start-time window still covers the current and just-finished runs;
+the alert then self-resolves without manual Job cleanup. Persistent failure
+across ticks is still covered by `RenovateStale` after three hours without a
+successful run.
+
 ## Authentication
 
 `ServiceMonitor` endpoints use `bearerTokenFile`, which reads Prometheus's

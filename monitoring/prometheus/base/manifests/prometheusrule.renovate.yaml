@@ -10,8 +10,17 @@ spec:
       rules:
         # kube-state-metrics `namespace` is the KSM pod namespace (monitoring);
         # the CronJob/Job namespace is exported as `exported_namespace`.
+        # Bound to Job start times within the last hour so failed Job objects
+        # retained by failedJobsHistoryLimit from superseded hourly runs do not
+        # pin the alert after newer runs succeed. With activeDeadlineSeconds
+        # 1800 (30m) and an hourly schedule, relevant failures are within one
+        # hour of job start; RenovateStale covers persistent failure.
         - alert: RenovateJobFailed
-          expr: kube_job_status_failed{exported_namespace="renovate", job_name=~"renovate-.*"} > 0
+          expr: |
+            kube_job_status_failed{exported_namespace="renovate", job_name=~"renovate-.*"} > 0
+            and on (exported_namespace, job_name) (
+              time() - kube_job_status_start_time{exported_namespace="renovate", job_name=~"renovate-.*"} < 3600
+            )
           for: 5m
           labels:
             severity: warning
