@@ -18,7 +18,32 @@
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 0,
-  "links": [],
+  "links": [
+    {
+      "title": "Logs / Pipeline health",
+      "type": "link",
+      "url": "/d/vector-log-pipeline",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Quickwit / Metastore",
+      "type": "link",
+      "url": "/d/quickwit-metastore",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Quickwit / Indexers",
+      "type": "link",
+      "url": "/d/quickwit-indexers",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    }
+  ],
   "liveNow": false,
   "panels": [
     {
@@ -29,7 +54,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -70,13 +95,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
-          }
+          },
+          "unit": "reqps"
         },
         "overrides": []
       },
@@ -107,18 +129,19 @@
           },
           "disableTextWrap": false,
           "editorMode": "builder",
-          "expr": "quickwit_search_leaf_searches_splits_total{instance=~\"$instance\"}",
+          "expr": "sum by (pod) (rate(quickwit_search_leaf_search_requests_total{instance=~\"$instance\"}[$__rate_interval]))",
           "fullMetaSearch": false,
           "includeNullMetadata": true,
           "instant": false,
-          "legendFormat": "{{instance}}",
+          "legendFormat": "{{pod}}",
           "range": true,
           "refId": "A",
           "useBackend": false
         }
       ],
-      "title": "Leaf search splits",
-      "type": "timeseries"
+      "title": "Leaf search request rate",
+      "type": "timeseries",
+      "description": "Leaf search requests per second handled by each searcher pod."
     },
     {
       "datasource": {
@@ -128,7 +151,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -169,14 +192,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
-          "unit": "decbytes"
+          "unit": "bytes"
         },
         "overrides": []
       },
@@ -219,7 +238,8 @@
         }
       ],
       "title": "Memory usage (bytes)",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Resident memory in bytes per Quickwit instance."
     },
     {
       "datasource": {
@@ -229,7 +249,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -270,13 +290,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
-          }
+          },
+          "unit": "reqps"
         },
         "overrides": []
       },
@@ -307,18 +324,19 @@
           },
           "disableTextWrap": false,
           "editorMode": "builder",
-          "expr": "rate(quickwit_storage_object_storage_gets_total{instance=~\"$instance\"}[$__rate_interval])",
+          "expr": "sum by (pod) (rate(quickwit_storage_object_storage_gets_total{instance=~\"$instance\"}[$__rate_interval]))",
           "fullMetaSearch": false,
           "includeNullMetadata": false,
           "instant": false,
-          "legendFormat": "Total",
+          "legendFormat": "{{pod}}",
           "range": true,
           "refId": "A",
           "useBackend": false
         }
       ],
       "title": "Number of GET requests",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Object storage GET requests per second from each searcher pod."
     },
     {
       "datasource": {
@@ -328,7 +346,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -369,14 +387,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
-          "unit": "decbytes"
+          "unit": "Bps"
         },
         "overrides": []
       },
@@ -407,18 +421,19 @@
           },
           "disableTextWrap": false,
           "editorMode": "builder",
-          "expr": "quickwit_storage_object_storage_download_num_bytes{instance=~\"$instance\"}",
+          "expr": "sum by (pod) (rate(quickwit_storage_object_storage_download_num_bytes{instance=~\"$instance\"}[$__rate_interval]))",
           "fullMetaSearch": false,
           "includeNullMetadata": true,
           "instant": false,
-          "legendFormat": "Downloaded bytes",
+          "legendFormat": "{{pod}}",
           "range": true,
           "refId": "A",
           "useBackend": false
         }
       ],
-      "title": "Size of GET requests (bytes)",
-      "type": "timeseries"
+      "title": "Object storage download rate",
+      "type": "timeseries",
+      "description": "Bytes per second downloaded from object storage by each searcher pod."
     },
     {
       "datasource": {
@@ -428,7 +443,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -469,13 +484,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
-          }
+          },
+          "unit": "ops"
         },
         "overrides": []
       },
@@ -517,7 +529,8 @@
         }
       ],
       "title": "Cache hits",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Cache hits per second by cache component. Compare with Cache misses."
     },
     {
       "datasource": {
@@ -527,7 +540,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -568,13 +581,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
-          }
+          },
+          "unit": "ops"
         },
         "overrides": []
       },
@@ -605,7 +615,7 @@
           },
           "disableTextWrap": false,
           "editorMode": "builder",
-          "expr": "rate(quickwit_cache_cache_hits_total{instance=~\"$instance\"}[$__rate_interval])",
+          "expr": "rate(quickwit_cache_cache_misses_total{instance=~\"$instance\"}[$__rate_interval])",
           "fullMetaSearch": false,
           "includeNullMetadata": true,
           "instant": false,
@@ -616,7 +626,8 @@
         }
       ],
       "title": "Cache misses",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Cache misses per second by cache component (quickwit_cache_cache_misses_total)."
     },
     {
       "datasource": {
@@ -626,7 +637,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -667,14 +678,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
-          "unit": "none"
+          "unit": "short"
         },
         "overrides": []
       },
@@ -709,14 +716,15 @@
           "fullMetaSearch": false,
           "includeNullMetadata": true,
           "instant": false,
-          "legendFormat": "Split footer",
+          "legendFormat": "{{component_name}}",
           "range": true,
           "refId": "A",
           "useBackend": false
         }
       ],
       "title": "Number of cached objects",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Cached objects currently in cache by component."
     },
     {
       "datasource": {
@@ -726,7 +734,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -767,14 +775,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
-          "unit": "decbytes"
+          "unit": "bytes"
         },
         "overrides": []
       },
@@ -809,14 +813,15 @@
           "fullMetaSearch": false,
           "includeNullMetadata": true,
           "instant": false,
-          "legendFormat": "Split footer",
+          "legendFormat": "{{component_name}}",
           "range": true,
           "refId": "A",
           "useBackend": false
         }
       ],
       "title": "Size of cached objects (bytes)",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Bytes currently held in cache by component."
     }
   ],
   "refresh": "30s",
@@ -859,7 +864,7 @@
         "name": "instance",
         "options": [],
         "query": {
-          "query": "label_values(quickwit_search_leaf_searches_splits_total,instance)",
+          "query": "label_values(quickwit_search_root_search_requests_total, instance)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 1,

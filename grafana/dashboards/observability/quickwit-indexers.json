@@ -25,7 +25,32 @@
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 0,
-  "links": [],
+  "links": [
+    {
+      "title": "Logs / Pipeline health",
+      "type": "link",
+      "url": "/d/vector-log-pipeline",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Quickwit / Metastore",
+      "type": "link",
+      "url": "/d/quickwit-metastore",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Quickwit / Searchers",
+      "type": "link",
+      "url": "/d/quickwit-searchers",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    }
+  ],
   "liveNow": false,
   "panels": [
     {
@@ -36,7 +61,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "mappings": [],
           "thresholds": {
@@ -45,10 +70,6 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
@@ -93,8 +114,9 @@
           "refId": "A"
         }
       ],
-      "title": "Indexing throughput",
-      "type": "stat"
+      "title": "Indexing throughput (bytes)",
+      "type": "stat",
+      "description": "Bytes per second indexed per pod, split by processing status."
     },
     {
       "datasource": {
@@ -104,7 +126,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "mappings": [],
           "thresholds": {
@@ -113,10 +135,6 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
@@ -155,14 +173,15 @@
             "uid": "$datasource"
           },
           "editorMode": "builder",
-          "expr": "sum by(docs_processed_status) (rate(quickwit_indexing_processed_docs_total{instance=~\"$pod|$instance\"}[$__rate_interval]))",
+          "expr": "sum by(docs_processed_status) (rate(quickwit_indexing_processed_docs_total{instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{docs_processed_status}}",
           "range": true,
           "refId": "A"
         }
       ],
       "title": "Documents throughput",
-      "type": "stat"
+      "type": "stat",
+      "description": "Documents processed per second, split by processing status (valid vs mapper/parser errors)."
     },
     {
       "datasource": {
@@ -172,7 +191,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -215,10 +234,6 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
@@ -297,18 +312,19 @@
         }
       ],
       "title": "Indexing throughput",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Indexing bytes per second by pod and index."
     },
     {
       "datasource": {
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "",
+      "description": "Bytes per second written into indexing buffers.",
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -350,10 +366,6 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
@@ -396,7 +408,7 @@
           "refId": "Writes"
         }
       ],
-      "title": "Writes rate",
+      "title": "Write bytes rate",
       "type": "timeseries"
     },
     {
@@ -407,7 +419,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -448,14 +460,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
-          "unit": "decbytes"
+          "unit": "bytes"
         },
         "overrides": []
       },
@@ -509,7 +517,8 @@
         }
       ],
       "title": "Memory usage (allocated and RSS)",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Allocated memory and resident set size in bytes per instance."
     },
     {
       "datasource": {
@@ -519,7 +528,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -564,14 +573,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
-          "unit": "none"
+          "unit": "short"
         },
         "overrides": []
       },
@@ -625,7 +630,8 @@
         }
       ],
       "title": "Merge operations (ongoing and pending)",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Ongoing and pending index merge operations per instance. Sustained pending merges can indicate indexing lag."
     },
     {
       "datasource": {
@@ -635,7 +641,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -680,10 +686,6 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
@@ -745,7 +747,7 @@
             "uid": "$datasource"
           },
           "editorMode": "builder",
-          "expr": "sum by(pod) (rate(quickwit_storage_object_storage_upload_num_bytes{namespace=\"$namespace\", pod=~\"$pod\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by(pod) (rate(quickwit_storage_object_storage_upload_num_bytes{instance=~\"$instance\"}[$__rate_interval]))",
           "hide": false,
           "legendFormat": "Upload bytes / sec - {{pod}}",
           "range": true,
@@ -753,7 +755,8 @@
         }
       ],
       "title": "Object storage transfer rate",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Object storage upload and download throughput in bytes per second per pod."
     },
     {
       "datasource": {
@@ -763,7 +766,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -808,14 +811,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
-          "unit": "none"
+          "unit": "ops"
         },
         "overrides": []
       },
@@ -857,7 +856,8 @@
         }
       ],
       "title": "Indexed documents rate",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Documents processed per second by status and index."
     },
     {
       "datasource": {
@@ -867,7 +867,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -912,14 +912,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
-          "unit": "none"
+          "unit": "reqps"
         },
         "overrides": [
           {
@@ -977,15 +973,16 @@
             "uid": "$datasource"
           },
           "editorMode": "builder",
-          "expr": "sum(rate(quickwit_storage_object_storage_puts_total{namespace=\"$namespace\", pod=~\"$pod\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum(rate(quickwit_storage_object_storage_puts_total{instance=~\"$instance\"}[$__rate_interval]))",
           "hide": false,
           "legendFormat": "PUT req/sec",
           "range": true,
           "refId": "Upload"
         }
       ],
-      "title": "Requests on object storage",
-      "type": "timeseries"
+      "title": "Object storage requests rate",
+      "type": "timeseries",
+      "description": "Object storage GET and PUT requests per second."
     },
     {
       "datasource": {
@@ -995,7 +992,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -1036,14 +1033,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
-          "unit": "µs"
+          "unit": "\u00b5s"
         },
         "overrides": []
       },
@@ -1080,8 +1073,9 @@
           "refId": "A"
         }
       ],
-      "title": "Thread unpark duration",
-      "type": "timeseries"
+      "title": "Thread unpark duration (p75)",
+      "type": "timeseries",
+      "description": "p75 worker thread unpark duration in microseconds \u2014 a proxy for scheduler contention."
     },
     {
       "datasource": {
@@ -1091,7 +1085,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -1132,14 +1126,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
           },
-          "unit": "µs"
+          "unit": "\u00b5s"
         },
         "overrides": []
       },
@@ -1176,8 +1166,9 @@
           "refId": "A"
         }
       ],
-      "title": "Backpressure",
-      "type": "timeseries"
+      "title": "Backpressure duration rate",
+      "type": "timeseries",
+      "description": "Indexing backpressure microseconds per second applied by Quickwit."
     }
   ],
   "refresh": "30s",
