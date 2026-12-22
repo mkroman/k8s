@@ -91,7 +91,8 @@
           "unit": "reqps"
         },
         "overrides": []
-      }
+      },
+      "description": "Traefik request rate across the Traefik \u2192 Vector \u2192 Quickwit access-log pipeline."
     },
     {
       "id": 3,
@@ -146,7 +147,8 @@
       "fieldConfig": {
         "defaults": {},
         "overrides": []
-      }
+      },
+      "description": "Quickwit targets up across the Traefik \u2192 Vector \u2192 Quickwit access-log pipeline."
     },
     {
       "id": 5,
@@ -171,7 +173,23 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ops"
+          "unit": "ops",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.01
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
         },
         "overrides": []
       },
@@ -203,7 +221,8 @@
           "unit": "ops"
         },
         "overrides": []
-      }
+      },
+      "description": "Events sent by component across the Traefik \u2192 Vector \u2192 Quickwit access-log pipeline."
     },
     {
       "id": 7,
@@ -228,7 +247,32 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percentunit"
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.8
+              },
+              {
+                "color": "red",
+                "value": 0.95
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          }
         },
         "overrides": []
       },
@@ -257,7 +301,23 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ops"
+          "unit": "ops",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.01
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
         },
         "overrides": []
       },
@@ -327,5 +387,31 @@
       "description": "Any non-valid status means the Vector document and Quickwit mapping have drifted."
     }
   ],
-  "description": "End-to-end Traefik to Vector to Quickwit access-log pipeline health and error metrics."
+  "description": "End-to-end Traefik to Vector to Quickwit access-log pipeline health and error metrics.",
+  "links": [
+    {
+      "title": "Traefik / Overview",
+      "type": "link",
+      "url": "/d/traefik-red",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Traefik / Access logs",
+      "type": "link",
+      "url": "/d/traefik-access-logs",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Quickwit / Indexers",
+      "type": "link",
+      "url": "/d/quickwit-indexers",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    }
+  ]
 }

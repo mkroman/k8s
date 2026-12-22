@@ -24,7 +24,32 @@
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 0,
-  "links": [],
+  "links": [
+    {
+      "title": "Logs / Pipeline health",
+      "type": "link",
+      "url": "/d/vector-log-pipeline",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Quickwit / Indexers",
+      "type": "link",
+      "url": "/d/quickwit-indexers",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Quickwit / Searchers",
+      "type": "link",
+      "url": "/d/quickwit-searchers",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    }
+  ],
   "liveNow": false,
   "panels": [
     {
@@ -32,11 +57,11 @@
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "",
+      "description": "gRPC requests per second served by the metastore service (kind=server, grpc_service=metastore), grouped by RPC.",
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -77,13 +102,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
-          }
+          },
+          "unit": "reqps"
         },
         "overrides": []
       },
@@ -114,10 +136,10 @@
           },
           "disableTextWrap": false,
           "editorMode": "builder",
-          "expr": "sum by(rpc) (rate(quickwit_metastore_grpc_requests_total{kind=\"server\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by(rpc) (rate(quickwit_grpc_requests_total{kind=\"server\", grpc_service=\"metastore\", instance=~\"$instance\"}[$__rate_interval]))",
           "fullMetaSearch": false,
           "includeNullMetadata": true,
-          "legendFormat": "{{operation}}",
+          "legendFormat": "{{rpc}}",
           "range": true,
           "refId": "A",
           "useBackend": false
@@ -131,11 +153,11 @@
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "Duration in seconds",
+      "description": "P95 gRPC request duration on the metastore service in seconds for RPCs with traffic in the rate window (idle RPCs excluded to avoid NaN).",
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -176,13 +198,10 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
               }
             ]
-          }
+          },
+          "unit": "s"
         },
         "overrides": []
       },
@@ -213,7 +232,7 @@
           },
           "disableTextWrap": false,
           "editorMode": "builder",
-          "expr": "histogram_quantile(0.95, sum by(le, rpc) (rate(quickwit_metastore_grpc_request_duration_seconds_bucket{kind=\"server\", instance=~\"$instance\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by(le, rpc) (rate(quickwit_grpc_request_duration_seconds_bucket{kind=\"server\", grpc_service=\"metastore\", instance=~\"$instance\"}[$__rate_interval]))) and on (rpc) (sum by (rpc) (rate(quickwit_grpc_request_duration_seconds_count{kind=\"server\", grpc_service=\"metastore\", instance=~\"$instance\"}[$__rate_interval])) > 0)",
           "fullMetaSearch": false,
           "includeNullMetadata": true,
           "legendFormat": "{{rpc}}",
@@ -230,11 +249,11 @@
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "",
+      "description": "Share of metastore gRPC requests failing with status=error per RPC. Zero when all requests succeed. Yellow >= 1%, red >= 5%.",
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
           "custom": {
             "axisBorderShow": false,
@@ -277,11 +296,16 @@
                 "value": null
               },
               {
+                "color": "yellow",
+                "value": 0.01
+              },
+              {
                 "color": "red",
-                "value": 80
+                "value": 0.05
               }
             ]
-          }
+          },
+          "unit": "percentunit"
         },
         "overrides": []
       },
@@ -312,7 +336,7 @@
           },
           "disableTextWrap": false,
           "editorMode": "builder",
-          "expr": "sum by(rpc) (rate(quickwit_metastore_grpc_requests_total{kind=\"server\", status=\"error\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "(sum by (rpc) (rate(quickwit_grpc_requests_total{kind=\"server\", grpc_service=\"metastore\", instance=~\"$instance\", status=\"error\"}[$__rate_interval])) or on(rpc) (sum by (rpc) (rate(quickwit_grpc_requests_total{kind=\"server\", grpc_service=\"metastore\", instance=~\"$instance\"}[$__rate_interval])) * 0)) / clamp_min(sum by (rpc) (rate(quickwit_grpc_requests_total{kind=\"server\", grpc_service=\"metastore\", instance=~\"$instance\"}[$__rate_interval])), 1e-9)",
           "fullMetaSearch": false,
           "includeNullMetadata": true,
           "legendFormat": "{{rpc}}",
@@ -321,7 +345,7 @@
           "useBackend": false
         }
       ],
-      "title": "Metastore requests error rate",
+      "title": "Metastore request error ratio",
       "type": "timeseries"
     }
   ],
@@ -363,7 +387,7 @@
         "options": [],
         "query": {
           "qryType": 1,
-          "query": "label_values(quickwit_metastore_grpc_requests_total{kind=\"server\"},instance)",
+          "query": "label_values(quickwit_grpc_requests_total{kind=\"server\", grpc_service=\"metastore\"}, instance)",
           "refId": "PrometheusVariableQueryEditor-VariableQuery"
         },
         "refresh": 1,
