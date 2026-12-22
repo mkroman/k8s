@@ -34,11 +34,13 @@ spec:
             matchType: "="
         repeatInterval: 12h
   inhibitRules:
-    - sourceMatchers:
+    # CRD fields are sourceMatch/targetMatch (not sourceMatchers/targetMatchers);
+    # unknown keys are pruned by the API server and cause Argo CD OutOfSync.
+    - sourceMatch:
         - name: severity
           value: critical
           matchType: "="
-      targetMatchers:
+      targetMatch:
         - name: severity
           value: warning
           matchType: "="

@@ -5,6 +5,12 @@ metadata:
 spec:
   replicas: 2
 
+  # External base URL used for alert generatorURL links and web UI links.
+  # Without it Prometheus uses its internal pod address (prometheus-...:9090),
+  # which is unreachable from notifications. Matches the prometheus-https
+  # IngressRoute in monitoring/ingress/.
+  externalUrl: https://prometheus.infra.rwx.im
+
   # Production identity for federation, remote write and shared dashboards.
   # The kind overlay deliberately leaves these unset. `cluster` and
   # `environment` are reserved platform labels; app/operator labels must be

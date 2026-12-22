@@ -56,5 +56,4 @@ spec:
       kind: Service
       port: 9093
   tls:
-    # Pre-existing wildcard (*.infra.rwx.im) TLS Secret in namespace monitoring.
-    secretName: wildcard-infra-rwx-im-tls
+    secretName: alertmanager.infra.rwx.im-tls
