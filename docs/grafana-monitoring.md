@@ -166,50 +166,64 @@ to 200 records in descending time order and enables the log details view.
 
 The Immich dashboard is provisioned from GitOps and uses `$datasource`:
 
-- **Health stats** show built-in metrics target up state, available
+- **Health stats** show built-in metrics target up state (matching
+  `ImmichMetricsDown`, independent of which telemetry series exist), available
   `immich-server` replicas, Ready pod percentage, and Traefik ingress request
-  totals, 5xx ratio, and P95 latency over the selected dashboard range.
+  totals, 5xx ratio (orange 1%, red 5%), and P95 latency (orange 2s, red 5s) over
+  the selected dashboard range.
 - **Ingress (Traefik)** panels use `traefik_router_requests_total` and
   `traefik_router_request_duration_seconds_bucket` filtered by
   `exported_service=~"$namespace-.*immich.*"` for requests by method/status,
-  request rate by router, P50/P95/P99 latency, and a 4xx/5xx table. These
-  panels work without Immich's built-in telemetry being scraped.
+  request rate by router, P50/P95/P99 latency, and a 4xx/5xx table. Latency
+  quantiles suppress `NaN` during zero-traffic windows and draw threshold lines
+  at 2s and 5s (5s matches `ImmichHighLatencyP95`). These panels work without
+  Immich's built-in telemetry being scraped.
 - **Resources and pods** cover container CPU/memory, kube-state pod
   placement/readiness, container restarts, and PVC usage. Kube-state series use
   `exported_namespace` and `exported_pod`; kubelet series keep
-  `namespace`/`pod`.
+  `namespace`/`pod`. Volume usage draws yellow 80% and red 85% threshold lines
+  matching `ImmichLibraryVolumeAlmostFull` (`libraryVolumeUsageThreshold: 0.85`).
 - **Logs** shows recent Quickwit container logs scoped to the selected
   namespace (`kubernetes.pod_namespace:$namespace`); edit the Lucene query to
   filter for errors.
-- **Collapsed telemetry rows** keep un-scraped built-in metrics out of the
-  default view:
-  - **Immich API telemetry (requires metrics scrape)** contains the built-in
-    OpenTelemetry metrics (`immich_users_total`,
-    `http_server_request_duration_*` with labels `http_request_method`,
-    `http_response_status_code`, endpoint `metrics-api`) and queue/job
-    summaries. They require the chart's metrics endpoints (8081/8082) and
-    ServiceMonitor to be deployed and scraped; when metrics are missing the
-    stats show explicit no-telemetry states instead of fabricated zeros.
-    Immich v4 does not populate the stable `http_route` metric label (Nest
-    instrumentation only sets it on its own spans), so the dashboard avoids
-    route-level panels.
-  - **Background jobs and queues (requires metrics scrape)** extracts queue
-    and job names from Immich's encoded metric names
-    (`immich_queues_<queue>_{active,completed_total}` and
-    `immich_jobs_<job>_<status>_total`) with `label_replace`. Failed jobs are
-    listed over the selected range.
-  - **Process and repository telemetry (requires metrics scrape)** contains
-    built-in host-metrics process CPU/memory (`process_cpu_utilization`,
-    `process_memory_usage`), `target_info` versions, and the slowest repository
-    method histograms. The repository panel needs `repo` in
-    `metrics.telemetryInclude`; the chart defaults to `api,host,job` because
-    repository method histograms add hundreds of series per pod.
+- **Application telemetry** (built-in metrics, `metrics-ms` and `metrics-api`):
+  - Headline stats: `immich_users_total` users, active queue jobs
+    (`immich_queues_*_active`), failed jobs in range, and `service_version` from
+    `target_info`. Failed-job stats wrap `sum(increase(...))` with `or vector(0)`
+    because Immich only creates `immich_jobs_<job>_failed_total` counters after
+    the first failure of that job.
+  - Queue and job panels extract queue and job names from Immich's encoded
+    metric names (`immich_queues_<queue>_{active,completed_total}` and
+    `immich_jobs_<job>_<status>_total`) with `label_replace`. `rate(...)` uses
+    a `[$__rate_interval:$__interval]` subquery so `__name__` is still present
+    for `label_replace` (`rate()` itself strips `__name__`). The `status` panel
+    sums by `(status, pod)` inside the subquery because multiple job
+    counters share `status` and would otherwise produce duplicate label
+    sets inside `rate()` (`vector cannot contain metrics with the same
+    labelset`). Failed jobs are listed over the selected range.
+- **Host and scrape target telemetry**: Immich's OpenTelemetry `host-metrics`
+  scope exports **node-level OS** metrics (`system_cpu_utilization`,
+  `system_memory_utilization`, `system_network_io_total`), not process-level
+  `process_cpu_utilization`/`process_memory_usage`. The dashboard charts host
+  CPU busy fraction (`1 - idle`), host memory used fraction, host network
+  receive/transmit rate (from `metrics-api` only to avoid double counting), and
+  a `target_info` pod/version table. Container CPU and memory remain in
+  **Resources and pods**.
+
+What this Immich version (`4.0.1`) does and does not export:
+
+- It **does not export** `http_server_request_duration_*`, so there are no
+  built-in HTTP RED panels (API 5xx and latency alerts and panels use Traefik
+  ingress instead). Immich v4 also does not populate `http_route`.
+- Repository operation histograms (`immich_*_duration_bucket`) require `repo`
+  in `metrics.telemetryInclude`; the chart defaults to `api,host,job`, so the
+  repository duration table is omitted rather than shown permanently empty.
 
 The `namespace` variable is derived from kube-state deployment metrics
-(single-select), so Kubernetes, ingress, and log panels keep working before
-built-in metrics are scraped. The `job` variable is derived from `target_info`
-(`service_name="immich"`) and is only populated once built-in metrics exist.
-`logs_datasource` is scoped to the provisioned `quickwit-prod` datasource.
+(single-select, defaulting to `immich-dev`), so every panel works from
+`$namespace` alone without depending on `target_info` being present. The
+ServiceMonitor fixes `job` to `immich`. `logs_datasource` is scoped to the
+provisioned `quickwit-prod` datasource.
 
 The Immich chart is deployed through the app-of-apps `immich` Application in
 `apps/values.yaml` (project `immich`, namespace `immich-dev`). Its default
