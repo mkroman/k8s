@@ -66,6 +66,23 @@ longhorn:
       interval: 30s
       additionalLabels:
         metrics.uplink.io/monitor: prometheus
+  networkPolicies:
+    # Longhorn 1.13 renders its internal NetworkPolicies from
+    # networkPolicies.restrictInternalTraffic (default true) even when
+    # networkPolicies.enabled is false, and metricsScrapeSources defaults to
+    # []. That left NetworkPolicy/longhorn-manager allowing ingress on TCP 9500
+    # only from Longhorn-internal pods, dropping Prometheus scrapes from
+    # namespace monitoring (up == 0 with 10s timeouts on all longhorn-backend
+    # targets). Scope by both namespaceSelector and podSelector in one peer so
+    # only Prometheus pods in `monitoring` are allowed to scrape TCP 9500.
+    metricsScrapeSources:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: prometheus
+            app.kubernetes.io/instance: prometheus
   # persistence:
   #   defaultNodeSelector:
   #     enable: true
