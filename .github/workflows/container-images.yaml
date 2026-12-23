@@ -151,23 +151,110 @@ jobs:
           python3 - <<'PY'
           import os
           import pathlib
-          import re
 
           path = pathlib.Path("ser2net/values.yaml")
           with path.open("r", encoding="utf-8", newline="") as handle:
               text = handle.read()
-          digest = os.environ["DIGEST"]
-          updated, count = re.subn(
-              r"(?m)^(image:[ \t]*\r?\n(?:^[ \t]+[^\r\n]*(?:\r?\n|$))*?)"
-              r"^(?P<indent>[ \t]+)digest:[^\r\n]*(?=\r?$)",
-              lambda match: (
-                  f'{match.group(1)}{match.group("indent")}digest: "{digest}"'
-              ),
-              text,
-              count=1,
-          )
-          if count != 1:
-              raise SystemExit("image.digest entry not found in ser2net/values.yaml")
+          target = os.environ["DIGEST"]
+
+          def split_eol(line):
+              for eol in ("\r\n", "\n", "\r"):
+                  if line.endswith(eol):
+                      return line[: -len(eol)], eol
+              return line, ""
+
+          def mapping_value(line, key):
+              head, sep, rest = line.partition(":")
+              if not sep or head.rstrip(" \t") != key:
+                  return None
+              if rest and rest[0] not in " \t":
+                  return None
+              return rest
+
+          def split_inline_comment(rest):
+              """Split a scalar value suffix into (value, comment with leading spaces)."""
+              pos = len(rest) - len(rest.lstrip(" \t"))
+              if pos < len(rest) and rest[pos] in "\"'":
+                  quote = rest[pos]
+                  pos += 1
+                  while pos < len(rest):
+                      if quote == '"' and rest[pos] == "\\":
+                          pos += 2
+                          continue
+                      if rest[pos] == quote:
+                          if (
+                              quote == "'"
+                              and pos + 1 < len(rest)
+                              and rest[pos + 1] == "'"
+                          ):
+                              pos += 2
+                              continue
+                          pos += 1
+                          break
+                      pos += 1
+              else:
+                  pos = rest.find("#", pos)
+                  while pos > 0 and rest[pos - 1] not in " \t":
+                      pos = rest.find("#", pos + 1)
+                  if pos == -1:
+                      pos = len(rest)
+              while pos < len(rest) and rest[pos] in " \t":
+                  pos += 1
+              if pos < len(rest) and rest[pos] == "#":
+                  start = pos
+                  while start > 0 and rest[start - 1] in " \t":
+                      start -= 1
+                  return rest[:start], rest[start:]
+              return rest, ""
+
+          lines = text.splitlines(keepends=True)
+          image_index = None
+          for index, line in enumerate(lines):
+              content, _ = split_eol(line)
+              image_tail = mapping_value(content, "image")
+              if image_tail is not None:
+                  image_index = index
+                  break
+          if image_index is None:
+              raise SystemExit("ser2net/values.yaml: top-level image mapping not found")
+          if image_tail.strip(" \t") and not image_tail.lstrip(" \t").startswith("#"):
+              raise SystemExit(
+                  "ser2net/values.yaml: top-level image must be a block mapping "
+                  f"(found value: {image_tail.strip()!r})"
+              )
+
+          block = []
+          for index in range(image_index + 1, len(lines)):
+              content, eol = split_eol(lines[index])
+              stripped = content.lstrip(" \t")
+              if not stripped or stripped.startswith("#"):
+                  continue
+              if content[0] not in " \t":
+                  break
+              indent = content[: len(content) - len(stripped)]
+              block.append((index, content, eol, indent))
+
+          if not block:
+              raise SystemExit("ser2net/values.yaml: image.digest entry not found")
+          direct_indent = min((entry[3] for entry in block), key=len)
+          updated_lines = list(lines)
+          for index, content, eol, indent in block:
+              if indent != direct_indent:
+                  continue
+              rest = mapping_value(content[len(indent) :], "digest")
+              if rest is None:
+                  continue
+              value, comment = split_inline_comment(rest)
+              value = value.strip(" \t")
+              if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                  value = value[1:-1]
+              if value != target:
+                  updated_lines[index] = f'{indent}digest: "{target}"{comment}{eol}'
+              break
+          else:
+              raise SystemExit("ser2net/values.yaml: image.digest entry not found")
+
+          updated = "".join(updated_lines)
           if updated != text:
               with path.open("w", encoding="utf-8", newline="") as handle:
                   handle.write(updated)
