@@ -11,9 +11,6 @@
 # outside a throwaway cluster.
 replicaCount: 1
 
-image:
-  tag: "0.2.4"
-
 config:
   logLevel: "magistr=info,tower_http=info"
 

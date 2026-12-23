@@ -6,6 +6,7 @@ description: >-
   Helm chart or Kubernetes manifests.
 type: application
 version: 0.1.0
+# renovate: datasource=docker depName=ghcr.io/rwx-labs/magistr
 appVersion: "0.2.4"
 kubeVersion: ">=1.27.0-0"
 home: https://magistr.dk/

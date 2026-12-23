@@ -5,11 +5,11 @@ description: >-
   1Password `connect` Helm chart.
 type: application
 version: 0.1.0
-# Mirrors the pinned upstream chart's appVersion. The deployed image tags come
-# from connect.version and operator.version in values.yaml, which Renovate
-# tracks; bump this together with the dependency. Only update while both
-# images are available.
-appVersion: "1.8.4"
+# Mirrors the pinned upstream chart's appVersion and connect.connect.version.
+# Renovate tracks the Connect API tag in values.yaml and keeps this in sync.
+# Only update while both Connect and operator images are available.
+# renovate: datasource=docker depName=1password/connect-api
+appVersion: "1.8.5"
 kubeVersion: ">=1.21.0-0"
 home: https://www.1password.dev/connect
 icon: https://avatars.githubusercontent.com/u/38230737

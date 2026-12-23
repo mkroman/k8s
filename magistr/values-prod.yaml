@@ -5,9 +5,6 @@
 # Certificate, and the database URL read from the existing `postgres` Secret.
 replicaCount: 2
 
-image:
-  tag: "0.2.4"
-
 config:
   # Keep production at `info`; raise to per-target `trace` filters temporarily
   # when debugging request or SQL behaviour.
