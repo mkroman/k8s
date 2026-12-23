@@ -172,10 +172,11 @@ The shared full-catalogue model drives Astrarium, `repo-check` and schema
 generation. Layers 1/2 validate all 34 entries, all 26 charts (including
 undeployed charts) and all 24 Kustomizations. Layer 3 membership is narrower:
 only entries carrying an explicit `e2e:` block are selected. ApplicationSet
-elements opt in individually with their own `e2e:` block and inherit only
-project/namespace/valueFile mechanics from the ApplicationSet; an
-ApplicationSet-level `e2e` key is rejected to avoid ambiguous defaults. The 17
-current e2e entries are all direct applications.
+elements opt in individually with their own `e2e:` block; an ApplicationSet-level
+`e2e` key is rejected. Element `project` resolves element-over-ApplicationSet,
+`namespace` defaults to the element name (not inherited from the
+ApplicationSet), and `valueFile` is required per element. The 17 current e2e
+entries are all direct applications.
 
 Chart cases move beside their chart; structured `values` mappings serialize to
 JSON and pass with `-f`, not `--set`:
@@ -274,9 +275,14 @@ charts and workflows excluded as today), `vector validate --no-environment
   `finalizers`, `useDefaultFinalizers`, `useDefaultSyncPolicy`,
   `source`/`sources` fields, Helm values, `syncPolicy` (automated, syncOptions,
   retry limit/backoff), annotations and inline `e2e`; ApplicationSet metadata,
-  annotations, `preserveResourcesOnDeletion`, source (including
-  `targetRevision` and helm extras), elements and syncPolicy; and namespace
-  labels. `apps/values.schema.json` uses **Draft-07**
+  annotations, `preserveResourcesOnDeletion`, source (`repoURL`, `path`,
+  `targetRevision` and non-`helm` pass-through fields; `helm.valueFiles` is
+  generated solely from each element's required `valueFile`, and
+  ApplicationSet-level `source.helm` is unsupported and rejected rather than
+  passed through), elements (element `project` overrides the ApplicationSet
+  `project`, `namespace` defaults to the element name, `valueFile` is required)
+  and syncPolicy; and namespace labels. `apps/values.schema.json` uses
+  **Draft-07**
   (`http://json-schema.org/draft-07/schema#`) because Helm validates chart
   schemas with Draft 7. Structural catalogue objects set
   `additionalProperties: false` (`deny_unknown_fields`); explicitly free-form
@@ -389,7 +395,12 @@ because its contracts run in Layer 1; job names follow RFD 0009.
 2. **Tooling hermeticity:** pin `yamllint` (mise PyPI backend, mise-managed
    Python/uv) and `promtool` (`aqua:prometheus/prometheus`) in `mise.toml`,
    refresh `mise.lock`, use mise-pinned `kustomize`, drop `kubectl`, unify on
-   `.yamllint.yaml`, remove `pipx`/PyYAML and workflow tool-version envs.
+   `.yamllint.yaml`, remove `pipx`/PyYAML and workflow tool-version envs. The
+   scheduled `.github/workflows/revendor-updates.yaml` `component` job (which
+   installs `kubectl`/`pipx` yamllint and runs `mise run validate:kustomize`
+   and `lint:yaml`) must build/run `repo-check` (or a documented scoped
+   invocation for updated components) and drop its `kubectl`/`pipx` setup
+   before the old scripts/tasks are deleted.
 3. **Catalogue model/schema/relocation:** expose full-catalogue model and
    Draft-07 schema tests, implement per-entry `e2e` semantics and catalog config
    fields, update `astrarium.toml`, move inputs to `e2e/`, move `rwx` after the
@@ -403,8 +414,11 @@ because its contracts run in Layer 1; job names follow RFD 0009.
    `astrarium-check`; keep non-required until green on a PR head.
 6. **Required-check cutover:** add new check names to the `PR before merge`
    ruleset only after green on a PR head; remove old required names before
-   deleting their jobs so none is pending. Then delete old validation jobs,
-   `validate-vector-config.yaml` and `hack/ci` scripts; update tasks/docs.
+   deleting their jobs so none is pending. Confirm the scheduled
+   `revendor-updates.yaml` `component` job validates updates with
+   source-built `repo-check` and no `kubectl`/`pipx` setup, then delete old
+   validation jobs, `validate-vector-config.yaml` and `hack/ci` scripts; update
+   tasks/docs.
 7. **E2E cleanup/release sequencing:** land Astrarium image preflight/host
    pre-pull, release a version containing it, verify the e2e workflow with the
    released binary, switch traces to `--no-telemetry --trace-file`, drop Jaeger
