@@ -193,6 +193,15 @@
       "groupSlug": "cloudnative-pg-postgres-images"
     },
     {
+      "description": "Group BusyBox e2e probe images across registries and update types",
+      "matchPackageNames": [
+        "docker.io/library/busybox",
+        "mirror.gcr.io/library/busybox"
+      ],
+      "groupName": "busybox",
+      "groupSlug": "busybox"
+    },
+    {
       "description": "Keep the Traefik Helm chart and image updates in one PR",
       "matchPackageNames": [
         "traefik",
