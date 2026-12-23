@@ -3,6 +3,7 @@
 //! The root declares the command modules and re-exports command dispatch and
 //! the shared CLI argument helpers from `dispatch`.
 
+pub(crate) mod changes;
 pub(crate) mod cluster;
 pub(crate) mod doctor;
 pub(crate) mod manifest;

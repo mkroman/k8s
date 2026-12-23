@@ -283,10 +283,12 @@ version = "0.1.4"
 dependencies = [
  "astrarium-suite",
  "gix",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",
  "tokio",
+ "toml",
 ]
 
 [[package]]

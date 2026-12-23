@@ -24,6 +24,7 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Resu
             kubeconfig,
             reuse,
             node_image,
+            ..
         } => {
             let manifest = commands::require_manifest(manifest, "cluster create")?;
             if manifest.cluster.provider == ClusterProvider::Existing {
@@ -63,7 +64,7 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Resu
                 handle.name
             );
         }
-        ClusterCommand::Delete { name } => {
+        ClusterCommand::Delete { name, .. } => {
             let name = ClusterName::new(name.clone()).into_diagnostic()?;
             if !cluster::is_owned_cluster_name(&name) {
                 return Err(miette!(
@@ -74,7 +75,7 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &ClusterArgs) -> Resu
             cluster.delete_cluster(&name).await.into_diagnostic()?;
             println!("Deleted kind cluster {name}");
         }
-        ClusterCommand::List => {
+        ClusterCommand::List { .. } => {
             let clusters = cluster.list_clusters().await.into_diagnostic()?;
             if clusters.is_empty() {
                 println!("No kind clusters");
