@@ -105,6 +105,11 @@ fn render_update(out: &mut String, update: &Update, heading: usize) {
         "| File | `{}` |",
         markdown::escape_markdown(&update.file)
     );
+    if !update.verified {
+        out.push_str(
+            "\n> **Warning:** GitHub does not report this commit as verified. Review the vendored artifact before merging.\n",
+        );
+    }
     let detail = "#".repeat(heading + 1);
     let _ = writeln!(out, "\n{detail} Manifest changes\n");
     push_list(out, "CRDs added", &update.summary.crds_added);
@@ -113,16 +118,46 @@ fn render_update(out: &mut String, update: &Update, heading: usize) {
     push_list(out, "Kinds removed", &update.summary.kinds_removed);
     push_list(out, "Images added", &update.summary.images_added);
     push_list(out, "Images removed", &update.summary.images_removed);
-    let _ = writeln!(
-        out,
-        "- Lines: +{} −{}",
-        update.summary.lines_added, update.summary.lines_removed
-    );
-    let _ = writeln!(
-        out,
-        "- Documents: {} → {}",
-        update.summary.documents_before, update.summary.documents_after
-    );
+    if summary_is_unchanged(&update.summary) {
+        let _ = writeln!(out, "- Content unchanged (versioned path updated only)");
+    } else {
+        let _ = writeln!(
+            out,
+            "- Lines: +{} −{}",
+            update.summary.lines_added, update.summary.lines_removed
+        );
+        let _ = writeln!(
+            out,
+            "- Documents: {} → {}",
+            update.summary.documents_before, update.summary.documents_after
+        );
+    }
+    if !update.edits.is_empty() {
+        let _ = writeln!(out, "\n{detail} Edited files\n");
+        for edit in &update.edits {
+            let _ = writeln!(
+                out,
+                "- `{}` ({} occurrence{}): `{}` → `{}`",
+                markdown::escape_markdown(&edit.path),
+                edit.count,
+                if edit.count == 1 { "" } else { "s" },
+                markdown::escape_markdown(&edit.find),
+                markdown::escape_markdown(&edit.replace)
+            );
+        }
+    }
+}
+
+const fn summary_is_unchanged(summary: &crate::summary::Summary) -> bool {
+    summary.lines_added == 0
+        && summary.lines_removed == 0
+        && summary.documents_before == summary.documents_after
+        && summary.crds_added.is_empty()
+        && summary.crds_removed.is_empty()
+        && summary.kinds_added.is_empty()
+        && summary.kinds_removed.is_empty()
+        && summary.images_added.is_empty()
+        && summary.images_removed.is_empty()
 }
 
 fn render_release_notes(members: &[Member<'_>]) -> String {
@@ -154,21 +189,35 @@ fn render_release_notes(members: &[Member<'_>]) -> String {
         return String::new();
     }
     let mut out = String::from("\n### Release notes\n\n");
-    for entry in &notes {
-        let _ = writeln!(
-            out,
-            "- [{}]({})",
-            markdown::escape_markdown(&entry.note.version),
-            entry.note.url
-        );
+    let single = notes.len() == 1;
+    if single {
+        if let Some(entry) = notes.first() {
+            let _ = writeln!(
+                out,
+                "Release: [{}]({})\n",
+                markdown::escape_markdown(&entry.note.version),
+                entry.note.url
+            );
+        }
+    } else {
+        for entry in &notes {
+            let _ = writeln!(
+                out,
+                "- [{}]({})",
+                markdown::escape_markdown(&entry.note.version),
+                entry.note.url
+            );
+        }
     }
     for entry in notes {
-        let _ = writeln!(
-            out,
-            "\n#### [{}]({})\n",
-            markdown::escape_markdown(&entry.note.version),
-            entry.note.url
-        );
+        if !single {
+            let _ = writeln!(
+                out,
+                "\n#### [{}]({})\n",
+                markdown::escape_markdown(&entry.note.version),
+                entry.note.url
+            );
+        }
         match &entry.note.body {
             Some(body) => {
                 if let Some(rendered) = entry.rendered {

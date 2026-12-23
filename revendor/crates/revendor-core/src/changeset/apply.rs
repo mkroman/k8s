@@ -93,6 +93,7 @@ mod tests {
                 release_url: None,
                 release_notes: Vec::new(),
                 summary: Summary::default(),
+                edits: Vec::new(),
             }],
             files,
             commit_title: "demo: Update to v1.1.0".to_owned(),
