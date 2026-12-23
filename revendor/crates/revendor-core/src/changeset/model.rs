@@ -91,6 +91,20 @@ pub fn target_marker<'a>(
     )
 }
 
+/// One catalog-configured in-place edit applied to a hand-written file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditChange {
+    /// Repository-relative path of the edited file.
+    pub path: String,
+    /// Rendered text that was replaced.
+    pub find: String,
+    /// Rendered replacement text.
+    pub replace: String,
+    /// Number of occurrences replaced.
+    pub count: usize,
+}
+
 /// Metadata for one component update inside a change set.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -121,6 +135,9 @@ pub struct Update {
     pub release_notes: Vec<ReleaseNote>,
     /// Structural summary of the manifest change.
     pub summary: Summary,
+    /// Catalog-configured edits applied to hand-written files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edits: Vec<EditChange>,
 }
 
 /// A fully described update that can be reviewed, applied, or published.

@@ -91,6 +91,7 @@ pub(super) fn prepare(
         release_url: upstream.release_url.clone(),
         release_notes: upstream.notes.to_vec(),
         summary,
+        edits: staged.edits.clone(),
     };
     Ok(Prepared {
         update,

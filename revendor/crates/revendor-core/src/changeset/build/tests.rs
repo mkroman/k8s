@@ -13,7 +13,7 @@ use crate::changeset::{self, ChangeSet, ChangeSetError, FileChange, Unit, target
 use crate::digest;
 use crate::error::{CoreError, Result};
 use crate::lock::{DigestKind, LOCK_FORMAT, Lock};
-use crate::release::CommitInfo;
+use crate::release::{CommitInfo, ReleaseNote};
 
 const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -157,6 +157,28 @@ count = 1
     assert!(
         !pins.contains("1.0.0"),
         "the old version must be gone after rewriting pins: {pins}"
+    );
+    assert_eq!(changeset.updates[0].edits.len(), 2);
+    assert_eq!(changeset.updates[0].edits[0].path, "demo/pins.yaml");
+    assert_eq!(changeset.updates[0].edits[0].count, 2);
+    assert!(
+        changeset.pr_body.contains("Edited files"),
+        "PR body should list edited files: {}",
+        changeset.pr_body
+    );
+    assert!(
+        changeset
+            .pr_body
+            .contains("`demo/pins.yaml` (2 occurrences)"),
+        "PR body should list the edited file, count and values: {}",
+        changeset.pr_body
+    );
+    assert!(
+        changeset
+            .pr_body
+            .contains("`admission-webhook:v1.0.0` → `admission-webhook:v1.1.0`"),
+        "PR body should render the replaced values: {}",
+        changeset.pr_body
     );
 }
 
@@ -366,4 +388,106 @@ source = { kind = "release-asset", asset = "beta.yaml" }
     assert!(root.join("beta/manifests/beta-v1.1.0.yaml").exists());
     assert!(root.join("revendor/locks/alpha.toml").exists());
     assert!(root.join("revendor/locks/beta.toml").exists());
+}
+
+#[test]
+fn renders_content_unchanged_and_unverified_warning() {
+    let directory = demo_root();
+    let root = directory.path();
+    let bytes = b"kind: Service\n";
+    std::fs::write(root.join("demo/manifests/demo-v1.0.0.yaml"), bytes).expect("write");
+    std::fs::write(
+        root.join("demo/kustomization.yaml"),
+        b"resources:\n  - ./manifests/demo-v1.0.0.yaml\n",
+    )
+    .expect("reference");
+    let previous = lock(
+        "demo/manifests/demo-v1.0.0.yaml",
+        "1.0.0",
+        &format!("sha256:{}", digest::sha256_hex(bytes)),
+        bytes.len() as u64,
+    );
+    let version: Version = "1.1.0".parse().expect("version");
+    let mut commit = commit();
+    commit.verified = false;
+    let upstream = upstream(&version, &commit, bytes);
+    let changeset = super::build(
+        root,
+        &component(COMPONENT),
+        Some(&previous),
+        &upstream,
+        &options(false),
+    )
+    .expect("build");
+    assert!(
+        changeset
+            .pr_body
+            .contains("Content unchanged (versioned path updated only)"),
+        "PR body should explain that only the path changed: {}",
+        changeset.pr_body
+    );
+    assert!(
+        changeset
+            .pr_body
+            .contains("GitHub does not report this commit as verified"),
+        "PR body should warn about an unverified commit: {}",
+        changeset.pr_body
+    );
+}
+
+#[test]
+fn renders_single_release_note_without_duplicate_heading() {
+    let directory = demo_root();
+    let root = directory.path();
+    std::fs::write(
+        root.join("demo/manifests/demo-v1.0.0.yaml"),
+        b"kind: Service\n",
+    )
+    .expect("write");
+    std::fs::write(
+        root.join("demo/kustomization.yaml"),
+        b"resources:\n  - ./manifests/demo-v1.0.0.yaml\n",
+    )
+    .expect("reference");
+    let previous = lock(
+        "demo/manifests/demo-v1.0.0.yaml",
+        "1.0.0",
+        &format!("sha256:{}", "b".repeat(64)),
+        16,
+    );
+    let bytes = b"kind: Service\nmetadata:\n  name: demo\n";
+    let version: Version = "1.1.0".parse().expect("version");
+    let commit = commit();
+    let note = ReleaseNote {
+        version: "1.1.0".to_owned(),
+        tag: "v1.1.0".to_owned(),
+        url: "https://example.test/releases/v1.1.0".to_owned(),
+        body: Some("Notes".to_owned()),
+    };
+    let rendered = [Some("Release note body.".to_owned())];
+    let release_upstream = Upstream {
+        notes: std::slice::from_ref(&note),
+        rendered_notes: &rendered,
+        ..upstream(&version, &commit, bytes)
+    };
+    let changeset = super::build(
+        root,
+        &component(COMPONENT),
+        Some(&previous),
+        &release_upstream,
+        &options(false),
+    )
+    .expect("build");
+    assert!(changeset.pr_body.contains("### Release notes"));
+    assert!(changeset.pr_body.contains("Release note body."));
+    assert!(
+        changeset
+            .pr_body
+            .contains("Release: [1.1.0](https://example.test/releases/v1.1.0)")
+    );
+    assert!(
+        !changeset.pr_body.contains("#### [1.1.0]"),
+        "single release notes should not repeat a heading: {}",
+        changeset.pr_body
+    );
 }

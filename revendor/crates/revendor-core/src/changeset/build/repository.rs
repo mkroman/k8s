@@ -12,7 +12,7 @@ use semver::Version;
 
 use crate::catalog::{Component, ComponentError};
 use crate::changeset::ChangeSetError;
-use crate::changeset::model::FileChange;
+use crate::changeset::model::{EditChange, FileChange};
 use crate::digest;
 use crate::error::{CoreError, Result};
 use crate::lock::{DigestKind, Lock};
@@ -132,6 +132,8 @@ pub(super) struct Staged {
     pub(super) file: String,
     /// Manifest, edit and reference writes, in apply order.
     pub(super) writes: Vec<FileChange>,
+    /// Catalog-configured edits applied to hand-written files.
+    pub(super) edits: Vec<EditChange>,
     /// Files to delete after every write has succeeded.
     pub(super) deletes: Vec<FileChange>,
 }
@@ -160,7 +162,7 @@ pub(super) fn stage(
     if file_changed {
         writes.push(FileChange::write(&file, upstream.bytes));
     }
-    apply_edits(view, component, current_version, &version, &mut writes)?;
+    let edits = apply_edits(view, component, current_version, &version, &mut writes)?;
     if let Some(previous_file) = &previous_file
         && previous_file != &file
     {
@@ -180,6 +182,7 @@ pub(super) fn stage(
         previous_bytes,
         file,
         writes,
+        edits,
         deletes,
     })
 }
@@ -225,8 +228,9 @@ fn apply_edits(
     current_version: &str,
     version: &str,
     writes: &mut Vec<FileChange>,
-) -> Result<()> {
+) -> Result<Vec<EditChange>> {
     let mut edited: BTreeMap<String, String> = BTreeMap::new();
+    let mut changes = Vec::with_capacity(component.edits.len());
     for edit in &component.edits {
         let content = match edited.get(&edit.path) {
             Some(content) => content.clone(),
@@ -255,6 +259,12 @@ fn apply_edits(
             .into());
         }
         edited.insert(edit.path.clone(), updated);
+        changes.push(EditChange {
+            path: edit.path.clone(),
+            find,
+            replace,
+            count: edit.count,
+        });
     }
     for (path, content) in &edited {
         let original = view.read_text(path)?;
@@ -262,7 +272,7 @@ fn apply_edits(
             writes.push(FileChange::write(path, content.as_bytes()));
         }
     }
-    Ok(())
+    Ok(changes)
 }
 
 fn rewrite_references(
