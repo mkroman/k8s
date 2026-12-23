@@ -154,10 +154,23 @@ jobs:
           import re
 
           path = pathlib.Path("ser2net/values.yaml")
-          text = path.read_text()
+          with path.open("r", encoding="utf-8", newline="") as handle:
+              text = handle.read()
           digest = os.environ["DIGEST"]
-          text = re.sub(r"(?m)^  digest: .*$", f'  digest: "{digest}"', text, count=1)
-          path.write_text(text)
+          updated, count = re.subn(
+              r"(?m)^(image:[ \t]*\r?\n(?:^[ \t]+[^\r\n]*(?:\r?\n|$))*?)"
+              r"^(?P<indent>[ \t]+)digest:[^\r\n]*(?=\r?$)",
+              lambda match: (
+                  f'{match.group(1)}{match.group("indent")}digest: "{digest}"'
+              ),
+              text,
+              count=1,
+          )
+          if count != 1:
+              raise SystemExit("image.digest entry not found in ser2net/values.yaml")
+          if updated != text:
+              with path.open("w", encoding="utf-8", newline="") as handle:
+                  handle.write(updated)
           PY
 
       - name: Open digest pull request
