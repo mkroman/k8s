@@ -1,14 +1,27 @@
 name: Astrarium E2E
 
 # Astrarium E2E. Pull requests and pushes select apps from the diff; a manual
-# dispatch runs the whole suite or one app. The workflow downloads the latest
-# attested release.
+# dispatch runs the whole suite or one app. The `plan` job resolves the diff
+# base, builds Astrarium once when the harness changed (sharing the binary as
+# an artifact), otherwise uses the latest attested release, and emits the app
+# matrix. The `app` matrix job runs each selected app in kind without Jaeger:
+# `--no-telemetry --trace-file` disables network OTLP while still writing the
+# OTLP JSON trace file, which is uploaded for offline Jaeger UI inspection.
+# `astrarium/compose.yaml` remains optional for local Jaeger UI use.
 #
-# Source changes build Astrarium once and share the binary through an artifact;
-# app changes use the latest attested release. Follow-ups:
+# Astrarium source, the e2e workflow, and the release-binary action all count
+# as source changes so they exercise a source-built binary. When such a change
+# selects no apps from the diff (and no app was requested manually), the plan
+# deliberately falls back to `--app mosquitto` so every harness change runs one
+# app end to end in kind; previously a pure `astrarium/**` change that selected
+# no apps ran zero e2e apps.
+#
+# Follow-ups:
 # - pass previous-run results with `--previous-results` and grant `actions:
-#   read` for that lookup;
-# - gate the full suite on an `e2e/full` label, with the smoke set as default.
+#   read` for that lookup (not implemented yet);
+# - gate the full suite on an `e2e/full` label, with the smoke set as default;
+# - replace the legacy validate/prepare CI image steps with Astrarium image
+#   preflight.
 #
 # The workflow runs on every pull request: `E2E required` is the stable check
 # for the branch ruleset, and a path-filtered workflow would leave that check
@@ -45,56 +58,50 @@ env:
   MISE_AUTO_INSTALL: "false"
 
 jobs:
-  changes:
-    name: Detect Astrarium changes
+  plan:
+    name: Plan app matrix
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    # Build (12) plus change detection and planning in one job.
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      # Required by `gh attestation verify` in setup-release-binary.
+      attestations: read
     outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      has_apps: ${{ steps.plan.outputs.has_apps }}
+      astrarium_version: ${{ steps.astrarium.outputs.version }}
       source: ${{ steps.detect.outputs.source }}
-      smoke: ${{ steps.detect.outputs.smoke }}
-      base: ${{ steps.detect.outputs.base }}
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         fetch-depth: 0
         persist-credentials: false
-    - name: Detect Astrarium source changes
+    - name: Detect changes
       id: detect
       env:
         EVENT_NAME: ${{ github.event_name }}
         EVENT_BEFORE: ${{ github.event.before }}
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
-        PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
       run: |
         set -euo pipefail
         source=false
-        smoke=false
         base=""
         if [[ "${EVENT_NAME}" == "pull_request" ]]; then
           # A pull request checkout is usually GitHub's synthetic merge commit,
-          # whose first parent is the actual base branch commit. The event base
-          # SHA can lag behind the branch, so prefer HEAD^1; otherwise find the
-          # merge base with the current base branch, falling back to the event
-          # base SHA.
+          # whose first parent is the actual base branch commit. Without that
+          # merge commit, find the merge base with the PR base SHA.
           if git rev-parse --verify --quiet 'HEAD^2^{commit}' >/dev/null; then
             base="$(git rev-parse --verify 'HEAD^1^{commit}')"
           else
-            candidate=""
-            if [[ -n "${PR_BASE_REF}" ]] &&
-              git rev-parse --verify --quiet "refs/remotes/origin/${PR_BASE_REF}^{commit}" >/dev/null; then
-              candidate="refs/remotes/origin/${PR_BASE_REF}"
-            elif [[ -n "${PR_BASE_SHA}" && ! "${PR_BASE_SHA}" =~ ^0+$ ]] &&
-              git rev-parse --verify --quiet "${PR_BASE_SHA}^{commit}" >/dev/null; then
-              candidate="${PR_BASE_SHA}"
-            fi
-            if [[ -z "${candidate}" ]]; then
+            if [[ -z "${PR_BASE_SHA}" || "${PR_BASE_SHA}" =~ ^0+$ ]] ||
+              ! git rev-parse --verify --quiet "${PR_BASE_SHA}^{commit}" >/dev/null; then
               echo "::error::cannot determine a pull request base commit"
               exit 1
             fi
-            if ! base="$(git merge-base "${candidate}" HEAD)"; then
-              echo "::error::cannot find a merge base between ${candidate} and HEAD"
+            if ! base="$(git merge-base "${PR_BASE_SHA}" HEAD)"; then
+              echo "::error::cannot find a merge base between ${PR_BASE_SHA} and HEAD"
               exit 1
             fi
           fi
@@ -103,14 +110,18 @@ jobs:
             exit 1
           fi
         elif [[ "${EVENT_NAME}" == "push" ]]; then
-          if [[ -n "${EVENT_BEFORE}" && ! "${EVENT_BEFORE}" =~ ^0+$ ]]; then
-            if ! git rev-parse --verify --quiet "${EVENT_BEFORE}^{commit}" >/dev/null; then
-              echo "::error::push base commit ${EVENT_BEFORE} is not available in the checkout"
+          if [[ -n "${EVENT_BEFORE}" && ! "${EVENT_BEFORE}" =~ ^0+$ ]] &&
+            git rev-parse --verify --quiet "${EVENT_BEFORE}^{commit}" >/dev/null; then
+            base="${EVENT_BEFORE}"
+          else
+            if ! base="$(git rev-parse HEAD^1)"; then
+              echo "::error::cannot determine a push base commit"
               exit 1
             fi
-            base="${EVENT_BEFORE}"
           fi
-        elif [[ "${EVENT_NAME}" != "workflow_dispatch" ]]; then
+        elif [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+          base=""
+        else
           echo "::error::unsupported event: ${EVENT_NAME}"
           exit 1
         fi
@@ -119,37 +130,17 @@ jobs:
             echo "::error::cannot diff ${base} against HEAD"
             exit 1
           fi
-          if grep -qE '^(astrarium\.toml$|astrarium/(\.cargo/|(.*/)?build\.rs$|clippy\.toml$|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|rustfmt\.toml$|crates/))' <<<"${changed}"; then
+          if grep -qE '^(astrarium\.toml$|astrarium/(\.cargo/|(.*/)?build\.rs$|clippy\.toml$|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|rustfmt\.toml$|crates/)|\.github/workflows/astrarium-e2e\.yaml$|\.github/actions/setup-release-binary/)' <<<"${changed}"; then
             source=true
           fi
-          # A workflow-only change selects no app by path. Exercise the changed
-          # e2e harness with one small app, but do not do that for fork PRs:
-          # the authenticated app job cannot run there.
-          if [[ "${EVENT_NAME}" != "pull_request" ||
-            "${PR_HEAD_REPO}" == "${GITHUB_REPOSITORY}" ]]; then
-            if grep -qE '^(\.github/workflows/astrarium-e2e\.yaml$|\.github/actions/setup-release-binary/)' <<<"${changed}"; then
-              smoke=true
-            fi
-          fi
         fi
+        echo "base=${base:-none} source=${source}"
         {
           echo "source=${source}"
-          echo "smoke=${smoke}"
           echo "base=${base}"
         } >>"${GITHUB_OUTPUT}"
-
-  build:
-    name: Build Astrarium
-    needs: changes
-    if: needs.changes.outputs.source == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    steps:
-    - name: Checkout
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
     - name: Install Rust
+      if: steps.detect.outputs.source == 'true'
       working-directory: astrarium
       run: |
         set -euo pipefail
@@ -159,6 +150,7 @@ jobs:
         rustc --version
         cargo --version
     - name: Cache Rust
+      if: steps.detect.outputs.source == 'true'
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: astrarium -> target
@@ -167,64 +159,34 @@ jobs:
         cache-on-failure: true
         save-if: ${{ github.ref == 'refs/heads/main' }}
     - name: Build release binary
+      if: steps.detect.outputs.source == 'true'
       working-directory: astrarium
       timeout-minutes: 12
       run: cargo build --locked --release
     - name: Upload binary
+      if: steps.detect.outputs.source == 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: astrarium-linux
         path: astrarium/target/release/astrarium
         if-no-files-found: error
         retention-days: 1
-
-  plan:
-    name: Plan app matrix
-    needs: [changes, build]
-    # The build job is skipped when only app files changed; keep planning in
-    # that case, but not when changes or an actual source build failed.
-    if: >-
-      !cancelled() &&
-      needs.changes.result == 'success' &&
-      (needs.build.result == 'success' || needs.build.result == 'skipped')
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      # Required by `gh attestation verify` in setup-release-binary.
-      attestations: read
-    outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
-      has_apps: ${{ steps.plan.outputs.has_apps }}
-      astrarium_version: ${{ steps.astrarium.outputs.version }}
-    steps:
-    - name: Checkout
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        fetch-depth: 0
-        persist-credentials: false
-    - name: Download built Astrarium
-      if: needs.changes.outputs.source == 'true'
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        name: astrarium-linux
-        path: ${{ runner.temp }}/astrarium-bin
     - name: Install built Astrarium
-      if: needs.changes.outputs.source == 'true'
+      if: steps.detect.outputs.source == 'true'
       run: |
         set -euo pipefail
         mkdir -p "${HOME}/.local/bin"
-        install -m 0755 "${RUNNER_TEMP}/astrarium-bin/astrarium" "${HOME}/.local/bin/astrarium"
+        install -m 0755 astrarium/target/release/astrarium "${HOME}/.local/bin/astrarium"
         echo "${HOME}/.local/bin" >>"${GITHUB_PATH}"
     - name: Set up released Astrarium
       id: astrarium
-      if: needs.changes.outputs.source != 'true'
+      if: steps.detect.outputs.source != 'true'
       uses: $/.github/actions/setup-release-binary
       with:
         binary: astrarium
         token: ${{ github.token }}
     - name: Add released Astrarium to PATH
-      if: needs.changes.outputs.source != 'true'
+      if: steps.detect.outputs.source != 'true'
       env:
         BIN: ${{ steps.astrarium.outputs.bin }}
       run: echo "${BIN}" >>"${GITHUB_PATH}"
@@ -233,8 +195,10 @@ jobs:
       env:
         INPUT_APP: ${{ inputs.app }}
         EVENT_NAME: ${{ github.event_name }}
-        BASE_SHA: ${{ needs.changes.outputs.base }}
-        SMOKE: ${{ needs.changes.outputs.smoke }}
+        BASE_SHA: ${{ steps.detect.outputs.base }}
+        SOURCE: ${{ steps.detect.outputs.source }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        EVENT_BEFORE: ${{ github.event.before }}
       run: |
         set -euo pipefail
         args=(--json)
@@ -248,13 +212,14 @@ jobs:
         plan_json="$(astrarium plan "${args[@]}")"
         matrix="$(jq -c '.matrix' <<<"${plan_json}")"
         count="$(jq -r '.include | length' <<<"${matrix}")"
-        if [[ "${SMOKE}" == "true" && "${count}" -eq 0 ]]; then
-          # Fill an empty selection from an e2e workflow/setup change. If the
-          # normal diff selected apps, those already exercise the harness.
+        if [[ "${SOURCE}" == "true" && "${count}" -eq 0 && -z "${INPUT_APP}" && "${EVENT_NAME}" != "workflow_dispatch" ]]; then
+          # Astrarium or e2e workflow/setup change: exercise the harness with
+          # one small app when the diff selected none.
           plan_json="$(astrarium plan --json --app mosquitto)"
           matrix="$(jq -c '.matrix' <<<"${plan_json}")"
           count="$(jq -r '.include | length' <<<"${matrix}")"
         fi
+        echo "selected ${count} app(s): ${matrix}"
         echo "matrix=${matrix}" >>"${GITHUB_OUTPUT}"
         if [[ "${count}" -gt 0 ]]; then
           echo "has_apps=true" >>"${GITHUB_OUTPUT}"
@@ -264,24 +229,21 @@ jobs:
 
   app:
     name: Test ${{ matrix.app }}
-    needs: [changes, build, plan]
+    needs: [plan]
     # Repository secrets are not available to fork pull requests. Run this
-    # authenticated job only for branches in this repository. The build job is
-    # skipped when only app files changed, so do not require it to succeed.
+    # authenticated job only for branches in this repository.
     if: >-
       !cancelled() &&
-      needs.changes.result == 'success' &&
-      (needs.build.result == 'success' || needs.build.result == 'skipped') &&
       needs.plan.result == 'success' &&
       needs.plan.outputs.has_apps == 'true' &&
       (github.event_name != 'pull_request' ||
        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-26.04
     # Above the sum of the explicit step budgets below (10 image validation +
-    # 20 image preparation + 10 services + 5 Jaeger + 20 run + 30 upgrade +
-    # 5 log collection) so a slow step is not killed by the job timeout before
-    # its diagnostics upload.
-    timeout-minutes: 120
+    # 20 image preparation + 20 run + 30 upgrade + 5 log collection = 85);
+    # checkout, binary setup, mise/login and tool checks share the remaining
+    # margin so a slow step is not killed before its diagnostics upload.
+    timeout-minutes: 90
     permissions:
       contents: read
       # Required by `gh attestation verify` in setup-release-binary.
@@ -301,13 +263,13 @@ jobs:
         fetch-depth: 1
         persist-credentials: false
     - name: Download built Astrarium
-      if: needs.changes.outputs.source == 'true'
+      if: needs.plan.outputs.source == 'true'
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: astrarium-linux
         path: ${{ runner.temp }}/astrarium-bin
     - name: Install built Astrarium
-      if: needs.changes.outputs.source == 'true'
+      if: needs.plan.outputs.source == 'true'
       run: |
         set -euo pipefail
         mkdir -p "${HOME}/.local/bin"
@@ -315,7 +277,7 @@ jobs:
         echo "${HOME}/.local/bin" >>"${GITHUB_PATH}"
     - name: Set up released Astrarium
       id: astrarium
-      if: needs.changes.outputs.source != 'true'
+      if: needs.plan.outputs.source != 'true'
       uses: $/.github/actions/setup-release-binary
       with:
         binary: astrarium
@@ -323,7 +285,7 @@ jobs:
         version: ${{ needs.plan.outputs.astrarium_version }}
         token: ${{ github.token }}
     - name: Add released Astrarium to PATH
-      if: needs.changes.outputs.source != 'true'
+      if: needs.plan.outputs.source != 'true'
       env:
         BIN: ${{ steps.astrarium.outputs.bin }}
       run: echo "${BIN}" >>"${GITHUB_PATH}"
@@ -347,24 +309,6 @@ jobs:
     - name: Prepare CI images
       timeout-minutes: 20
       run: ./hack/ci/prepare-ci-images.sh
-    - name: Start local services
-      # Each matrix job has its own runner, so the fixed compose ports do not
-      # collide across apps.
-      timeout-minutes: 10
-      run: docker compose -f astrarium/compose.yaml up -d
-    - name: Wait for Jaeger
-      timeout-minutes: 5
-      run: |
-        set -euo pipefail
-        for _ in $(seq 1 30); do
-          if curl -fsS http://localhost:16686/ >/dev/null; then
-            exit 0
-          fi
-          sleep 2
-        done
-        echo "::error::Jaeger did not become ready"
-        docker compose -f astrarium/compose.yaml logs
-        exit 1
     - name: Check tools
       run: |
         set -euo pipefail
@@ -380,7 +324,7 @@ jobs:
         ASTRARIUM_REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
       run: |
         set -euo pipefail
-        astrarium run --app "${APP}" --fast-fail --keep-cluster \
+        astrarium run --app "${APP}" --no-telemetry --fast-fail --keep-cluster \
           --trace-file "diagnostics/astrarium-trace.json"
     - name: Run the upgrade test
       timeout-minutes: 30
@@ -388,7 +332,7 @@ jobs:
         APP: ${{ matrix.app }}
       run: |
         set -euo pipefail
-        astrarium upgrade --app "${APP}" --reuse-cluster --no-deploy \
+        astrarium upgrade --app "${APP}" --no-telemetry --reuse-cluster --no-deploy \
           --trace-file "diagnostics/astrarium-upgrade-trace.json"
     - name: Upload trace file
       if: always()
@@ -428,15 +372,18 @@ jobs:
 
   required:
     name: E2E required
-    needs: [changes, build, plan, app]
+    needs: [plan, app]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-    - name: Fail if any e2e job failed or was cancelled
-      if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+    - name: Fail if the plan or any e2e job failed or was cancelled
+      if: >-
+        needs.plan.result != 'success' ||
+        contains(needs.*.result, 'failure') ||
+        contains(needs.*.result, 'cancelled')
       run: |
-        echo "::error::an e2e dependency failed or was cancelled"
+        echo "::error::the e2e plan or a dependency failed or was cancelled"
         exit 1
     - name: Fail when apps were selected but e2e could not run
       if: >-

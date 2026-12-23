@@ -1,14 +1,15 @@
-# Local services for Astrarium.
+# Optional local Jaeger UI for Astrarium traces.
 #
 #   docker compose -f astrarium/compose.yaml up -d
 #
 # Jaeger receives OTLP/gRPC on 4317 and OTLP/HTTP on 4318. The UI is on
-# http://localhost:16686.
+# http://localhost:16686. The e2e workflow does not start this stack; it runs
+# Astrarium with `--no-telemetry --trace-file` and uploads the OTLP JSON trace
+# artifact, which a local Jaeger UI can open through Search -> Upload.
 #
 # Astrarium configures containerd to pull through registry.rwx.im directly.
 # The host-side images (`kindest/node` and Jaeger) are pulled through the same
-# registry and retagged by hack/ci/prepare-ci-images.sh before kind and compose
-# run.
+# registry and retagged by hack/ci/prepare-ci-images.sh before kind runs.
 name: astrarium
 
 services:

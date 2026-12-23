@@ -72,13 +72,16 @@ Deeper docs: `hack/ci/README.md` (CI scripts, mise-managed tools),
   Namespaces, AppProjects, and Applications directly from Rust.
 - Keep the production `apps` chart as the app-of-apps source of truth for
   deployment. Do not use it as an e2e bootstrap.
-- Jaeger is defined in `astrarium/compose.yaml`. Registry mirrors are the
+- Jaeger is defined in `astrarium/compose.yaml` as an optional local UI. The
+  e2e workflow runs Astrarium with `--no-telemetry --trace-file` and does not
+  start compose or need an OTLP collector. Registry mirrors are the
   path-prefixed proxy entries in `astrarium.toml`; kind nodes authenticate via
   Astrarium's generated Docker config. Only endpoints that contain `{host}`
   need the host-address resolution.
 - `astrarium run --trace-file <path>` writes OTLP JSON that Jaeger UI can load
-  through Search -> Upload. The e2e workflow uploads it as an
-  `astrarium-<app>-trace` artifact; keep that path in failure diagnostics too.
+  through Search -> Upload even with `--no-telemetry`. The e2e workflow uploads
+  it as an `astrarium-<app>-trace` artifact; keep that path in failure
+  diagnostics too.
 - Use the Astrarium RFD process for architectural changes: `astrarium/rfd/`,
   states prediscussion/ideation/discussion/published/committed/abandoned,
   branch + PR discussion, `rfd/README.md` index, no direct pushes to main.
@@ -220,9 +223,10 @@ adapter; source-relative `tests/e2e.yaml` files supply the e2e metadata,
 `e2e/kind.yaml` the cluster layout, and `e2e/argocd` the headless Argo CD
 overlay.
 `E2E required` is the stable check for the branch ruleset: the workflow runs
-on every pull request (no path filter), the plan selects apps from the diff,
-and the aggregate fails if any matrix job fails or if apps were selected but
-could not run (fork pull requests without secrets).
+on every pull request (no path filter), the `plan` job selects apps from the
+diff (a source or e2e-workflow change with no app selection falls back to the
+`mosquitto` smoke app), and the aggregate fails if any matrix job fails or if
+apps were selected but could not run (fork pull requests without secrets).
 
 ```bash
 astrarium plan --all
@@ -248,7 +252,9 @@ astrarium run --app spegel --reuse-cluster --fast-fail
   by `hack/ci/prepare-ci-images.sh`; do not prefix image names in charts or
   manifests.
 - `--trace-file diagnostics/astrarium-trace.json` writes OTLP JSON that Jaeger
-  UI can open through Search → Upload.
+  UI can open through Search → Upload. The e2e workflow passes
+  `--no-telemetry` alongside it so CI needs no Jaeger container or OTLP
+  collector; `astrarium/compose.yaml` is only for an optional local UI.
 - Kind overrides are picked up automatically: `<chart>/values-kind.yaml` for
   Helm, `<app>/overlays/kind/` for Kustomize. CI only runs apps whose path,
   Application values, catalog entry or shared Astrarium input changed.
