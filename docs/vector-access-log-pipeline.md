@@ -76,16 +76,23 @@ HTTP/OTLP fields for null before conversion:
 - resource `service.name`
 
 Missing or null required fields abort and drop the record. Required numeric
-values are range-checked before mapping to Quickwit's unsigned fields:
-`DownstreamStatus` must be `100–599`, body sizes must be non-negative, and
-`Duration` must be non-negative. One exception is hijacked WebSocket upgrades:
-Traefik's capture middleware never sees a `WriteHeader` before `Hijack()`, so
-Traefik reports `DownstreamStatus: 0` (its entrypoint metrics likewise report
+values are validated before mapping to Quickwit's unsigned fields:
+`DownstreamStatus` and `Duration` must parse as numbers (a non-numeric value
+aborts rather than falling back to a default), body sizes must be
+non-negative, and `DownstreamStatus` must be `100–999`. The accept range goes
+to 999 because Go's `ResponseWriter` and both Traefik proxies forward
+non-standard backend statuses up to 999, so those are indexed as sent.
+Hijacked WebSocket upgrades are the one mapping exception: Traefik's capture
+middleware never sees a `WriteHeader` before `Hijack()`, so Traefik reports
+`DownstreamStatus: 0` (its entrypoint metrics likewise report
 `protocol="websocket", code="0"`). The normalizer maps that `0` to `101`
 Switching Protocols so WebSocket requests are indexed with their connection
 duration instead of aborting and dropping every WebSocket access record. Other
 out-of-range status values still abort and are visible through the discard
-alert. Optional fields are omitted when absent, null, or empty.
+alert. A negative `Duration` (Traefik subtracts wall-clock UTC timestamps, so
+a backward clock step during a request yields a small negative value) is
+clamped to `0` instead of dropping the record. Optional fields are omitted
+when absent, null, or empty.
 `RequestHost`, `RouterName`, `ServiceName`, `entryPointName`, `ClientAddr`,
 `OriginStatus`, `RequestPort`, `TLSVersion`, trace/span IDs, User-Agent, and
 Kubernetes metadata are all optional during normalization. In particular,
@@ -113,7 +120,10 @@ Traefik's `Duration` attribute is nanoseconds. The normalizer writes
 `http.server.request.duration` as a floating-point number of **seconds** by
 dividing by `1_000_000_000`. This matches the stable OTel HTTP metric name and
 unit reused as a log attribute convention. There is no `duration_ms` field and
-no dashboard conversion; values are stored and displayed in seconds.
+no dashboard conversion; values are stored and displayed in seconds. Traefik
+computes the duration from wall-clock timestamps, so a backward clock step
+during a request can produce a small negative value; the normalizer clamps it
+to `0.0` instead of aborting.
 
 ### Server address and port
 
@@ -138,7 +148,7 @@ fail the record.
 
 Traefik initializes `OriginStatus` to `0` when Traefik itself responds
 (unmatched route, redirect, middleware error). A valid origin status is only
-stored when it is in the HTTP range 100–599; `0` and invalid values omit
+stored when it is in the range 100–999; `0` and invalid values omit
 `traefik.origin_status_code`. `RetryAttempts` defaults to `0` and negative
 values are clamped to `0`.
 
@@ -201,11 +211,16 @@ appending the 11-byte `[TRUNCATED]` suffix:
   User-Agent 1024;
 - raw/indexed text: `server.address`, `service.name`, Kubernetes
   namespace/pod, `url.scheme`, `network.protocol.version`,
-  `http.request.method_original`, `traefik.entrypoint`/`router`/`service`, and
-  trace/span IDs are capped at 60 characters. Sixty UTF-8 characters are at
-  most 240 bytes, so even after the suffix the value is at most 251
-  bytes—below Quickwit's 255-byte raw-tokenizer drop limit (which discards
-  tokens 255 bytes or longer);
+  `http.request.method_original`, and trace/span IDs are capped at 60
+  characters. Sixty UTF-8 characters are at most 240 bytes, so even after the
+  suffix the value is at most 251 bytes—below Quickwit's 255-byte
+  raw-tokenizer drop limit (which discards tokens 255 bytes or longer);
+- `traefik.entrypoint`/`router`/`service` are Kubernetes DNS names (plus an
+  `@provider` suffix), so the 60-character rule would cut valid production
+  names (for example `websecure-rwx-openwebui-...@ku[TRUNCATED]`) and make
+  routers collide in dashboards. Values of at most 240 UTF-8 bytes are kept
+  intact; longer values fall back to the same 60-character cut, so the
+  raw-tokenizer bound still holds;
 - TLS version is capped at 32 characters.
 
 The access-log sink caps batches at 4 MiB and 1000 events. Quickwit's
@@ -319,6 +334,7 @@ allows `monitoring.coreos.com/PrometheusRule`.
 | `VectorComponentErrors` | Component errors recur continuously for 10 minutes (5-minute lookback; one-off errors excluded) |
 | `VectorEventsDiscarded` | Non-intentional discards increase in 5 minutes, held 1 minute |
 | `TraefikAccessLogNormalizationDiscarded` | The normalizer aborts/discards events (`intentional="true"`) in 5 minutes, held 1 minute |
+| `TraefikAccessLogIngressRejected` | Vector rejects Traefik OTLP log requests (`traefik_otel` `request_failed` component errors, for example an undecodable protobuf batch) in 5 minutes, held 1 minute |
 | `VectorBufferNearFull` | A disk buffer exceeds 80% for 10 minutes |
 | `VectorBufferCritical` | A disk buffer exceeds 95% for 5 minutes |
 | `TraefikAccessLogPipelineStalled` | Traefik traffic > 0 while the access sink's send rate is 0/absent for a 2-minute window, held 8 minutes (~10 minutes total) |
@@ -330,5 +346,9 @@ Stalled and target-down expressions default missing metric series to zero with
 `or on() vector(0)` / `absent()`, so they also fire when the metric is missing
 rather than only when it is present with value zero. One-shot loss alerts use
 a 1-minute hold so a single rejected batch or abort can still fire within the
-5-minute range window. See [Grafana monitoring](grafana-monitoring.md) for
-dashboards and thresholds.
+5-minute range window. Because Vector creates labeled error/discard counters
+only on the first event, those alerts also match a series that did not exist
+five minutes ago (`unless ... offset 5m`); otherwise the newly appearing
+counter would have no earlier zero sample for `increase()` to measure and the
+first abort or rejected batch would go unnoticed. See
+[Grafana monitoring](grafana-monitoring.md) for dashboards and thresholds.

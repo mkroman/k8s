@@ -160,10 +160,13 @@ traefik:
             # P95 near 1s is inherent while dashboards are open and would
             # self-alert the monitoring UI. Grafana 5xx is still covered by
             # TraefikHigh5xxRate and its component/target alerts.
+            # code="0" is a hijacked WebSocket upgrade: its duration is the whole
+            # connection lifetime (minutes to hours), not request latency, so it
+            # is excluded from the latency quantile.
             expr: |
               histogram_quantile(0.95,
                 sum by (le, router, exported_service) (
-                  rate(traefik_router_request_duration_seconds_bucket[5m])
+                  rate(traefik_router_request_duration_seconds_bucket{code!="0"}[5m])
                 )
               ) > 1
               and on (router, exported_service)

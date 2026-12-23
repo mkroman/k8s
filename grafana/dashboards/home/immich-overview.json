@@ -517,7 +517,7 @@
       "id": 6,
       "type": "stat",
       "title": "Ingress P95 latency",
-      "description": "P95 request duration at the Traefik ingress routes serving Immich over the selected dashboard time range.",
+      "description": "P95 request duration at the Traefik ingress routes serving Immich over the selected dashboard time range. Hijacked WebSocket upgrades (Traefik code 0, duration = connection lifetime) are excluded.",
       "gridPos": {
         "h": 4,
         "w": 4,
@@ -535,7 +535,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "(histogram_quantile(0.95, sum by (le) (rate(traefik_router_request_duration_seconds_bucket{exported_service=~\"$namespace-.*immich.*\"}[$__range]))) > 0) or vector(0)",
+          "expr": "(histogram_quantile(0.95, sum by (le) (rate(traefik_router_request_duration_seconds_bucket{code!=\"0\", exported_service=~\"$namespace-.*immich.*\"}[$__range]))) > 0) or vector(0)",
           "refId": "A",
           "instant": true,
           "range": false
@@ -755,7 +755,7 @@
       "id": 12,
       "type": "timeseries",
       "title": "Ingress latency quantiles",
-      "description": "P50, P95 and P99 Traefik router request duration for Immich. Threshold lines at 2s and 5s (5s matches ImmichHighLatencyP95). Idle windows show no NaN series.",
+      "description": "P50, P95 and P99 Traefik router request duration for Immich. Threshold lines at 2s and 5s (5s matches ImmichHighLatencyP95). Idle windows show no NaN series. Hijacked WebSocket upgrades (Traefik code 0, duration = connection lifetime) are excluded.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -773,7 +773,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.50, sum by (le) (rate(traefik_router_request_duration_seconds_bucket{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval]))) and on() (sum(rate(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval])) > 0)",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(traefik_router_request_duration_seconds_bucket{code!=\"0\", exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval]))) and on() (sum(rate(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval])) > 0)",
           "refId": "A",
           "instant": false,
           "range": true,
@@ -785,7 +785,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(traefik_router_request_duration_seconds_bucket{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval]))) and on() (sum(rate(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval])) > 0)",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(traefik_router_request_duration_seconds_bucket{code!=\"0\", exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval]))) and on() (sum(rate(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval])) > 0)",
           "refId": "B",
           "instant": false,
           "range": true,
@@ -797,7 +797,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(traefik_router_request_duration_seconds_bucket{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval]))) and on() (sum(rate(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval])) > 0)",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(traefik_router_request_duration_seconds_bucket{code!=\"0\", exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval]))) and on() (sum(rate(traefik_router_requests_total{exported_service=~\"$namespace-.*immich.*\"}[$__rate_interval])) > 0)",
           "refId": "C",
           "instant": false,
           "range": true,

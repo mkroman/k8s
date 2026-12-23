@@ -132,6 +132,9 @@ The primary traffic dashboard presents request rate, errors, and duration
 - **Headline stats:** total request rate, 5xx ratio (yellow 1%, red 5% matching
   `TraefikHigh5xxRate`), P95 latency (yellow 0.5s, red 1s matching
   `TraefikHighLatencyP95`) across all routers, and 4xx ratio (informational).
+  Latency excludes `code="0"` samples: Traefik labels hijacked WebSocket
+  upgrades `code="0"` and their duration is the whole connection lifetime, not
+  request latency.
 - **Requests by router:** `traefik_router_requests_total` grouped by `router`.
 - **5xx ratio by router and service:** division of 5xx rate by total rate per
   router/service. A route with no 5xx series renders as 0 instead of “No data”,
@@ -156,6 +159,8 @@ This dashboard combines Vector and Quickwit metrics to show whether access
 logs are flowing end to end:
 
 - Vector targets up and Quickwit targets up.
+- OTLP requests rejected by the `traefik_otel` source over the last hour (red
+  at 1 or more), matching `TraefikAccessLogIngressRejected`.
 - Traefik request rate, access-log send rate, and the two plotted together.
 - Vector component errors, sent events by component, and intentional versus
   unintentional discarded events.
@@ -175,7 +180,9 @@ Quickwit outage.
 
 An investigation dashboard with a small Prometheus header (request rate,
 5xx ratio, P95 latency) and a large Quickwit logs panel for the
-`traefik-access_logs-v0_1` index. The only dashboard template variable besides
+`traefik-access_logs-v0_1` index. The P95 latency tile excludes hijacked
+WebSocket upgrades (`code="0"`), whose duration is the whole connection
+lifetime rather than request latency. The only dashboard template variable besides
 the Prometheus datasource is `logs_datasource`, scoped by a regex to the
 provisioned `quickwit-traefik-access` datasource name. The logs panel target
 uses the literal query `*`; the Quickwit plugin 0.6.3 Lucene-escapes string
@@ -323,7 +330,7 @@ Defined in [`traefik/values.yaml`](../traefik/values.yaml) under
 | --- | --- | --- |
 | `TraefikDown` | `up{job="traefik"} == 0 or absent(...)` | 5m |
 | `TraefikHigh5xxRate` | Per `(router, exported_service)`, 5xx ratio > 5% and total request rate > 0.02 req/s | 10m |
-| `TraefikHighLatencyP95` | Per `(router, exported_service)`, P95 request duration > 1s and total request rate > 0.2 req/s (Grafana router `grafana-.*` excluded) | 10m |
+| `TraefikHighLatencyP95` | Per `(router, exported_service)`, P95 request duration > 1s and total request rate > 0.2 req/s (Grafana router `grafana-.*` excluded; hijacked WebSocket lifetimes, `code="0"`, excluded from the quantile) | 10m |
 
 Per-route rules group by `exported_service` (Traefik's backend service) rather
 than `service`, because the scrape target sets `service="traefik-metrics"` and
@@ -359,6 +366,7 @@ and rendered by
 | `VectorComponentErrors` | Component errors recur continuously for 10m (5m lookback); one-off errors are intentionally handled by discard/loss alerts |
 | `VectorEventsDiscarded` | Non-intentional discards increase over 5m, held for 1m |
 | `TraefikAccessLogNormalizationDiscarded` | `normalize_traefik_access` intentional aborts increase over 5m, held for 1m |
+| `TraefikAccessLogIngressRejected` | Vector rejects Traefik OTLP log requests (`traefik_otel` `request_failed` errors, e.g. an undecodable protobuf batch) over 5m, held for 1m |
 | `VectorBufferNearFull` / `VectorBufferCritical` | Buffer utilization > 80% for 10m / > 95% for 5m |
 | `TraefikAccessLogPipelineStalled` | Traefik traffic > 0 while the access sink's 2m send rate is 0 or absent, held for 8m (~10m total) |
 | `QuickwitAccessLogIndexErrors` | Any non-`valid` `docs_processed_status` (`doc_mapper_error`, `json_parse_error`, `otlp_parse_error`, `transform_error`) increases over 5m, held for 1m |
@@ -423,7 +431,7 @@ labels. All rules carry a `dashboard` annotation for `Immich / Overview`
 | `ImmichPodNotReady` | A server or machine-learning pod reports Ready condition 0 | 2m |
 | `ImmichContainerRestarting` | Server or machine-learning container restart increase > 0 in 15m | 1m |
 | `ImmichHigh5xxRate` | Traefik ingress 5xx ratio to Immich > 5% with total traffic > 0.02 req/s | 10m |
-| `ImmichHighLatencyP95` | Traefik ingress P95 latency to Immich > 5s with total traffic > 0.02 req/s | 10m |
+| `ImmichHighLatencyP95` | Traefik ingress P95 latency to Immich > 5s with total traffic > 0.02 req/s (hijacked WebSocket lifetimes, `code="0"`, excluded) | 10m |
 | `ImmichJobFailures` | Any `immich_jobs_*_failed_total` counter increases over 15m (counter appears when failures occur) | 5m |
 | `ImmichLibraryVolumeAlmostFull` | Chart-managed library PVC usage > 0.85 (configurable) | 15m |
 
