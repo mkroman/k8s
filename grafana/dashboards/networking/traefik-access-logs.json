@@ -128,7 +128,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le, router) (rate(traefik_router_request_duration_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, router) (rate(traefik_router_request_duration_seconds_bucket{code!=\"0\"}[$__rate_interval])))",
           "legendFormat": "{{router}}"
         }
       ],
@@ -137,7 +137,8 @@
           "unit": "s"
         },
         "overrides": []
-      }
+      },
+      "description": "P95 route latency from Traefik metrics. Hijacked WebSocket upgrades (Traefik code 0, duration = connection lifetime) are excluded."
     },
     {
       "id": 4,

@@ -110,6 +110,10 @@ vector:
         expr: |
           sum by (job, component_id) (
             increase(vector_component_discarded_events_total{intentional="false"}[5m])
+            or (
+              vector_component_discarded_events_total{intentional="false"} > 0
+              unless vector_component_discarded_events_total{intentional="false"} offset 5m
+            )
           ) > 0
         for: 1m
         labels:
@@ -124,12 +128,33 @@ vector:
           dashboard: "https://grafana.infra.rwx.im/d/vector-log-pipeline"
 
       - alert: TraefikAccessLogNormalizationDiscarded
+        # Vector creates labeled discard/error counters only on the first event,
+        # so a first discard appears at 1 without a prior 0 sample and
+        # increase() alone would miss it. The second branch also matches a
+        # series that did not exist 5m ago; the 1m hold limits one-shot noise
+        # and the alert resolves once the series is older than 5m.
         expr: |
-          increase(vector_component_discarded_events_total{
-            job="vector-aggregator",
-            component_id="normalize_traefik_access",
-            intentional="true"
-          }[5m]) > 0
+          (
+            increase(vector_component_discarded_events_total{
+              job="vector-aggregator",
+              component_id="normalize_traefik_access",
+              intentional="true"
+            }[5m]) > 0
+          )
+          or
+          (
+            vector_component_discarded_events_total{
+              job="vector-aggregator",
+              component_id="normalize_traefik_access",
+              intentional="true"
+            } > 0
+            unless
+            vector_component_discarded_events_total{
+              job="vector-aggregator",
+              component_id="normalize_traefik_access",
+              intentional="true"
+            } offset 5m
+          )
         for: 1m
         labels:
           context: vector
@@ -140,6 +165,43 @@ vector:
             The Traefik access-log normalizer aborted on malformed or incomplete
             OTLP records. Inspect the field contract and the component logs.
             Dashboard: https://grafana.infra.rwx.im/d/vector-log-pipeline
+          dashboard: "https://grafana.infra.rwx.im/d/vector-log-pipeline"
+
+      - alert: TraefikAccessLogIngressRejected
+        expr: |
+          sum by (error_type) (
+            increase(vector_component_errors_total{
+              job="vector-aggregator",
+              component_id="traefik_otel",
+              error_type="request_failed"
+            }[5m])
+            or (
+              vector_component_errors_total{
+                job="vector-aggregator",
+                component_id="traefik_otel",
+                error_type="request_failed"
+              } > 0
+              unless
+              vector_component_errors_total{
+                job="vector-aggregator",
+                component_id="traefik_otel",
+                error_type="request_failed"
+              } offset 5m
+            )
+          ) > 0
+        for: 1m
+        labels:
+          context: vector
+          severity: warning
+        annotations:
+          summary: "Traefik access-log OTLP requests are being rejected"
+          description: >-
+            Vector rejected Traefik OTLP log requests. A single record with
+            invalid UTF-8 in a string attribute (for example obs-text bytes in a
+            User-Agent header) makes the whole protobuf batch undecodable, and
+            Traefik drops the batch after its exporter retries. Compare the
+            Traefik request rate with the access-log send rate to estimate the
+            loss. Dashboard: https://grafana.infra.rwx.im/d/vector-log-pipeline
           dashboard: "https://grafana.infra.rwx.im/d/vector-log-pipeline"
 
       - alert: VectorBufferNearFull
@@ -469,24 +531,33 @@ vector:
           # WebSocket upgrades, so it reports DownstreamStatus=0 (its entrypoint
           # metrics likewise report protocol=websocket, code=0). Map those to
           # 101 Switching Protocols so WebSocket requests are indexed instead of
-          # aborting; other out-of-range statuses still abort.
-          downstream_status = to_int(.attributes.DownstreamStatus) ?? 0
+          # aborting. A non-numeric status aborts rather than being masked as
+          # 101, and 100-999 is accepted because Go's ResponseWriter and both
+          # Traefik proxies forward non-standard backend statuses up to 999.
+          downstream_status = to_int(.attributes.DownstreamStatus) ?? null
+          if downstream_status == null { abort "invalid DownstreamStatus" }
+          downstream_status = int(downstream_status) ?? 0
           if downstream_status == 0 {
             downstream_status = 101
-          } else if downstream_status < 100 || downstream_status > 599 {
+          } else if downstream_status < 100 || downstream_status > 999 {
             abort "invalid DownstreamStatus"
           }
           request_size = to_int(.attributes.RequestContentSize) ?? -1
           if request_size < 0 { abort "invalid RequestContentSize" }
           response_size = to_int(.attributes.DownstreamContentSize) ?? -1
           if response_size < 0 { abort "invalid DownstreamContentSize" }
-          duration_ns = to_float(.attributes.Duration) ?? -1.0
-          if !(duration_ns >= 0.0) { abort "invalid Duration" }
+          duration_value = to_float(.attributes.Duration) ?? null
+          if duration_value == null { abort "invalid Duration" }
+          duration_ns = float(duration_value) ?? 0.0
+          # Traefik derives Duration by subtracting wall-clock UTC timestamps, so a
+          # backward clock step during a request yields a small negative value.
+          # Keep the record with a zero duration instead of dropping it.
+          if duration_ns < 0.0 { duration_ns = 0.0 }
           duration_seconds = duration_ns / 1_000_000_000
 
-          # Traefik uses 0 when its own handler responds; only valid HTTP codes are kept.
+          # Traefik uses 0 when its own handler responds; only forwardable HTTP codes are kept.
           origin_status = to_int(.attributes.OriginStatus) ?? 0
-          if origin_status < 100 || origin_status > 599 {
+          if origin_status < 100 || origin_status > 999 {
             origin_status = null
           }
 
@@ -508,9 +579,21 @@ vector:
             limit: 1024,
             suffix: "[TRUNCATED]"
           )
-          entrypoint = truncate(to_string(.attributes.entryPointName) ?? "", limit: 60, suffix: "[TRUNCATED]")
-          router = truncate(to_string(.attributes.RouterName) ?? "", limit: 60, suffix: "[TRUNCATED]")
-          service = truncate(to_string(.attributes.ServiceName) ?? "", limit: 60, suffix: "[TRUNCATED]")
+          # Quickwit's raw tokenizer drops tokens of 255 UTF-8 bytes or more, so
+          # raw-indexed names are bounded by bytes. Router, service, and
+          # entrypoint names are Kubernetes DNS names plus "@provider", so the
+          # 60-character cap used elsewhere would cut valid names; keep them
+          # intact up to 240 bytes and fall back to a 60-character cut (at most
+          # 240 bytes even for 4-byte characters) for anything longer.
+          # This is inlined because VRL user-defined functions with parameters trip
+          # the compiler's unused-expression checker under --deny-warnings.
+          # VRL length() counts UTF-8 bytes; strlen() counts characters.
+          entrypoint_raw = to_string(.attributes.entryPointName) ?? ""
+          entrypoint = if length(entrypoint_raw) <= 240 { entrypoint_raw } else { truncate(entrypoint_raw, limit: 60, suffix: "[TRUNCATED]") }
+          router_raw = to_string(.attributes.RouterName) ?? ""
+          router = if length(router_raw) <= 240 { router_raw } else { truncate(router_raw, limit: 60, suffix: "[TRUNCATED]") }
+          service_raw = to_string(.attributes.ServiceName) ?? ""
+          service = if length(service_raw) <= 240 { service_raw } else { truncate(service_raw, limit: 60, suffix: "[TRUNCATED]") }
           service_name = truncate(string!(.resources."service.name"), limit: 60, suffix: "[TRUNCATED]")
 
           namespace = truncate(to_string(.resources."k8s.namespace.name") ?? "", limit: 60, suffix: "[TRUNCATED]")

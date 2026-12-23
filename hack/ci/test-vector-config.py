@@ -471,7 +471,7 @@ def check_aggregator_contracts(release: Release) -> None:
     rules = groups[0].get("rules", [])
     require_equal(
         len(rules),
-        10,
+        11,
         f"{release.name}: Vector/Quickwit alert count",
     )
     by_name = {
@@ -483,6 +483,7 @@ def check_aggregator_contracts(release: Release) -> None:
             "VectorComponentErrors",
             "VectorEventsDiscarded",
             "TraefikAccessLogNormalizationDiscarded",
+            "TraefikAccessLogIngressRejected",
             "VectorBufferNearFull",
             "VectorBufferCritical",
             "TraefikAccessLogPipelineStalled",
@@ -494,6 +495,11 @@ def check_aggregator_contracts(release: Release) -> None:
         f"{release.name}: expected alert rule names",
     )
     require(
+        'component_id="traefik_otel"' in str(by_name["TraefikAccessLogIngressRejected"].get("expr"))
+        and 'error_type="request_failed"' in str(by_name["TraefikAccessLogIngressRejected"].get("expr")),
+        f"{release.name}: OTLP ingress rejection alert must match traefik_otel request failures",
+    )
+    require(
         'docs_processed_status!="valid"'
         in str(by_name["QuickwitAccessLogIndexErrors"].get("expr")),
         f"{release.name}: Quickwit index error alert must match every non-valid status",
@@ -501,12 +507,26 @@ def check_aggregator_contracts(release: Release) -> None:
     for alert_name in (
         "VectorEventsDiscarded",
         "TraefikAccessLogNormalizationDiscarded",
+        "TraefikAccessLogIngressRejected",
         "QuickwitAccessLogIndexErrors",
     ):
         require_equal(
             str(by_name[alert_name].get("for")),
             "1m",
             f"{release.name}: {alert_name} hold duration",
+        )
+    # Vector omits labeled error/discard counter series until the first event,
+    # so these alerts must also match a series that first appears in the
+    # 5-minute window instead of relying on increase() alone.
+    for alert_name in (
+        "VectorEventsDiscarded",
+        "TraefikAccessLogNormalizationDiscarded",
+        "TraefikAccessLogIngressRejected",
+    ):
+        expr = str(by_name[alert_name].get("expr"))
+        require(
+            "unless" in expr and "offset 5m" in expr,
+            f"{release.name}: {alert_name} must also match newly appearing series",
         )
     for alert_name in ("TraefikAccessLogPipelineStalled", "QuickwitAccessLogIndexStalled"):
         require_equal(
@@ -1518,6 +1538,25 @@ def check_traefik_normalization(config: YamlDocument, workdir: Path) -> None:
             f"{field_path} truncated value must fit Quickwit raw token limit",
         )
 
+    # ASCII Kubernetes router/service names are kept intact up to 240 bytes
+    # instead of being cut at 60 characters; longer or multibyte values fall
+    # back to the 60-character cut above.
+    long_ascii = json.loads(json.dumps(fixture))
+    long_ascii["attributes"]["RouterName"] = "a" * 100
+    long_ascii["attributes"]["ServiceName"] = "s" * 240
+    long_ascii["attributes"]["entryPointName"] = "websecure"
+    long_ascii_out = vector_vrl(long_ascii, source, workdir, "traefik-access-long-ascii")
+    require_equal(
+        nested(long_ascii_out, "traefik", "router"),
+        "a" * 100,
+        "ASCII router names up to 240 bytes are kept intact",
+    )
+    require_equal(
+        nested(long_ascii_out, "traefik", "service"),
+        "s" * 240,
+        "ASCII service names up to 240 bytes are kept intact",
+    )
+
     # Query redaction normalizes key case, percent-encoding, bracket/numeric
     # suffixes, and separator/camelCase variants. Lowercase known methods are
     # not canonical OTel values and become _OTHER.
@@ -1611,6 +1650,36 @@ def check_traefik_normalization(config: YamlDocument, workdir: Path) -> None:
         "WebSocket duration stays the connection duration",
     )
 
+    # Go's ResponseWriter and both Traefik proxies forward non-standard backend
+    # statuses up to 999, so they are indexed as sent rather than aborted.
+    nonstandard = json.loads(json.dumps(fixture))
+    nonstandard["attributes"]["DownstreamStatus"] = 620
+    nonstandard["attributes"]["OriginStatus"] = 620
+    nonstandard_out = vector_vrl(nonstandard, source, workdir, "traefik-access-status-620")
+    require_equal(
+        nested(nonstandard_out, "http", "response", "status_code"),
+        620,
+        "non-standard backend status is preserved",
+    )
+    require_equal(
+        nested(nonstandard_out, "traefik", "origin_status_code"),
+        620,
+        "non-standard origin status is preserved",
+    )
+
+    # Traefik subtracts wall-clock UTC timestamps for Duration, so a backward
+    # clock step during a request yields a small negative value. Keep the record
+    # with a zero duration instead of aborting.
+    clock_step = json.loads(json.dumps(fixture))
+    clock_step["attributes"]["Duration"] = -5
+    clock_step_out = vector_vrl(clock_step, source, workdir, "traefik-access-negative-duration")
+    require_equal(
+        nested(clock_step_out, "http", "server", "request", "duration"),
+        0.0,
+        "negative Duration clamps to zero",
+    )
+
+
     # Every emitted leaf must exist in the managed Quickwit mapping with the
     # right type, no nulls, and a token within Quickwit's raw-tokenizer limit.
     quickwit_values = load_yaml_file(QUICKWIT_CHART / "values.yaml")
@@ -1670,8 +1739,11 @@ def check_traefik_normalization(config: YamlDocument, workdir: Path) -> None:
         "host_port": host_port_out,
         "unknown_scheme": unknown_scheme_out,
         "long": long_out,
+        "long_ascii": long_ascii_out,
         "redaction": redaction_out,
         "websocket": websocket_out,
+        "status_620": nonstandard_out,
+        "negative_duration": clock_step_out,
     }
     for label, output in outputs.items():
         emitted = flatten_values(output)
@@ -1733,7 +1805,24 @@ def check_traefik_topology_tests(config: VectorConfig, workdir: Path) -> None:
                 "no_outputs_from": ["normalize_traefik_access"],
             },
             {
-                "name": "runtime conversion error drops the event",
+                "name": "non-numeric status aborts and drops the event",
+                "inputs": [
+                    {
+                        "insert_at": "normalize_traefik_access",
+                        "type": "log",
+                        "log_fields": {
+                            **fixture,
+                            "attributes": {
+                                **fixture["attributes"],
+                                "DownstreamStatus": "not-a-number",
+                            },
+                        },
+                    }
+                ],
+                "no_outputs_from": ["normalize_traefik_access"],
+            },
+            {
+                "name": "non-numeric duration aborts and drops the event",
                 "inputs": [
                     {
                         "insert_at": "normalize_traefik_access",
@@ -1748,6 +1837,50 @@ def check_traefik_topology_tests(config: VectorConfig, workdir: Path) -> None:
                     }
                 ],
                 "no_outputs_from": ["normalize_traefik_access"],
+            },
+            {
+                "name": "runtime type error drops the event",
+                "inputs": [
+                    {
+                        "insert_at": "normalize_traefik_access",
+                        "type": "log",
+                        "log_fields": {
+                            **fixture,
+                            "attributes": {
+                                **fixture["attributes"],
+                                "RequestMethod": 123,
+                            },
+                        },
+                    }
+                ],
+                "no_outputs_from": ["normalize_traefik_access"],
+            },
+            {
+                "name": "negative duration clamps to zero and keeps the event",
+                "inputs": [
+                    {
+                        "insert_at": "normalize_traefik_access",
+                        "type": "log",
+                        "log_fields": {
+                            **fixture,
+                            "attributes": {
+                                **fixture["attributes"],
+                                "Duration": -5,
+                            },
+                        },
+                    }
+                ],
+                "outputs": [
+                    {
+                        "extract_from": "normalize_traefik_access",
+                        "conditions": [
+                            {
+                                "type": "vrl",
+                                "source": "assert_eq!(.http.server.request.duration, 0.0)",
+                            }
+                        ],
+                    }
+                ],
             },
             {
                 "name": "hijacked websocket status 0 maps to 101 and normalizes",
@@ -1791,7 +1924,7 @@ def check_traefik_topology_tests(config: VectorConfig, workdir: Path) -> None:
                             **fixture,
                             "attributes": {
                                 **fixture["attributes"],
-                                "DownstreamStatus": 600,
+                                "DownstreamStatus": 1000,
                             },
                         },
                     }

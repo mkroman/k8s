@@ -79,8 +79,8 @@ list. Only fields that the Vector normalizer maps are sent:
 | `RequestPath` | `url.path`, `url.query` | Path and query analysis |
 | `RequestProtocol`, `RequestScheme` | `network.protocol.version`, `url.scheme` | Protocol metadata |
 | `RequestContentSize`, `DownstreamContentSize` | `http.request.body.size`, `http.response.body.size` | Payload sizes |
-| `DownstreamStatus`, `OriginStatus` | `http.response.status_code`, `traefik.origin_status_code` | Client and backend outcome (hijacked WebSocket `DownstreamStatus: 0` maps to `101` Switching Protocols; invalid values still abort) |
-| `Duration` | `http.server.request.duration` | Request duration in seconds |
+| `DownstreamStatus`, `OriginStatus` | `http.response.status_code`, `traefik.origin_status_code` | Client and backend outcome (hijacked WebSocket `DownstreamStatus: 0` maps to `101` Switching Protocols; non-numeric or out-of-range status values abort, and `OriginStatus` outside 100–999 is omitted) |
+| `Duration` | `http.server.request.duration` | Request duration in seconds; negative values from a backward wall-clock step clamp to 0 |
 | `RetryAttempts` | `traefik.retry_attempts` | Backend retry visibility |
 | `TLSVersion` | `tls.protocol.version` | TLS metadata |
 | `RouterName`, `ServiceName`, `entryPointName` | `traefik.router`, `traefik.service`, `traefik.entrypoint` | Routing dimensions |
@@ -125,6 +125,17 @@ dataset.
   retries use Vector's effectively unlimited default rather than a short
   attempt cap. A long Quickwit outage fills the 2 GiB access buffer and then
   applies backpressure to Traefik's OTLP requests instead of dropping batches.
+- OTLP string attributes must be valid UTF-8. A single record with invalid
+  UTF-8 bytes (for example obs-text bytes in `User-Agent`) makes Vector reject
+  the entire protobuf batch with HTTP 400; Traefik's exporter retries and then
+  drops the batch, losing every record in it. Vector counts this as a
+  `vector_component_errors_total{component_id="traefik_otel",error_type="request_failed"}`
+  error and `TraefikAccessLogIngressRejected` alerts on it.
+- The OTLP request method, status, and duration are still parsed and validated
+  by the normalizer. Malformed values abort and drop the record (visible on
+  `TraefikAccessLogNormalizationDiscarded`), while a hijacked WebSocket
+  upgrade (`DownstreamStatus: 0`) is mapped to `101` and a negative duration
+  from a backward clock step is clamped to `0`.
 - Quickwit's indexer has a persistent volume and a 10-second commit timeout for
   this index. A successful ingest HTTP response means Quickwit accepted the
   request for processing; individual schema/parse failures are reported

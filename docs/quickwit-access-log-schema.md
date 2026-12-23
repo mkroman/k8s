@@ -80,7 +80,7 @@ exists. The table lists the Quickwit path, type, source, and notes.
 | `http.request.method` | `text`, raw, fast | `RequestMethod` | Known OTel method or `_OTHER` |
 | `http.request.method_original` | `text`, raw | `RequestMethod` | Present only when different from the normalized method |
 | `http.request.body.size` | `u64`, fast | `RequestContentSize` | Bytes |
-| `http.response.status_code` | `u64`, fast | `DownstreamStatus` | Status returned to the client; Traefik's hijacked WebSocket `0` maps to `101` Switching Protocols; other values outside 100–599 abort |
+| `http.response.status_code` | `u64`, fast | `DownstreamStatus` | Status returned to the client; Traefik's hijacked WebSocket `0` maps to `101` Switching Protocols; non-numeric or other values outside 100–999 abort |
 | `http.response.body.size` | `u64`, fast | `DownstreamContentSize` | Bytes |
 | `http.server.request.duration` | `f64`, fast | `Duration` | Seconds; see below |
 | `server.address` | `text`, raw, fast | `RequestHost` | Lowercased host; IPv6 brackets stripped; ≤60 chars |
@@ -92,10 +92,10 @@ exists. The table lists the Quickwit path, type, source, and notes.
 | `user_agent.original` | `text`, default | `User-Agent` header | Full string; not parsed into derived fields |
 | `network.protocol.version` | `text`, raw | `RequestProtocol` | `1.0`, `1.1`, `2`, `3` |
 | `tls.protocol.version` | `text`, raw | `TLSVersion` | Absent for plain HTTP |
-| `traefik.entrypoint` | `text`, raw, fast | `entryPointName` | Vendor-specific |
-| `traefik.router` | `text`, raw, fast | `RouterName` | Vendor-specific; primary grouping field |
-| `traefik.service` | `text`, raw, fast | `ServiceName` | Vendor-specific backend service |
-| `traefik.origin_status_code` | `u64`, fast | `OriginStatus` | Vendor-specific; omitted for `0` or values outside 100–599 |
+| `traefik.entrypoint` | `text`, raw, fast | `entryPointName` | Vendor-specific; kept up to 240 UTF-8 bytes, otherwise 60-character truncated |
+| `traefik.router` | `text`, raw, fast | `RouterName` | Vendor-specific; primary grouping field; kept up to 240 UTF-8 bytes, otherwise 60-character truncated |
+| `traefik.service` | `text`, raw, fast | `ServiceName` | Vendor-specific backend service; kept up to 240 UTF-8 bytes, otherwise 60-character truncated |
+| `traefik.origin_status_code` | `u64`, fast | `OriginStatus` | Vendor-specific; omitted for `0` or values outside 100–999 |
 | `traefik.retry_attempts` | `u64`, fast | `RetryAttempts` | Vendor-specific; defaults to 0 and clamps negative values |
 | `trace_id` | `text`, raw | Traefik `trace_id` attribute | Promoted from the OTLP log attribute (native record trace ID also accepted as fallback), when tracing is enabled |
 | `span_id` | `text`, raw | Traefik `span_id` attribute | Promoted from the OTLP log attribute (native record span ID also accepted as fallback), when tracing is enabled |
@@ -161,10 +161,13 @@ trusted upstream proxy is introduced later, configure Traefik forwarded
 headers and revisit whether to add a separate `network.peer.address`.
 
 Quickwit's `raw` tokenizer drops tokens **255 UTF-8 bytes or longer**
-(`RemoveLongFilter::limit(255)` uses `<`). All raw-mapped fields are therefore
+(`RemoveLongFilter::limit(255)` uses `<`). Raw-mapped fields are therefore
 capped at 60 characters in Vector, which is at most 240 UTF-8 bytes plus the
-11-byte `[TRUNCATED]` suffix (251 bytes worst case). The contract test asserts
-the byte bound on every emitted raw leaf.
+11-byte `[TRUNCATED]` suffix (251 bytes worst case). `traefik.entrypoint`,
+`traefik.router`, and `traefik.service` are ASCII Kubernetes DNS names that
+can legitimately exceed 60 characters; they are kept intact up to 240 UTF-8
+bytes and fall back to the 60-character cut beyond that. The contract test
+asserts the byte bound on every emitted raw leaf.
 
 ## Queries
 

@@ -111,10 +111,12 @@ spec:
               exceeded 5% over the last 5 minutes. Check server logs, pod health, and
               dependency health. Dashboard: https://grafana.infra.rwx.im/d/immich-overview
         - alert: ImmichHighLatencyP95
+          # code="0" is a hijacked WebSocket upgrade whose duration is the whole
+          # connection lifetime, not request latency; keep it out of the quantile.
           expr: |
             histogram_quantile(0.95,
               sum by (le, exported_service) (
-                rate(traefik_router_request_duration_seconds_bucket{exported_service=~"{{ $namespace }}-.*immich.*"}[5m])
+                rate(traefik_router_request_duration_seconds_bucket{code!="0", exported_service=~"{{ $namespace }}-.*immich.*"}[5m])
               )
             ) > 5
             and on (exported_service)

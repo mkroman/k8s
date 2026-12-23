@@ -44,7 +44,7 @@
       "title": "Vector targets up",
       "gridPos": {
         "h": 4,
-        "w": 6,
+        "w": 5,
         "x": 0,
         "y": 0
       },
@@ -71,8 +71,8 @@
       "title": "Traefik request rate",
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 6,
+        "w": 5,
+        "x": 5,
         "y": 0
       },
       "datasource": {
@@ -100,8 +100,8 @@
       "title": "Access log send rate",
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 12,
+        "w": 5,
+        "x": 10,
         "y": 0
       },
       "datasource": {
@@ -124,13 +124,79 @@
       "description": "Events sent by the dedicated Traefik access-log sink."
     },
     {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green"
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 15,
+        "y": 0
+      },
+      "id": 11,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "expr": "sum(increase(vector_component_errors_total{job=\"vector-aggregator\", component_id=\"traefik_otel\", error_type=\"request_failed\"}[1h])) or vector(0)",
+          "format": "time_series",
+          "intervalFactor": 1,
+          "refId": "A"
+        }
+      ],
+      "title": "OTLP requests rejected (1h)",
+      "type": "stat",
+      "description": "Traefik OTLP log requests rejected by the Vector access-log listener over the last hour (for example an undecodable protobuf batch, which Traefik drops after its exporter retries). Red at 1 or more; matches TraefikAccessLogIngressRejected."
+    },
+    {
       "id": 4,
       "type": "stat",
       "title": "Quickwit targets up",
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 18,
+        "w": 5,
+        "x": 20,
         "y": 0
       },
       "datasource": {
