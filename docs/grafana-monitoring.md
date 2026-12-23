@@ -323,7 +323,7 @@ Defined in [`traefik/values.yaml`](../traefik/values.yaml) under
 | --- | --- | --- |
 | `TraefikDown` | `up{job="traefik"} == 0 or absent(...)` | 5m |
 | `TraefikHigh5xxRate` | Per `(router, exported_service)`, 5xx ratio > 5% and total request rate > 0.02 req/s | 10m |
-| `TraefikHighLatencyP95` | Per `(router, exported_service)`, P95 request duration > 1s and total request rate > 0.2 req/s | 10m |
+| `TraefikHighLatencyP95` | Per `(router, exported_service)`, P95 request duration > 1s and total request rate > 0.2 req/s (Grafana router `grafana-.*` excluded) | 10m |
 
 Per-route rules group by `exported_service` (Traefik's backend service) rather
 than `service`, because the scrape target sets `service="traefik-metrics"` and
@@ -337,9 +337,15 @@ applications can legitimately take 1–2s on large index-page requests or when
 the app refreshes its cache, while sustained latency on an actively used route
 still alerts. 5xx errors remain sensitive at `0.02 req/s`, so a failing route
 on low traffic still alerts once the 5% ratio exceeds the threshold for 10m.
-Thresholds are tuning candidates after the first baseline period; the
-expressions intentionally stay per-route so one failing application does not
-hide behind healthy traffic.
+The latency alert excludes the Grafana router (`router!~"grafana-.*"`): while
+any auto-refreshing dashboard is open, Grafana handles several `/api/ds/query`
+calls per second whose P95 is inherently around 1s for ad-hoc PromQL range
+queries. Without the exclusion, keeping dashboards open trips the latency
+warning against the monitoring UI itself. Grafana availability remains covered
+by `TraefikHigh5xxRate` (which still applies to the Grafana router) and its
+component/target alerts. Thresholds are tuning candidates after the first
+baseline period; the expressions intentionally stay per-route so one failing
+application does not hide behind healthy traffic.
 
 ### Vector and Quickwit rules
 
