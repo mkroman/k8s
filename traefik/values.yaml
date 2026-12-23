@@ -155,6 +155,11 @@ traefik:
             # can legitimately take 1-2s on large index-page requests or when
             # the app refreshes its cache. 0.2 req/s (~12 req/min) keeps the
             # alert focused on actively used routes; 5xx stays at 0.02 req/s.
+            # Exclude the Grafana router (namespace grafana): its /api/ds/query
+            # endpoint serves ad-hoc PromQL for auto-refreshing dashboards, so
+            # P95 near 1s is inherent while dashboards are open and would
+            # self-alert the monitoring UI. Grafana 5xx is still covered by
+            # TraefikHigh5xxRate and its component/target alerts.
             expr: |
               histogram_quantile(0.95,
                 sum by (le, router, exported_service) (
@@ -164,7 +169,7 @@ traefik:
               and on (router, exported_service)
               (
                 sum by (router, exported_service) (
-                  rate(traefik_router_requests_total[5m])
+                  rate(traefik_router_requests_total{router!~"grafana-.*"}[5m])
                 ) > 0.2
               )
             for: 10m
