@@ -19,8 +19,9 @@ image:
   # Kubernetes image pull policy.
   pullPolicy: IfNotPresent
   # Image tag. Set it explicitly; this chart has no meaningful appVersion
-  # default.
-  tag: "skid"
+  # default. Upstream publishes the main-branch `edge` tag and commit tags, so
+  # pin the tag by digest; Renovate's helm-values manager tracks it.
+  tag: "edge@sha256:caf11f582a5f2ea9617999d366c0fea7c0ac7551193ef52d83ef10397a4a4bdf"
 
 # Secrets used to pull the image from a private registry.
 imagePullSecrets: []

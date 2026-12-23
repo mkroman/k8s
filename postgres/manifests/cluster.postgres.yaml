@@ -4,6 +4,7 @@ metadata:
   name: postgres
 spec:
   instances: 2
+  # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie
 
   resources:
@@ -23,6 +24,7 @@ spec:
     extensions:
       - name: pgvector
         image:
+          # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/pgvector
           reference: ghcr.io/cloudnative-pg/pgvector:0.8.7-18-trixie
 
   bootstrap:

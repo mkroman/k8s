@@ -1,6 +1,3 @@
-images:
-  - name: quay.io/thanos/thanos
-    newTag: v0.42.5@sha256:0a546b98a8dd47735456ab389983675ee363d68127e334937a9fceeea10da5e7
 resources:
 - ./manifests/sealedsecret.thanos-storage.yaml
 - ./manifests/deployment.thanos-query.yaml

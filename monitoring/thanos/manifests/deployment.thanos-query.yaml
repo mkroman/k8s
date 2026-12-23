@@ -25,7 +25,7 @@ spec:
         - --query.replica-label=thanos_ruler_replica
         - --endpoint=dnssrv+_grpc._tcp.thanos-sidecar.monitoring.svc.cluster.local
         - --endpoint=dnssrv+_grpc._tcp.thanos-store.monitoring.svc.cluster.local
-        image: quay.io/thanos/thanos:v0.38.0
+        image: quay.io/thanos/thanos:v0.42.5@sha256:0a546b98a8dd47735456ab389983675ee363d68127e334937a9fceeea10da5e7
         ports:
         - containerPort: 10902
           name: http

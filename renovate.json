@@ -8,15 +8,28 @@
     "mise": "v2026.12.9"
   },
   "osvVulnerabilityAlerts": true,
+  "helm-values": {
+    "managerFilePatterns": [
+      "/(^|/)values(-[^/]+)?\\.ya?ml$/"
+    ]
+  },
+  "kubernetes": {
+    "managerFilePatterns": [
+      "/^mosquitto\\/.*\\.ya?ml$/",
+      "/^monitoring\\/thanos\\/manifests\\/.*\\.ya?ml$/"
+    ]
+  },
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Update appVersion from a Renovate annotation on the preceding line",
+      "description": "Update YAML values and Dockerfile build args from a Renovate annotation on the preceding line",
       "managerFilePatterns": [
-        "/Chart\\.ya?ml$/"
+        "/\\.ya?ml$/",
+        "/(^|\\/)Dockerfile$/"
       ],
       "matchStrings": [
-        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(?:\\s+packageName=(?<packageName>\\S+))?(?:\\s+versioning=(?<versioning>\\S+))?.*?\\n\\s*appVersion:\\s*[\"']?(?<currentValue>[^\\s\"']+)[\"']?"
+        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(?:\\s+packageName=(?<packageName>\\S+))?(?:\\s+versioning=(?<versioning>\\S+))?.*?\\r?\\n\\s*[A-Za-z0-9_]+: [\"']?(?:[^:\\s\"']+:)?(?<currentValue>[^@\\s\"']+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?[\"']?",
+        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(?:\\s+packageName=(?<packageName>\\S+))?(?:\\s+versioning=(?<versioning>\\S+))?.*?\\r?\\n\\s*ARG [A-Za-z0-9_]+=(?<currentValue>\\S+)"
       ]
     },
     {
@@ -40,27 +53,6 @@
       ],
       "datasourceTemplate": "docker",
       "depNameTemplate": "renovate/renovate"
-    },
-    {
-      "customType": "regex",
-      "description": "Update images pinned in kind-only values overrides and shared e2e defaults",
-      "managerFilePatterns": [
-        "/(^|/)values-kind\\.ya?ml$/",
-        "/^hack\\/e2e\\/values-common\\.ya?ml$/"
-      ],
-      "matchStrings": [
-        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*[A-Za-z0-9_]+: [^:\\s]+:(?<currentValue>\\S+)"
-      ]
-    },
-    {
-      "customType": "regex",
-      "description": "Update image versions pinned in the 1Password Connect wrapper values",
-      "managerFilePatterns": [
-        "/^onepassword-connect\\/values\\.ya?ml$/"
-      ],
-      "matchStrings": [
-        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?:\\s+versioning=(?<versioning>\\S+))?\\r?\\n\\s+version: [\"']?(?<currentValue>[^\\s\"']+)[\"']?"
-      ]
     },
     {
       "customType": "regex",
@@ -108,17 +100,6 @@
       "pinDigests": false
     },
     {
-      "description": "Do not add image digests in kind-only values overrides or shared e2e defaults",
-      "matchManagers": [
-        "custom.regex"
-      ],
-      "matchFileNames": [
-        "**/values-kind.yaml",
-        "hack/e2e/values-common.yaml"
-      ],
-      "pinDigests": false
-    },
-    {
       "description": "Do not add image digests to the 1Password Connect wrapper values: one connect version drives both Connect images",
       "matchManagers": [
         "custom.regex"
@@ -127,6 +108,26 @@
         "onepassword-connect/values.yaml"
       ],
       "pinDigests": false
+    },
+    {
+      "description": "Only extract container images with the Kubernetes manager, not apiVersion upgrades",
+      "matchManagers": [
+        "kubernetes"
+      ],
+      "matchDatasources": [
+        "kubernetes-api"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Keep the Stalwart upgrade-test fixture pinned to its previous release",
+      "matchManagers": [
+        "helm-values"
+      ],
+      "matchFileNames": [
+        "stalwart/values-upgrade-from.yaml"
+      ],
+      "enabled": false
     },
     {
       "description": "Keep the agentgateway chart and its CRDs chart on the same version and in one PR",
@@ -161,6 +162,37 @@
       "groupSlug": "vector"
     },
     {
+      "description": "Keep the Thanos workload manifests and Prometheus sidecar version in one PR",
+      "matchPackageNames": [
+        "quay.io/thanos/thanos"
+      ],
+      "groupName": "thanos",
+      "groupSlug": "thanos"
+    },
+    {
+      "description": "Keep CloudNativePG PostgreSQL on its current major version; bump it deliberately together with pgvector",
+      "matchPackageNames": [
+        "ghcr.io/cloudnative-pg/postgresql"
+      ],
+      "allowedVersions": "<19"
+    },
+    {
+      "description": "Keep pgvector on its current major version",
+      "matchPackageNames": [
+        "ghcr.io/cloudnative-pg/pgvector"
+      ],
+      "allowedVersions": "<2"
+    },
+    {
+      "description": "Group the CloudNativePG PostgreSQL and pgvector images",
+      "matchPackageNames": [
+        "ghcr.io/cloudnative-pg/postgresql",
+        "ghcr.io/cloudnative-pg/pgvector"
+      ],
+      "groupName": "cloudnative-pg-postgres-images",
+      "groupSlug": "cloudnative-pg-postgres-images"
+    },
+    {
       "description": "Keep the Traefik Helm chart and image updates in one PR",
       "matchPackageNames": [
         "traefik",
@@ -170,10 +202,11 @@
       "groupSlug": "traefik"
     },
     {
-      "description": "Keep the Grafana Helm chart and image updates in one PR",
+      "description": "Keep the Grafana Helm chart, Grafana image and image-renderer updates in one PR",
       "matchPackageNames": [
         "grafana",
-        "grafana/grafana"
+        "grafana/grafana",
+        "grafana/grafana-image-renderer"
       ],
       "groupName": "grafana",
       "groupSlug": "grafana"
