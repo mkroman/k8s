@@ -35,7 +35,7 @@ fail() {
   exit 1
 }
 
-for tool in kubectl yq; do
+for tool in kustomize yq; do
   command -v "${tool}" >/dev/null 2>&1 || fail "${tool} is not installed."
 done
 
@@ -43,7 +43,7 @@ TEMP_DIR="$(mktemp -d)"
 trap cleanup EXIT
 readonly RENDERED="${TEMP_DIR}/rendered.yaml"
 
-kubectl kustomize "${REPO_ROOT}/${OVERLAY}" >"${RENDERED}"
+kustomize build "${REPO_ROOT}/${OVERLAY}" >"${RENDERED}"
 
 if ! yq -e "select(.kind == \"Application\" and .metadata.name == \"${APP_NAME}\")" \
   "${RENDERED}" >/dev/null; then

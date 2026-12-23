@@ -12,7 +12,6 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 REPO_ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel)"
 readonly REPO_ROOT
-readonly YAMLLINT_CONFIG="${REPO_ROOT}/hack/ci/yamllint.yaml"
 
 collect_yaml_files() {
   # `--others --exclude-standard` covers brand-new files that are not staged
@@ -40,7 +39,7 @@ main() {
     return 0
   fi
 
-  yamllint --no-warnings --config-file "${YAMLLINT_CONFIG}" "${files[@]}"
+  yamllint --no-warnings "${files[@]}"
 }
 
 main "$@"

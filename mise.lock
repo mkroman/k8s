@@ -90,6 +90,21 @@ checksum = "sha256:4cbb08e209d8fff47cd60bfb6407daaf5ee699f9b9295849a1065024fac2d
 url = "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize/v5.8.3/kustomize_v5.8.3_darwin_arm64.tar.gz"
 url_api = "https://api.github.com/repos/kubernetes-sigs/kustomize/releases/assets/621661327"
 
+[[tools.promtool]]
+version = "3.17.0"
+backend = "aqua:prometheus/prometheus"
+specifiers = ["3.17.0"]
+
+[tools.promtool."platforms.linux-x64"]
+checksum = "sha256:9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427"
+url = "https://github.com/prometheus/prometheus/releases/download/v3.17.0/prometheus-3.17.0.linux-amd64.tar.gz"
+url_api = "https://api.github.com/repos/prometheus/prometheus/releases/assets/864535135"
+
+[tools.promtool."platforms.macos-arm64"]
+checksum = "sha256:9b104a44c145964e774e03a846a81a7021afc2647410a8d486119ca72e8523df"
+url = "https://github.com/prometheus/prometheus/releases/download/v3.17.0/prometheus-3.17.0.darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/prometheus/prometheus/releases/assets/864532680"
+
 [[tools.shellcheck]]
 version = "0.12.0"
 backend = "github:koalaman/shellcheck"
@@ -121,6 +136,12 @@ url_api = "https://api.github.com/repos/vectordotdev/vector/releases/assets/8811
 checksum = "sha256:2a17942206bbcf349865a92fe89765eaf2db1c106058d9b46754e23c0e74d68a"
 url = "https://github.com/vectordotdev/vector/releases/download/v0.64.0/vector-0.64.0-arm64-apple-darwin.tar.gz"
 url_api = "https://api.github.com/repos/vectordotdev/vector/releases/assets/881159139"
+
+[[tools.yamllint]]
+version = "1.38.0"
+backend = "pypi:yamllint"
+specifiers = ["1.38.0"]
+uv = { path = ".mise/locks/yamllint/1.38.0", digest = "sha256:d48fa4788b0b044e6c4bd91512b82032edb82d96722a93e0eebedb6253523b1e" }
 
 [[tools.yq]]
 version = "4.55.1"

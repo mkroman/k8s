@@ -35,6 +35,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
+mkdir -p \
+  "${TEMP_DIR}/helm/config" \
+  "${TEMP_DIR}/helm/data" \
+  "${TEMP_DIR}/helm/cache" \
+  "${TEMP_DIR}/helm/repository"
+export HELM_CONFIG_HOME="${TEMP_DIR}/helm/config"
+export HELM_DATA_HOME="${TEMP_DIR}/helm/data"
+export HELM_CACHE_HOME="${TEMP_DIR}/helm/cache"
+export HELM_REPOSITORY_CONFIG="${TEMP_DIR}/helm/config/repositories.yaml"
+export HELM_REPOSITORY_CACHE="${TEMP_DIR}/helm/repository"
+
 die() {
   printf '::error title=chart cases::%s\n' "$*" >&2
   exit 1
@@ -71,7 +82,10 @@ prepare_chart() {
 
   if helm dependency list "${copy}" 2>/dev/null |
     awk 'NR > 1 { found = 1 } END { exit !found }'; then
-    helm repo update >/dev/null 2>&1 || true
+    if ! helm repo update >/dev/null; then
+      printf '::error title=Helm repository update::helm repo update failed for %s\n' "${chart}" >&2
+      return 1
+    fi
     if ! helm dependency build "${copy}" >/dev/null; then
       printf '::error title=Helm dependency build failed::%s\n' "${chart}" >&2
       return 1

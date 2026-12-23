@@ -317,7 +317,7 @@ helm lint zigbee2mqtt
 helm template zigbee2mqtt zigbee2mqtt --namespace zigbee2mqtt \
   > /tmp/zigbee2mqtt.yaml
 kubeconform -strict -summary /tmp/zigbee2mqtt.yaml
-yamllint --no-warnings --config-file hack/ci/yamllint.yaml \
+yamllint --no-warnings \
   zigbee2mqtt/Chart.yaml zigbee2mqtt/values.yaml
 ./hack/ci/validate-helm.sh zigbee2mqtt
 ```

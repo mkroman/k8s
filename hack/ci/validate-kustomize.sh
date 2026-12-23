@@ -33,24 +33,33 @@ build_kustomization() {
   local directory="$1"
   local output="$2"
 
-  kubectl kustomize "${REPO_ROOT}/${directory}" >"${output}"
+  kustomize build "${REPO_ROOT}/${directory}" >"${output}"
 }
 
-run_kubeconform() {
-  local directory="$1"
-
+require_tools() {
+  if ! command -v kustomize >/dev/null 2>&1; then
+    printf '::error title=kustomize::kustomize is not installed. Install it with mise or from https://github.com/kubernetes-sigs/kustomize/releases.\n'
+    return 1
+  fi
   if ! command -v kubeconform >/dev/null 2>&1; then
     printf '::error title=kubeconform::kubeconform is not installed. Download it from https://github.com/yannh/kubeconform/releases.\n'
     return 1
   fi
+}
+
+run_kubeconform() {
+  local directory="$1"
 
   kubeconform -strict -ignore-missing-schemas -summary "${directory}"
 }
 
 main() {
   local -a directories=()
-  local -a failures=()
+  local -a build_failures=()
   local directory output
+  local kubeconform_failed=false
+
+  require_tools || return 1
 
   TEMP_DIR="$(mktemp -d)"
   trap cleanup EXIT
@@ -68,20 +77,30 @@ main() {
     printf '::group::kustomize build %s\n' "${directory}"
     if ! build_kustomization "${directory}" "${output}"; then
       printf '::error title=Kustomize build failed::%s\n' "${directory}"
-      failures+=("${directory}")
+      build_failures+=("${directory}")
+      rm -f "${output}"
     fi
     printf '::endgroup::\n'
   done
 
-  if ((${#failures[@]} > 0)); then
-    printf 'Kustomize build failed for:\n' >&2
-    printf '  - %s\n' "${failures[@]}" >&2
-    return 1
+  if compgen -G "${TEMP_DIR}/*.yaml" >/dev/null; then
+    printf '::group::kubeconform\n'
+    if ! run_kubeconform "${TEMP_DIR}"; then
+      kubeconform_failed=true
+    fi
+    printf '::endgroup::\n'
   fi
 
-  printf '::group::kubeconform\n'
-  run_kubeconform "${TEMP_DIR}"
-  printf '::endgroup::\n'
+  if ((${#build_failures[@]} > 0)); then
+    printf 'Kustomize build failed for:\n' >&2
+    printf '  - %s\n' "${build_failures[@]}" >&2
+  fi
+  if [[ "${kubeconform_failed}" == true ]]; then
+    printf 'kubeconform validation failed for successful renders in %s.\n' "${TEMP_DIR}" >&2
+  fi
+  if ((${#build_failures[@]} > 0)) || [[ "${kubeconform_failed}" == true ]]; then
+    return 1
+  fi
 }
 
 main "$@"

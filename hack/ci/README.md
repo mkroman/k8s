@@ -86,9 +86,7 @@ Install the pinned tools with mise:
 mise install --locked
 ```
 
-Also install `kubectl` (or use a standalone `kustomize`) and `yamllint` 1.38+;
-mise does not manage them. Then run the checks from anywhere in the
-repository:
+Then run the checks from anywhere in the repository:
 
 ```bash
 mise tasks                  # list tasks and descriptions

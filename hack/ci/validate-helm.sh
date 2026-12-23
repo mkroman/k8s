@@ -279,7 +279,18 @@ main() {
 
   TEMP_DIR="$(mktemp -d)"
   trap cleanup EXIT
-  mkdir -p "${TEMP_DIR}/charts" "${TEMP_DIR}/rendered"
+  mkdir -p \
+    "${TEMP_DIR}/charts" \
+    "${TEMP_DIR}/rendered" \
+    "${TEMP_DIR}/helm/config" \
+    "${TEMP_DIR}/helm/data" \
+    "${TEMP_DIR}/helm/cache" \
+    "${TEMP_DIR}/helm/repository"
+  export HELM_CONFIG_HOME="${TEMP_DIR}/helm/config"
+  export HELM_DATA_HOME="${TEMP_DIR}/helm/data"
+  export HELM_CACHE_HOME="${TEMP_DIR}/helm/cache"
+  export HELM_REPOSITORY_CONFIG="${TEMP_DIR}/helm/config/repositories.yaml"
+  export HELM_REPOSITORY_CACHE="${TEMP_DIR}/helm/repository"
 
   if ! command -v yq >/dev/null 2>&1; then
     printf '::error title=Helm validation::yq is required to read values-file references from apps/values.yaml.\n' >&2

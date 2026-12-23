@@ -20,11 +20,23 @@ readonly COMMON_VALUES="${REPO_ROOT}/hack/e2e/values-common.yaml"
 TEMP_DIR="$(mktemp -d)"
 readonly TEMP_DIR
 FAILURES=()
+REPO_COUNT=0
 
 cleanup() {
   rm -rf "${TEMP_DIR}"
 }
 trap cleanup EXIT
+
+mkdir -p \
+  "${TEMP_DIR}/helm/config" \
+  "${TEMP_DIR}/helm/data" \
+  "${TEMP_DIR}/helm/cache" \
+  "${TEMP_DIR}/helm/repository"
+export HELM_CONFIG_HOME="${TEMP_DIR}/helm/config"
+export HELM_DATA_HOME="${TEMP_DIR}/helm/data"
+export HELM_CACHE_HOME="${TEMP_DIR}/helm/cache"
+export HELM_REPOSITORY_CONFIG="${TEMP_DIR}/helm/config/repositories.yaml"
+export HELM_REPOSITORY_CACHE="${TEMP_DIR}/helm/repository"
 
 die() {
   printf '::error title=e2e probe contract::%s\n' "$*" >&2
@@ -38,12 +50,31 @@ require_tool() {
 prepare_chart() {
   local source="$1"
   local copy="$2"
+  local repo
+  local added_repo=false
 
   rm -rf "${copy}"
   cp -a "${source}" "${copy}"
   if yq -e '.dependencies // [] | length > 0' "${copy}/Chart.yaml" >/dev/null 2>&1 &&
     ! compgen -G "${copy}/charts/*.tgz" >/dev/null; then
-    helm dependency build "${copy}" >/dev/null
+    while IFS= read -r repo; do
+      [[ -n "${repo}" ]] || continue
+      if ! helm repo add "case-${REPO_COUNT}" "${repo}" --force-update >/dev/null 2>&1; then
+        die "failed to add Helm repository ${repo} for ${source}"
+      fi
+      REPO_COUNT=$((REPO_COUNT + 1))
+      added_repo=true
+    done < <(
+      helm dependency list "${copy}" 2>/dev/null |
+        awk 'NR > 1 && $3 ~ /^https?:\/\// { print $3 }' |
+        sort -u
+    )
+    if [[ "${added_repo}" == true ]] && ! helm repo update >/dev/null; then
+      die "helm repo update failed for ${source}"
+    fi
+    if ! helm dependency build "${copy}" >/dev/null; then
+      die "helm dependency build failed for ${source}"
+    fi
   fi
 }
 
