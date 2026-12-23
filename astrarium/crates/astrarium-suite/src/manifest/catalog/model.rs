@@ -1,20 +1,22 @@
 //! Serde models for the YAML catalogues.
 //!
-//! These types mirror the production `apps/values.yaml` and the e2e
-//! `hack/e2e/apps.yaml` files. They are private to the adapter; the conversion
-//! step maps them onto the native manifest types.
+//! These types mirror the production `apps/values.yaml` and optional legacy
+//! e2e metadata files. They are private to the adapter; the conversion step
+//! maps them onto the native manifest types.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::super::config::default_true;
+use super::config::CatalogUpgradeDefaults;
 
 /// The production catalogue. Chart-wide keys such as `repository` and
 /// `argocdNamespace` are intentionally ignored; only the project, namespace,
 /// application and applicationSet lists are imported.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct ValuesCatalog {
     #[serde(default)]
     pub(super) projects: Vec<CatalogProject>,
@@ -26,7 +28,7 @@ pub(super) struct ValuesCatalog {
     pub(super) application_sets: Vec<CatalogApplicationSet>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogProject {
     pub(super) name: String,
     #[serde(default)]
@@ -45,7 +47,7 @@ pub(super) struct CatalogProject {
     pub(super) namespace_resource_blacklist: Option<Vec<CatalogResourceKind>>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogDestination {
     #[serde(default)]
     pub(super) server: Option<String>,
@@ -54,14 +56,14 @@ pub(super) struct CatalogDestination {
     pub(super) namespace: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogResourceKind {
     #[serde(default)]
     pub(super) group: String,
     pub(super) kind: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogNamespace {
     pub(super) name: String,
     #[serde(default)]
@@ -70,7 +72,7 @@ pub(super) struct CatalogNamespace {
     pub(super) annotations: BTreeMap<String, String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogApplication {
     pub(super) name: String,
     pub(super) project: String,
@@ -81,9 +83,11 @@ pub(super) struct CatalogApplication {
     pub(super) annotations: BTreeMap<String, String>,
     #[serde(default, rename = "syncPolicy")]
     pub(super) sync_policy: Option<CatalogSyncPolicy>,
+    #[serde(default)]
+    pub(super) e2e: Option<E2eApp>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogApplicationSet {
     pub(super) name: String,
     #[serde(default)]
@@ -94,12 +98,12 @@ pub(super) struct CatalogApplicationSet {
     pub(super) sync_policy: Option<CatalogSyncPolicy>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogApplicationSetSource {
     pub(super) path: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogApplicationSetElement {
     pub(super) name: String,
     #[serde(default)]
@@ -108,22 +112,24 @@ pub(super) struct CatalogApplicationSetElement {
     pub(super) namespace: Option<String>,
     #[serde(rename = "valueFile")]
     pub(super) value_file: PathBuf,
+    #[serde(default)]
+    pub(super) e2e: Option<E2eApp>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogSource {
     pub(super) path: String,
     #[serde(default)]
     pub(super) helm: Option<CatalogHelm>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogHelm {
     #[serde(default, rename = "valueFiles")]
     pub(super) value_files: Vec<PathBuf>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogSyncPolicy {
     #[serde(default)]
     pub(super) automated: Option<CatalogAutomated>,
@@ -131,7 +137,7 @@ pub(super) struct CatalogSyncPolicy {
     pub(super) sync_options: Vec<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogAutomated {
     #[serde(default)]
     pub(super) prune: bool,
@@ -139,8 +145,8 @@ pub(super) struct CatalogAutomated {
     pub(super) self_heal: bool,
 }
 
-/// The e2e catalogue from `hack/e2e/apps.yaml`.
-#[derive(Debug, Deserialize)]
+/// A legacy e2e metadata catalogue.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct E2eCatalog {
     #[serde(default)]
     pub(super) helm_repositories: Vec<CatalogHelmRepository>,
@@ -149,29 +155,19 @@ pub(super) struct E2eCatalog {
     pub(super) apps: BTreeMap<String, E2eApp>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
 pub(super) struct E2eDefaults {
     #[serde(default)]
     pub(super) upgrade: CatalogUpgradeDefaults,
 }
 
-#[derive(Debug, Default, Deserialize)]
-pub(super) struct CatalogUpgradeDefaults {
-    #[serde(default, alias = "timeoutSeconds")]
-    pub(super) timeout_seconds: Option<u64>,
-    #[serde(default, alias = "securityProfile")]
-    pub(super) security_profile: Option<String>,
-    #[serde(default, alias = "verifyPvcRetention")]
-    pub(super) verify_pvc_retention: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogHelmRepository {
     pub(super) name: String,
     pub(super) url: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct E2eApp {
     #[serde(default)]
     pub(super) requires: Vec<String>,
@@ -191,9 +187,16 @@ pub(super) struct E2eApp {
     pub(super) retry_limit: Option<u32>,
     #[serde(default)]
     pub(super) upgrade: Option<CatalogUpgrade>,
+    /// Explicit opt-in for the shared probe contract checks. The generated
+    /// values schema and CI checks consume it; the native manifest model no
+    /// longer carries a probe flag because the run orchestrator does not use
+    /// one.
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub(super) probe: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogUpgrade {
     #[serde(default = "default_true")]
     pub(super) enabled: bool,
@@ -211,7 +214,7 @@ pub(super) struct CatalogUpgrade {
     pub(super) verify_pvc_retention: Option<bool>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogResourceRef {
     #[serde(rename = "apiVersion")]
     pub(super) api_version: String,
@@ -221,7 +224,7 @@ pub(super) struct CatalogResourceRef {
     pub(super) name: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogPrometheusTargets {
     pub(super) namespace: String,
     pub(super) service: String,
@@ -230,7 +233,7 @@ pub(super) struct CatalogPrometheusTargets {
     pub(super) jobs: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogStaleProbeResources {
     pub(super) namespace: String,
     #[serde(default)]

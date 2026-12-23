@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "vector/**"
+      - "astrarium.toml"
       - "apps/values.yaml"
       - "apps/templates/appproject.yaml"
       - "quickwit/**"
@@ -12,7 +13,7 @@ on:
       - "grafana/templates/configmap.datasources.yaml"
       - "hack/ci/test-vector-config.py"
       - "hack/ci/testdata/**"
-      - "hack/e2e/apps.yaml"
+      - "e2e/values-common.yaml"
       - "mise.toml"
       - "mise.lock"
       - ".github/workflows/validate-vector-config.yaml"
@@ -20,6 +21,7 @@ on:
     branches: [main]
     paths:
       - "vector/**"
+      - "astrarium.toml"
       - "apps/values.yaml"
       - "apps/templates/appproject.yaml"
       - "quickwit/**"
@@ -28,7 +30,7 @@ on:
       - "grafana/templates/configmap.datasources.yaml"
       - "hack/ci/test-vector-config.py"
       - "hack/ci/testdata/**"
-      - "hack/e2e/apps.yaml"
+      - "e2e/values-common.yaml"
       - "mise.toml"
       - "mise.lock"
       - ".github/workflows/validate-vector-config.yaml"
@@ -72,14 +74,13 @@ jobs:
         run: |
           python3 - <<'PY'
           import subprocess
+          import tomllib
           from pathlib import Path
 
-          import yaml
-
-          config = yaml.safe_load(
-              Path("hack/e2e/apps.yaml").read_text(encoding="utf-8")
-          ) or {}
-          for repository in config.get("helm_repositories", []):
+          config = tomllib.loads(
+              Path("astrarium.toml").read_text(encoding="utf-8")
+          )
+          for repository in config.get("catalog", {}).get("helm_repositories", []):
               subprocess.run(
                   [
                       "helm",

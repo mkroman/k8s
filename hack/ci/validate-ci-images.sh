@@ -26,12 +26,10 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 REPO_ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel)"
 readonly REPO_ROOT
-readonly CONFIG_FILE="${REPO_ROOT}/hack/e2e/apps.yaml"
 readonly VALUES_FILE="${REPO_ROOT}/apps/values.yaml"
-readonly COMMON_VALUES="${REPO_ROOT}/hack/e2e/values-common.yaml"
-readonly KIND_CONFIG="${REPO_ROOT}/hack/e2e/kind.yaml"
+readonly COMMON_VALUES="${REPO_ROOT}/e2e/values-common.yaml"
+readonly KIND_CONFIG="${REPO_ROOT}/e2e/kind.yaml"
 readonly COMPOSE_FILE="${REPO_ROOT}/astrarium/compose.yaml"
-readonly KIND_NODE_IMAGE_FILE="${REPO_ROOT}/hack/ci/kind-node-image.txt"
 REGISTRY="${REGISTRY:-registry.rwx.im}"
 readonly REGISTRY
 readonly ATTEMPTS=3
@@ -105,16 +103,6 @@ add_upgrade_images() {
   local file image
   local from_file rendered_current rendered_baseline
 
-  if ! yq -e ".apps[\"${app}\"] | has(\"upgrade\")" "${CONFIG_FILE}" >/dev/null; then
-    printf 'No upgrade image preflight for %s\n' "${app}"
-    return 0
-  fi
-  enabled="$(yq -r ".apps[\"${app}\"].upgrade.enabled // true" "${CONFIG_FILE}")"
-  if [[ "${enabled}" != "true" ]]; then
-    printf 'No upgrade image preflight for %s\n' "${app}"
-    return 0
-  fi
-
   entry="$(
     yq -o=json -I=0 \
       '{"applications": (.applications // []), "applicationSets": (.applicationSets // [])}' \
@@ -137,13 +125,23 @@ add_upgrade_images() {
                   helm: {
                     valueFiles: [.valueFile]
                   }
-                }
+                },
+                e2e: .e2e
               }
           )
         ] | .[0] // empty
       '
   )"
   [[ -n "${entry}" ]] || die "${app} is not defined in apps/values.yaml"
+  if ! jq -e '(.e2e? // {}) | type == "object" and has("upgrade")' <<<"${entry}" >/dev/null; then
+    printf 'No upgrade image preflight for %s\n' "${app}"
+    return 0
+  fi
+  enabled="$(jq -r 'if (.e2e.upgrade | has("enabled")) then .e2e.upgrade.enabled else true end' <<<"${entry}")"
+  if [[ "${enabled}" != "true" ]]; then
+    printf 'No upgrade image preflight for %s\n' "${app}"
+    return 0
+  fi
 
   path="$(jq -r '.source.path // .name' <<<"${entry}")"
   namespace="$(jq -r '.destination.namespace // .name' <<<"${entry}")"
@@ -181,7 +179,7 @@ add_upgrade_images() {
     [[ -f "${chart}/${from_file}" ]] ||
       die "${app} is missing upgrade.from_values file ${from_file}"
     baseline_args+=(-f "${chart}/${from_file}")
-  done < <(yq -r ".apps[\"${app}\"].upgrade.from_values[]?" "${CONFIG_FILE}")
+  done < <(jq -r '.e2e.upgrade.from_values[]?' <<<"${entry}")
   if ((${#baseline_args[@]} > ${#args[@]})); then
     if ! helm template "${app}" "${chart}" --namespace "${namespace}" \
       --include-crds "${baseline_args[@]}" >"${rendered_baseline}"; then
@@ -205,42 +203,9 @@ add_upgrade_images() {
   )
 }
 
-kind_binary() {
-  local candidate resolved
-
-  candidate="$(command -v kind 2>/dev/null || true)"
-  [[ -n "${candidate}" ]] || die "kind is required to validate the kind node image"
-  resolved="$(readlink -f "${candidate}" 2>/dev/null || printf '%s' "${candidate}")"
-  if [[ "$(basename "${resolved}")" == "mise" ]]; then
-    candidate="$(mise which kind 2>/dev/null || true)"
-    [[ -n "${candidate}" ]] || die "could not resolve the kind binary through mise"
-  fi
-  [[ -x "${candidate}" ]] || die "kind binary is not executable: ${candidate}"
-  printf '%s\n' "${candidate}"
-}
-
-validate_kind_node_image() {
-  local pinned="$1"
-  local binary expected
-  local -a embedded=()
-
-  binary="$(kind_binary)"
-  mapfile -t embedded < <(
-    grep -aoE 'kindest/node:v[0-9]+\.[0-9]+\.[0-9]+' "${binary}" 2>/dev/null | sort -u
-  )
-  if ((${#embedded[@]} != 1)); then
-    die "could not determine the default node image embedded in ${binary}"
-  fi
-  expected="${embedded[0]}"
-  if [[ "${pinned}" != "${expected}" ]]; then
-    die "hack/ci/kind-node-image.txt pins ${pinned} but the installed kind binary defaults to ${expected}; update it when bumping kind"
-  fi
-  printf 'Verified kind node image %s matches the installed kind binary\n' "${pinned}"
-}
-
 main() {
   local app="${1:-}"
-  local image kind_node_image
+  local image kind_node_images
 
   require_tool docker
   require_tool helm
@@ -251,9 +216,8 @@ main() {
   TEMP_DIR="$(mktemp -d)"
   trap cleanup EXIT
 
-  kind_node_image="$(grep -v '^#' "${KIND_NODE_IMAGE_FILE}" | head -n 1)"
-  [[ -n "${kind_node_image}" ]] || die "kind node image is empty"
-  validate_kind_node_image "${kind_node_image}"
+  kind_node_images="$(yq -r '.nodes[] | select(has("image")) | .image' "${KIND_CONFIG}")"
+  [[ -n "${kind_node_images}" ]] || die "kind node images in e2e/kind.yaml are empty"
 
   while IFS= read -r image; do
     [[ -n "${image}" ]] || continue
@@ -261,8 +225,7 @@ main() {
   done < <(
     {
       yq -r '.services[] | select(has("image")) | .image' "${COMPOSE_FILE}"
-      yq -r '.nodes[]? | select(has("image")) | .image' "${KIND_CONFIG}"
-      printf '%s\n' "${kind_node_image}"
+      printf '%s\n' "${kind_node_images}"
     } | sort -u
   )
 

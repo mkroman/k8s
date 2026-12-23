@@ -10,7 +10,7 @@ Run from the repository root:
     python3 hack/ci/test-vector-config.py
 
 Requires: helm, vector, PyYAML. Helm repositories must already be registered;
-CI reads them from hack/e2e/apps.yaml.
+CI reads them from astrarium.toml.
 """
 
 from __future__ import annotations
@@ -1247,8 +1247,19 @@ def check_app_projects() -> None:
         "restricted",
         "Namespace/quickwit-prod must enforce the restricted Pod Security Standard",
     )
-    e2e_values = load_yaml_file(REPO_ROOT / "hack" / "e2e" / "apps.yaml")
-    e2e_vector = nested(e2e_values[0], "apps", "vector-aggregator", "resources") or []
+    values = load_yaml_file(REPO_ROOT / "apps" / "values.yaml")[0]
+
+    def inline_e2e(name: str) -> dict[str, Any]:
+        for application in values.get("applications", []):
+            if application.get("name") == name:
+                return application.get("e2e") or {}
+        for application_set in values.get("applicationSets", []):
+            for element in application_set.get("elements", []):
+                if element.get("name") == name:
+                    return element.get("e2e") or {}
+        fail(f"{name}: missing inline e2e metadata in apps/values.yaml")
+
+    e2e_vector = inline_e2e("vector-aggregator").get("resources") or []
     require(
         any(
             item.get("kind") == "PrometheusRule"
@@ -1258,9 +1269,7 @@ def check_app_projects() -> None:
         ),
         "Vector aggregator e2e resource assertions must include its PrometheusRule",
     )
-    traefik_requires = (
-        nested(e2e_values[0], "apps", "traefik", "requires") or []
-    )
+    traefik_requires = inline_e2e("traefik").get("requires") or []
     require_contains(
         traefik_requires,
         "vector-aggregator",

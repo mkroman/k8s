@@ -2,9 +2,8 @@
 
 GitOps app-of-apps for a home-lab Kubernetes cluster managed by Argo CD.
 Deeper docs: `hack/ci/README.md` (CI scripts, mise-managed tools),
-`astrarium/README.md` (Astrarium e2e runner), `hack/e2e/README.md` (shared e2e
-inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
-(containerd).
+`astrarium/README.md` (Astrarium e2e runner and shared `e2e/` inputs),
+`revendor/README.md` (vendored manifests), `spegel/README.md` (containerd).
 
 ## How it is wired
 
@@ -64,10 +63,10 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
   use `gh`, `docker compose`, `tar`, `sha256sum`, etc.
 - Native `astrarium.toml` mode remains supported. This repository opts into
   the typed, read-only `[catalog]` adapter for its existing app-of-apps
-  catalogues (`apps/values.yaml` and `hack/e2e/apps.yaml`). The adapter imports
-  projects, namespaces, applications, applicationSets and Helm repositories
-  before normal validation; it does not use the production `apps` chart for
-  deployment.
+  catalogue (`apps/values.yaml` with inline `e2e` metadata; a legacy e2e file
+  remains supported). The adapter imports projects, namespaces, applications,
+  applicationSets and Helm repositories before normal validation; it does not
+  use the production `apps` chart for deployment.
   A manifest must use either native tables or `[catalog]`, never both. Create
   Namespaces, AppProjects, and Applications directly from Rust.
 - Keep the production `apps` chart as the app-of-apps source of truth for
@@ -103,8 +102,9 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
   images and action SHAs. E2E app jobs need repository secrets and skip fork
   pull requests; the Renovate validator uses the registry proxy when secrets
   are available and otherwise pulls the public image.
-- Do not add new shell e2e scripts; extend Astrarium instead. `hack/e2e`
-  contains only shared inputs (catalogue, kind config and Argo CD overlay).
+- Do not add new shell e2e scripts; extend Astrarium instead. `e2e/` contains
+  only shared inputs (kind config, shared values and Argo CD overlay); e2e app
+  metadata is inline in `apps/values.yaml`.
 - Agent workflow: define shared interfaces first, then parallelize by module
   in separate worktrees. The manager reviews each change for API consistency,
   idiom, security, and tests before merging.
@@ -180,7 +180,7 @@ mise run validate                           # Kustomize, Helm, chart cases, e2e 
 mise run validate:helm                      # every chart
 mise run validate:helm spegel               # one chart, useful while iterating
 mise run validate:vendored                  # vendored manifests match their locks
-mise run validate:vector                    # needs PyYAML and helm repos from hack/e2e/apps.yaml
+mise run validate:vector                    # needs PyYAML and helm repos from astrarium.toml
 mise run rust                               # Astrarium and Revendor fmt, Clippy and tests
 mise run check                              # lint + validate + rust
 mise run 'lint:*'                           # run a task group
@@ -214,8 +214,9 @@ git diff --check
 ## E2E (kind + Argo CD)
 
 Astrarium is the only e2e runner. `astrarium.toml` uses the typed `[catalog]`
-adapter; `hack/e2e/apps.yaml` supplies the e2e metadata, `hack/e2e/kind.yaml`
-the cluster layout, and `hack/e2e/argocd` the headless Argo CD overlay.
+adapter; inline `e2e` entries in `apps/values.yaml` supply the e2e metadata,
+`e2e/kind.yaml` the cluster layout, and `e2e/argocd` the headless Argo CD
+overlay.
 `E2E required` is the stable check for the branch ruleset: the workflow runs
 on every pull request (no path filter), the plan selects apps from the diff,
 and the aggregate fails if any matrix job fails or if apps were selected but
@@ -260,9 +261,9 @@ astrarium run --app spegel --reuse-cluster --fast-fail
 - E2E probes carry `app.kubernetes.io/component: e2e-probe` and
   `e2e.uplink.io/app: <release>` labels. `hack/ci/validate-e2e-contract.sh`
   enforces the shared probe contract. Shared probe image/timeout defaults live
-  in `hack/e2e/values-common.yaml` and are injected as `global.e2e`.
-- Apps can opt into the generic in-cluster upgrade test with an `upgrade`
-  block in `hack/e2e/apps.yaml`. `astrarium upgrade` installs into
+  in `e2e/values-common.yaml` and are injected as `global.e2e`.
+- Apps can opt into the generic in-cluster upgrade test with an inline
+  `e2e.upgrade` block in `apps/values.yaml`. `astrarium upgrade` installs into
   `<namespace>-rollout-<run>` with `upgrade.from_values` (a pinned previous
   image/config), upgrades to the current values, then checks pod replacement,
   marker persistence and PVC retention. `from_revision` is unsupported. The e2e workflow runs it with
@@ -324,6 +325,6 @@ astrarium run --app spegel --reuse-cluster --fast-fail
   settings an app needs in that chart's README.
 - The production cluster runs containerd 2.3. `discard_unpacked_layers` must
   stay false or omitted, or Spegel cannot serve layers. Kind's base config
-  sets it to true, so `hack/e2e/kind.yaml` patches it. Verify the effective
+  sets it to true, so `e2e/kind.yaml` patches it. Verify the effective
   value with `containerd config dump`, not by reading a config file. Details
   are in `spegel/README.md`.

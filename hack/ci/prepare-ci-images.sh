@@ -13,7 +13,7 @@ readonly SCRIPT_DIR
 REPO_ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel)"
 readonly REPO_ROOT
 readonly COMPOSE_FILE="${REPO_ROOT}/astrarium/compose.yaml"
-readonly KIND_NODE_IMAGE_FILE="${REPO_ROOT}/hack/ci/kind-node-image.txt"
+readonly KIND_CONFIG="${REPO_ROOT}/e2e/kind.yaml"
 REGISTRY="${REGISTRY:-registry.rwx.im}"
 readonly REGISTRY
 readonly PULL_ATTEMPTS=3
@@ -70,13 +70,13 @@ pull_and_tag() {
 }
 
 main() {
-  local image kind_node_image
+  local image kind_node_images
   local -A seen=()
 
   command -v docker >/dev/null 2>&1 || die "docker is required"
 
-  kind_node_image="$(grep -v '^#' "${KIND_NODE_IMAGE_FILE}" | head -n 1)"
-  [[ -n "${kind_node_image}" ]] || die "kind node image is empty"
+  kind_node_images="$(yq -r '.nodes[] | select(has("image")) | .image' "${KIND_CONFIG}")"
+  [[ -n "${kind_node_images}" ]] || die "kind node images in e2e/kind.yaml are empty"
 
   while IFS= read -r image; do
     [[ -n "${image}" ]] || continue
@@ -86,7 +86,7 @@ main() {
   done < <(
     {
       yq -r '.services[] | select(has("image")) | .image' "${COMPOSE_FILE}"
-      printf '%s\n' "${kind_node_image}"
+      printf '%s\n' "${kind_node_images}"
     } | sort -u
   )
 }

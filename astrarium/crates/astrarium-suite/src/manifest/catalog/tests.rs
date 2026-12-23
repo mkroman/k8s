@@ -4,111 +4,430 @@ use std::path::PathBuf;
 
 use super::CatalogError;
 use super::load;
-use super::model::E2eCatalog;
 use super::test_support;
 use crate::manifest::{Manifest, ManifestError, RendererKind, UpgradeSecurityProfile};
 use crate::{AppName, NamespaceName};
 
+const INLINE_E2E_CATALOG: &str = r"
+projects:
+  - name: alpha
+    destinations:
+      - namespace: alpha
+  - name: beta
+    destinations:
+      - namespace: beta
+namespaces:
+  - name: alpha
+  - name: beta
+applications:
+  - name: alpha
+    project: alpha
+    source:
+      path: alpha
+    e2e:
+      probe: true
+      requires:
+        - beta
+      resources:
+        - apiVersion: v1
+          kind: ConfigMap
+          namespace: alpha
+          name: demo
+      prometheus_targets:
+        namespace: alpha
+        service: metrics
+        port: 9090
+        jobs:
+          - job-a
+      timeout_seconds: 900
+      requires_fresh_image: true
+      requires_containerd_config: true
+      stale_probe_resources:
+        namespace: alpha
+        resource_names:
+          - daemonset/cleanup
+        pod_label_selectors:
+          - app=demo
+      retry_limit: 3
+      upgrade:
+        enabled: true
+        from_values:
+          - values-upgrade-from.yaml
+        container: demo
+        data_path: /var/lib/demo
+      probe_extra_ignored: true
+  - name: beta
+    project: beta
+    source:
+      path: alpha
+    e2e: {}
+";
+
 #[test]
-fn converts_the_repository_catalogues() {
-    let root = test_support::repository_root();
-    let manifest = Manifest::load(root.join("astrarium.toml")).expect("repository manifest");
+fn converts_inline_e2e_metadata() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_inline_catalog(directory.path(), INLINE_E2E_CATALOG);
 
-    let e2e: E2eCatalog = load::read_yaml(&root.join("hack/e2e/apps.yaml")).expect("e2e catalog");
-    for (name, expected) in &e2e.apps {
-        let app = manifest.app(name).unwrap_or_else(|| {
-            panic!("{name:?} is in the e2e catalog but not converted");
-        });
-        assert_eq!(
-            app.requires.iter().map(AppName::as_str).collect::<Vec<_>>(),
-            expected.requires
-        );
-        assert_eq!(app.requires_fresh_image, expected.requires_fresh_image);
-        assert_eq!(
-            app.requires_containerd_config,
-            expected.requires_containerd_config
-        );
-        assert_eq!(app.timeout_seconds, expected.timeout_seconds);
-        assert_eq!(app.resources.len(), expected.resources.len());
-        let resource_pairs = app.resources.iter().zip(&expected.resources);
-        for (actual, expected) in resource_pairs {
-            assert_eq!(actual.api_version, expected.api_version);
-            assert_eq!(actual.kind, expected.kind);
-            assert_eq!(
-                actual.namespace.as_ref().map(NamespaceName::as_str),
-                expected.namespace.as_deref()
-            );
-            assert_eq!(actual.name, expected.name);
-        }
-        match (&app.prometheus_targets, &expected.prometheus_targets) {
-            (Some(actual), Some(expected)) => {
-                assert_eq!(actual.namespace.as_str(), expected.namespace);
-                assert_eq!(actual.service, expected.service);
-                assert_eq!(actual.port, expected.port);
-                assert_eq!(actual.jobs, expected.jobs);
-            }
-            (None, None) => {}
-            (actual, expected) => {
-                panic!("Prometheus targets differ for {name}: {actual:?} vs {expected:?}");
-            }
-        }
-        match (&app.stale_probe_resources, &expected.stale_probe_resources) {
-            (Some(actual), Some(expected)) => {
-                assert_eq!(actual.namespace.as_str(), expected.namespace);
-                assert_eq!(actual.resource_names, expected.resource_names);
-                assert_eq!(actual.pod_label_selectors, expected.pod_label_selectors);
-            }
-            (None, None) => {}
-            (actual, expected) => {
-                panic!("stale probe resources differ for {name}: {actual:?} vs {expected:?}");
-            }
-        }
-    }
-
-    assert_eq!(
-        manifest
-            .app("spegel")
-            .expect("spegel")
-            .sync_policy
-            .retry_limit,
-        0
-    );
-    assert_eq!(
-        manifest
-            .app("mosquitto")
-            .expect("mosquitto")
-            .sync_policy
-            .retry_limit,
-        20
+    let values: super::model::ValuesCatalog =
+        load::read_yaml(&directory.path().join("apps.yaml")).expect("values catalog");
+    assert!(
+        values.applications[0]
+            .e2e
+            .as_ref()
+            .expect("inline e2e")
+            .probe
     );
 
+    let manifest = Manifest::from_toml_str(test_support::INLINE_MANIFEST, directory.path())
+        .expect("inline catalog manifest");
+    let alpha = manifest.app("alpha").expect("alpha");
     assert_eq!(
-        manifest.app("stalwart").expect("stalwart").common_values,
-        Some(PathBuf::from("hack/e2e/values-common.yaml"))
+        alpha
+            .requires
+            .iter()
+            .map(AppName::as_str)
+            .collect::<Vec<_>>(),
+        vec!["beta"]
     );
-    let upgrade = manifest
-        .app("stalwart")
-        .expect("stalwart")
-        .upgrade
+    assert!(alpha.requires_fresh_image);
+    assert!(alpha.requires_containerd_config);
+    assert_eq!(alpha.timeout_seconds, Some(900));
+    assert_eq!(alpha.sync_policy.retry_limit, 3);
+    assert_eq!(alpha.resources.len(), 1);
+    assert_eq!(alpha.resources[0].kind, "ConfigMap");
+    assert_eq!(
+        alpha.resources[0]
+            .namespace
+            .as_ref()
+            .map(NamespaceName::as_str),
+        Some("alpha")
+    );
+    let targets = alpha.prometheus_targets.as_ref().expect("targets");
+    assert_eq!(targets.service, "metrics");
+    assert_eq!(targets.port, 9090);
+    assert_eq!(targets.jobs, vec!["job-a"]);
+    let stale = alpha
+        .stale_probe_resources
         .as_ref()
-        .expect("stalwart upgrade test");
+        .expect("stale resources");
+    assert_eq!(stale.resource_names, vec!["daemonset/cleanup"]);
+    assert_eq!(stale.pod_label_selectors, vec!["app=demo"]);
+    let upgrade = alpha.upgrade.as_ref().expect("upgrade");
     assert!(upgrade.enabled);
-    assert_eq!(upgrade.container.as_deref(), Some("stalwart"));
+    assert_eq!(upgrade.container.as_deref(), Some("demo"));
+    assert_eq!(upgrade.data_path.as_deref(), Some("/var/lib/demo"));
     assert_eq!(
         upgrade.from_values,
         vec![PathBuf::from("values-upgrade-from.yaml")]
     );
-    assert_eq!(upgrade.data_path.as_deref(), Some("/var/lib/stalwart"));
     assert_eq!(upgrade.timeout_seconds, 600);
     assert_eq!(upgrade.security_profile, UpgradeSecurityProfile::Restricted);
     assert!(upgrade.verify_pvc_retention);
-    assert!(
-        manifest
-            .app("mosquitto")
-            .expect("mosquitto")
-            .upgrade
-            .is_none()
+
+    let beta = manifest.app("beta").expect("beta");
+    assert_eq!(beta.sync_policy.retry_limit, 20);
+    assert!(beta.upgrade.is_none());
+}
+
+#[test]
+fn legacy_e2e_catalogues_still_select_apps() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_catalogs(directory.path(), test_support::APPS, test_support::E2E);
+
+    let manifest = Manifest::from_toml_str(test_support::MANIFEST, directory.path())
+        .expect("legacy catalog manifest");
+    let alpha = manifest.app("alpha").expect("alpha");
+    assert_eq!(alpha.namespace.as_str(), "alpha");
+    assert_eq!(alpha.source, PathBuf::from("alpha"));
+}
+
+#[test]
+fn empty_merged_e2e_metadata_is_rejected() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_inline_catalog(
+        directory.path(),
+        r"
+projects:
+  - name: alpha
+    destinations:
+      - namespace: alpha
+namespaces:
+  - name: alpha
+applications:
+  - name: alpha
+    project: alpha
+    source:
+      path: alpha
+",
     );
+
+    let error = Manifest::from_toml_str(test_support::INLINE_MANIFEST, directory.path())
+        .expect_err("empty e2e metadata");
+    assert!(
+        matches!(error, ManifestError::Catalog(CatalogError::EmptyE2e { .. })),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("no e2e applications"), "{error}");
+}
+
+#[test]
+fn duplicate_inline_and_legacy_e2e_metadata_is_rejected() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_catalogs(
+        directory.path(),
+        r"
+projects:
+  - name: alpha
+    destinations:
+      - namespace: alpha
+namespaces:
+  - name: alpha
+applications:
+  - name: alpha
+    project: alpha
+    source:
+      path: alpha
+    e2e: {}
+",
+        r"
+apps:
+  alpha: {}
+",
+    );
+
+    let error = Manifest::from_toml_str(test_support::MANIFEST, directory.path())
+        .expect_err("duplicate e2e metadata");
+    assert!(
+        matches!(
+            error,
+            ManifestError::Catalog(CatalogError::DuplicateE2eMetadata { ref app, .. })
+                if app == "alpha"
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn inline_mode_uses_configured_upgrade_defaults() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_inline_catalog(
+        directory.path(),
+        r"
+projects:
+  - name: alpha
+    destinations:
+      - namespace: alpha
+namespaces:
+  - name: alpha
+applications:
+  - name: alpha
+    project: alpha
+    source:
+      path: alpha
+    e2e:
+      upgrade:
+        enabled: true
+        from_values:
+          - values-upgrade-from.yaml
+",
+    );
+    let source = test_support::INLINE_MANIFEST.replace(
+        "[telemetry]",
+        r#"[catalog.defaults.upgrade]
+timeout_seconds = 30
+security_profile = "none"
+verify_pvc_retention = false
+
+[telemetry]"#,
+    );
+    let manifest = Manifest::from_toml_str(&source, directory.path()).expect("manifest");
+    let upgrade = manifest
+        .app("alpha")
+        .expect("alpha")
+        .upgrade
+        .as_ref()
+        .expect("upgrade");
+    assert_eq!(upgrade.timeout_seconds, 30);
+    assert_eq!(upgrade.security_profile, UpgradeSecurityProfile::None);
+    assert!(!upgrade.verify_pvc_retention);
+}
+
+#[test]
+fn defaults_merge_legacy_fields_over_configured_base() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_catalogs(
+        directory.path(),
+        r"
+projects:
+  - name: alpha
+    destinations:
+      - namespace: alpha
+namespaces:
+  - name: alpha
+applications:
+  - name: alpha
+    project: alpha
+    source:
+      path: alpha
+",
+        r"
+defaults:
+  upgrade:
+    timeoutSeconds: 42
+apps:
+  alpha:
+    upgrade:
+      enabled: true
+      from_values:
+        - values-upgrade-from.yaml
+",
+    );
+    let source = test_support::MANIFEST.replace(
+        "[telemetry]",
+        r#"[catalog.defaults.upgrade]
+timeout_seconds = 30
+security_profile = "none"
+verify_pvc_retention = true
+
+[telemetry]"#,
+    );
+    let manifest = Manifest::from_toml_str(&source, directory.path()).expect("manifest");
+    let upgrade = manifest
+        .app("alpha")
+        .expect("alpha")
+        .upgrade
+        .as_ref()
+        .expect("upgrade");
+    assert_eq!(upgrade.timeout_seconds, 42);
+    assert_eq!(upgrade.security_profile, UpgradeSecurityProfile::None);
+    assert!(upgrade.verify_pvc_retention);
+}
+
+#[test]
+fn helm_repositories_combine_and_reject_duplicate_names() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_inline_catalog(
+        directory.path(),
+        r"
+projects:
+  - name: alpha
+    destinations:
+      - namespace: alpha
+namespaces:
+  - name: alpha
+applications:
+  - name: alpha
+    project: alpha
+    source:
+      path: alpha
+    e2e: {}
+",
+    );
+    std::fs::write(
+        directory.path().join("e2e.yaml"),
+        "helm_repositories:\n  - name: legacy\n    url: https://legacy.example\napps: {}\n",
+    )
+    .expect("write legacy e2e file");
+    let source = test_support::INLINE_MANIFEST.replace(
+        "apps = \"apps.yaml\"",
+        r#"apps = "apps.yaml"
+e2e = "e2e.yaml"
+helm_repositories = [
+  { name = "configured", url = "https://configured.example" },
+]"#,
+    );
+    let manifest =
+        Manifest::from_toml_str(&source, directory.path()).expect("combined repositories");
+    assert_eq!(
+        manifest
+            .helm_repositories
+            .iter()
+            .map(|repository| repository.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["configured", "legacy"]
+    );
+
+    let duplicate_source = source.replace("{ name = \"configured\"", "{ name = \"legacy\"");
+    let error = Manifest::from_toml_str(&duplicate_source, directory.path())
+        .expect_err("duplicate repository name");
+    assert!(
+        matches!(
+            error,
+            ManifestError::Catalog(CatalogError::Duplicate {
+                kind: "helm repository",
+                ref name,
+            }) if name == "legacy"
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn schema_describes_catalogues_and_inline_e2e_fields() {
+    let schema = super::values_catalog_schema();
+    let properties = schema["properties"]
+        .as_object()
+        .expect("root schema properties");
+    for name in ["applications", "applicationSets", "projects", "namespaces"] {
+        assert!(properties.contains_key(name), "missing {name} property");
+    }
+    assert_eq!(
+        schema["$schema"], "http://json-schema.org/draft-07/schema#",
+        "Helm validates draft 7 schemas"
+    );
+    let definitions = schema["definitions"]
+        .as_object()
+        .expect("schema definitions");
+    let e2e_app = definitions["E2eApp"]
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+        .expect("E2eApp properties");
+    for name in [
+        "probe",
+        "requires",
+        "resources",
+        "prometheus_targets",
+        "timeout_seconds",
+        "requires_fresh_image",
+        "requires_containerd_config",
+        "stale_probe_resources",
+        "retry_limit",
+        "upgrade",
+    ] {
+        assert!(e2e_app.contains_key(name), "missing E2eApp.{name}");
+    }
+    let upgrade = definitions["CatalogUpgrade"]
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+        .expect("CatalogUpgrade properties");
+    for name in [
+        "enabled",
+        "from_values",
+        "container",
+        "data_path",
+        "timeout_seconds",
+        "security_profile",
+        "verify_pvc_retention",
+    ] {
+        assert!(upgrade.contains_key(name), "missing CatalogUpgrade.{name}");
+    }
+    let application = definitions["CatalogApplication"]
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+        .expect("CatalogApplication properties");
+    assert!(application.contains_key("e2e"));
+    let element = definitions["CatalogApplicationSetElement"]
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+        .expect("CatalogApplicationSetElement properties");
+    assert!(element.contains_key("e2e"));
 }
 
 #[test]
@@ -535,4 +854,55 @@ fn catalog_paths_are_shared_inputs() {
             PathBuf::from("values-common.yaml"),
         ]
     );
+}
+
+#[test]
+fn inline_e2e_on_application_set_elements_selects_and_converts() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "group");
+    test_support::write_inline_catalog(
+        directory.path(),
+        r"
+projects:
+  - name: alpha
+    destinations:
+      - namespace: alpha
+  - name: beta
+    destinations:
+      - namespace: beta
+namespaces:
+  - name: alpha
+  - name: beta
+applications: []
+applicationSets:
+  - name: group
+    project: beta
+    source:
+      path: group
+    elements:
+      - name: alpha
+        project: alpha
+        valueFile: values-alpha.yaml
+        e2e:
+          requires:
+            - beta
+      - name: beta
+        valueFile: values-beta.yaml
+        e2e: {}
+",
+    );
+
+    let manifest = Manifest::from_toml_str(test_support::INLINE_MANIFEST, directory.path())
+        .expect("appset inline manifest");
+    let alpha = manifest.app("alpha").expect("alpha");
+    assert_eq!(alpha.values, vec![PathBuf::from("values-alpha.yaml")]);
+    assert_eq!(
+        alpha
+            .requires
+            .iter()
+            .map(AppName::as_str)
+            .collect::<Vec<_>>(),
+        vec!["beta"]
+    );
+    assert!(manifest.app("beta").is_some());
 }

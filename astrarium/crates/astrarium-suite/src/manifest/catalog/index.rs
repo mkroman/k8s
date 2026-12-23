@@ -47,6 +47,10 @@ impl<T> Indexed<T> {
     pub(super) fn get(&self, name: &str) -> Option<&T> {
         self.items.get(name)
     }
+
+    pub(super) fn values(&self) -> impl Iterator<Item = &T> {
+        self.items.values()
+    }
 }
 
 /// Projects keyed by name, preserving the declaration order that decides the
@@ -192,6 +196,7 @@ mod tests {
             },
             annotations: BTreeMap::new(),
             sync_policy: None,
+            e2e: None,
         }
     }
 

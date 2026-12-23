@@ -3,19 +3,19 @@
 # Enforce the shared e2e probe contract across every Helm application that
 # participates in the Argo CD e2e harness.
 #
-# A chart opts in by exposing an `e2e` key in values.yaml and shipping a
-# values-kind.yaml. Probe Jobs must carry the standard discovery labels and the
-# hardened pod/container security context. This keeps the harness generic as
-# the number of services grows.
+# An application opts in with inline `e2e.probe: true` metadata in
+# apps/values.yaml; charts with an `e2e` values key and a values-kind.yaml are
+# rendered and their probe Jobs must carry the standard discovery labels and
+# the hardened pod/container security context. This keeps the harness generic
+# as the number of services grows.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 REPO_ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel)"
 readonly REPO_ROOT
-readonly CONFIG_FILE="${REPO_ROOT}/hack/e2e/apps.yaml"
 readonly VALUES_FILE="${REPO_ROOT}/apps/values.yaml"
-readonly COMMON_VALUES="${REPO_ROOT}/hack/e2e/values-common.yaml"
+readonly COMMON_VALUES="${REPO_ROOT}/e2e/values-common.yaml"
 
 TEMP_DIR="$(mktemp -d)"
 readonly TEMP_DIR
@@ -195,14 +195,27 @@ main() {
   require_tool helm
   require_tool yq
   require_tool jq
-  [[ -r "${CONFIG_FILE}" ]] || die "missing ${CONFIG_FILE}"
   [[ -r "${VALUES_FILE}" ]] || die "missing ${VALUES_FILE}"
   [[ -r "${COMMON_VALUES}" ]] || die "missing ${COMMON_VALUES}"
 
   while IFS= read -r app; do
     [[ -n "${app}" ]] || continue
     check_app "${app}"
-  done < <(yq -r '.apps | keys[]' "${CONFIG_FILE}")
+  done < <(
+    yq -r '
+      (
+        (.applications // [])[]
+        | select(.e2e != null and .e2e.probe == true)
+        | .name
+      ),
+      (
+        (.applicationSets // [])[]
+        | .elements[]?
+        | select(.e2e != null and .e2e.probe == true)
+        | .name
+      )
+    ' "${VALUES_FILE}"
+  )
 
   if ((${#FAILURES[@]} > 0)); then
     printf '\n' >&2

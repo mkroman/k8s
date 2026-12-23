@@ -33,7 +33,10 @@ pub use clock::{Clock, SystemClock};
 pub use content_hash::ContentHash;
 pub use documents::{DocumentError, manifest_count, split_kubernetes_documents};
 pub use duration::HumanDuration;
-pub use manifest::{AppSpec, Manifest, ManifestError, NamespaceSpec, ProjectSpec, RendererKind};
+pub use manifest::{
+    AppSpec, Manifest, ManifestError, NamespaceSpec, ProjectSpec, RendererKind,
+    values_catalog_schema,
+};
 pub use name::{AppName, ClusterName, NamespaceName, ProjectName};
 pub use plan::{
     Plan, PlanError, PlannedApp, PreviousResults, PreviousRunStatus, SelectionReason,

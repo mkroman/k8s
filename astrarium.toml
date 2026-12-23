@@ -2,8 +2,9 @@
 #
 # This suite opts into the read-only YAML catalogue adapter instead of
 # duplicating the production app-of-apps definitions in TOML. `apps` points at
-# the production catalogue and `e2e` at the e2e subset:
-#   - only applications listed in `hack/e2e/apps.yaml` are included;
+# the production catalogue, whose inline `e2e` entries select the e2e subset:
+#   - only applications with inline `e2e` metadata in `apps/values.yaml` are
+#     included;
 #   - projects come from `apps/values.yaml`, reduced to the referenced ones;
 #   - namespaces are derived from application and project destinations, using
 #     the production labels when declared and empty specs for cluster-created
@@ -21,8 +22,8 @@
 #   - Helm apps merge `[catalog].common_values` and append `values-kind.yaml`
 #     after the production value files;
 #   - an `overlays/kind` source also watches the production path;
-#   - `probe` stays false because the adapter does not inspect PostSync hooks;
-#     the run orchestrator does not use that field.
+#   - `probe` is explicit e2e metadata for the shared probe contract checks;
+#     the run orchestrator does not inspect it.
 #
 # RFDs: astrarium/rfd/
 # Usage: astrarium plan
@@ -38,8 +39,8 @@ base_branch = "main"
 # shared automatically, as are the [catalog] inputs below.
 shared_paths = [
   "astrarium.toml",
-  "hack/e2e/kind.yaml",
-  "hack/e2e/argocd",
+  "e2e/kind.yaml",
+  "e2e/argocd",
   # Astrarium source and build inputs change the harness itself. Documentation
   # and RFD-only changes live outside these paths and do not trigger every app.
   "astrarium/crates",
@@ -59,17 +60,32 @@ shared_paths = [
 # change selects every app.
 [catalog]
 apps = "apps/values.yaml"
-e2e = "hack/e2e/apps.yaml"
-common_values = "hack/e2e/values-common.yaml"
+common_values = "e2e/values-common.yaml"
+
+# Defaults inherited by inline e2e upgrade tests.
+[catalog.defaults.upgrade]
+timeout_seconds = 600
+security_profile = "restricted"
+verify_pvc_retention = true
+
+# Helm repositories used by repository checks; Argo CD resolves chart sources
+# itself.
+[[catalog.helm_repositories]]
+name = "quickwit"
+url = "https://helm.quickwit.io"
+
+[[catalog.helm_repositories]]
+name = "vector"
+url = "https://helm.vector.dev"
 
 [cluster]
 provider = "kind"
 name = "astrarium"
-kind_config = "hack/e2e/kind.yaml"
+kind_config = "e2e/kind.yaml"
 kubeconfig = ".astrarium/kubeconfig"
 
 [argocd]
-install = "hack/e2e/argocd"
+install = "e2e/argocd"
 namespace = "argocd"
 project = "astrarium"
 repo_name = "astrarium"
@@ -148,6 +164,6 @@ endpoint = "https://registry.rwx.im/v2/public.ecr.aws"
 override_path = true
 fallback = false
 
-# The catalog adapter also imports the Helm repositories from
-# `hack/e2e/apps.yaml`. Only repository checks need them; Argo CD resolves its
-# own chart sources.
+# The catalog adapter also imports the Helm repositories configured in
+# `[catalog].helm_repositories`. Only repository checks need them; Argo CD
+# resolves its own chart sources.

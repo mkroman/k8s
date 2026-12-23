@@ -1,17 +1,133 @@
 //! Unit tests for catalogue conversion.
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use super::super::CatalogError;
-use super::super::model::{CatalogUpgrade, CatalogUpgradeDefaults};
+use super::super::config::CatalogUpgradeDefaults;
+use super::super::model::CatalogUpgrade;
 use super::super::test_support;
 use super::upgrade;
 use crate::manifest::{Manifest, RendererKind, UpgradeSecurityProfile};
 
+const FIXTURE_APPS: &str = r#"
+projects:
+  - name: agentgateway
+    destinations:
+      - namespace: agentgateway-system
+  - name: cert-manager
+    destinations:
+      - namespace: cert-manager
+  - name: monitoring
+    destinations:
+      - namespace: grafana
+      - namespace: monitoring
+    namespaceResourceBlacklist: []
+  - name: mosquitto
+    destinations:
+      - namespace: mosquitto
+    namespaceResourceWhitelist:
+      - group: ""
+        kind: ConfigMap
+  - name: cloudnative-pg
+    destinations:
+      - namespace: cnpg-system
+    clusterResourceWhitelist:
+      - group: ""
+        kind: Namespace
+  - name: sealed-secrets
+    destinations:
+      - namespace: kube-system
+  - name: spegel
+    destinations:
+      - namespace: spegel
+  - name: vector
+    destinations:
+      - namespace: vector
+namespaces:
+  - name: spegel
+    labels:
+      pod-security.kubernetes.io/enforce: privileged
+applications:
+  - name: mosquitto
+    project: mosquitto
+    source:
+      path: mosquitto
+    e2e: {}
+  - name: cert-manager
+    project: cert-manager
+    source:
+      path: cert-manager
+    e2e: {}
+  - name: vector-agent
+    project: vector
+    source:
+      path: vector
+      helm:
+        valueFiles:
+          - values-agent.yaml
+    e2e: {}
+  - name: gateway-api
+    annotations:
+      argocd.argoproj.io/sync-wave: "-1"
+    project: agentgateway
+    source:
+      path: gateway-api
+    syncPolicy:
+      automated:
+        prune: true
+        selfHeal: true
+      syncOptions:
+        - ApplyOutOfSyncOnly=true
+        - ServerSideApply=true
+    e2e: {}
+  - name: monitoring
+    project: monitoring
+    source:
+      path: monitoring
+    e2e: {}
+  - name: cloudnative-pg
+    project: cloudnative-pg
+    source:
+      path: cert-manager
+    e2e: {}
+  - name: sealed-secrets
+    project: sealed-secrets
+    source:
+      path: cert-manager
+    e2e: {}
+  - name: spegel
+    project: spegel
+    source:
+      path: alpha
+    e2e: {}
+"#;
+
+fn write_fixture(directory: &Path) {
+    // A Helm chart with a kind values file.
+    test_support::write_chart(directory, "cert-manager");
+    fs::write(directory.join("cert-manager/values-kind.yaml"), "e2e: {}\n").expect("kind values");
+    test_support::write_chart(directory, "vector");
+    fs::write(directory.join("vector/values-kind.yaml"), "e2e: {}\n").expect("kind values");
+    test_support::write_chart(directory, "gateway-api");
+    test_support::write_chart(directory, "alpha");
+
+    // Kustomize sources with kind overlays.
+    for app in ["mosquitto", "monitoring"] {
+        let overlay = directory.join(app).join("overlays/kind");
+        fs::create_dir_all(&overlay).expect("overlay dir");
+        fs::write(overlay.join("kustomization.yaml"), "resources: []\n").expect("kustomization");
+    }
+
+    test_support::write_inline_catalog(directory, FIXTURE_APPS);
+}
+
 #[test]
 fn converts_sources_renderers_and_values() {
-    let manifest = Manifest::load(test_support::repository_root().join("astrarium.toml"))
-        .expect("repository manifest");
+    let directory = tempfile::tempdir().expect("tempdir");
+    write_fixture(directory.path());
+    let manifest = Manifest::from_toml_str(test_support::INLINE_MANIFEST, directory.path())
+        .expect("fixture manifest");
 
     let mosquitto = manifest.app("mosquitto").expect("mosquitto");
     assert_eq!(mosquitto.namespace.as_str(), "mosquitto");
@@ -58,14 +174,13 @@ fn converts_sources_renderers_and_values() {
 
 #[test]
 fn converts_project_defaults_and_lists() {
-    let manifest = Manifest::load(test_support::repository_root().join("astrarium.toml"))
-        .expect("repository manifest");
+    let directory = tempfile::tempdir().expect("tempdir");
+    write_fixture(directory.path());
+    let manifest = Manifest::from_toml_str(test_support::INLINE_MANIFEST, directory.path())
+        .expect("fixture manifest");
 
     let agentgateway = manifest.project("agentgateway").expect("agentgateway");
-    assert_eq!(
-        agentgateway.source_repositories,
-        vec!["https://github.com/mkroman/k8s"]
-    );
+    assert_eq!(agentgateway.source_repositories, Vec::<String>::new());
     assert_eq!(
         test_support::kinds(
             agentgateway

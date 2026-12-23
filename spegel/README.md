@@ -75,7 +75,7 @@ effective config (`containerd config dump`) on every node, as shown in §4.1.
 |---|---|---|---|
 | v2.25.x | 1.7.16 | **Yes, `= true`** | ❌ breaks Spegel — override required |
 | v2.26.x / master | ≥ 2.1 (2.3.x) | No — template renders it only for containerd < 2.1; containerd default `false` | ✅ no action needed |
-| kind (e2e only) | bundled containerd | **Yes, `= true` in kind's base config** | `hack/e2e/kind.yaml` patches it to `false` for the P2P probe |
+| kind (e2e only) | bundled containerd | **Yes, `= true` in kind's base config** | `e2e/kind.yaml` patches it to `false` for the P2P probe |
 
 Fix: ensure `discard_unpacked_layers` is false (or omitted) in the effective
 configuration on every node. On Kubespray < 2.26 set

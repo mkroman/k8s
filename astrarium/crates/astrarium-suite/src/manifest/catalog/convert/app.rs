@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::super::CatalogError;
+use super::super::config::CatalogUpgradeDefaults;
 use super::super::index;
 use super::super::index::{Indexed, ProjectIndex};
-use super::super::model::{CatalogApplication, CatalogProject, CatalogUpgradeDefaults, E2eApp};
+use super::super::model::{CatalogApplication, CatalogProject, E2eApp};
 use super::e2e;
 use super::source;
 use super::sync_policy;

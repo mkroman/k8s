@@ -34,7 +34,7 @@ pub struct ArgoCdConfig {
 }
 
 fn default_argocd_install() -> PathBuf {
-    PathBuf::from("hack/e2e/argocd")
+    PathBuf::from("e2e/argocd")
 }
 
 fn default_argocd_namespace() -> NamespaceName {

@@ -109,8 +109,9 @@ tags = "validate"
 lock = "mkroman-k8s-revendor-target"
 run = "cargo run --locked --quiet --manifest-path revendor/Cargo.toml -p revendor -- check --repo-root ."
 
-# The Helm repositories from hack/e2e/apps.yaml and PyYAML must be available
-# locally; the workflow registers them before running this task.
+# The Helm repositories from astrarium.toml [catalog].helm_repositories and
+# PyYAML must be available locally; the workflow registers them before running
+# this task.
 [tasks."validate:vector"]
 description = "Validate Vector/Quickwit config contracts (needs PyYAML and Helm repos)"
 tags = ["validate", "external"]

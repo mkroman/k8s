@@ -132,12 +132,18 @@ impl Manifest {
         }
 
         let apps_path = self.resolve_path(&config.apps)?;
-        let e2e_path = self.resolve_path(&config.e2e)?;
+        let e2e_path = config
+            .e2e
+            .as_deref()
+            .map(|path| self.resolve_path(path))
+            .transpose()?;
         let suite = catalog::load(
             &self.project.root,
             &apps_path,
-            &e2e_path,
+            e2e_path.as_deref(),
             config.common_values.as_deref(),
+            &config.defaults.upgrade,
+            &config.helm_repositories,
         )?;
         self.projects = suite.projects;
         self.namespaces = suite.namespaces;
@@ -148,7 +154,7 @@ impl Manifest {
         // so the configured catalogues are shared inputs. Keep them
         // repository-relative, like the rest of `project.shared_paths`.
         let catalog_paths = std::iter::once(config.apps.as_path())
-            .chain(std::iter::once(config.e2e.as_path()))
+            .chain(config.e2e.as_deref())
             .chain(config.common_values.as_deref());
         for path in catalog_paths {
             if !self

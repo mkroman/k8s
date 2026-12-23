@@ -44,6 +44,25 @@ pub enum CatalogError {
         /// The duplicated name.
         name: String,
     },
+    /// The merged e2e metadata has no applications.
+    #[error(
+        "no e2e applications found in {catalog}; add inline e2e metadata under applications or applicationSets elements, or configure [catalog].e2e"
+    )]
+    EmptyE2e {
+        /// The production catalogue path.
+        catalog: PathBuf,
+    },
+    /// The same app has e2e metadata in a legacy e2e catalogue and inline in
+    /// the production catalogue.
+    #[error("e2e metadata for app {app:?} is declared both inline in {catalog} and in {legacy}")]
+    DuplicateE2eMetadata {
+        /// The duplicated app name.
+        app: String,
+        /// The production catalogue path.
+        catalog: PathBuf,
+        /// The legacy e2e catalogue path.
+        legacy: PathBuf,
+    },
     /// An e2e app has no application in the production catalogue.
     #[error("e2e app {app:?} has no application in {catalog}")]
     MissingApplication {

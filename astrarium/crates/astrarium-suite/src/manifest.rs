@@ -42,7 +42,9 @@ pub use app::{
     StaleProbeResources, SyncPolicySpec, UpgradeSecurityProfile, UpgradeSpec,
     default_upgrade_timeout,
 };
-pub use catalog::{CatalogConfig, CatalogError};
+pub use catalog::{
+    CatalogConfig, CatalogDefaults, CatalogError, CatalogUpgradeDefaults, values_catalog_schema,
+};
 pub use config::{
     ArgoCdConfig, ClusterConfig, ClusterProvider, HOST_PLACEHOLDER, HelmRepository, ProjectConfig,
     RegistryConfig, RegistryMirror, RenderConfig, TelemetryConfig,

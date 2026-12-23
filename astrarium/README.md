@@ -3,8 +3,8 @@
 Clockwork test orchestration for Kubernetes GitOps.
 
 Astrarium is a generic end-to-end test orchestrator for Argo CD-based GitOps
-repositories. It replaces the ad-hoc shell harness in `hack/e2e/` with a typed
-Rust tool that renders an app's Helm chart or Kustomize overlay, serves the
+repositories. It replaces the ad-hoc shell harness with a typed Rust tool that
+renders an app's Helm chart or Kustomize overlay, serves the
 packaged chart over HTTP, creates the Argo CD resources directly, waits for the
 app to become healthy, and emits diagnostics and OpenTelemetry traces.
 
@@ -84,10 +84,13 @@ the file as an `astrarium-<app>-trace` artifact on every run.
   suite. Native `[[projects]]`, `[[namespaces]]`, `[[apps]]` and
   `[[helm_repositories]]` tables remain supported. This repository opts into
   the read-only `[catalog]` adapter, which imports its existing
-  `apps/values.yaml` and `hack/e2e/apps.yaml` before validation, plus a
-  `[catalog].common_values` file such as `hack/e2e/values-common.yaml`.
-  Astrarium creates `Namespace`, `AppProject` and `Application` objects
-  directly; it does not bootstrap the production `apps` chart.
+  `apps/values.yaml` (with inline `e2e` metadata selecting the test apps;
+  a legacy e2e metadata file remains optional) before validation, plus a
+  `[catalog].common_values` file such as `e2e/values-common.yaml`.
+  `[catalog].defaults.upgrade` and `[catalog].helm_repositories` hold shared
+  upgrade defaults and chart repositories. Astrarium creates `Namespace`,
+  `AppProject` and `Application` objects directly; it does not bootstrap the
+  production `apps` chart.
 - **Only three external CLI programs.** The Rust binary invokes `helm`,
   `kustomize` and `kind`. Git access uses `gix`, Kubernetes access uses `kube`,
   HTTP uses `reqwest`, and dates/times use `jiff`. Cold-image removal and node
@@ -104,6 +107,28 @@ the file as an `astrarium-<app>-trace` artifact on every run.
   `foo/mod.rs`), domain modules, newtypes for semantic strings, `thiserror` in
   libraries, `miette` at the CLI boundary, and no `unwrap`/`expect` in
   production code.
+
+## Shared e2e inputs
+
+The `e2e/` directory contains shared Astrarium inputs, not a separate harness:
+
+- `apps/values.yaml` carries inline `e2e` metadata per application (or
+  ApplicationSet element): prerequisites, resources, Prometheus targets,
+  timeouts, cold-image settings, upgrade tests and `probe` opt-in flags.
+  `apps/values.schema.json` is generated from the Rust catalog model and kept
+  fresh by the schema integration test.
+- `e2e/kind.yaml` is the kind cluster layout, including the kubeadm and
+  containerd patches used by the registry mirrors and the Spegel probe. Node
+  images are pinned explicitly on every node.
+- `e2e/values-common.yaml` holds shared Helm values such as the `global.e2e`
+  probe image and timeout; the catalog adapter merges it into every app.
+- `e2e/argocd/` is the headless Argo CD Kustomize overlay. It runs the
+  application, repo server and ApplicationSet controllers while keeping the
+  API server, UI, DEX and notifications controllers disabled.
+
+Astrarium writes containerd `hosts.toml` mirror entries for every configured
+registry and generates the node Docker config from the registry credentials;
+CI pre-pulls host-side images through the same `registry.rwx.im` proxy.
 
 ## Workspace
 
