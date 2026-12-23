@@ -68,7 +68,7 @@ description = "Run every lint task"
 depends = ["lint:*"]
 
 [tasks."validate:kustomize"]
-description = "Build and kubeconform-validate every kustomization"
+description = "Build and kubeconform-validate every kustomization and check the app-of-apps policy"
 tags = "validate"
 run = "./hack/ci/validate-kustomize.sh"
 
@@ -125,7 +125,6 @@ description = "Validate manifests and charts (Vector is opt-in)"
 # wildcard/tag form serializes with the lock above.
 run = [
   "mise run validate:kustomize",
-  "mise run validate:app-of-apps",
   "mise run validate:helm",
   "mise run validate:chart-cases",
   "mise run validate:e2e-contract",

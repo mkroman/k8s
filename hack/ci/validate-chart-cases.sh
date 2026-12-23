@@ -2,6 +2,13 @@
 #
 # Render and validate chart case files under hack/ci/chart-cases/.
 #
+# Usage:
+#   ./hack/ci/validate-chart-cases.sh [CHART ...]
+#
+# With chart arguments, only case files whose `chart` matches one of the
+# repository-relative chart directories are validated. With no arguments, all
+# case files are validated.
+#
 # A case file is declarative:
 #
 #   chart: stalwart
@@ -138,10 +145,28 @@ expect_failure() {
   printf 'Verified expected failure %s (%s)\n' "${chart}" "${name}"
 }
 
+normalize_chart_filter() {
+  local chart="$1"
+
+  chart="${chart#./}"
+  chart="${chart%/}"
+  if [[ -z "${chart}" || "${chart}" == /* || "/${chart}/" == *"/../"* ]]; then
+    die "invalid chart argument: ${1}"
+  fi
+  printf '%s\n' "${chart}"
+}
+
 main() {
-  local case_file chart chart_dir common name values_file match
+  local case_file chart chart_dir common name values_file match chart_arg
   local -a args=()
+  local -A selected_charts=()
   local count=0
+
+  for chart_arg in "$@"; do
+    chart_arg="$(normalize_chart_filter "${chart_arg}")" ||
+      return 1
+    selected_charts["${chart_arg}"]=1
+  done
 
   require_tool helm
   require_tool kubeconform
@@ -158,6 +183,10 @@ main() {
     chart="$(yq -r '.chart' "${case_file}")"
     [[ -n "${chart}" && "${chart}" != "null" ]] ||
       die "${case_file#"${REPO_ROOT}/"}: chart is required"
+    if ((${#selected_charts[@]} > 0)) &&
+      [[ -z "${selected_charts[${chart}]:-}" ]]; then
+      continue
+    fi
     [[ -d "${REPO_ROOT}/${chart}" ]] ||
       die "${case_file#"${REPO_ROOT}/"}: chart ${chart} does not exist"
 
@@ -188,6 +217,11 @@ main() {
     printf '\n' >&2
     printf '%s\n' "${FAILURES[@]}" >&2
     die "${#FAILURES[@]} chart case failure(s)"
+  fi
+
+  if ((count == 0 && ${#selected_charts[@]} > 0)); then
+    printf 'No chart cases matched: %s\n' "$*"
+    return 0
   fi
 
   printf 'Validated %d chart case(s).\n' "${count}"

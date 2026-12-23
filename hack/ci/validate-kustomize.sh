@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Build every Kustomization and validate the rendered manifests with
-# kubeconform.
+# Build every Kustomization, validate the rendered manifests with kubeconform,
+# and check the app-of-apps sync policy on the already-rendered overlay.
 #
 # Unknown CRD schemas are skipped because the repository does not publish
 # schemas for every operator; known Kubernetes kinds are still checked
@@ -13,6 +13,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 REPO_ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel)"
 readonly REPO_ROOT
+readonly APP_OF_APPS_OVERLAY="argo-cd/overlays/production"
 TEMP_DIR=""
 
 cleanup() {
@@ -33,7 +34,7 @@ build_kustomization() {
   local directory="$1"
   local output="$2"
 
-  kubectl kustomize "${REPO_ROOT}/${directory}" >"${output}"
+  kustomize build "${REPO_ROOT}/${directory}" >"${output}"
 }
 
 run_kubeconform() {
@@ -51,6 +52,13 @@ main() {
   local -a directories=()
   local -a failures=()
   local directory output
+  local overlay_built=false
+  local overlay_output=""
+
+  if ! command -v kustomize >/dev/null 2>&1; then
+    printf '::error title=kustomize::kustomize is not installed. Install it with mise or from https://github.com/kubernetes-sigs/kustomize/releases.\n'
+    return 1
+  fi
 
   TEMP_DIR="$(mktemp -d)"
   trap cleanup EXIT
@@ -59,7 +67,9 @@ main() {
 
   if ((${#directories[@]} == 0)); then
     printf 'No Kustomizations found.\n'
-    return 0
+    printf '::error title=App-of-apps sync policy::%s is not a kustomization directory.\n' \
+      "${APP_OF_APPS_OVERLAY}"
+    return 1
   fi
 
   for directory in "${directories[@]}"; do
@@ -69,6 +79,9 @@ main() {
     if ! build_kustomization "${directory}" "${output}"; then
       printf '::error title=Kustomize build failed::%s\n' "${directory}"
       failures+=("${directory}")
+    elif [[ "${directory}" == "${APP_OF_APPS_OVERLAY}" ]]; then
+      overlay_built=true
+      overlay_output="${output}"
     fi
     printf '::endgroup::\n'
   done
@@ -81,6 +94,20 @@ main() {
 
   printf '::group::kubeconform\n'
   run_kubeconform "${TEMP_DIR}"
+  printf '::endgroup::\n'
+
+  if [[ "${overlay_built}" != true ]]; then
+    printf '::error title=App-of-apps sync policy::%s is not a kustomization directory.\n' \
+      "${APP_OF_APPS_OVERLAY}"
+    return 1
+  fi
+
+  printf '::group::app-of-apps sync policy\n'
+  if ! "${SCRIPT_DIR}/validate-app-of-apps.sh" "${overlay_output}"; then
+    printf '::error title=validate-kustomize::app-of-apps sync policy check failed.\n'
+    printf '::endgroup::\n'
+    return 1
+  fi
   printf '::endgroup::\n'
 }
 

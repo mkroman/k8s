@@ -156,8 +156,9 @@ inputs), `revendor/README.md` (vendored manifests), `spegel/README.md`
 
 ## Checks
 
-Install the pinned CI tools with `mise install --locked`. `kubectl` and
-`yamllint` are not managed by mise and must be installed separately.
+Install the pinned CI tools (including `kustomize`) with
+`mise install --locked`. `yamllint` is not managed by mise and must be
+installed separately.
 
 Astrarium workspace checks (from `astrarium/`):
 

@@ -9,6 +9,13 @@
 # child Applications permanently OutOfSync. Server-side apply treats
 # metadata.finalizers as a set, and server-side diff ignores fields owned by
 # the application controller, so the finalizers stay out of the diff.
+#
+# Usage:
+#   ./hack/ci/validate-app-of-apps.sh [RENDERED_MANIFEST]
+#
+# Without an argument, the production overlay is rendered with `kustomize
+# build`. validate-kustomize.sh passes its already-rendered overlay to avoid
+# rendering it twice.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -35,15 +42,26 @@ fail() {
   exit 1
 }
 
-for tool in kubectl yq; do
-  command -v "${tool}" >/dev/null 2>&1 || fail "${tool} is not installed."
-done
+if (($# > 1)); then
+  fail "usage: ${0##*/} [RENDERED_MANIFEST]"
+fi
 
-TEMP_DIR="$(mktemp -d)"
-trap cleanup EXIT
-readonly RENDERED="${TEMP_DIR}/rendered.yaml"
+command -v yq >/dev/null 2>&1 || fail "yq is not installed."
 
-kubectl kustomize "${REPO_ROOT}/${OVERLAY}" >"${RENDERED}"
+RENDERED=""
+if (($# == 1)); then
+  RENDERED="$1"
+  [[ -r "${RENDERED}" ]] || fail "rendered manifest ${RENDERED} is not readable."
+else
+  command -v kustomize >/dev/null 2>&1 || fail "kustomize is not installed."
+  TEMP_DIR="$(mktemp -d)"
+  trap cleanup EXIT
+  RENDERED="${TEMP_DIR}/rendered.yaml"
+  if ! kustomize build "${REPO_ROOT}/${OVERLAY}" >"${RENDERED}"; then
+    fail "kustomize build failed for ${OVERLAY}."
+  fi
+fi
+readonly RENDERED
 
 if ! yq -e "select(.kind == \"Application\" and .metadata.name == \"${APP_NAME}\")" \
   "${RENDERED}" >/dev/null; then

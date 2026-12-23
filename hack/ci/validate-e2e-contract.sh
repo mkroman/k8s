@@ -3,6 +3,13 @@
 # Enforce the shared e2e probe contract across every Helm application that
 # participates in the Argo CD e2e harness.
 #
+# Usage:
+#   ./hack/ci/validate-e2e-contract.sh [CHART ...]
+#
+# With chart arguments, only applications whose source chart is one of the
+# repository-relative chart directories are checked. With no arguments, every
+# application in hack/e2e/apps.yaml is checked.
+#
 # A chart opts in by exposing an `e2e` key in values.yaml and shipping a
 # values-kind.yaml. Probe Jobs must carry the standard discovery labels and the
 # hardened pod/container security context. This keeps the harness generic as
@@ -19,6 +26,7 @@ readonly COMMON_VALUES="${REPO_ROOT}/hack/e2e/values-common.yaml"
 
 TEMP_DIR="$(mktemp -d)"
 readonly TEMP_DIR
+declare -A SELECTED_CHARTS=()
 FAILURES=()
 
 cleanup() {
@@ -112,6 +120,10 @@ check_app() {
   }
 
   path="$(jq -r '.source.path // .name' <<<"${entry}")"
+  if ((${#SELECTED_CHARTS[@]} > 0)) &&
+    [[ -z "${SELECTED_CHARTS[${path}]:-}" ]]; then
+    return 0
+  fi
   namespace="$(jq -r '.destination.namespace // .name' <<<"${entry}")"
   chart_dir="${REPO_ROOT}/${path}"
 
@@ -158,8 +170,25 @@ check_app() {
     "${rendered}" | jq -c 'select(. != null)')
 }
 
+normalize_chart_filter() {
+  local chart="$1"
+
+  chart="${chart#./}"
+  chart="${chart%/}"
+  if [[ -z "${chart}" || "${chart}" == /* || "/${chart}/" == *"/../"* ]]; then
+    die "invalid chart argument: ${1}"
+  fi
+  printf '%s\n' "${chart}"
+}
+
 main() {
-  local app
+  local app chart_arg
+
+  for chart_arg in "$@"; do
+    chart_arg="$(normalize_chart_filter "${chart_arg}")" ||
+      return 1
+    SELECTED_CHARTS["${chart_arg}"]=1
+  done
 
   require_tool helm
   require_tool yq
@@ -179,7 +208,11 @@ main() {
     die "${#FAILURES[@]} e2e contract violation(s)"
   fi
 
-  printf 'All e2e probe contracts passed.\n'
+  if ((${#SELECTED_CHARTS[@]} > 0)); then
+    printf 'Checked e2e probe contracts for chart(s): %s\n' "$*"
+  else
+    printf 'All e2e probe contracts passed.\n'
+  fi
 }
 
 main "$@"
