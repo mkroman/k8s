@@ -342,11 +342,14 @@ case only the longest matching source path selects); when a changed `values`
 file, `common_values`, or the app's own manifest entry changes; when a project
 or namespace it uses changes; when a shared input changes; or when its previous
 status was `failure`, `cancelled`, or `skipped`. Shared inputs are
-`astrarium.toml`, every `common_values` file, `cluster.kind_config`, the
+`astrarium.toml`, every native `common_values` file, `cluster.kind_config`, the
 `argocd.install` path, every configured `project.shared_paths` entry, and the
-Astrarium source tree when it is inside `project.root`. This repository lists
-`apps/values.yaml` and `hack/e2e/apps.yaml` as shared paths, so a catalog change
-selects every app; a change to the manifest itself already does.
+Astrarium source tree when it is inside `project.root`. In catalog mode, the
+catalog files are not promoted to shared inputs: Astrarium compares canonical
+snapshots of the base and head catalog blobs and selects only imported apps
+affected by changes to projects, namespaces, applications, e2e metadata, Helm
+repositories, or shared values. If a snapshot cannot be read, parsed, or
+converted, selection fails open and selects every imported app.
 
 Selecting an application adds its transitive `requires` closure to the
 execution set, but the matrix contains only selected applications; `run --app`

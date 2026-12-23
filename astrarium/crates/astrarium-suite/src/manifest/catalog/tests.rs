@@ -503,20 +503,17 @@ fn serializes_catalog_manifests_as_native_suites() {
 }
 
 #[test]
-fn catalog_paths_are_shared_inputs() {
+fn catalog_paths_are_not_promoted_to_shared_inputs() {
     let directory = tempfile::tempdir().expect("tempdir");
     test_support::write_chart(directory.path(), "alpha");
     test_support::write_catalogs(directory.path(), test_support::APPS, test_support::E2E);
 
     let manifest = Manifest::from_toml_str(test_support::MANIFEST, directory.path())
         .expect("catalog manifest");
-    assert_eq!(
-        manifest.project.shared_paths,
-        vec![PathBuf::from("apps.yaml"), PathBuf::from("e2e.yaml")]
-    );
+    assert_eq!(manifest.project.shared_paths, Vec::<PathBuf>::new());
 
-    // An already-listed catalogue path must not be added twice, and a
-    // configured shared values file is shared as well.
+    // Explicitly listed shared paths are kept, but the catalog files and
+    // the configured common values file are not added automatically.
     let source = test_support::MANIFEST
         .replace(
             "root = \".\"",
@@ -529,10 +526,6 @@ fn catalog_paths_are_shared_inputs() {
     let manifest = Manifest::from_toml_str(&source, directory.path()).expect("catalog manifest");
     assert_eq!(
         manifest.project.shared_paths,
-        vec![
-            PathBuf::from("apps.yaml"),
-            PathBuf::from("e2e.yaml"),
-            PathBuf::from("values-common.yaml"),
-        ]
+        vec![PathBuf::from("apps.yaml")]
     );
 }

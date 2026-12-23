@@ -127,4 +127,12 @@ pub enum CatalogError {
     /// A catalogue value is not a valid Kubernetes name or duration.
     #[error(transparent)]
     Value(#[from] ValueError),
+    /// A shared catalog values file is not a valid YAML mapping.
+    #[error("invalid catalog values {path}: {message}")]
+    Values {
+        /// The values file path.
+        path: PathBuf,
+        /// A human-readable explanation.
+        message: String,
+    },
 }

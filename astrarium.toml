@@ -1,8 +1,8 @@
 # Astrarium suite for this repository.
 #
-# This suite opts into the read-only YAML catalogue adapter instead of
+# This suite opts into the read-only YAML catalog adapter instead of
 # duplicating the production app-of-apps definitions in TOML. `apps` points at
-# the production catalogue and `e2e` at the e2e subset:
+# the production catalog and `e2e` at the e2e subset:
 #   - only applications listed in `hack/e2e/apps.yaml` are included;
 #   - projects come from `apps/values.yaml`, reduced to the referenced ones;
 #   - namespaces are derived from application and project destinations, using
@@ -35,7 +35,8 @@ root = "."
 base_branch = "main"
 # A change to any of these paths selects every app. The manifest itself, the
 # kind configuration and the Argo CD install directory are also treated as
-# shared automatically, as are the [catalog] inputs below.
+# shared automatically. The [catalog] inputs below are compared semantically
+# instead of being shared inputs.
 shared_paths = [
   "astrarium.toml",
   "hack/e2e/kind.yaml",
@@ -55,8 +56,10 @@ shared_paths = [
   "sealed-secrets/base",
 ]
 
-# The adapter appends these paths to project.shared_paths, so a catalogue
-# change selects every app.
+# Catalog changes are diffed semantically between the base and head Git blobs.
+# Only imported apps affected by the changed projects, namespaces,
+# applications, e2e metadata, Helm repositories or common values are selected.
+# Parse, conversion or missing-blob failures fail open to every imported app.
 [catalog]
 apps = "apps/values.yaml"
 e2e = "hack/e2e/apps.yaml"
