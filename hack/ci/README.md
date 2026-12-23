@@ -72,8 +72,13 @@ The Argo CD application tests are driven by Astrarium from chart-local
 [`e2e/README.md`](../../e2e/README.md). The workflow runs only the applications
 changed in a pull request, creates a throwaway kind cluster, and deploys them
 through Argo CD using the normal `apps` chart and kind-specific values or
-overlays. The `plan` job builds Astrarium itself when
-the harness changed and selects the app matrix; each `app` job runs with
+overlays. The `plan` job selects the app matrix and builds Astrarium itself when
+Astrarium source/build inputs or the e2e workflow file changed. A change
+limited to `.github/actions/setup-release-binary/` sets `smoke` instead of
+`source` and uses the released binary so the changed action is exercised. A
+source, workflow, or setup-action change with no selected apps falls back to
+the `mosquitto` smoke app on same-repository pull requests and pushes; fork
+pull requests skip the fallback. Each `app` job runs with
 `--no-telemetry --trace-file` instead of starting Jaeger via compose. `E2E
 required` aggregates the plan and matrix jobs; it always reports and is the
 check to require in the ruleset.

@@ -2,19 +2,28 @@ name: Astrarium E2E
 
 # Astrarium E2E. Pull requests and pushes select apps from the diff; a manual
 # dispatch runs the whole suite or one app. The `plan` job resolves the diff
-# base, builds Astrarium once when the harness changed (sharing the binary as
-# an artifact), otherwise uses the latest attested release, and emits the app
-# matrix. The `app` matrix job runs each selected app in kind without Jaeger:
-# `--no-telemetry --trace-file` disables network OTLP while still writing the
-# OTLP JSON trace file, which is uploaded for offline Jaeger UI inspection.
-# `astrarium/compose.yaml` remains optional for local Jaeger UI use.
+# base, builds Astrarium once when Astrarium source/build inputs or this
+# workflow file changed (sharing the binary as an artifact), otherwise uses
+# the latest attested release through setup-release-binary, and emits the app
+# matrix. A change to setup-release-binary therefore exercises the changed
+# action instead of a source build. The `app` matrix job runs each selected
+# app in kind without Jaeger: `--no-telemetry --trace-file` disables network
+# OTLP while still writing the OTLP JSON trace file, which is uploaded for
+# offline Jaeger UI inspection. `astrarium/compose.yaml` remains optional for
+# local Jaeger UI use.
 #
-# Astrarium source, the e2e workflow, and the release-binary action all count
-# as source changes so they exercise a source-built binary. When such a change
-# selects no apps from the diff (and no app was requested manually), the plan
-# deliberately falls back to `--app mosquitto` so every harness change runs one
-# app end to end in kind; previously a pure `astrarium/**` change that selected
-# no apps ran zero e2e apps.
+# Astrarium source/build inputs (`astrarium.toml`, crate sources, Cargo files,
+# toolchain/build configuration) and `.github/workflows/astrarium-e2e.yaml`
+# count as source changes and test a source-built Astrarium; Astrarium README,
+# RFD, examples and compose changes are excluded from source selection.
+# `.github/actions/setup-release-binary/` changes set `smoke` (not `source`) so
+# the changed action is exercised through the released-binary path. When a source,
+# workflow, or setup-action change selects no apps from the diff (and no app
+# was requested manually), the plan deliberately falls back to `--app
+# mosquitto` on same-repository pull requests and pushes so the harness change
+# runs one app end to end in kind; fork pull requests skip the fallback because
+# the authenticated app job cannot run there. Previously a pure `astrarium/**`
+# source change that selected no apps ran zero e2e apps.
 #
 # Follow-ups:
 # - pass previous-run results with `--previous-results` and grant `actions:
@@ -87,6 +96,7 @@ jobs:
       run: |
         set -euo pipefail
         source=false
+        smoke=false
         base=""
         if [[ "${EVENT_NAME}" == "pull_request" ]]; then
           # A pull request checkout is usually GitHub's synthetic merge commit,
@@ -110,14 +120,12 @@ jobs:
             exit 1
           fi
         elif [[ "${EVENT_NAME}" == "push" ]]; then
-          if [[ -n "${EVENT_BEFORE}" && ! "${EVENT_BEFORE}" =~ ^0+$ ]] &&
-            git rev-parse --verify --quiet "${EVENT_BEFORE}^{commit}" >/dev/null; then
-            base="${EVENT_BEFORE}"
-          else
-            if ! base="$(git rev-parse HEAD^1)"; then
-              echo "::error::cannot determine a push base commit"
+          if [[ -n "${EVENT_BEFORE}" && ! "${EVENT_BEFORE}" =~ ^0+$ ]]; then
+            if ! git rev-parse --verify --quiet "${EVENT_BEFORE}^{commit}" >/dev/null; then
+              echo "::error::push base commit ${EVENT_BEFORE} is not available in the checkout"
               exit 1
             fi
+            base="${EVENT_BEFORE}"
           fi
         elif [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
           base=""
@@ -130,13 +138,17 @@ jobs:
             echo "::error::cannot diff ${base} against HEAD"
             exit 1
           fi
-          if grep -qE '^(astrarium\.toml$|astrarium/(\.cargo/|(.*/)?build\.rs$|clippy\.toml$|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|rustfmt\.toml$|crates/)|\.github/workflows/astrarium-e2e\.yaml$|\.github/actions/setup-release-binary/)' <<<"${changed}"; then
+          if grep -qE '^(astrarium\.toml$|astrarium/(\.cargo/|(.*/)?build\.rs$|clippy\.toml$|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|rustfmt\.toml$|crates/)|\.github/workflows/astrarium-e2e\.yaml$)' <<<"${changed}"; then
             source=true
           fi
+          if grep -qE '^\.github/actions/setup-release-binary/' <<<"${changed}"; then
+            smoke=true
+          fi
         fi
-        echo "base=${base:-none} source=${source}"
+        echo "base=${base:-none} source=${source} smoke=${smoke}"
         {
           echo "source=${source}"
+          echo "smoke=${smoke}"
           echo "base=${base}"
         } >>"${GITHUB_OUTPUT}"
     - name: Install Rust
@@ -197,8 +209,8 @@ jobs:
         EVENT_NAME: ${{ github.event_name }}
         BASE_SHA: ${{ steps.detect.outputs.base }}
         SOURCE: ${{ steps.detect.outputs.source }}
-        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        EVENT_BEFORE: ${{ github.event.before }}
+        SMOKE: ${{ steps.detect.outputs.smoke }}
+        PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
       run: |
         set -euo pipefail
         args=(--json)
@@ -212,9 +224,11 @@ jobs:
         plan_json="$(astrarium plan "${args[@]}")"
         matrix="$(jq -c '.matrix' <<<"${plan_json}")"
         count="$(jq -r '.include | length' <<<"${matrix}")"
-        if [[ "${SOURCE}" == "true" && "${count}" -eq 0 && -z "${INPUT_APP}" && "${EVENT_NAME}" != "workflow_dispatch" ]]; then
-          # Astrarium or e2e workflow/setup change: exercise the harness with
-          # one small app when the diff selected none.
+        if [[ ( "${SOURCE}" == "true" || "${SMOKE}" == "true" ) && "${count}" -eq 0 && -z "${INPUT_APP}" && "${EVENT_NAME}" != "workflow_dispatch" &&
+          ( "${EVENT_NAME}" != "pull_request" || "${PR_HEAD_REPO:-}" == "${GITHUB_REPOSITORY}" ) ]]; then
+          # Astrarium, e2e workflow, or setup-action change: exercise the
+          # change with one small app when the diff selected none. Fork pull
+          # requests cannot run the authenticated app job, so skip fallback.
           plan_json="$(astrarium plan --json --app mosquitto)"
           matrix="$(jq -c '.matrix' <<<"${plan_json}")"
           count="$(jq -r '.include | length' <<<"${matrix}")"
@@ -240,10 +254,11 @@ jobs:
        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-26.04
     # Above the sum of the explicit step budgets below (10 image validation +
-    # 20 image preparation + 20 run + 30 upgrade + 5 log collection = 85);
-    # checkout, binary setup, mise/login and tool checks share the remaining
-    # margin so a slow step is not killed before its diagnostics upload.
-    timeout-minutes: 90
+    # 20 image preparation + 20 run + 30 upgrade + 5 log collection = 85); the
+    # remaining 35 minutes cover checkout, Astrarium setup/artifact download,
+    # mise/login, tool checks and artifact uploads so a slow step is not killed
+    # by the job timeout before its diagnostics upload.
+    timeout-minutes: 120
     permissions:
       contents: read
       # Required by `gh attestation verify` in setup-release-binary.

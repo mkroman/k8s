@@ -224,9 +224,13 @@ adapter; source-relative `tests/e2e.yaml` files supply the e2e metadata,
 overlay.
 `E2E required` is the stable check for the branch ruleset: the workflow runs
 on every pull request (no path filter), the `plan` job selects apps from the
-diff (a source or e2e-workflow change with no app selection falls back to the
-`mosquitto` smoke app), and the aggregate fails if any matrix job fails or if
-apps were selected but could not run (fork pull requests without secrets).
+diff, and the aggregate fails if any matrix job fails or if apps were selected
+but could not run (fork pull requests without secrets). Source/build input or
+e2e workflow changes build Astrarium from source. A change limited to
+`setup-release-binary` sets `smoke` instead of `source` and uses the released
+binary so the changed action is exercised. When one of those changes selects
+no apps, same-repository pull requests and pushes fall back to the
+`mosquitto` smoke app; fork pull requests skip the fallback.
 
 ```bash
 astrarium plan --all

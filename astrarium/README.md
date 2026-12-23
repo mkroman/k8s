@@ -244,17 +244,23 @@ app-only changes. The legacy shell harness has been removed.
   `linux-gnu` and static `linux-musl` targets, with bash/zsh/fish completions
   and `SHA256SUMS`.
 - `.github/workflows/astrarium-e2e.yaml` has `plan`, `app` and `required`
-  jobs. The plan job detects the diff base and harness changes, builds the tool
-  once in the same job when `astrarium/**`, `astrarium.toml`, the e2e workflow
-  or `setup-release-binary` changes (sharing the binary as an artifact),
-  otherwise sets up the latest attested release, and emits the app matrix. A
-  source or workflow change that selects no apps from the diff falls back to
-  the `mosquitto` smoke app. Each `app` job logs in with `docker/login-action`,
-  runs `hack/ci/validate-ci-images.sh` before creating a cluster, pre-pulls the
-  host-side images through the registry proxy, runs Astrarium with
-  `--no-telemetry --trace-file` (no Jaeger or compose stack), and uploads the
-  trace and diagnostics. A manual dispatch runs the whole suite or one named
-  app.
+  jobs. The plan job resolves the diff base, emits the app matrix, and builds
+  Astrarium once in the same job when Astrarium source/build inputs
+  (`astrarium.toml`, crate sources, Cargo/toolchain/build configuration) or
+  the e2e workflow file changed (sharing the binary as an artifact); Astrarium
+  README, RFD, examples and compose changes are excluded from source
+  selection. A change limited to `.github/actions/setup-release-binary/` sets
+  `smoke` instead of `source` and uses the released-binary path so the changed
+  action is exercised; other non-source changes use the latest attested release
+  through the unchanged action. A source, workflow, or setup-action change
+  that selects no apps from the diff falls back to the `mosquitto` smoke app
+  on same-repository pull requests and pushes; fork pull requests skip the
+  fallback because the authenticated `app` job cannot run there. Each `app`
+  job logs in with `docker/login-action`, runs `hack/ci/validate-ci-images.sh`
+  before creating a cluster, pre-pulls the host-side images through the
+  registry proxy, runs Astrarium with `--no-telemetry --trace-file` (no Jaeger
+  or compose stack), and uploads the trace and diagnostics. A manual dispatch
+  runs the whole suite or one named app.
 - `.github/actions/setup-release-binary/action.yml` with `binary: astrarium`
   resolves the latest attested release, downloads and verifies its binary, and
   caches `~/.local/bin/astrarium` by version, OS and architecture. There is no
