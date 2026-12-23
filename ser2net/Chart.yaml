@@ -6,11 +6,10 @@ description: >-
   TCP, so the application itself does not need hostPath or privileged access.
 type: application
 version: 0.1.0
-# Keep appVersion, SER2NET_VERSION in .github/workflows/container-images.yaml,
-# and image.tag in values.yaml in sync. Renovate tracks upstream releases, but
-# the Debian package revision must be checked before bumping all three.
-# renovate: datasource=github-releases depName=cminyard/ser2net
-appVersion: "4.6.11"
+# Tracks the Debian ser2net package version used by the image build. The image
+# workflow reads the same version from SER2NET_VERSION in the Dockerfile.
+# renovate: datasource=deb depName=ser2net
+appVersion: "4.6.4-1"
 kubeVersion: ">=1.26.0-0"
 
 home: https://github.com/cminyard/ser2net
@@ -26,6 +25,3 @@ maintainers:
   - name: mkroman
 annotations:
   artifacthub.io/license: GPL-2.0-only
-  artifacthub.io/images: |
-    - name: ser2net
-      image: ghcr.io/mkroman/ser2net:4.6.4-1
