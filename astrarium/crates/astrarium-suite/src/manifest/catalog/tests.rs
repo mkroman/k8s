@@ -55,6 +55,8 @@ applications:
           - values-upgrade-from.yaml
         container: demo
         data_path: /var/lib/demo
+      extra_manifests:
+        - argo-cd/overlays/production/manifests/repository.cr-agentgateway-dev.yaml
       probe_extra_ignored: true
   - name: beta
     project: beta
@@ -71,12 +73,13 @@ fn converts_inline_e2e_metadata() {
 
     let values: super::model::ValuesCatalog =
         load::read_yaml(&directory.path().join("apps.yaml")).expect("values catalog");
-    assert!(
-        values.applications[0]
-            .e2e
-            .as_ref()
-            .expect("inline e2e")
-            .probe
+    let inline = values.applications[0].e2e.as_ref().expect("inline e2e");
+    assert!(inline.probe);
+    assert_eq!(
+        inline.extra_manifests,
+        vec![PathBuf::from(
+            "argo-cd/overlays/production/manifests/repository.cr-agentgateway-dev.yaml"
+        )]
     );
 
     let manifest = Manifest::from_toml_str(test_support::INLINE_MANIFEST, directory.path())
@@ -258,6 +261,46 @@ verify_pvc_retention = false
 }
 
 #[test]
+fn configured_upgrade_defaults_reject_unknown_fields() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let source = test_support::INLINE_MANIFEST.replace(
+        "[telemetry]",
+        "[catalog.defaults.upgrade]\ntimeout = 600\n\n[telemetry]",
+    );
+    let error = Manifest::from_toml_str(&source, directory.path()).expect_err("unknown field");
+    assert!(matches!(error, ManifestError::Parse { .. }), "{error:?}");
+    let message = error.to_string();
+    assert!(message.contains("unknown field"), "{message}");
+    assert!(message.contains("timeout"), "{message}");
+}
+
+#[test]
+fn configured_upgrade_defaults_accept_legacy_aliases() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_inline_catalog(directory.path(), INLINE_E2E_CATALOG);
+    let source = test_support::INLINE_MANIFEST.replace(
+        "[telemetry]",
+        r#"[catalog.defaults.upgrade]
+timeoutSeconds = 42
+securityProfile = "none"
+verifyPvcRetention = false
+
+[telemetry]"#,
+    );
+    let manifest = Manifest::from_toml_str(&source, directory.path()).expect("manifest");
+    let upgrade = manifest
+        .app("alpha")
+        .expect("alpha")
+        .upgrade
+        .as_ref()
+        .expect("upgrade");
+    assert_eq!(upgrade.timeout_seconds, 42);
+    assert_eq!(upgrade.security_profile, UpgradeSecurityProfile::None);
+    assert!(!upgrade.verify_pvc_retention);
+}
+
+#[test]
 fn defaults_merge_legacy_fields_over_configured_base() {
     let directory = tempfile::tempdir().expect("tempdir");
     test_support::write_chart(directory.path(), "alpha");
@@ -400,6 +443,7 @@ fn schema_describes_catalogues_and_inline_e2e_fields() {
         "stale_probe_resources",
         "retry_limit",
         "upgrade",
+        "extra_manifests",
     ] {
         assert!(e2e_app.contains_key(name), "missing E2eApp.{name}");
     }

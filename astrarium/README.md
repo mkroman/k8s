@@ -110,21 +110,24 @@ the file as an `astrarium-<app>-trace` artifact on every run.
 
 ## Shared e2e inputs
 
-The `e2e/` directory contains shared Astrarium inputs, not a separate harness:
+The repository-root `apps/values.yaml` carries inline `e2e` metadata per
+application (or ApplicationSet element): prerequisites, resources, Prometheus
+targets, timeouts, cold-image settings, upgrade tests and `probe` opt-in
+flags. `apps/values.schema.json` is generated from the Rust catalog model and
+kept fresh by the schema integration test.
 
-- `apps/values.yaml` carries inline `e2e` metadata per application (or
-  ApplicationSet element): prerequisites, resources, Prometheus targets,
-  timeouts, cold-image settings, upgrade tests and `probe` opt-in flags.
-  `apps/values.schema.json` is generated from the Rust catalog model and kept
-  fresh by the schema integration test.
+The `e2e/` directory holds only shared Astrarium inputs, not a separate
+harness:
+
 - `e2e/kind.yaml` is the kind cluster layout, including the kubeadm and
   containerd patches used by the registry mirrors and the Spegel probe. Node
   images are pinned explicitly on every node.
 - `e2e/values-common.yaml` holds shared Helm values such as the `global.e2e`
   probe image and timeout; the catalog adapter merges it into every app.
 - `e2e/argocd/` is the headless Argo CD Kustomize overlay. It runs the
-  application, repo server and ApplicationSet controllers while keeping the
-  API server, UI, DEX and notifications controllers disabled.
+  application controller and repo server while keeping the API server, UI,
+  DEX, notifications and ApplicationSet controllers disabled (scaled to zero)
+  until an ApplicationSet-based app/test joins e2e.
 
 Astrarium writes containerd `hosts.toml` mirror entries for every configured
 registry and generates the node Docker config from the registry credentials;

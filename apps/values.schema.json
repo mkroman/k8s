@@ -481,6 +481,14 @@
     },
     "E2eApp": {
       "properties": {
+        "extra_manifests": {
+          "default": [],
+          "description": "Extra manifest paths retained from the legacy e2e metadata. The\ncatalog adapter keeps them for schema/documentation completeness;\nruntime consumption is unchanged and ignores this list.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "probe": {
           "default": false,
           "description": "Explicit opt-in for the shared probe contract checks. The generated\nvalues schema and CI checks consume it; the native manifest model no\nlonger carries a probe flag because the run orchestrator does not use\none.",

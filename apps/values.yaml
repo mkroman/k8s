@@ -1268,6 +1268,23 @@ applications:
   #   source:
   #     repoURL: https://github.com/mkroman/k8s
   #     path: zigbee2mqtt
+  # Restore this e2e metadata together with the Application once ser2net is
+  # re-enabled. The e2e deployment runs without real Zigbee hardware: the chart
+  # mounts a Z-Stack coordinator emulator sidecar and connects over pod-local
+  # TCP, so it only needs a reachable MQTT broker.
+  #   e2e:
+  #     requires:
+  #       - mosquitto
+  #     timeout_seconds: 900
+  #     resources:
+  #       - apiVersion: apps/v1
+  #         kind: StatefulSet
+  #         namespace: zigbee2mqtt
+  #         name: zigbee2mqtt
+  #       - apiVersion: v1
+  #         kind: ConfigMap
+  #         namespace: zigbee2mqtt
+  #         name: zigbee2mqtt
 
 # -- Charts deployed as multiple instances; one element per Application.
 #    Elements share the applicationSet's source and render one Application

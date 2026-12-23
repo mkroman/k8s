@@ -32,6 +32,7 @@ pub struct CatalogConfig {
 
 /// Catalog-wide application defaults.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CatalogDefaults {
     /// Defaults inherited by application upgrade tests.
     #[serde(default)]
@@ -40,6 +41,7 @@ pub struct CatalogDefaults {
 
 /// Default values for catalogued application upgrade tests.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CatalogUpgradeDefaults {
     /// The Helm install, upgrade and rollout timeout in seconds.
     #[serde(default, alias = "timeoutSeconds")]

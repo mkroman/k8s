@@ -287,10 +287,10 @@ astrarium run --app spegel --reuse-cluster --fast-fail
   - Treat only HTTP 404 as "deleted".
   - A metric check must fail when the metric is absent, not treat it as zero.
   - Read ports from chart values instead of hardcoding them.
-- A probe must be idempotent, or declare its cold-start preconditions in
-  `apps.yaml` (`requires_fresh_image`, `retry_limit: 0`,
-  `stale_probe_resources`), as Spegel does. Recreate the cluster rather than
-  reusing it when validating cold-image or DHT behaviour.
+- A probe must be idempotent, or declare its cold-start preconditions inline
+  under `e2e` in `apps/values.yaml` (`requires_fresh_image`,
+  `retry_limit: 0`, `stale_probe_resources`), as Spegel does. Recreate the
+  cluster rather than reusing it when validating cold-image or DHT behaviour.
 
 ## Chart conventions
 

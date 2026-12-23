@@ -6,10 +6,10 @@ namespace: argocd
 resources:
   - ../../argo-cd/base
 
-# The e2e runner needs the application controller and repo server, plus the
-# ApplicationSet controller to expand and validate ApplicationSet apps. Keep
-# the optional API server, UI, DEX and notifications components out of the test
-# cluster so they cannot slow down or fail the bootstrap.
+# The e2e runner only needs the application controller and repo server. Keep
+# the optional API server, UI, DEX, notifications and ApplicationSet
+# controllers disabled (scaled to zero) until an ApplicationSet-based app/test
+# joins e2e; they would otherwise slow down or fail the bootstrap.
 patches:
   - target:
       kind: Deployment
@@ -17,7 +17,7 @@ patches:
     patch: |-
       - op: replace
         path: /spec/replicas
-        value: 1
+        value: 0
   - target:
       kind: Deployment
       name: argocd-dex-server

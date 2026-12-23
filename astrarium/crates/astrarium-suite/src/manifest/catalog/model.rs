@@ -194,6 +194,12 @@ pub(super) struct E2eApp {
     #[serde(default)]
     #[allow(dead_code)]
     pub(super) probe: bool,
+    /// Extra manifest paths retained from the legacy e2e metadata. The
+    /// catalog adapter keeps them for schema/documentation completeness;
+    /// runtime consumption is unchanged and ignores this list.
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub(super) extra_manifests: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
