@@ -29,7 +29,9 @@ the download URL and checksum for each supported platform. The short names in
 `[tools]`, and in the workflow `install_args`, resolve through `[tool_alias]`
 where one is set, otherwise through mise's registry. Helm is a special case:
 the alias keeps GitHub as the version source, and the archive comes from the
-official `get.helm.sh` mirror.
+official `get.helm.sh` mirror. `yamllint` is installed from PyPI in a uv-managed
+environment, so those jobs pin and install `python`, `uv` and `yamllint`
+together; `mise.lock` also records the yamllint dependency sidecar.
 
 After changing a tool, refresh the lockfile with `mise lock`; never edit
 checksums by hand. The mise CLI version itself lives in the `version` input of
@@ -190,7 +192,7 @@ release build, and the next successful run could not replace it. Do not replace
 this with a raw `actions/cache` of `target/`, which grows without pruning and
 evicts more useful entries from the 10 GB repository cache.
 
-The workflows use official `actions/*` and `azure/*` actions, `jdx/mise-action`,
+The workflows use official `actions/*` actions, `jdx/mise-action`,
 `Swatinem/rust-cache`, and the pinned `docker/login-action` used by the image
 build. The e2e job pulls its host images through the configured registry proxy;
 kind nodes pull workload images through the containerd mirror configuration.
