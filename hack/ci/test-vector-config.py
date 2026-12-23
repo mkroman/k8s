@@ -610,6 +610,11 @@ def check_otlp_routing(config: YamlDocument) -> None:
 
 def check_aggregator_config(config: YamlDocument) -> None:
     require_equal(
+        nested(config, "expire_metrics_secs"),
+        600,
+        "aggregator internal metric expiry",
+    )
+    require_equal(
         nested(config, "sources", "otel", "decoding", "codec"),
         "otlp",
         "aggregator OTel decoding codec",
@@ -1580,6 +1585,32 @@ def check_traefik_normalization(config: YamlDocument, workdir: Path) -> None:
         "redaction secrets must not survive in normalized output",
     )
 
+    # Hijacked WebSocket upgrades: Traefik's capture middleware never sees a
+    # WriteHeader before Hijack(), so DownstreamStatus and OriginStatus are 0
+    # (entrypoint metrics report protocol=websocket, code=0). The normalizer
+    # maps 0 to 101 Switching Protocols instead of aborting and dropping every
+    # WebSocket request.
+    websocket = json.loads(json.dumps(fixture))
+    websocket["attributes"]["DownstreamStatus"] = 0
+    websocket["attributes"]["OriginStatus"] = 0
+    websocket["attributes"]["RequestProtocol"] = "HTTP/1.1"
+    websocket["attributes"]["Duration"] = 12_000_000_000
+    websocket_out = vector_vrl(websocket, source, workdir, "traefik-access-websocket")
+    require_equal(
+        nested(websocket_out, "http", "response", "status_code"),
+        101,
+        "hijacked WebSocket DownstreamStatus 0 maps to 101",
+    )
+    require(
+        nested(websocket_out, "traefik", "origin_status_code") is None,
+        "WebSocket OriginStatus 0 must be omitted",
+    )
+    require_equal(
+        nested(websocket_out, "http", "server", "request", "duration"),
+        12.0,
+        "WebSocket duration stays the connection duration",
+    )
+
     # Every emitted leaf must exist in the managed Quickwit mapping with the
     # right type, no nulls, and a token within Quickwit's raw-tokenizer limit.
     quickwit_values = load_yaml_file(QUICKWIT_CHART / "values.yaml")
@@ -1640,6 +1671,7 @@ def check_traefik_normalization(config: YamlDocument, workdir: Path) -> None:
         "unknown_scheme": unknown_scheme_out,
         "long": long_out,
         "redaction": redaction_out,
+        "websocket": websocket_out,
     }
     for label, output in outputs.items():
         emitted = flatten_values(output)
@@ -1718,7 +1750,7 @@ def check_traefik_topology_tests(config: VectorConfig, workdir: Path) -> None:
                 "no_outputs_from": ["normalize_traefik_access"],
             },
             {
-                "name": "out-of-range status aborts and drops the event",
+                "name": "hijacked websocket status 0 maps to 101 and normalizes",
                 "inputs": [
                     {
                         "insert_at": "normalize_traefik_access",
@@ -1728,6 +1760,38 @@ def check_traefik_topology_tests(config: VectorConfig, workdir: Path) -> None:
                             "attributes": {
                                 **fixture["attributes"],
                                 "DownstreamStatus": 0,
+                                "OriginStatus": 0,
+                                "RequestProtocol": "HTTP/1.1",
+                            },
+                        },
+                    }
+                ],
+                "outputs": [
+                    {
+                        "extract_from": "normalize_traefik_access",
+                        "conditions": [
+                            {
+                                "type": "vrl",
+                                "source": (
+                                    "assert_eq!(.http.response.status_code, 101)\n"
+                                    "assert!(!exists(.traefik.origin_status_code))"
+                                ),
+                            }
+                        ],
+                    }
+                ],
+            },
+            {
+                "name": "out-of-range status aborts and drops the event",
+                "inputs": [
+                    {
+                        "insert_at": "normalize_traefik_access",
+                        "type": "log",
+                        "log_fields": {
+                            **fixture,
+                            "attributes": {
+                                **fixture["attributes"],
+                                "DownstreamStatus": 600,
                             },
                         },
                     }

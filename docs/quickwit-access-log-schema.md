@@ -80,7 +80,7 @@ exists. The table lists the Quickwit path, type, source, and notes.
 | `http.request.method` | `text`, raw, fast | `RequestMethod` | Known OTel method or `_OTHER` |
 | `http.request.method_original` | `text`, raw | `RequestMethod` | Present only when different from the normalized method |
 | `http.request.body.size` | `u64`, fast | `RequestContentSize` | Bytes |
-| `http.response.status_code` | `u64`, fast | `DownstreamStatus` | Status returned to the client; must be 100–599 or the record aborts |
+| `http.response.status_code` | `u64`, fast | `DownstreamStatus` | Status returned to the client; Traefik's hijacked WebSocket `0` maps to `101` Switching Protocols; other values outside 100–599 abort |
 | `http.response.body.size` | `u64`, fast | `DownstreamContentSize` | Bytes |
 | `http.server.request.duration` | `f64`, fast | `Duration` | Seconds; see below |
 | `server.address` | `text`, raw, fast | `RequestHost` | Lowercased host; IPv6 brackets stripped; ≤60 chars |

@@ -344,6 +344,14 @@ vector:
 
   customConfig:
     data_dir: /vector-data-dir
+
+    # Keep sparse internal counters (such as normalize_traefik_access's
+    # component_discarded_events_total) from expiring and resetting between
+    # occasional events; stays above the 30s scrape interval and 5m alert
+    # lookbacks and matches the agent's expiry. Aggregator label cardinality is
+    # bounded, so longer retention does not risk unbounded series growth.
+    expire_metrics_secs: 600
+
     api:
       enabled: true
       address: 0.0.0.0:8686
@@ -457,8 +465,15 @@ vector:
           }
 
           # Numeric fields are validated against the strict Quickwit mapping.
+          # Traefik's capture middleware never sees a WriteHeader on hijacked
+          # WebSocket upgrades, so it reports DownstreamStatus=0 (its entrypoint
+          # metrics likewise report protocol=websocket, code=0). Map those to
+          # 101 Switching Protocols so WebSocket requests are indexed instead of
+          # aborting; other out-of-range statuses still abort.
           downstream_status = to_int(.attributes.DownstreamStatus) ?? 0
-          if downstream_status < 100 || downstream_status > 599 {
+          if downstream_status == 0 {
+            downstream_status = 101
+          } else if downstream_status < 100 || downstream_status > 599 {
             abort "invalid DownstreamStatus"
           }
           request_size = to_int(.attributes.RequestContentSize) ?? -1

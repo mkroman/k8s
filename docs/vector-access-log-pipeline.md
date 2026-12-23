@@ -78,8 +78,14 @@ HTTP/OTLP fields for null before conversion:
 Missing or null required fields abort and drop the record. Required numeric
 values are range-checked before mapping to Quickwit's unsigned fields:
 `DownstreamStatus` must be `100–599`, body sizes must be non-negative, and
-`Duration` must be non-negative. Invalid values abort and are visible through
-the discard alert. Optional fields are omitted when absent, null, or empty.
+`Duration` must be non-negative. One exception is hijacked WebSocket upgrades:
+Traefik's capture middleware never sees a `WriteHeader` before `Hijack()`, so
+Traefik reports `DownstreamStatus: 0` (its entrypoint metrics likewise report
+`protocol="websocket", code="0"`). The normalizer maps that `0` to `101`
+Switching Protocols so WebSocket requests are indexed with their connection
+duration instead of aborting and dropping every WebSocket access record. Other
+out-of-range status values still abort and are visible through the discard
+alert. Optional fields are omitted when absent, null, or empty.
 `RequestHost`, `RouterName`, `ServiceName`, `entryPointName`, `ClientAddr`,
 `OriginStatus`, `RequestPort`, `TLSVersion`, trace/span IDs, User-Agent, and
 Kubernetes metadata are all optional during normalization. In particular,
