@@ -6,6 +6,7 @@
 # updates it.
 FROM docker.io/library/debian:13.8-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
+# renovate: datasource=deb depName=ser2net
 ARG SER2NET_VERSION=4.6.4-1
 # Scheduled CI runs set this to true so the rebuild picks up Debian security
 # updates for the base packages and ser2net itself. Normal builds stay pinned.

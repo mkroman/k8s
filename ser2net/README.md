@@ -27,7 +27,7 @@ proxy:
 
 The image is built from [`images/ser2net/Dockerfile`](../images/ser2net/Dockerfile)
 in this repository. It is a single-stage build on official
-`debian:13.7-slim` with the pinned package `ser2net=4.6.4-1`.
+`debian:13.8-slim` with the pinned package `ser2net=4.6.4-1`.
 
 This is deliberately a normal Debian image rather than distroless. The
 distroless variants do not contain ser2net or gensio, so they required copying

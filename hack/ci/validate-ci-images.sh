@@ -205,6 +205,39 @@ add_upgrade_images() {
   )
 }
 
+kind_binary() {
+  local candidate resolved
+
+  candidate="$(command -v kind 2>/dev/null || true)"
+  [[ -n "${candidate}" ]] || die "kind is required to validate the kind node image"
+  resolved="$(readlink -f "${candidate}" 2>/dev/null || printf '%s' "${candidate}")"
+  if [[ "$(basename "${resolved}")" == "mise" ]]; then
+    candidate="$(mise which kind 2>/dev/null || true)"
+    [[ -n "${candidate}" ]] || die "could not resolve the kind binary through mise"
+  fi
+  [[ -x "${candidate}" ]] || die "kind binary is not executable: ${candidate}"
+  printf '%s\n' "${candidate}"
+}
+
+validate_kind_node_image() {
+  local pinned="$1"
+  local binary expected
+  local -a embedded=()
+
+  binary="$(kind_binary)"
+  mapfile -t embedded < <(
+    grep -aoE 'kindest/node:v[0-9]+\.[0-9]+\.[0-9]+' "${binary}" 2>/dev/null | sort -u
+  )
+  if ((${#embedded[@]} != 1)); then
+    die "could not determine the default node image embedded in ${binary}"
+  fi
+  expected="${embedded[0]}"
+  if [[ "${pinned}" != "${expected}" ]]; then
+    die "hack/ci/kind-node-image.txt pins ${pinned} but the installed kind binary defaults to ${expected}; update it when bumping kind"
+  fi
+  printf 'Verified kind node image %s matches the installed kind binary\n' "${pinned}"
+}
+
 main() {
   local app="${1:-}"
   local image kind_node_image
@@ -220,6 +253,7 @@ main() {
 
   kind_node_image="$(grep -v '^#' "${KIND_NODE_IMAGE_FILE}" | head -n 1)"
   [[ -n "${kind_node_image}" ]] || die "kind node image is empty"
+  validate_kind_node_image "${kind_node_image}"
 
   while IFS= read -r image; do
     [[ -n "${image}" ]] || continue
