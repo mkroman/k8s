@@ -79,7 +79,7 @@ list. Only fields that the Vector normalizer maps are sent:
 | `RequestPath` | `url.path`, `url.query` | Path and query analysis |
 | `RequestProtocol`, `RequestScheme` | `network.protocol.version`, `url.scheme` | Protocol metadata |
 | `RequestContentSize`, `DownstreamContentSize` | `http.request.body.size`, `http.response.body.size` | Payload sizes |
-| `DownstreamStatus`, `OriginStatus` | `http.response.status_code`, `traefik.origin_status_code` | Client and backend outcome |
+| `DownstreamStatus`, `OriginStatus` | `http.response.status_code`, `traefik.origin_status_code` | Client and backend outcome (hijacked WebSocket `DownstreamStatus: 0` maps to `101` Switching Protocols; invalid values still abort) |
 | `Duration` | `http.server.request.duration` | Request duration in seconds |
 | `RetryAttempts` | `traefik.retry_attempts` | Backend retry visibility |
 | `TLSVersion` | `tls.protocol.version` | TLS metadata |

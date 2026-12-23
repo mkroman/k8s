@@ -124,10 +124,12 @@ rendered by the aggregator release only (see
 - Traefik traffic without access-log sends
 - Quickwit access-index rejection and indexing stalls
 
-The agent sets `expire_metrics_secs: 600` so high-cardinality
+Both the agent and aggregator set `expire_metrics_secs: 600` so high-cardinality
 `kubernetes_logs` series from short-lived pods do not accumulate in Vector
-memory or Prometheus forever. The expiry stays well above the 30s scrape
-interval and the 5m alert lookbacks. It also sets
+memory or Prometheus forever, and so sparse aggregator counters (such as
+`normalize_traefik_access` discarded events) do not expire and reset between
+occasional events. The expiry stays well above the 30s scrape interval and the
+5m alert lookbacks. The agent also sets
 `kubernetes_logs.glob_minimum_cooldown_ms: 30000` (down from the 60s default)
 so newly created short-lived pod log files are discovered sooner without the
 overhead of a 10s filesystem/checksum scan interval.
