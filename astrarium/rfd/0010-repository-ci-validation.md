@@ -336,10 +336,13 @@ charts and workflows excluded as today), `vector validate --no-environment
   a key opts the app into the 17-entry Layer 3 suite; missing file/key means
   opt-out; `probe: true` remains explicit (probe policy is opt-in, so migration
   must add it to every probe-bearing entry: Helm `grafana`, `magistr`, `spegel`,
-  `stalwart`, `vector-agent` and `vector-aggregator` — both keys in
-  `vector/tests/e2e.yaml` — plus Kustomize `mosquitto`, seven entries total);
-  dormant/disabled apps such as `zigbee2mqtt` keep a valid dormant file ignored
-  until re-enabled. `E2eFile`/`E2eApp` also models retained compatible
+  `stalwart` and `vector-agent`, plus Kustomize `mosquitto`, six entries
+  total). `vector-aggregator` stays an e2e entry without `probe: true`:
+  `vector/tests/e2e.yaml` still contains both keys, only `vector-agent` opts
+  into probe validation, and an aggregator probe requires adding an actual
+  probe Job to the chart first. Dormant/disabled apps such as `zigbee2mqtt` keep
+  a valid dormant file ignored until re-enabled. `E2eFile`/`E2eApp` also models
+  retained compatible
   `extra_manifests` metadata in the strict schema, validated as
   repository-relative non-escaping paths; `agentgateway.extra_manifests`
   (`argo-cd/overlays/production/manifests/repository.cr-agentgateway-dev.yaml`)
@@ -355,7 +358,7 @@ charts and workflows excluded as today), `vector validate --no-environment
   `from_values` resolve relative to the chart directory; `repo-check` validates
   all `*/tests/e2e.yaml` including dormant files (schema/keys for referenced
   dirs, schema-only for unreferenced dirs), and a test asserts the expected
-  seven-entry probe-bearing set above is opted in so no probe-bearing chart is
+  six-entry probe-bearing set above is opted in so no probe-bearing chart is
   silently left unchecked. `upgrade`/`upgrade.from_values` is Helm-only
   (Astrarium runtime rejects non-Helm upgrades and RFD 0004 packages Helm
   charts); Layer 1/e2e metadata validation rejects a Kustomize app containing
@@ -470,10 +473,11 @@ top-level `applications:` map keyed by Application name (uniform single/multi-
 instance; `vector-agent` and `vector-aggregator` share `vector/tests/e2e.yaml`;
 ApplicationSet elements are keyed by element/Application name with no
 ApplicationSet-level inheritance). Presence of a key opts in, missing file/key
-opts out, probe policy is opt-in with explicit `probe: true` for all seven
+opts out, probe policy is opt-in with explicit `probe: true` for all six
 probe-bearing entries (`grafana`, `magistr`, `spegel`, `stalwart`,
-`vector-agent`, `vector-aggregator`, `mosquitto`), and dormant/disabled apps
-such as `zigbee2mqtt` keep a valid dormant file ignored until re-enabled.
+`vector-agent`, `mosquitto`; `vector-aggregator` remains an e2e entry without
+`probe: true`), and dormant/disabled apps such as `zigbee2mqtt` keep a valid
+dormant file ignored until re-enabled.
 `apps/values.yaml` stays production-only (no e2e fields) and
 `apps/values.schema.json` contains only chart values fields, not test metadata.
 `astrarium.toml` keeps `[catalog]` with `apps` and `common_values`, adds
@@ -545,9 +549,11 @@ because its contracts run in Layer 1; job names follow RFD 0009.
    runtime retains/ignores it with no behavior change and any runtime
    consumption is deferred. Probe policy is opt-in and current `hack/e2e/apps.yaml`
    has no `probe` fields: add `probe: true` to every probe-bearing entry's e2e
-   file, naming Helm `grafana`, `magistr`, `spegel`, `stalwart`, `vector-agent`
-   and `vector-aggregator` (both keys in `vector/tests/e2e.yaml`), plus Kustomize
-   `mosquitto` (`mosquitto/tests/e2e.yaml`) — seven entries total. Add missing
+   file, naming Helm `grafana`, `magistr`, `spegel`, `stalwart` and
+   `vector-agent`, plus Kustomize `mosquitto` (`mosquitto/tests/e2e.yaml`) —
+   six entries total. Keep `vector-aggregator` in `vector/tests/e2e.yaml`
+   without `probe: true` (only `vector-agent` renders a probe Job; an aggregator
+   probe requires adding a probe Job to the chart first). Add missing
    Job-level `metadata.labels` (`e2e.uplink.io/app: mosquitto`,
    `app.kubernetes.io/component: e2e-probe`) to
    `mosquitto/overlays/kind/job.yaml`, and apply the same Job-level labels/probe
@@ -562,11 +568,11 @@ because its contracts run in Layer 1; job names follow RFD 0009.
    app-of-apps, namespace exemptions, probe contract accepting both Helm and
    Argo CD hook forms, kind-profile non-vacuity), schema validation of
    `apps/values.yaml` and all `*/tests/e2e.yaml` including dormant files, a
-   test asserting the expected seven-entry probe-bearing set (`grafana`,
-   `magistr`, `spegel`, `stalwart`, `vector-agent`, `vector-aggregator`,
-   `mosquitto`) is opted in so no probe-bearing chart is silently unchecked, and
-   negative fixtures (unknown dormant field, orphan keys, Kustomize upgrade
-   block); run non-required until green.
+   test asserting the expected six-entry probe-bearing set (`grafana`,
+   `magistr`, `spegel`, `stalwart`, `vector-agent`, `mosquitto`) is opted in so
+   no probe-bearing chart is silently unchecked, and negative fixtures (unknown
+   dormant field, orphan keys, Kustomize upgrade block); run non-required until
+   green.
 5. **Layer 2:** implement `dry-run` over every Layer 1 render with
    `astrarium-check`; keep non-required until green on a PR head.
 6. **Required-check cutover:** add new check names to the `PR before merge`
