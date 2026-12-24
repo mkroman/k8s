@@ -16,16 +16,18 @@
 //!
 //! Active metadata is also checked with the base adapter's rules:
 //! `extra_manifests` must be clean non-empty repository-relative paths,
-//! `upgrade.from_values` must be relative to the chart and is normalized,
-//! `requires` entries must belong to the opted-in e2e set, and Kustomize
-//! applications cannot declare upgrade blocks. Findings are reported through
-//! the Helm stage report and counted as checks when present.
+//! `upgrade.from_values` must be relative to the chart, normalized and present
+//! on disk even when the upgrade test is disabled, upgrade security profiles
+//! must be `restricted` or `none`, enabled upgrades require at least one
+//! `from_values` file, `requires` entries must belong to the opted-in e2e set,
+//! and Kustomize applications cannot declare upgrade blocks. Findings are
+//! reported through the Helm stage report and counted as checks when present.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use astrarium_suite::manifest::{E2eFile, normalize_lexically};
+use astrarium_suite::manifest::{CatalogUpgrade, E2eFile, normalize_lexically};
 
 use super::CatalogEntry;
 use crate::paths;
@@ -51,7 +53,7 @@ pub fn load_local_e2e_metadata(
     let mut findings = Vec::new();
     let mut active_paths = BTreeSet::new();
     load_active_files(root, e2e_file, entries, &mut active_paths, &mut findings);
-    validate_requires(root, e2e_file, entries, &mut findings);
+    validate_requires(e2e_file, entries, &mut findings);
     validate_kustomize_upgrades(root, e2e_file, entries, &mut findings);
     validate_worktree_files(root, &active_paths, &mut findings);
     findings.sort();
@@ -117,7 +119,14 @@ fn load_active_files(
                 continue;
             };
             validate_extra_manifests(&app, &relative_file, &metadata.extra_manifests, findings);
-            normalize_upgrade_from_values(&app, &relative_file, &mut metadata, findings);
+            validate_upgrade(
+                root,
+                &source,
+                &app,
+                &relative_file,
+                &mut metadata.upgrade,
+                findings,
+            );
             entries[index].e2e = Some(metadata);
         }
     }
@@ -143,15 +152,29 @@ fn validate_extra_manifests(
     }
 }
 
-fn normalize_upgrade_from_values(
+fn validate_upgrade(
+    root: &Path,
+    source: &Path,
     app: &str,
     file: &Path,
-    metadata: &mut astrarium_suite::manifest::E2eApp,
+    upgrade: &mut Option<CatalogUpgrade>,
     findings: &mut Vec<Finding>,
 ) {
-    let Some(upgrade) = metadata.upgrade.as_mut() else {
+    let Some(upgrade) = upgrade.as_mut() else {
         return;
     };
+    if let Some(profile) = upgrade.security_profile.as_deref()
+        && !matches!(profile, "restricted" | "none")
+    {
+        findings.push(finding(
+            file,
+            format!("app {app}"),
+            format!(
+                "e2e app {app:?} upgrade.security_profile must be restricted or none (got {profile:?})"
+            ),
+        ));
+    }
+    let from_values_was_empty = upgrade.from_values.is_empty();
     let mut normalized = Vec::with_capacity(upgrade.from_values.len());
     for path in &upgrade.from_values {
         match paths::normalize_relative(path) {
@@ -167,14 +190,34 @@ fn normalize_upgrade_from_values(
         }
     }
     upgrade.from_values = normalized;
+    if upgrade.enabled && from_values_was_empty {
+        findings.push(finding(
+            file,
+            format!("app {app}"),
+            format!(
+                "e2e app {app:?} upgrade is enabled but from_values is empty; the upgrade test requires at least one from_values file"
+            ),
+        ));
+    }
+    for path in &upgrade.from_values {
+        let resolved = source.join(path);
+        if !root.join(&resolved).is_file() {
+            findings.push(
+                Finding::new(
+                    STAGE,
+                    format!(
+                        "e2e app {app:?} upgrade.from_values file {} does not exist",
+                        resolved.display()
+                    ),
+                )
+                .with_subject(format!("app {app}"))
+                .with_path(resolved),
+            );
+        }
+    }
 }
 
-fn validate_requires(
-    root: &Path,
-    e2e_file: &Path,
-    entries: &[CatalogEntry],
-    findings: &mut Vec<Finding>,
-) {
+fn validate_requires(e2e_file: &Path, entries: &[CatalogEntry], findings: &mut Vec<Finding>) {
     let opted_in: BTreeSet<&str> = entries
         .iter()
         .filter(|entry| entry.e2e.is_some())
@@ -191,9 +234,9 @@ fn validate_requires(
                     &relative_file,
                     format!("app {}", entry.name),
                     format!(
-                        "e2e app {:?} requires {required:?}, which is not opted in by any chart-local e2e entry in {}",
+                        "e2e app {:?} requires {required:?}, which is not opted in by any chart-local e2e entry (declared in {})",
                         entry.name,
-                        root.display()
+                        relative_file.display()
                     ),
                 ));
             }
@@ -483,6 +526,7 @@ applications:
     fn normalizes_upgrade_values_and_rejects_escaping_paths() {
         let directory = tempfile::tempdir().expect("tempdir");
         let root = directory.path();
+        write(root, "alpha/values-old.yaml", "image: old\n");
         write(
             root,
             "alpha/tests/e2e.yaml",
@@ -537,6 +581,8 @@ applications:
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert!(findings[0].message.contains("requires"));
         assert!(findings[0].message.contains("beta"));
+        assert!(findings[0].message.contains("alpha/tests/e2e.yaml"));
+        assert!(!findings[0].message.contains(&root.display().to_string()));
 
         write(root, "beta/tests/e2e.yaml", "applications:\n  beta: {}\n");
         let mut entries = vec![entry("alpha", "alpha"), entry("beta", "beta")];
@@ -561,6 +607,7 @@ applications:
             "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: []\n",
         );
         for (source, app) in [("helm", "helm-app"), ("kustomized", "kustomized-app")] {
+            write(root, &format!("{source}/values-old.yaml"), "image: old\n");
             write(
                 root,
                 &format!("{source}/tests/e2e.yaml"),
@@ -578,6 +625,62 @@ applications:
         assert_eq!(findings[0].subject.as_deref(), Some("app kustomized-app"));
         assert!(findings[0].message.contains("Kustomize source"));
         assert!(findings[0].message.contains("upgrade tests require Helm"));
+    }
+
+    #[test]
+    fn validates_upgrade_profiles_enabled_from_values_and_missing_files() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        write(root, "alpha/values-old.yaml", "image: old\n");
+
+        write(
+            root,
+            "alpha/tests/e2e.yaml",
+            "applications:\n  alpha:\n    upgrade:\n      security_profile: bogus-profile\n      from_values:\n        - values-old.yaml\n",
+        );
+        let mut entries = vec![entry("alpha", "alpha")];
+        let findings = load_local_e2e_metadata(root, Path::new("tests/e2e.yaml"), &mut entries);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].message.contains("upgrade.security_profile"));
+        assert!(findings[0].message.contains("restricted or none"));
+        assert!(findings[0].message.contains("bogus-profile"));
+
+        write(
+            root,
+            "alpha/tests/e2e.yaml",
+            "applications:\n  alpha:\n    upgrade:\n      enabled: true\n      from_values: []\n",
+        );
+        let mut entries = vec![entry("alpha", "alpha")];
+        let findings = load_local_e2e_metadata(root, Path::new("tests/e2e.yaml"), &mut entries);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].message.contains("from_values is empty"));
+        assert!(findings[0].message.contains("requires at least one"));
+
+        write(
+            root,
+            "alpha/tests/e2e.yaml",
+            "applications:\n  alpha:\n    upgrade:\n      enabled: false\n      from_values:\n        - missing-old.yaml\n",
+        );
+        let mut entries = vec![entry("alpha", "alpha")];
+        let findings = load_local_e2e_metadata(root, Path::new("tests/e2e.yaml"), &mut entries);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(
+            findings[0].path,
+            Some(PathBuf::from("alpha/missing-old.yaml"))
+        );
+        assert!(findings[0].message.contains("upgrade.from_values file"));
+        assert!(findings[0].message.contains("does not exist"));
+
+        write(
+            root,
+            "alpha/tests/e2e.yaml",
+            "applications:\n  alpha:\n    upgrade:\n      enabled: false\n      security_profile: none\n      from_values:\n        - values-old.yaml\n",
+        );
+        let mut entries = vec![entry("alpha", "alpha")];
+        assert_eq!(
+            load_local_e2e_metadata(root, Path::new("tests/e2e.yaml"), &mut entries),
+            Vec::new()
+        );
     }
 
     #[test]

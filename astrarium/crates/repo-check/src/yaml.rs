@@ -1,10 +1,15 @@
-//! YAML syntax validation with `yamllint`.
+//! YAML syntax validation with batched `yamllint` invocations.
+//!
+//! Files are split into small batches so a failing batch stays within the
+//! command runner's bounded error tail and diagnostics from every batch are
+//! collected.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use astrarium_toolchain::command::CommandRunner;
+use futures::stream::{self, StreamExt};
 
 use crate::command::{describe_command_error, native_spec, preflight};
 use crate::report::{Finding, Report};
@@ -15,6 +20,10 @@ use crate::worktree;
 pub const STAGE: &str = "yaml";
 
 const TIMEOUT: Duration = Duration::from_secs(120);
+/// Maximum number of files passed to one `yamllint` invocation.
+const YAMLLINT_BATCH_SIZE: usize = 8;
+/// Maximum number of concurrent `yamllint` batches.
+const YAMLLINT_CONCURRENCY: usize = 4;
 
 /// Filters discovered files to the plain YAML files checked by `yamllint`.
 ///
@@ -65,14 +74,35 @@ pub async fn run(root: &Path, runner: Arc<dyn CommandRunner>, probe: &dyn ToolPr
         return report;
     }
     report.checks = files.len();
-    let mut spec = native_spec("yamllint", TIMEOUT);
-    spec.args.push("--no-warnings".to_owned());
-    spec.args
-        .extend(files.iter().map(|file| file.display().to_string()));
-    spec.cwd = Some(root.to_path_buf());
-    if let Err(error) = runner.run(spec).await {
-        let message = describe_command_error(&error, "yamllint");
-        report.add(Finding::new(STAGE, format!("yamllint failed:\n{message}")));
+    let outcomes = stream::iter(
+        files
+            .chunks(YAMLLINT_BATCH_SIZE)
+            .map(<[PathBuf]>::to_vec)
+            .enumerate(),
+    )
+    .map(|(index, batch)| {
+        let runner = Arc::clone(&runner);
+        let root = root.to_path_buf();
+        async move {
+            let mut spec = native_spec("yamllint", TIMEOUT);
+            spec.args.push("--no-warnings".to_owned());
+            spec.args
+                .extend(batch.iter().map(|file| file.display().to_string()));
+            spec.cwd = Some(root);
+            let result = runner.run(spec).await;
+            (index, result)
+        }
+    })
+    .buffer_unordered(YAMLLINT_CONCURRENCY)
+    .collect::<Vec<_>>()
+    .await;
+    let mut outcomes = outcomes;
+    outcomes.sort_by_key(|(index, _)| *index);
+    for (_, result) in outcomes {
+        if let Err(error) = result {
+            let message = describe_command_error(&error, "yamllint");
+            report.add(Finding::new(STAGE, format!("yamllint failed:\n{message}")));
+        }
     }
     report.sort_findings();
     report
@@ -161,6 +191,58 @@ mod tests {
         assert_eq!(finding.stage, "yaml");
         assert!(finding.message.contains("bad.yaml"));
         assert!(finding.message.contains("syntax error"));
+    }
+
+    #[tokio::test]
+    async fn batches_yamllint_files_and_reports_every_failing_batch() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        let mut files = Vec::new();
+        for index in 0..30 {
+            let filename = format!("bad{index:02}.yaml");
+            std::fs::write(root.join(&filename), "a: [\n").expect("bad yaml");
+            files.push(filename);
+        }
+        let runner = Arc::new(FakeCommandRunner::new());
+        for (needle, reported) in [
+            ("bad00.yaml", "bad00.yaml"),
+            ("bad08.yaml", "bad08.yaml"),
+            ("bad16.yaml", "bad16.yaml"),
+            ("bad24.yaml", "bad24.yaml"),
+        ] {
+            runner.push_error_for(
+                needle,
+                CommandError::Failed {
+                    command: "yamllint --no-warnings".to_owned(),
+                    status: failure_status(),
+                    stdout: format!("{reported}\n  2:1 error syntax error\n"),
+                    stderr: String::new(),
+                },
+            );
+        }
+        let report = run(root, runner.clone(), &AvailableTools).await;
+        assert_eq!(report.checks, 30);
+        assert_eq!(report.findings.len(), 4, "{report}");
+        for filename in ["bad00.yaml", "bad08.yaml", "bad16.yaml", "bad24.yaml"] {
+            assert!(
+                report
+                    .findings
+                    .iter()
+                    .any(|finding| finding.message.contains(filename)),
+                "missing {filename} in {report}"
+            );
+        }
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 4);
+        let mut seen_files = Vec::new();
+        for call in &calls {
+            assert_eq!(call.args[0], "--no-warnings");
+            let batch: Vec<&String> = call.args[1..].iter().collect();
+            assert!(batch.len() <= 8, "oversized batch: {batch:?}");
+            seen_files.extend(call.args[1..].iter().cloned());
+        }
+        seen_files.sort();
+        assert_eq!(seen_files, files);
     }
 
     #[tokio::test]

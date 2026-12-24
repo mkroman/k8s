@@ -1,15 +1,18 @@
 //! Validation orchestration across stages.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use astrarium_toolchain::command::CommandRunner;
+use tempfile::Builder;
 
 use crate::helm::{self, RenderedUnit};
 use crate::kustomize;
-use crate::report::Report;
+use crate::report::{Finding, Report};
 use crate::tools::ToolProbe;
+use crate::worktree;
 use crate::yaml;
 
 /// One implemented validation stage.
@@ -77,7 +80,8 @@ pub struct StageSummary {
     ///
     /// This includes profiles whose inputs failed early (for example a missing
     /// values file still counts all its planned profiles), catalogue and
-    /// validation findings, and unknown `--app` filter findings. Missing-tool
+    /// validation findings, e2e metadata findings, and unknown `--app`,
+    /// invalid `--path` and unmatched `--path` filter findings. Missing-tool
     /// preflight is the exception: it intentionally reports `checks = 0`
     /// because the stage skipped its target loop without attempting any
     /// targets.
@@ -156,7 +160,14 @@ pub async fn run(
     let run_yaml = options.stages.contains(&Stage::Yaml);
     let run_kustomize = options.stages.contains(&Stage::Kustomize);
     let run_helm = options.stages.contains(&Stage::Helm);
-    let (yaml_report, kustomize_report, helm_result) = tokio::join!(
+    // Share one schema cache across the Kustomize and Helm stages so
+    // kubeconform does not download schemas twice.
+    let kubeconform_cache = Builder::new()
+        .prefix("repo-check-kubeconform-cache-")
+        .tempdir()
+        .ok();
+    let cache = kubeconform_cache.as_ref().map(tempfile::TempDir::path);
+    let (mut yaml_report, mut kustomize_result, mut helm_result) = tokio::join!(
         async {
             if run_yaml {
                 Some(yaml::run(&options.root, Arc::clone(&runner), probe).await)
@@ -167,8 +178,14 @@ pub async fn run(
         async {
             if run_kustomize {
                 Some(
-                    kustomize::run(&options.root, &options.filters, Arc::clone(&runner), probe)
-                        .await,
+                    kustomize::run_stage(
+                        &options.root,
+                        &options.filters,
+                        Arc::clone(&runner),
+                        probe,
+                        cache,
+                    )
+                    .await,
                 )
             } else {
                 None
@@ -176,11 +193,37 @@ pub async fn run(
         },
         async {
             if run_helm {
-                Some(helm::run(&options.root, &options.filters, Arc::clone(&runner), probe).await)
+                Some(
+                    helm::run_with_cache(
+                        &options.root,
+                        &options.filters,
+                        Arc::clone(&runner),
+                        probe,
+                        cache,
+                    )
+                    .await,
+                )
             } else {
                 None
             }
         },
+    );
+
+    let matched_policies = PathFilterMatches {
+        kustomize: kustomize_result
+            .as_ref()
+            .map_or_else(BTreeSet::new, |result| result.matched_path_filters.clone()),
+        helm: helm_result
+            .as_ref()
+            .map_or_else(BTreeSet::new, |result| result.matched_path_filters.clone()),
+    };
+    apply_path_filter_findings(
+        &options.stages,
+        &options.filters,
+        &matched_policies,
+        &mut yaml_report,
+        &mut kustomize_result,
+        &mut helm_result,
     );
 
     let mut outcome = CheckOutcome::default();
@@ -188,7 +231,8 @@ pub async fn run(
         let note = empty_stage_note(&report, "No YAML files to lint.");
         merge_stage(&mut outcome, Stage::Yaml, report, note);
     }
-    if let Some(report) = kustomize_report {
+    if let Some(result) = kustomize_result {
+        let report = result.report;
         let note = empty_stage_note(&report, "No Kustomizations found.");
         merge_stage(&mut outcome, Stage::Kustomize, report, note);
     }
@@ -201,6 +245,102 @@ pub async fn run(
     }
     outcome.report.sort_findings();
     outcome
+}
+
+fn apply_path_filter_findings(
+    stages: &[Stage],
+    filters: &StageFilters,
+    matched: &PathFilterMatches,
+    yaml_report: &mut Option<Report>,
+    kustomize_result: &mut Option<kustomize::KustomizeStageResult>,
+    helm_result: &mut Option<helm::HelmStageResult>,
+) {
+    let findings = path_filter_findings(filters, stages, matched);
+    if findings.is_empty() {
+        return;
+    }
+    let count = findings.len();
+    match filter_owner_stage(stages) {
+        Stage::Yaml => {
+            if let Some(report) = yaml_report.as_mut() {
+                report.checks += count;
+                report.findings.extend(findings);
+            }
+        }
+        Stage::Kustomize => {
+            if let Some(result) = kustomize_result.as_mut() {
+                result.report.checks += count;
+                result.report.findings.extend(findings);
+            }
+        }
+        Stage::Helm => {
+            if let Some(result) = helm_result.as_mut() {
+                result.report.checks += count;
+                result.report.findings.extend(findings);
+            }
+        }
+    }
+}
+
+/// Matched path-filter indexes returned by the target-scoped stages.
+struct PathFilterMatches {
+    kustomize: BTreeSet<usize>,
+    helm: BTreeSet<usize>,
+}
+
+fn filter_owner_stage(stages: &[Stage]) -> Stage {
+    if stages.contains(&Stage::Helm) {
+        Stage::Helm
+    } else if stages.contains(&Stage::Kustomize) {
+        Stage::Kustomize
+    } else {
+        Stage::Yaml
+    }
+}
+
+fn path_filter_findings(
+    filters: &StageFilters,
+    stages: &[Stage],
+    matched: &PathFilterMatches,
+) -> Vec<Finding> {
+    let stage = filter_owner_stage(stages);
+    let mut findings = Vec::new();
+    let mut valid = Vec::new();
+    for (index, raw) in filters.paths.iter().enumerate() {
+        match worktree::normalize_path_filter(raw) {
+            Ok(_) => valid.push((index, raw)),
+            Err(error) => findings.push(
+                Finding::new(
+                    stage.as_str(),
+                    format!("invalid --path {}: {error}", raw.display()),
+                )
+                .with_subject(format!("--path {}", raw.display())),
+            ),
+        }
+    }
+    let scope = match (
+        stages.contains(&Stage::Helm),
+        stages.contains(&Stage::Kustomize),
+    ) {
+        (true, true) => Some("Helm or Kustomize targets"),
+        (true, false) => Some("Helm targets"),
+        (false, true) => Some("Kustomize targets"),
+        (false, false) => None,
+    };
+    if let Some(scope) = scope {
+        for (index, raw) in valid {
+            if !matched.kustomize.contains(&index) && !matched.helm.contains(&index) {
+                findings.push(
+                    Finding::new(
+                        stage.as_str(),
+                        format!("no {scope} match --path {}", raw.display()),
+                    )
+                    .with_subject(format!("--path {}", raw.display())),
+                );
+            }
+        }
+    }
+    findings
 }
 
 fn empty_stage_note(report: &Report, note: &str) -> Option<String> {
@@ -277,6 +417,203 @@ mod tests {
         assert!(rendered.contains("kustomize: ok (0 check(s)); No Kustomizations found."));
         assert!(rendered.contains("helm: ok (0 check(s)); No Helm targets found."));
         assert!(rendered.contains("Found 0 issue(s) across 1 check(s)."));
+    }
+
+    fn write(root: &std::path::Path, relative: &str, contents: &str) {
+        let path = root.join(relative);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("parent directory");
+        }
+        std::fs::write(path, contents).expect("fixture file");
+    }
+
+    fn helm_fixture(root: &std::path::Path) {
+        write(
+            root,
+            "apps/values.yaml",
+            "applications: []\napplicationSets: []\n",
+        );
+        for chart in ["grafana", "monitoring"] {
+            write(
+                root,
+                &format!("{chart}/Chart.yaml"),
+                &format!("apiVersion: v2\nname: {chart}\nversion: 0.1.0\n"),
+            );
+            write(
+                root,
+                &format!("{chart}/templates/configmap.yaml"),
+                "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: demo\n",
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn path_filters_normalize_in_root_parent_components() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        helm_fixture(directory.path());
+        let runner = Arc::new(FakeCommandRunner::new());
+        let outcome = run(
+            &CheckOptions {
+                root: directory.path().to_path_buf(),
+                stages: vec![Stage::Helm],
+                filters: StageFilters {
+                    paths: vec![std::path::PathBuf::from("monitoring/../grafana")],
+                    apps: Vec::new(),
+                },
+            },
+            runner,
+            &AvailableTools,
+        )
+        .await;
+        assert!(!outcome.report.has_findings(), "{}", outcome.render());
+        assert_eq!(outcome.report.checks, 1);
+        assert_eq!(outcome.rendered.len(), 1);
+        assert_eq!(outcome.rendered[0].subject, "chart grafana (default)");
+    }
+
+    #[tokio::test]
+    async fn unmatched_and_invalid_path_filters_are_findings_with_checks() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        helm_fixture(directory.path());
+        let runner = Arc::new(FakeCommandRunner::new());
+        let unmatched = run(
+            &CheckOptions {
+                root: directory.path().to_path_buf(),
+                stages: vec![Stage::Helm],
+                filters: StageFilters {
+                    paths: vec![std::path::PathBuf::from("nonexistent-dir")],
+                    apps: Vec::new(),
+                },
+            },
+            runner.clone(),
+            &AvailableTools,
+        )
+        .await;
+        assert_eq!(unmatched.exit_code(), 1);
+        assert_eq!(unmatched.report.checks, 1);
+        assert_eq!(unmatched.report.findings.len(), 1);
+        assert_eq!(
+            unmatched.report.findings[0].subject.as_deref(),
+            Some("--path nonexistent-dir")
+        );
+        assert!(
+            unmatched.report.findings[0]
+                .message
+                .contains("no Helm targets match --path nonexistent-dir")
+        );
+        assert!(
+            unmatched
+                .render()
+                .contains("Found 1 issue(s) across 1 check(s).")
+        );
+
+        let invalid = run(
+            &CheckOptions {
+                root: directory.path().to_path_buf(),
+                stages: vec![Stage::Helm],
+                filters: StageFilters {
+                    paths: vec![std::path::PathBuf::from("../../etc")],
+                    apps: Vec::new(),
+                },
+            },
+            runner,
+            &AvailableTools,
+        )
+        .await;
+        assert_eq!(invalid.exit_code(), 1);
+        assert_eq!(invalid.report.checks, 1);
+        assert_eq!(invalid.report.findings.len(), 1);
+        assert!(
+            invalid.report.findings[0]
+                .message
+                .contains("path filter escapes the repository root")
+        );
+    }
+
+    #[tokio::test]
+    async fn yaml_stage_ignores_valid_path_filters_but_rejects_invalid_ones() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        write(directory.path(), "values.yaml", "a: 1\n");
+        let runner = Arc::new(FakeCommandRunner::new());
+        let ignored = run(
+            &CheckOptions {
+                root: directory.path().to_path_buf(),
+                stages: vec![Stage::Yaml],
+                filters: StageFilters {
+                    paths: vec![std::path::PathBuf::from("nonexistent-dir")],
+                    apps: Vec::new(),
+                },
+            },
+            runner.clone(),
+            &AvailableTools,
+        )
+        .await;
+        assert!(!ignored.report.has_findings(), "{}", ignored.render());
+        assert_eq!(ignored.exit_code(), 0);
+        assert_eq!(ignored.report.checks, 1);
+
+        let invalid = run(
+            &CheckOptions {
+                root: directory.path().to_path_buf(),
+                stages: vec![Stage::Yaml],
+                filters: StageFilters {
+                    paths: vec![std::path::PathBuf::from("/absolute/path")],
+                    apps: Vec::new(),
+                },
+            },
+            runner,
+            &AvailableTools,
+        )
+        .await;
+        assert_eq!(invalid.exit_code(), 1);
+        assert_eq!(invalid.report.checks, 2);
+        assert_eq!(invalid.report.findings.len(), 1);
+        assert!(
+            invalid.report.findings[0]
+                .message
+                .contains("path filter must be relative")
+        );
+    }
+
+    #[tokio::test]
+    async fn shares_kubeconform_schema_cache_between_kustomize_and_helm() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        helm_fixture(directory.path());
+        write(
+            directory.path(),
+            "kustomized/kustomization.yaml",
+            "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: []\n",
+        );
+        let runner = Arc::new(FakeCommandRunner::new());
+        let outcome = run(
+            &CheckOptions {
+                root: directory.path().to_path_buf(),
+                stages: vec![Stage::Kustomize, Stage::Helm],
+                filters: StageFilters::default(),
+            },
+            runner.clone(),
+            &AvailableTools,
+        )
+        .await;
+        assert!(!outcome.report.has_findings(), "{}", outcome.render());
+        let kubeconform_calls: Vec<_> = runner
+            .calls()
+            .into_iter()
+            .filter(|call| call.program == "kubeconform")
+            .collect();
+        assert!(kubeconform_calls.len() >= 2);
+        let caches: std::collections::BTreeSet<String> = kubeconform_calls
+            .iter()
+            .map(|call| {
+                let index = call
+                    .args
+                    .iter()
+                    .position(|arg| arg == "-cache")
+                    .expect("cache flag");
+                call.args[index + 1].clone()
+            })
+            .collect();
+        assert_eq!(caches.len(), 1, "cache not shared: {caches:?}");
     }
 
     #[test]

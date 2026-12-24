@@ -4,10 +4,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use astrarium_test_support::FakeCommandRunner;
+use astrarium_toolchain::command::RealCommandRunner;
 
 use repo_check::check::{CheckOptions, Stage, StageFilters, run};
 use repo_check::helm::Profile;
-use repo_check::tools::AvailableTools;
+use repo_check::tools::{AvailableTools, WhichToolProbe};
 
 fn write(root: &Path, relative: &str, contents: &str) {
     let path = root.join(relative);
@@ -102,5 +103,54 @@ applications:
             .calls()
             .iter()
             .any(|call| call.program == "kubeconform")
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires helm/kubeconform and network access; run explicitly"]
+async fn real_stalwart_upgrade_from_baseline_has_no_probe_jobs() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    if !root.join("apps/values.yaml").is_file() {
+        return;
+    }
+    let outcome = run(
+        &CheckOptions {
+            root,
+            stages: vec![Stage::Helm],
+            filters: StageFilters {
+                paths: Vec::new(),
+                apps: vec!["stalwart".to_owned()],
+            },
+        },
+        Arc::new(RealCommandRunner),
+        &WhichToolProbe,
+    )
+    .await;
+    assert!(!outcome.report.has_findings(), "{}", outcome.render());
+    let kind = outcome
+        .rendered
+        .iter()
+        .find(|unit| unit.subject == "app stalwart (kind)")
+        .expect("stalwart kind render");
+    let baseline = outcome
+        .rendered
+        .iter()
+        .find(|unit| unit.subject == "app stalwart (upgrade-from)")
+        .expect("stalwart upgrade-from render");
+    let kind_documents =
+        astrarium_suite::split_kubernetes_documents(&kind.raw_yaml).expect("kind documents");
+    assert!(kind_documents.iter().any(|document| {
+        document["kind"] == "Job"
+            && document["metadata"]["labels"]["app.kubernetes.io/component"] == "e2e-probe"
+    }));
+    let baseline_documents = astrarium_suite::split_kubernetes_documents(&baseline.raw_yaml)
+        .expect("baseline documents");
+    let baseline_jobs: Vec<_> = baseline_documents
+        .iter()
+        .filter(|document| document["kind"] == "Job")
+        .collect();
+    assert!(
+        baseline_jobs.is_empty(),
+        "upgrade-from baseline must disable e2e probes: {baseline_jobs:?}"
     );
 }

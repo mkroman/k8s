@@ -8,13 +8,21 @@ use std::path::Path;
 use std::time::Duration;
 
 use astrarium_render::RenderError;
-use astrarium_toolchain::command::{CommandError, CommandSpec};
+use astrarium_toolchain::command::{CommandError, CommandRunner, CommandSpec};
+use futures::stream::{self, StreamExt};
 
-use crate::report::Finding;
+use crate::report::{Finding, Report};
 use crate::tools::ToolProbe;
 
 /// Timeout for one `kubeconform` validation run.
 const KUBECONFORM_TIMEOUT: Duration = Duration::from_secs(300);
+/// Maximum number of rendered output files in one `kubeconform` invocation.
+const KUBECONFORM_BATCH_FILES: usize = 8;
+/// Maximum total size of rendered output files in one `kubeconform`
+/// invocation.
+const KUBECONFORM_BATCH_BYTES: u64 = 256 * 1024;
+/// Maximum number of concurrent `kubeconform` batches.
+const KUBECONFORM_CONCURRENCY: usize = 4;
 
 /// Returns one finding for each missing required tool, deduplicated by name.
 #[must_use]
@@ -53,17 +61,81 @@ pub(crate) fn native_spec(program: &str, timeout: Duration) -> CommandSpec {
     spec
 }
 
-/// Builds the shared `kubeconform` validation command for a directory.
+/// Builds one batched `kubeconform` validation command for rendered files.
+///
+/// The command runs with `directory` as its working directory and shares
+/// `cache` with other `kubeconform` invocations so schemas are not downloaded
+/// repeatedly. `-summary` is intentionally omitted so each failed batch keeps
+/// its diagnostics within the toolchain's bounded error output.
 #[must_use]
-pub(crate) fn kubeconform_spec(directory: &Path) -> CommandSpec {
+pub(crate) fn kubeconform_spec(directory: &Path, cache: &Path, files: &[String]) -> CommandSpec {
     let mut spec = native_spec("kubeconform", KUBECONFORM_TIMEOUT);
     spec.args = vec![
         "-strict".to_owned(),
         "-ignore-missing-schemas".to_owned(),
-        "-summary".to_owned(),
-        directory.display().to_string(),
+        "-cache".to_owned(),
+        cache.display().to_string(),
     ];
+    spec.args.extend(files.iter().cloned());
+    spec.cwd = Some(directory.to_path_buf());
     spec
+}
+
+/// Splits rendered files into deterministic batches bounded by file count and
+/// total size.
+fn kubeconform_batches(directory: &Path, mappings: &BTreeMap<String, String>) -> Vec<Vec<String>> {
+    let mut batches = Vec::new();
+    let mut current = Vec::new();
+    let mut current_bytes = 0_u64;
+    for filename in mappings.keys() {
+        let size = std::fs::metadata(directory.join(filename)).map_or(0, |metadata| metadata.len());
+        if !current.is_empty()
+            && (current.len() >= KUBECONFORM_BATCH_FILES
+                || current_bytes.saturating_add(size) > KUBECONFORM_BATCH_BYTES)
+        {
+            batches.push(std::mem::take(&mut current));
+            current_bytes = 0;
+        }
+        current.push(filename.clone());
+        current_bytes = current_bytes.saturating_add(size);
+    }
+    if !current.is_empty() {
+        batches.push(current);
+    }
+    batches
+}
+
+/// Validates rendered output files in bounded batches, collecting every
+/// batch's failure with temporary filenames translated to subjects.
+pub(crate) async fn run_kubeconform_batches(
+    runner: &dyn CommandRunner,
+    stage: &'static str,
+    directory: &Path,
+    mappings: &BTreeMap<String, String>,
+    cache: &Path,
+    report: &mut Report,
+) {
+    if mappings.is_empty() {
+        return;
+    }
+    let batches = kubeconform_batches(directory, mappings);
+    let outcomes = stream::iter(batches.into_iter().enumerate())
+        .map(|(index, files)| async move {
+            let spec = kubeconform_spec(directory, cache, &files);
+            let result = runner.run(spec).await;
+            (index, result)
+        })
+        .buffer_unordered(KUBECONFORM_CONCURRENCY)
+        .collect::<Vec<_>>()
+        .await;
+    let mut outcomes = outcomes;
+    outcomes.sort_by_key(|(index, _)| *index);
+    for (_, result) in outcomes {
+        if let Err(error) = result {
+            let message = kubeconform_failure(&error, directory, mappings);
+            report.add(Finding::new(stage, message).with_subject("kubeconform"));
+        }
+    }
 }
 
 /// Returns whether a command failed because its executable was not found.
@@ -175,9 +247,15 @@ mod tests {
 
     use astrarium_toolchain::command::CommandError;
 
+    use std::sync::Arc;
+
+    use astrarium_test_support::FakeCommandRunner;
+
     use super::{
-        is_missing_program, kubeconform_failure, native_spec, preflight, translate_output,
+        is_missing_program, kubeconform_batches, kubeconform_failure, kubeconform_spec,
+        native_spec, preflight, run_kubeconform_batches, translate_output,
     };
+    use crate::report::Report;
     use crate::tools::MissingTools;
 
     #[test]
@@ -240,5 +318,146 @@ mod tests {
             translated,
             "app a (prod) - ConfigMap a is invalid\napp b (prod) - Service b is invalid"
         );
+    }
+
+    #[test]
+    fn kubeconform_spec_uses_cache_working_directory_and_no_summary() {
+        let spec = kubeconform_spec(
+            Path::new("/tmp/rendered"),
+            Path::new("/tmp/cache"),
+            &["000-a.yaml".to_owned()],
+        );
+        assert_eq!(
+            spec.args,
+            [
+                "-strict",
+                "-ignore-missing-schemas",
+                "-cache",
+                "/tmp/cache",
+                "000-a.yaml"
+            ]
+        );
+        assert_eq!(spec.cwd.as_deref(), Some(Path::new("/tmp/rendered")));
+        assert!(spec.timeout.is_some());
+    }
+
+    #[test]
+    fn kubeconform_batches_bound_file_count_and_size() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let mut mappings = BTreeMap::new();
+        for index in 0..10 {
+            let filename = format!("{index:03}.yaml");
+            std::fs::write(directory.path().join(&filename), "apiVersion: v1\n")
+                .expect("rendered file");
+            mappings.insert(filename, format!("subject {index}"));
+        }
+        let batches = kubeconform_batches(directory.path(), &mappings);
+        assert_eq!(batches.iter().map(Vec::len).collect::<Vec<_>>(), vec![8, 2]);
+        assert_eq!(batches[0][0], "000.yaml");
+        assert_eq!(batches[1][1], "009.yaml");
+
+        std::fs::write(directory.path().join("000.yaml"), "x".repeat(300 * 1024))
+            .expect("large file");
+        let batches = kubeconform_batches(directory.path(), &mappings);
+        assert_eq!(batches[0], vec!["000.yaml"]);
+    }
+
+    fn failure_status() -> std::process::ExitStatus {
+        std::process::Command::new("sh")
+            .args(["-c", "exit 1"])
+            .status()
+            .expect("failure status")
+    }
+
+    #[tokio::test]
+    async fn kubeconform_batch_failures_report_all_subjects() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let cache = tempfile::tempdir().expect("cache");
+        let runner = Arc::new(FakeCommandRunner::new());
+        let mut mappings = BTreeMap::new();
+        for index in 0..10 {
+            let filename = format!("{index:03}.yaml");
+            std::fs::write(directory.path().join(&filename), "apiVersion: v1\n")
+                .expect("rendered file");
+            mappings.insert(filename, format!("app {index}"));
+        }
+        // Match each batch by a filename unique to it; all batches run with
+        // the shared cache and report their own invalid files.
+        runner.push_error_for(
+            "000.yaml",
+            CommandError::Failed {
+                command: "kubeconform".to_owned(),
+                status: failure_status(),
+                stdout: "000.yaml - ConfigMap a is invalid\n".to_owned(),
+                stderr: String::new(),
+            },
+        );
+        runner.push_error_for(
+            "008.yaml",
+            CommandError::Failed {
+                command: "kubeconform".to_owned(),
+                status: failure_status(),
+                stdout: "009.yaml - Service j is invalid\n".to_owned(),
+                stderr: String::new(),
+            },
+        );
+        let mut report = Report::new();
+        run_kubeconform_batches(
+            runner.as_ref(),
+            "helm",
+            directory.path(),
+            &mappings,
+            cache.path(),
+            &mut report,
+        )
+        .await;
+        assert_eq!(report.checks, 0);
+        assert_eq!(report.findings.len(), 2, "{:?}", report.findings);
+        let messages: Vec<&str> = report
+            .findings
+            .iter()
+            .map(|finding| finding.message.as_str())
+            .collect();
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.contains("app 0 - ConfigMap a is invalid"))
+        );
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.contains("app 9 - Service j is invalid"))
+        );
+        assert!(
+            !report
+                .findings
+                .iter()
+                .any(|finding| finding.message.contains(".yaml"))
+        );
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|call| {
+            call.args.iter().any(|arg| arg == "-cache")
+                && call
+                    .args
+                    .iter()
+                    .any(|arg| arg == &cache.path().display().to_string())
+                && !call.args.iter().any(|arg| arg == "-summary")
+        }));
+        let mut names: Vec<String> = calls
+            .iter()
+            .flat_map(|call| {
+                call.args
+                    .iter()
+                    .filter(|arg| {
+                        Path::new(arg)
+                            .extension()
+                            .is_some_and(|extension| extension.eq_ignore_ascii_case("yaml"))
+                    })
+                    .cloned()
+            })
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 10);
     }
 }

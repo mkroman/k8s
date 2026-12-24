@@ -274,23 +274,48 @@ impl Catalog {
     /// Returns [`CatalogError`] when the catalogue fails validation or a path
     /// is invalid.
     pub fn expand(&self) -> Result<Vec<CatalogEntry>, CatalogError> {
+        let (entries, errors) = self.expand_collecting()?;
+        if let Some(error) = errors.into_iter().next() {
+            return Err(error);
+        }
+        Ok(entries)
+    }
+
+    /// Expands the catalogue while keeping valid entries alongside per-entry
+    /// errors.
+    ///
+    /// Duplicate project names are fatal because the project index would be
+    /// ambiguous. Errors in individual applications or application set
+    /// elements (missing or unknown projects, invalid namespaces or paths and
+    /// duplicate application names) are returned in input order while other
+    /// valid entries are preserved.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CatalogError`] when the catalogue has duplicate project
+    /// names.
+    pub(crate) fn expand_collecting(
+        &self,
+    ) -> Result<(Vec<CatalogEntry>, Vec<CatalogError>), CatalogError> {
         let projects = index_projects(&self.projects)?;
         let mut seen_names = BTreeSet::new();
         let mut entries = Vec::with_capacity(self.applications.len() + self.application_sets.len());
+        let mut errors = Vec::new();
         for application in &self.applications {
-            entries.push(expand_application(application, &projects, &mut seen_names)?);
+            match expand_application(application, &projects, &mut seen_names) {
+                Ok(entry) => entries.push(entry),
+                Err(error) => errors.push(error),
+            }
         }
         for application_set in &self.application_sets {
             for element in &application_set.elements {
-                entries.push(expand_element(
-                    application_set,
-                    element,
-                    &projects,
-                    &mut seen_names,
-                )?);
+                match expand_element(application_set, element, &projects, &mut seen_names) {
+                    Ok(entry) => entries.push(entry),
+                    Err(error) => errors.push(error),
+                }
             }
         }
-        Ok(entries)
+        Ok((entries, errors))
     }
 }
 
@@ -610,6 +635,52 @@ applicationSets:
 ";
         let error = parse(fixture).expect_err("duplicate name");
         assert!(matches!(error, CatalogError::DuplicateApplication { name } if name == "shared"));
+    }
+
+    #[test]
+    fn collects_valid_entries_alongside_per_entry_errors() {
+        let fixture = r"
+projects:
+  - name: proj
+    destinations:
+      - namespace: ns
+applications:
+  - name: unknown-project
+    project: missing
+    destination:
+      namespace: ns
+    source:
+      path: bad
+  - name: good
+    project: proj
+    source:
+      path: good
+  - name: bad-path
+    project: proj
+    source:
+      path: ../escape
+  - name: good
+    project: proj
+    source:
+      path: duplicate
+";
+        let catalog: Catalog = yaml_serde::from_str(fixture).expect("catalogue");
+        let (entries, errors) = catalog.expand_collecting().expect("collecting expansion");
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["good"]
+        );
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        assert!(matches!(errors[0], CatalogError::UnknownProject { .. }));
+        assert!(matches!(errors[1], CatalogError::InvalidPath { .. }));
+        assert!(matches!(
+            errors[2],
+            CatalogError::DuplicateApplication { .. }
+        ));
+        assert!(catalog.expand().is_err());
     }
 
     #[test]

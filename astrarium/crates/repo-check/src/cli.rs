@@ -60,7 +60,7 @@ pub struct CheckArgs {
         value_name = "STAGE"
     )]
     pub only: Vec<OnlyStage>,
-    /// Restrict discovered charts and Kustomizations to paths under PATH.
+    /// Restrict Helm charts/catalogue sources and Kustomize builds to paths under PATH (does not apply to yaml).
     #[arg(long = "path", value_name = "PATH", action = clap::ArgAction::Append)]
     pub paths: Vec<PathBuf>,
     /// Restrict catalogue application renders to NAME.
@@ -148,7 +148,7 @@ impl SchemaModeArgs {
 
 #[cfg(test)]
 mod tests {
-    use clap::Parser as _;
+    use clap::{CommandFactory as _, Parser as _};
 
     use super::{Cli, Command, OnlyStage, SchemaCommand, selected_stages};
     use crate::check::Stage;
@@ -200,6 +200,19 @@ mod tests {
             selected_stages(&[OnlyStage::All, OnlyStage::Helm]),
             Stage::ALL.to_vec()
         );
+    }
+
+    #[test]
+    fn help_documents_path_filter_scope() {
+        let mut command = Cli::command();
+        let help = command
+            .find_subcommand_mut("check")
+            .expect("check subcommand")
+            .render_long_help()
+            .to_string();
+        let compact = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(compact.contains("does not apply to yaml"), "{help}");
+        assert!(compact.contains("--path <PATH>"), "{help}");
     }
 
     #[test]

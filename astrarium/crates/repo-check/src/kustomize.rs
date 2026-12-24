@@ -1,6 +1,6 @@
 //! Kustomize build and `kubeconform` validation stage.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,7 +10,7 @@ use futures::stream::{self, StreamExt};
 use tempfile::Builder;
 
 use crate::check::StageFilters;
-use crate::command::{describe_command_error, kubeconform_failure, kubeconform_spec, preflight};
+use crate::command::{describe_command_error, preflight, run_kubeconform_batches};
 use crate::report::{Finding, Report};
 use crate::tools::ToolProbe;
 use crate::worktree;
@@ -69,6 +69,12 @@ pub fn discover_kustomizations(
     Ok(kustomizations)
 }
 
+/// The Kustomize stage result, including which path filters matched targets.
+pub(crate) struct KustomizeStageResult {
+    pub(crate) report: Report,
+    pub(crate) matched_path_filters: BTreeSet<usize>,
+}
+
 /// Runs the Kustomize build and `kubeconform` stage against `root`.
 pub async fn run(
     root: &Path,
@@ -76,24 +82,53 @@ pub async fn run(
     runner: Arc<dyn CommandRunner>,
     probe: &dyn ToolProbe,
 ) -> Report {
+    run_stage(root, filters, runner, probe, None).await.report
+}
+
+/// Runs the Kustomize stage, optionally using a shared `kubeconform` schema
+/// cache directory.
+pub(crate) async fn run_stage(
+    root: &Path,
+    filters: &StageFilters,
+    runner: Arc<dyn CommandRunner>,
+    probe: &dyn ToolProbe,
+    cache: Option<&Path>,
+) -> KustomizeStageResult {
     let mut report = Report::default();
     let kustomizations = match discover_kustomizations(root, filters) {
         Ok(kustomizations) => kustomizations,
         Err(error) => {
             report.checks = 1;
             report.add(Finding::new(STAGE, error.to_string()));
-            return report;
+            return KustomizeStageResult {
+                report,
+                matched_path_filters: BTreeSet::new(),
+            };
         }
     };
+    let matched_path_filters = worktree::matching_filter_indexes(
+        root,
+        &kustomizations
+            .iter()
+            .map(|kustomization| kustomization.directory.clone())
+            .collect::<Vec<_>>(),
+        &filters.paths,
+    );
     if kustomizations.is_empty() {
-        return report;
+        return KustomizeStageResult {
+            report,
+            matched_path_filters,
+        };
     }
     let missing = preflight(probe, STAGE, &["kustomize", "kubeconform"]);
     if !missing.is_empty() {
         for finding in missing {
             report.add(finding);
         }
-        return report;
+        return KustomizeStageResult {
+            report,
+            matched_path_filters,
+        };
     }
     let temporary = match Builder::new().prefix("repo-check-kustomize-").tempdir() {
         Ok(temporary) => temporary,
@@ -103,14 +138,39 @@ pub async fn run(
                 STAGE,
                 format!("failed to create temporary directory: {error}"),
             ));
-            return report;
+            return KustomizeStageResult {
+                report,
+                matched_path_filters,
+            };
         }
     };
     report.checks = kustomizations.len();
+    let outcomes = build_kustomizations(root, kustomizations, &runner).await;
+    let mappings = record_build_outcomes(outcomes, temporary.path(), &mut report);
 
+    validate_rendered_outputs(
+        runner.as_ref(),
+        temporary.path(),
+        &mappings,
+        cache,
+        &mut report,
+    )
+    .await;
+    report.sort_findings();
+    KustomizeStageResult {
+        report,
+        matched_path_filters,
+    }
+}
+
+async fn build_kustomizations(
+    root: &Path,
+    kustomizations: Vec<Kustomization>,
+    runner: &Arc<dyn CommandRunner>,
+) -> Vec<BuildOutcome> {
     let outcomes = stream::iter(kustomizations.into_iter().enumerate())
         .map(|(index, kustomization)| {
-            let runner = Arc::clone(&runner);
+            let runner = Arc::clone(runner);
             let root = root.to_path_buf();
             async move {
                 let spec = CommandSpec::new(Tool::Kustomize)
@@ -131,14 +191,21 @@ pub async fn run(
         .await;
     let mut outcomes = outcomes;
     outcomes.sort_by_key(|outcome| outcome.index);
+    outcomes
+}
 
+fn record_build_outcomes(
+    outcomes: Vec<BuildOutcome>,
+    rendered_dir: &Path,
+    report: &mut Report,
+) -> BTreeMap<String, String> {
     let mut mappings = BTreeMap::new();
     for outcome in outcomes {
         let display = display_directory(&outcome.kustomization.directory);
         match outcome.result {
             Ok(output) => {
                 let filename = format!("kustomize-{:03}.yaml", outcome.index);
-                let path = temporary.path().join(&filename);
+                let path = rendered_dir.join(&filename);
                 if let Err(error) = std::fs::write(&path, output.stdout.as_bytes()) {
                     report.add(
                         Finding::new(
@@ -162,16 +229,42 @@ pub async fn run(
             }
         }
     }
+    mappings
+}
 
-    if !mappings.is_empty() {
-        let spec = kubeconform_spec(temporary.path());
-        if let Err(error) = runner.run(spec).await {
-            let message = kubeconform_failure(&error, temporary.path(), &mappings);
-            report.add(Finding::new(STAGE, message).with_subject("kubeconform"));
-        }
+async fn validate_rendered_outputs(
+    runner: &dyn CommandRunner,
+    rendered_dir: &Path,
+    mappings: &BTreeMap<String, String>,
+    cache: Option<&Path>,
+    report: &mut Report,
+) {
+    if mappings.is_empty() {
+        return;
     }
-    report.sort_findings();
-    report
+    let local_cache;
+    let cache_dir = if let Some(cache) = cache {
+        cache
+    } else {
+        local_cache = match Builder::new()
+            .prefix("repo-check-kubeconform-cache-")
+            .tempdir()
+        {
+            Ok(cache) => cache,
+            Err(error) => {
+                report.add(
+                    Finding::new(
+                        STAGE,
+                        format!("failed to create kubeconform cache directory: {error}"),
+                    )
+                    .with_subject("kubeconform"),
+                );
+                return;
+            }
+        };
+        local_cache.path()
+    };
+    run_kubeconform_batches(runner, STAGE, rendered_dir, mappings, cache_dir, report).await;
 }
 
 fn display_directory(directory: &Path) -> String {
@@ -261,11 +354,24 @@ mod tests {
         assert_eq!(kubeconform.tool(), None);
         assert_eq!(
             &kubeconform.args[..3],
-            ["-strict", "-ignore-missing-schemas", "-summary"]
+            ["-strict", "-ignore-missing-schemas", "-cache"]
         );
+        assert_ne!(kubeconform.args[3], "");
+        assert!(!kubeconform.args.iter().any(|arg| arg == "-summary"));
+        assert!(
+            kubeconform
+                .args
+                .iter()
+                .any(|arg| arg == "kustomize-000.yaml")
+        );
+        assert!(
+            kubeconform
+                .args
+                .iter()
+                .any(|arg| arg == "kustomize-001.yaml")
+        );
+        assert!(kubeconform.cwd.is_some());
         assert!(kubeconform.timeout.is_some());
-        let temporary = Path::new(&kubeconform.args[3]);
-        assert!(!temporary.as_os_str().is_empty());
     }
 
     #[tokio::test]
@@ -277,12 +383,11 @@ mod tests {
         runner.push_output_for("alpha", "");
         runner.push_output_for("beta", "");
         runner.push_error_for(
-            "-summary",
+            "kustomize-000.yaml",
             CommandError::Failed {
                 command: "kubeconform".to_owned(),
                 status: failure_status(),
-                stdout: "kustomize-001.yaml - Service b is invalid\nSummary: 1 invalid\n"
-                    .to_owned(),
+                stdout: "kustomize-001.yaml - Service b is invalid\n".to_owned(),
                 stderr: String::new(),
             },
         );
@@ -318,7 +423,7 @@ mod tests {
             },
         );
         runner.push_error_for(
-            "-summary",
+            "kustomize-000.yaml",
             CommandError::Failed {
                 command: "kubeconform".to_owned(),
                 status: failure_status(),
@@ -401,6 +506,64 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn reports_invalid_outputs_from_every_kubeconform_batch() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        for index in 0..10 {
+            write_kustomization(directory.path(), &format!("app-{index:02}"));
+        }
+        let runner = Arc::new(FakeCommandRunner::new());
+        runner.push_error_for(
+            "kustomize-000.yaml",
+            CommandError::Failed {
+                command: "kubeconform".to_owned(),
+                status: failure_status(),
+                stdout: "kustomize-000.yaml - ConfigMap a is invalid\n".to_owned(),
+                stderr: String::new(),
+            },
+        );
+        runner.push_error_for(
+            "kustomize-008.yaml",
+            CommandError::Failed {
+                command: "kubeconform".to_owned(),
+                status: failure_status(),
+                stdout: "kustomize-009.yaml - Service j is invalid\n".to_owned(),
+                stderr: String::new(),
+            },
+        );
+        let report = run(
+            directory.path(),
+            &StageFilters::default(),
+            runner.clone(),
+            &AvailableTools,
+        )
+        .await;
+        assert_eq!(report.checks, 10);
+        assert_eq!(report.findings.len(), 2, "{report}");
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| { finding.message.contains("app-00 - ConfigMap a is invalid") })
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| { finding.message.contains("app-09 - Service j is invalid") })
+        );
+        let kubeconform_calls: Vec<_> = runner
+            .calls()
+            .into_iter()
+            .filter(|call| call.program == "kubeconform")
+            .collect();
+        assert_eq!(kubeconform_calls.len(), 2);
+        for call in &kubeconform_calls {
+            assert!(call.args.iter().any(|arg| arg == "-cache"));
+            assert!(!call.args.iter().any(|arg| arg == "-summary"));
+        }
     }
 
     #[tokio::test]

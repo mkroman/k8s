@@ -1,17 +1,22 @@
 //! Helm chart and catalogue profile rendering stage.
 //!
-//! Chart-local e2e metadata is validated for all worktree `**/tests/e2e.yaml`
-//! files (including dormant files) and attached to catalogue entries before
-//! Helm profiles are planned. Kustomize catalogue entries remain explicitly
-//! skipped by this stage and validated by the `kustomize` stage; their local
-//! e2e metadata is still validated for follow-up profile policies.
+//! Repository chart discovery excludes `charts/` and `templates/` components so
+//! unpacked dependency subcharts are not linted standalone. Chart-local e2e
+//! metadata is validated for all worktree `**/tests/e2e.yaml` files (including
+//! dormant files) and attached to catalogue entries before Helm profiles are
+//! planned; per-entry catalogue errors are reported without discarding valid
+//! entries. `upgrade-from` renders disable e2e probes last like Astrarium's
+//! rollout baseline and reject no-op `from_values` overlays. Kustomize
+//! catalogue entries remain explicitly skipped by this stage and validated by
+//! the `kustomize` stage; their local e2e metadata is still validated for
+//! follow-up profile policies.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use astrarium_render::{HelmHome, PreparedChart, TemplateRenderer, TemplateRequest};
+use astrarium_render::{HelmHome, PreparedChart, TemplateRenderer, TemplateRequest, merged_values};
 use astrarium_suite::manifest::CatalogUpgrade;
 use astrarium_toolchain::command::CommandRunner;
 use futures::stream::{self, StreamExt};
@@ -20,7 +25,7 @@ use tracing::debug;
 
 use crate::catalog::{Catalog, CatalogEntry, load_local_e2e_metadata};
 use crate::check::StageFilters;
-use crate::command::{describe_render_error, kubeconform_failure, kubeconform_spec, preflight};
+use crate::command::{describe_render_error, preflight, run_kubeconform_batches};
 use crate::config::RepoConfig;
 use crate::report::{Finding, Report};
 use crate::tools::ToolProbe;
@@ -100,6 +105,9 @@ pub struct HelmStageResult {
     pub rendered: Vec<RenderedUnit>,
     /// Kustomize catalogue entries skipped by this stage.
     pub skipped_kustomize: Vec<String>,
+    /// Indexes into `StageFilters::paths` that matched at least one chart or
+    /// catalogue source.
+    pub(crate) matched_path_filters: BTreeSet<usize>,
 }
 
 struct Job {
@@ -131,6 +139,7 @@ struct StagePlan {
     kind_available: bool,
     planned_checks: usize,
     has_helm_targets: bool,
+    matched_path_filters: BTreeSet<usize>,
 }
 
 fn plan_stage(
@@ -140,16 +149,14 @@ fn plan_stage(
     config: &RepoConfig,
     report: &mut Report,
 ) -> StagePlan {
-    let (mut entries, catalogue_failed) = match load_catalogue_entries(root, config, report) {
-        Ok(entries) => (entries, false),
-        Err(()) => (Vec::new(), true),
-    };
+    let (mut entries, catalogue_checks, catalogue_fatal) =
+        load_catalogue_entries(root, config, report);
     let e2e_findings = load_local_e2e_metadata(root, &config.catalog.e2e_file, &mut entries);
     let e2e_checks = e2e_findings.len();
     for finding in e2e_findings {
         report.add(finding);
     }
-    let unknown_app_filters = if catalogue_failed {
+    let unknown_app_filters = if catalogue_fatal {
         0
     } else {
         validate_app_filters(&entries, filters, report)
@@ -169,13 +176,16 @@ fn plan_stage(
             .with_path(config.catalog.common_values.clone()),
         );
     }
+    let mut candidates = chart_dirs.to_vec();
+    candidates.extend(entries.iter().map(|entry| entry.source.clone()));
+    let matched_path_filters = worktree::matching_filter_indexes(root, &candidates, &filters.paths);
     let planned_checks = planned_checks(
         root,
         filters,
         chart_dirs,
         &entries,
         kind_available,
-        catalogue_failed,
+        catalogue_checks,
         common_missing_finding,
     ) + unknown_app_filters
         + e2e_checks;
@@ -185,6 +195,7 @@ fn plan_stage(
         entries,
         common_values,
         kind_available,
+        matched_path_filters,
     }
 }
 
@@ -194,6 +205,18 @@ pub async fn run(
     filters: &StageFilters,
     runner: Arc<dyn CommandRunner>,
     probe: &dyn ToolProbe,
+) -> HelmStageResult {
+    run_with_cache(root, filters, runner, probe, None).await
+}
+
+/// Runs the Helm stage, optionally using a shared `kubeconform` schema cache
+/// directory.
+pub(crate) async fn run_with_cache(
+    root: &Path,
+    filters: &StageFilters,
+    runner: Arc<dyn CommandRunner>,
+    probe: &dyn ToolProbe,
+    cache: Option<&Path>,
 ) -> HelmStageResult {
     let mut result = HelmStageResult::default();
     let config = match RepoConfig::load(root) {
@@ -217,6 +240,7 @@ pub async fn run(
         }
     };
     let plan = plan_stage(root, filters, &chart_dirs, &config, &mut result.report);
+    result.matched_path_filters = plan.matched_path_filters.clone();
     if plan.has_helm_targets {
         let missing = preflight(probe, STAGE, &[config.render.helm.as_str(), "kubeconform"]);
         if !missing.is_empty() {
@@ -274,7 +298,7 @@ pub async fn run(
         job.index = index;
     }
     if !jobs.is_empty() {
-        render_jobs(&renderer, runner.as_ref(), jobs, &mut result).await;
+        render_jobs(&renderer, runner.as_ref(), jobs, cache, &mut result).await;
     }
     result.report.sort_findings();
     result
@@ -284,6 +308,7 @@ async fn render_jobs(
     renderer: &Arc<TemplateRenderer>,
     runner: &dyn CommandRunner,
     jobs: Vec<Job>,
+    cache: Option<&Path>,
     result: &mut HelmStageResult,
 ) {
     let temporary = match Builder::new().prefix("repo-check-helm-").tempdir() {
@@ -306,7 +331,7 @@ async fn render_jobs(
     }
     let outcomes = execute_jobs(renderer, jobs).await;
     let mappings = record_outcomes(outcomes, &rendered_dir, result);
-    run_kubeconform(runner, &rendered_dir, &mappings, &mut result.report).await;
+    run_kubeconform(runner, &rendered_dir, &mappings, cache, &mut result.report).await;
 }
 
 async fn execute_jobs(renderer: &Arc<TemplateRenderer>, jobs: Vec<Job>) -> Vec<JobOutcome> {
@@ -374,16 +399,35 @@ async fn run_kubeconform(
     runner: &dyn CommandRunner,
     rendered_dir: &Path,
     mappings: &BTreeMap<String, String>,
+    cache: Option<&Path>,
     report: &mut Report,
 ) {
     if mappings.is_empty() {
         return;
     }
-    let spec = kubeconform_spec(rendered_dir);
-    if let Err(error) = runner.run(spec).await {
-        let message = kubeconform_failure(&error, rendered_dir, mappings);
-        report.add(Finding::new(STAGE, message).with_subject("kubeconform"));
-    }
+    let local_cache;
+    let cache_dir = if let Some(cache) = cache {
+        cache
+    } else {
+        local_cache = match Builder::new()
+            .prefix("repo-check-kubeconform-cache-")
+            .tempdir()
+        {
+            Ok(cache) => cache,
+            Err(error) => {
+                report.add(
+                    Finding::new(
+                        STAGE,
+                        format!("failed to create kubeconform cache directory: {error}"),
+                    )
+                    .with_subject("kubeconform"),
+                );
+                return;
+            }
+        };
+        local_cache.path()
+    };
+    run_kubeconform_batches(runner, STAGE, rendered_dir, mappings, cache_dir, report).await;
 }
 
 fn discover_chart_directories(
@@ -396,6 +440,11 @@ fn discover_chart_directories(
         .filter(|path| {
             path.file_name()
                 .is_some_and(|name| name == std::ffi::OsStr::new("Chart.yaml"))
+        })
+        .filter(|path| {
+            !path.components().any(|component| {
+                matches!(component.as_os_str().to_str(), Some("charts" | "templates"))
+            })
         })
         .filter_map(|path| path.parent().map(Path::to_path_buf))
         .filter(|directory| worktree::matches_path_filters(root, directory, &filters.paths))
@@ -522,11 +571,10 @@ fn planned_checks(
     chart_dirs: &[PathBuf],
     entries: &[CatalogEntry],
     kind_available: bool,
-    catalogue_failed: bool,
+    catalogue_checks: usize,
     common_missing_finding: bool,
 ) -> usize {
-    let mut checks =
-        chart_dirs.len() + usize::from(catalogue_failed) + usize::from(common_missing_finding);
+    let mut checks = chart_dirs.len() + catalogue_checks + usize::from(common_missing_finding);
     for entry in entries {
         if !entry_selected(root, entry, filters) {
             continue;
@@ -618,7 +666,7 @@ fn load_catalogue_entries(
     root: &Path,
     config: &RepoConfig,
     report: &mut Report,
-) -> Result<Vec<CatalogEntry>, ()> {
+) -> (Vec<CatalogEntry>, usize, bool) {
     let relative = &config.catalog.apps;
     let catalogue_path = root.join(relative);
     let subject = relative.display().to_string();
@@ -630,18 +678,28 @@ fn load_catalogue_entries(
                     .with_subject(subject)
                     .with_path(relative.clone()),
             );
-            return Err(());
+            return (Vec::new(), 1, true);
         }
     };
-    match catalog.expand() {
-        Ok(entries) => Ok(entries),
+    match catalog.expand_collecting() {
+        Ok((entries, errors)) => {
+            let error_count = errors.len();
+            for error in errors {
+                report.add(
+                    Finding::new(STAGE, error.to_string())
+                        .with_subject(subject.clone())
+                        .with_path(relative.clone()),
+                );
+            }
+            (entries, error_count, false)
+        }
         Err(error) => {
             report.add(
                 Finding::new(STAGE, error.to_string())
-                    .with_subject(relative.display().to_string())
+                    .with_subject(subject)
                     .with_path(relative.clone()),
             );
-            Err(())
+            (Vec::new(), 1, true)
         }
     }
 }
@@ -714,7 +772,7 @@ fn entry_jobs(
         && upgrade.enabled
         && !upgrade.from_values.is_empty()
         && let Some(upgrade_values) =
-            resolve_upgrade_values(entry, source_root, kind_values, upgrade, report)
+            resolve_upgrade_values(entry, source_root, &kind_values, upgrade, report)
     {
         jobs.push(profile_job(
             entry,
@@ -754,31 +812,45 @@ fn resolve_prod_values(
 fn resolve_upgrade_values(
     entry: &CatalogEntry,
     source_root: &Path,
-    mut values: Vec<PathBuf>,
+    kind_values: &[PathBuf],
     upgrade: &CatalogUpgrade,
     report: &mut Report,
 ) -> Option<Vec<PathBuf>> {
-    let mut missing = false;
+    let mut values = kind_values.to_vec();
     for value_file in &upgrade.from_values {
         let resolved = source_root.join(value_file);
-        if resolved.is_file() {
-            values.push(resolved);
-        } else {
-            report.add(
-                Finding::new(
-                    STAGE,
-                    format!(
-                        "upgrade-from values file {} does not exist",
-                        value_file.display()
-                    ),
-                )
-                .with_subject(format!("app {} (upgrade-from)", entry.name))
-                .with_path(entry.source.join(value_file)),
-            );
-            missing = true;
+        if !resolved.is_file() {
+            // Missing files are reported by chart-local e2e validation for
+            // both enabled and disabled upgrade blocks.
+            return None;
         }
+        values.push(resolved);
     }
-    if missing { None } else { Some(values) }
+    let inline = upgrade_inline_values();
+    let baseline = merged_values(None, &values, &inline);
+    let current = merged_values(None, kind_values, &inline);
+    if let (Ok(baseline), Ok(current)) = (baseline, current)
+        && baseline == current
+    {
+        report.add(
+            Finding::new(
+                STAGE,
+                "upgrade.from_values did not change the merged values; the upgrade baseline would match the current kind values",
+            )
+            .with_subject(format!("app {} (upgrade-from)", entry.name))
+            .with_path(entry.source.join(&upgrade.from_values[0])),
+        );
+        return None;
+    }
+    Some(values)
+}
+
+/// Returns the baseline inline values override for `upgrade-from` renders.
+///
+/// Mirrors Astrarium's rollout preparation, which disables e2e probes last so
+/// probe Jobs are not part of the upgrade baseline.
+fn upgrade_inline_values() -> serde_json::Value {
+    serde_json::json!({"e2e": {"enabled": false}})
 }
 
 fn profile_job(
@@ -787,11 +859,12 @@ fn profile_job(
     chart: &PreparedChart,
     values_files: Vec<PathBuf>,
 ) -> Job {
+    let inline_values = (profile == Profile::UpgradeFrom).then(upgrade_inline_values);
     let request = TemplateRequest {
         release_name: entry.name.clone(),
         namespace: entry.namespace.clone(),
         values_files,
-        inline_values: None,
+        inline_values,
         api_versions: api_versions(),
         include_crds: true,
         extra_args: Vec::new(),
@@ -1003,7 +1076,7 @@ applicationSets:
         let root = directory.path();
         let runner = Arc::new(FakeCommandRunner::new());
         runner.push_error_for(
-            "-summary",
+            "002-demoapp-prod.yaml",
             CommandError::Failed {
                 command: "kubeconform".to_owned(),
                 status: failure_status(),
@@ -1113,11 +1186,10 @@ applicationSets:
                 .expect("namespace flag");
             assert_eq!(call.args[namespace_index + 1], "demo-ns");
         }
-        let mut value_sets: Vec<Vec<String>> = demoapp_calls
+        let value_sets: Vec<Vec<String>> = demoapp_calls
             .iter()
             .map(|call| values_from_args(&call.args))
             .collect();
-        value_sets.sort();
         let common = root.join("e2e/values-common.yaml").display().to_string();
         let prod = root.join("demo/values-prod.yaml").display().to_string();
         let kind = root.join("demo/values-kind.yaml").display().to_string();
@@ -1125,24 +1197,48 @@ applicationSets:
             .join("demo/values-upgrade-from.yaml")
             .display()
             .to_string();
-        let mut expected = vec![
-            vec![prod.clone()],
-            vec![common.clone(), prod.clone(), kind.clone()],
-            vec![common, prod, kind, upgrade],
-        ];
-        expected.sort();
-        assert_eq!(value_sets, expected);
-
-        let kubeconform = calls
+        assert!(value_sets.contains(&vec![prod.clone()]));
+        assert!(value_sets.contains(&vec![common.clone(), prod.clone(), kind.clone()]));
+        let upgrade_call = value_sets
             .iter()
-            .find(|call| call.program == "kubeconform")
-            .expect("kubeconform call");
-        assert_eq!(
-            &kubeconform.args[..3],
-            ["-strict", "-ignore-missing-schemas", "-summary"]
+            .find(|values| values.contains(&upgrade))
+            .expect("upgrade-from template call");
+        assert_eq!(&upgrade_call[..4], [common, prod, kind, upgrade].as_slice());
+        assert_eq!(upgrade_call.len(), 5);
+        assert!(
+            Path::new(&upgrade_call[4])
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
         );
-        assert_eq!(kubeconform.tool(), None);
-        assert!(kubeconform.timeout.is_some());
+
+        let kubeconform_calls: Vec<_> = calls
+            .iter()
+            .filter(|call| call.program == "kubeconform")
+            .collect();
+        assert!(!kubeconform_calls.is_empty());
+        let mut files = Vec::new();
+        for kubeconform in &kubeconform_calls {
+            assert_eq!(
+                &kubeconform.args[..3],
+                ["-strict", "-ignore-missing-schemas", "-cache"]
+            );
+            assert!(!kubeconform.args.iter().any(|arg| arg == "-summary"));
+            assert_eq!(kubeconform.tool(), None);
+            assert!(kubeconform.cwd.is_some());
+            assert!(kubeconform.timeout.is_some());
+            files.extend(
+                kubeconform.args[4..]
+                    .iter()
+                    .filter(|arg| {
+                        Path::new(arg)
+                            .extension()
+                            .is_some_and(|extension| extension.eq_ignore_ascii_case("yaml"))
+                    })
+                    .cloned(),
+            );
+        }
+        files.sort();
+        assert_eq!(files.len(), 9);
     }
 
     #[tokio::test]
@@ -1368,6 +1464,183 @@ applications:
             Some(PathBuf::from("zigbee2mqtt/tests/e2e.yaml"))
         );
         assert_eq!(result.rendered.len(), 9);
+    }
+
+    #[tokio::test]
+    async fn excludes_unpacked_subcharts_from_chart_discovery() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        write_chart(root, "parent", true);
+        write(
+            root,
+            "parent/Chart.yaml",
+            "apiVersion: v2\nname: parent\nversion: 0.1.0\ndependencies:\n  - name: sub\n    version: 0.1.0\n",
+        );
+        write(
+            root,
+            "parent/charts/sub/Chart.yaml",
+            "apiVersion: v2\nname: sub\nversion: 0.1.0\n",
+        );
+        write(
+            root,
+            "parent/charts/sub/templates/configmap.yaml",
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ required \"parent value\" .Values.parentRequired }}\n",
+        );
+        write(
+            root,
+            "parent/values.yaml",
+            "enabled: true\nsub:\n  parentRequired: from-parent\n",
+        );
+        write(
+            root,
+            "apps/values.yaml",
+            "applications: []\napplicationSets: []\n",
+        );
+        let runner = Arc::new(FakeCommandRunner::new());
+        let result = run(
+            root,
+            &StageFilters::default(),
+            runner.clone(),
+            &AvailableTools,
+        )
+        .await;
+        assert!(!result.report.has_findings(), "{}", result.report);
+        assert_eq!(result.report.checks, 1);
+        assert_eq!(result.rendered.len(), 1);
+        assert_eq!(result.rendered[0].subject, "chart parent (default)");
+        assert!(
+            result
+                .rendered
+                .iter()
+                .all(|unit| !unit.subject.contains("charts/sub"))
+        );
+        assert!(runner.calls().iter().all(|call| {
+            call.args
+                .iter()
+                .all(|argument| !argument.contains("charts/sub"))
+        }));
+    }
+
+    #[tokio::test]
+    async fn no_op_upgrade_from_values_is_reported() {
+        let directory = fixture();
+        let root = directory.path();
+        write(root, "demo/values-upgrade-from.yaml", "image: kind\n");
+        let runner = Arc::new(FakeCommandRunner::new());
+        let result = run(root, &StageFilters::default(), runner, &AvailableTools).await;
+        assert_eq!(result.report.checks, 9);
+        assert_eq!(result.rendered.len(), 8);
+        assert_eq!(result.report.findings.len(), 1);
+        let finding = &result.report.findings[0];
+        assert_eq!(
+            finding.subject.as_deref(),
+            Some("app demoapp (upgrade-from)")
+        );
+        assert!(finding.message.contains("did not change the merged values"));
+        assert!(
+            result
+                .rendered
+                .iter()
+                .all(|unit| unit.profile != Profile::UpgradeFrom)
+        );
+    }
+
+    #[test]
+    fn upgrade_inline_values_disable_e2e_probes_last() {
+        assert_eq!(
+            super::upgrade_inline_values(),
+            serde_json::json!({"e2e": {"enabled": false}})
+        );
+    }
+
+    #[tokio::test]
+    async fn partial_catalogue_errors_keep_good_entries_e2e_checks_and_filters() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        write_chart(root, "goodapp", true);
+        write(root, "goodapp/values-prod.yaml", "image: prod\n");
+        write(root, "goodapp/values-kind.yaml", "image: kind\n");
+        write(root, "e2e/values-common.yaml", "global:\n  e2e: {}\n");
+        write(
+            root,
+            "goodapp/tests/e2e.yaml",
+            "applications:\n  goodapp: {}\n  ghost: {}\n",
+        );
+        write(
+            root,
+            "apps/values.yaml",
+            r"
+projects:
+  - name: proj
+    destinations:
+      - namespace: ns
+applications:
+  - name: broken
+    project: missing
+    destination:
+      namespace: ns
+    source:
+      path: broken-chart
+  - name: goodapp
+    project: proj
+    destination:
+      namespace: ns
+    source:
+      path: goodapp
+      helm:
+        valueFiles:
+          - values-prod.yaml
+",
+        );
+        let runner = Arc::new(FakeCommandRunner::new());
+        let result = run(
+            root,
+            &StageFilters {
+                paths: Vec::new(),
+                apps: vec!["goodapp".to_owned(), "nonexistent".to_owned()],
+            },
+            runner,
+            &AvailableTools,
+        )
+        .await;
+        assert_eq!(result.report.checks, 6);
+        assert_eq!(result.report.findings.len(), 3, "{}", result.report);
+        assert!(result.report.findings.iter().any(|finding| {
+            finding
+                .message
+                .contains("references unknown project \"missing\"")
+        }));
+        assert!(
+            result
+                .report
+                .findings
+                .iter()
+                .any(|finding| { finding.message.contains("unknown application \"ghost\"") })
+        );
+        assert!(result.report.findings.iter().any(|finding| {
+            finding
+                .subject
+                .as_deref()
+                .is_some_and(|subject| subject.contains("--app nonexistent"))
+        }));
+        assert!(
+            result
+                .rendered
+                .iter()
+                .any(|unit| unit.subject == "app goodapp (prod)")
+        );
+        assert!(
+            result
+                .rendered
+                .iter()
+                .any(|unit| unit.subject == "app goodapp (kind)")
+        );
+        assert!(
+            result
+                .rendered
+                .iter()
+                .any(|unit| unit.subject == "chart goodapp (default)")
+        );
     }
 
     #[tokio::test]
