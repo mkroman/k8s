@@ -227,7 +227,7 @@ impl RepoConfig {
             if repository.name.trim().is_empty() {
                 return Err(ConfigError::InvalidSetting {
                     field: "catalog.helm_repositories",
-                    message: "entries need a non-empty name and url".to_owned(),
+                    message: "entries need a non-empty name".to_owned(),
                 });
             }
             if !repository_names.insert(repository.name.clone()) {

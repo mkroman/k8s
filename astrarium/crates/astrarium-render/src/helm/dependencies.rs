@@ -65,9 +65,10 @@ impl HelmDependencies<'_> {
                 let mut guard = registered.lock().await;
                 if let Some(existing_url) = guard.get(&repository.name) {
                     if existing_url == &repository.url {
+                        let url = repository.url.redacted();
                         debug!(
                             repository = %repository.name,
-                            url = %repository.url,
+                            url = %url,
                             "skipping already registered Helm repository"
                         );
                         continue;
@@ -95,9 +96,10 @@ impl HelmDependencies<'_> {
         repository: &HelmRepository,
         is_declared: bool,
     ) -> Result<bool, RenderError> {
+        let url = repository.url.redacted();
         debug!(
             repository = %repository.name,
-            url = %repository.url,
+            url = %url,
             "registering Helm repository"
         );
         let command = helm_spec(

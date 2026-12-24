@@ -28,12 +28,19 @@ impl HelmRepositoryUrlError {
 
 /// A validated Helm chart repository URL.
 ///
-/// The configured string is preserved for display and for command arguments,
-/// while a canonical [`Url`] is parsed once for validation, equality and
-/// hashing. Two values with equivalent canonical URLs (for example
+/// The configured string is preserved by [`HelmRepositoryUrl::as_str`],
+/// [`Display`](fmt::Display), serialization and Helm command arguments, while a
+/// canonical [`Url`] is parsed once for validation, equality and hashing. Two
+/// values with equivalent canonical URLs (for example
 /// `https://charts.example.test` and `https://charts.example.test/`) compare
 /// equal and hash identically even when their preserved strings differ.
-#[derive(Clone, Debug)]
+///
+/// [`Debug`](fmt::Debug) and [`HelmRepositoryUrl::redacted`] strip userinfo,
+/// query and fragment so logs and errors never expose URL credentials or
+/// tokens. Construction errors never echo the rejected value. Use
+/// [`HelmRepositoryUrl::redacted`] in log and error formatting; only command
+/// arguments and serialization should use the raw configured value.
+#[derive(Clone)]
 pub struct HelmRepositoryUrl {
     raw: String,
     url: Url,
@@ -83,6 +90,28 @@ impl HelmRepositoryUrl {
     #[must_use]
     pub const fn as_url(&self) -> &Url {
         &self.url
+    }
+
+    /// Returns a canonical redacted URL suitable for logs and errors.
+    ///
+    /// Userinfo, query parameters and fragments are removed.
+    #[must_use]
+    pub fn redacted(&self) -> String {
+        let mut redacted = self.url.clone();
+        let _ = redacted.set_username("");
+        let _ = redacted.set_password(None);
+        redacted.set_query(None);
+        redacted.set_fragment(None);
+        redacted.to_string()
+    }
+}
+
+impl fmt::Debug for HelmRepositoryUrl {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HelmRepositoryUrl")
+            .field("url", &self.redacted())
+            .finish()
     }
 }
 
@@ -265,6 +294,27 @@ mod tests {
             rejected.to_string().contains("http(s) or oci"),
             "{rejected}"
         );
+    }
+
+    #[test]
+    fn debug_and_redacted_hide_credentials_while_raw_accessors_preserve_them() {
+        let raw = "https://user:secret@charts.example.test/team/charts?token=abc#frag";
+        let url = HelmRepositoryUrl::new(raw).expect("valid repository URL");
+        assert_eq!(url.as_str(), raw);
+        assert_eq!(url.to_string(), raw);
+        assert_eq!(
+            serde_json::to_string(&url).expect("serialize JSON"),
+            serde_json::to_string(raw).expect("serialize JSON")
+        );
+        assert_eq!(url.redacted(), "https://charts.example.test/team/charts");
+        let debug = format!("{url:?}");
+        assert!(
+            debug.contains("https://charts.example.test/team/charts"),
+            "{debug}"
+        );
+        for secret in ["user", "secret", "token", "abc", "frag"] {
+            assert!(!debug.contains(secret), "{debug}");
+        }
     }
 
     #[test]

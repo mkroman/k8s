@@ -253,7 +253,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
- "url",
  "yaml_serde",
 ]
 
@@ -3801,7 +3800,6 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
- "url",
  "which",
  "yaml_serde",
 ]
