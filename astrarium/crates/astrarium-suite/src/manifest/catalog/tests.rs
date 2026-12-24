@@ -391,6 +391,65 @@ applications:
 }
 
 #[test]
+fn rejects_invalid_extra_manifest_paths() {
+    for candidate in ["../../etc/passwd", "/etc/passwd", "", ".", "a/../b", "a//b"] {
+        let directory = tempfile::tempdir().expect("tempdir");
+        test_support::write_chart(directory.path(), "alpha");
+        test_support::write_apps_catalog(directory.path(), test_support::APPS);
+        test_support::write_e2e_file(
+            directory.path(),
+            "alpha",
+            &format!("applications:\n  alpha:\n    extra_manifests:\n      - \"{candidate}\"\n"),
+        );
+        let error = Manifest::from_toml_str(test_support::E2E_FILE_MANIFEST, directory.path())
+            .expect_err("invalid extra manifest path");
+        assert!(
+            matches!(
+                error,
+                ManifestError::Catalog(CatalogError::InvalidExtraManifest { ref app, ref path })
+                    if app == "alpha" && path == &PathBuf::from(candidate)
+            ),
+            "{candidate:?}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn rejects_invalid_legacy_extra_manifest_path() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_catalogs(
+        directory.path(),
+        test_support::APPS,
+        "apps:\n  alpha:\n    extra_manifests:\n      - ../../etc/passwd\n",
+    );
+    let error = Manifest::from_toml_str(test_support::MANIFEST, directory.path())
+        .expect_err("invalid legacy extra manifest path");
+    assert!(
+        matches!(
+            error,
+            ManifestError::Catalog(CatalogError::InvalidExtraManifest { ref app, ref path })
+                if app == "alpha" && path == &PathBuf::from("../../etc/passwd")
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn accepts_valid_legacy_extra_manifest_path() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_catalogs(
+        directory.path(),
+        test_support::APPS,
+        "apps:\n  alpha:\n    extra_manifests:\n      - argo-cd/overlays/production/manifests/repository.cr-agentgateway-dev.yaml\n",
+    );
+    let manifest = Manifest::from_toml_str(test_support::MANIFEST, directory.path())
+        .expect("valid legacy extra manifest path");
+    assert!(manifest.app("alpha").is_some());
+}
+
+#[test]
 fn rejects_kustomize_upgrade_metadata() {
     let directory = tempfile::tempdir().expect("tempdir");
     let source_dir = directory.path().join("alpha");

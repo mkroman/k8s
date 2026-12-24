@@ -148,6 +148,16 @@ pub enum CatalogError {
         /// The source path.
         path: PathBuf,
     },
+    /// An e2e app declares an invalid extra manifest path.
+    #[error(
+        "e2e app {app:?} extra_manifests entry {path:?} must be a non-empty repository-relative path without `.` or `..` components"
+    )]
+    InvalidExtraManifest {
+        /// The e2e app name.
+        app: String,
+        /// The rejected path.
+        path: PathBuf,
+    },
     /// A Kustomize application declares an upgrade test, which needs Helm.
     #[error("e2e app {app:?} uses a Kustomize source; upgrade tests require Helm")]
     UpgradeNotHelm {

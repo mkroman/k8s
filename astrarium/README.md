@@ -132,6 +132,10 @@ Kustomize Application that declares an `upgrade` block.
 `e2e/schema.json` is generated from the Rust catalog model and validates these
 per-application files strictly: `E2eFile`, `E2eApp` and nested metadata types
 reject unknown fields and emit `additionalProperties: false` in Draft 7.
+Retained `extra_manifests` paths are validated at catalog load as clean
+repository-relative paths (for example
+`argo-cd/overlays/production/manifests/repository.cr-agentgateway-dev.yaml`);
+runtime consumption remains unchanged.
 `apps/values.schema.json` describes `apps/values.yaml` alone. Integration
 tests keep both schemas fresh and parse every repository `tests/e2e.yaml`
 file, including dormant directories. Because the metadata files live inside

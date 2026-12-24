@@ -12,8 +12,11 @@ active Application in `apps/values.yaml` (such as the dormant
 `astrarium.toml`, and `e2e/schema.json` is the generated Draft 7 schema for
 these files. The schema is strict: every structural object sets
 `additionalProperties: false`, and the Rust loader rejects unknown top-level,
-app or nested fields (including in dormant files when parsed). A legacy
-central `[catalog].e2e` metadata file remains supported for other suites.
+app or nested fields (including in dormant files when parsed). Every
+`extra_manifests` entry is retained metadata (not consumed at runtime) and is
+validated at catalog load as a clean, non-empty repository-relative path
+without `.`/`..` components. A legacy central `[catalog].e2e` metadata file
+remains supported for other suites.
 
 Kustomize Applications render `<source.path>/overlays/kind` when that overlay
 is present. Their e2e probes run as Jobs with Argo CD hook annotations

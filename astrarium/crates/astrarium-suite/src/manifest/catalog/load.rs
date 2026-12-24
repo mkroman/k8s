@@ -78,6 +78,10 @@ pub(in crate::manifest) fn load(
         load_e2e_files(root, e2e_file, &applications, &mut e2e_apps)?;
     }
 
+    for (name, app) in &e2e_apps {
+        validate_extra_manifests(name, &app.extra_manifests)?;
+    }
+
     if e2e_apps.is_empty() {
         return Err(CatalogError::EmptyE2e {
             catalog: apps_path.to_path_buf(),
@@ -144,6 +148,29 @@ pub(in crate::manifest) fn load(
         apps: converted_apps,
         helm_repositories,
     })
+}
+
+/// Validates extra manifest paths as clean repository-relative paths.
+///
+/// The list is retained metadata only; validation still rejects empty,
+/// absolute, parent-escaping or non-normalized entries for every e2e app.
+fn validate_extra_manifests(app: &str, manifests: &[PathBuf]) -> Result<(), CatalogError> {
+    for path in manifests {
+        let normalized = manifest::normalize_lexically(path);
+        let valid = !path.as_os_str().is_empty()
+            && !path.is_absolute()
+            && normalized.as_os_str() == path.as_os_str()
+            && path
+                .components()
+                .all(|component| matches!(component, Component::Normal(_)));
+        if !valid {
+            return Err(CatalogError::InvalidExtraManifest {
+                app: app.to_owned(),
+                path: path.clone(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Validates that `[catalog].e2e_file` is a safe source-relative path.

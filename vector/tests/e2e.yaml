@@ -23,7 +23,6 @@ applications:
         namespace: vector
         name: vector-agent
   vector-aggregator:
-    probe: true
     requires:
       - prometheus-operator
     resources:
