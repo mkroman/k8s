@@ -271,9 +271,9 @@ catalogue entry and repository target into profiles:
 
 | Profile | Inputs |
 | --- | --- |
-| `prod` | Chart defaults plus production `valueFiles`; production Kustomize source. |
-| `kind` | `common_values`, production `valueFiles`, then `<chart>/values-kind.yaml` for Helm; `<app>/overlays/kind` for Kustomize. |
-| `upgrade-from` | `kind` inputs plus `upgrade.from_values` baselines when declared. |
+| `prod` | Helm: chart defaults plus production `valueFiles`; Kustomize: `kustomize build <source.path>`. |
+| `kind` | Helm: `common_values`, production `valueFiles`, then `<chart>/values-kind.yaml`; Kustomize: `kustomize build <source.path>/overlays/kind` when present, else `kustomize build <source.path>`. Helm-only values layers (`e2e/values-common.yaml`, production `valueFiles`, `<chart>/values-kind.yaml`) do not apply to Kustomize. |
+| `upgrade-from` | Helm only: `kind` inputs plus `upgrade.from_values` baselines when declared; rejected for Kustomize. |
 | repository charts | Every tracked `Chart.yaml` directory (26 today, including undeployed `kanidm`, `ser2net`, `zigbee2mqtt`, `apps` and wrapper charts) with defaults, referenced values and available kind values. |
 | repository Kustomizations | Every tracked `kustomization.yaml` (24 today, including `argo-cd/base`, `argo-cd/overlays/production`, `e2e/argocd` formerly `hack/e2e/argocd`, and `monitoring/prometheus/rules`). |
 | chart cases | `<chart>/tests/cases.yaml` `render` entries and `mustFail` cases. |
@@ -344,11 +344,25 @@ charts and workflows excluded as today), `vector validate --no-environment
   schema only and ignore keys until re-enabled; `requires` targets must be
   opted-in; `from_values` resolve relative to the chart directory; `repo-check`
   validates all `*/tests/e2e.yaml` including dormant files (schema/keys for
-  referenced dirs, schema-only for unreferenced dirs). `e2e/schema.json` is
-  generated from the `E2eFile` Rust type and checked for freshness. Editing
-  `<app>/tests/e2e.yaml` is inside the app source path, so `astrarium plan`
-  selects the affected app(s) by path without treating `apps/values.yaml` as
-  changed (editing `vector/tests/e2e.yaml` selects both vector apps, expected).
+  referenced dirs, schema-only for unreferenced dirs). `upgrade`/
+  `upgrade.from_values` is Helm-only (Astrarium runtime rejects non-Helm
+  upgrades and RFD 0004 packages Helm charts); Layer 1/e2e metadata validation
+  rejects a Kustomize app containing an `upgrade` block until a Kustomize
+  upgrade mechanism exists, with a negative test. `e2e/schema.json` is
+  generated from the `E2eFile` Rust type in **Draft-07**
+  (`http://json-schema.org/draft-07/schema#`) like `apps/values.schema.json`,
+  with strict `additionalProperties: false` (`deny_unknown_fields`) on
+  structural objects (`E2eFile`, `applications` entries, `E2eApp` fields;
+  explicit map/pass-through fields such as labels, annotations, resources and
+  extra paths may allow additional properties where intentionally open) so
+  unknown metadata fields/typos fail, including schema-only validation of
+  dormant unreferenced files. Freshness and negative-mutation tests cover
+  unknown fields in active and dormant e2e files, missing required keys, bad
+  types, orphan keys, `requires` targets outside the suite, and Kustomize
+  `upgrade` blocks. Editing `<app>/tests/e2e.yaml` is inside the app source
+  path, so `astrarium plan` selects the affected app(s) by path without treating
+  `apps/values.yaml` as changed (editing `vector/tests/e2e.yaml` selects both
+  vector apps, expected).
 - **AppProject/namespace/exemption policy.** Every rendered object's group,
   kind and namespace is allowed by its AppProject whitelist/blacklist
   (including chart defaults). Every application/project destination namespace is
@@ -365,12 +379,26 @@ charts and workflows excluded as today), `vector validate --no-environment
   `Application/argo-cd` has `ApplyOutOfSyncOnly=true`, `ServerSideApply=true`,
   `ClientSideApplyMigration=false` and `automated` `prune: false`,
   `selfHeal: true`.
-- **Probe contract.** For entries with explicit `probe: true`, every probe Job
-  (including Kustomize and all containers/init containers) has standard labels,
-  hook annotations, delete policy, bounded `activeDeadlineSeconds`, restricted
-  security context, mounted service-account-token rule, no `spec.selector` and
-  non-hook probe RBAC; a `probe: true` entry cannot pass vacuously with no
-  probe Job.
+- **Probe contract.** In the `kind` (e2e-enabled) profile, each entry with
+  explicit `probe: true` must render at least one probe Job; `prod` and
+  `upgrade-from` baselines may legitimately render zero probe Jobs (Helm probes
+  are gated on `.Values.e2e.enabled: false` in prod; Kustomize probes exist only
+  when the kind overlay adds them). Any Job labeled
+  `app.kubernetes.io/component: e2e-probe` rendered in any profile must satisfy
+  the contract: Job-level `metadata.labels` include
+  `app.kubernetes.io/component: e2e-probe` and
+  `metadata.labels["e2e.uplink.io/app"] == <Application name>`;
+  renderer-appropriate hook and delete-policy annotations — Helm charts use
+  `helm.sh/hook: post-install,post-upgrade` and
+  `helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded`; Kustomize
+  overlays use Argo CD hooks as in `mosquitto/overlays/kind/job.yaml`
+  (`argocd.argoproj.io/hook: PostSync`,
+  `argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded`) or
+  an equivalently normalized form — plus bounded `activeDeadlineSeconds`,
+  restricted pod/container security context, mounted service-account-token rule,
+  no `spec.selector`, all containers/init containers checked, and probe RBAC
+  rendered as normal resources rather than hooks. Validation accepts both
+  renderer-appropriate hook/delete-policy forms.
 - **PSS/dashboards and Vector/rules.** Pod templates in restricted namespaces
   satisfy the restricted profile (privileged exceptions explicit in
   `namespaces:`); dashboards have stable `uid`, no `id`/`version`, use
@@ -423,28 +451,33 @@ each Layer 3 run after namespaces and prerequisite CRDs exist.
 Move shared inputs, not a runner, out of `hack/`: `hack/e2e/kind.yaml`,
 `hack/e2e/argocd/` and `hack/e2e/values-common.yaml` move to `e2e/`;
 `hack/e2e/apps.yaml` is removed and its per-application metadata moves to
-`<source.path>/tests/e2e.yaml` files next to `values-kind.yaml` and future
-`tests/cases.yaml`/test fixtures. Each file has a top-level `applications:` map
-keyed by Application name (uniform single/multi-instance; `vector-agent` and
-`vector-aggregator` share `vector/tests/e2e.yaml`; ApplicationSet elements are
-keyed by element/Application name with no ApplicationSet-level inheritance).
-Presence of a key opts in, missing file/key opts out, `probe: true` remains
-explicit, and dormant/disabled apps such as `zigbee2mqtt` keep a valid dormant
-file ignored until re-enabled. `apps/values.yaml` stays production-only (no e2e
-fields) and `apps/values.schema.json` contains only chart values fields, not
-test metadata. `astrarium.toml` keeps `[catalog]` with `apps` and
-`common_values`, adds `e2e_file = "tests/e2e.yaml"` relative to each
-application's `source.path` (legacy central `[catalog].e2e` remains supported
-for other repositories and mutually exclusive), adds
-`[[catalog.helm_repositories]]` and `[catalog.defaults.upgrade]` centrally, and
-uses `e2e/` paths; `e2e/schema.json` derives from `E2eFile`. Validation
-requires e2e-file keys to match Applications whose `source.path` is that
-directory (orphan/typo keys fail), `requires` targets to be opted-in,
-`from_values` to resolve relative to the chart directory, and checks all
+`<source.path>/tests/e2e.yaml` files next to chart values files or the app kind
+overlay as applicable, and future `tests/cases.yaml`/test fixtures. Each file
+has a top-level `applications:` map keyed by Application name (uniform
+single/multi-instance; `vector-agent` and `vector-aggregator` share
+`vector/tests/e2e.yaml`; ApplicationSet elements are keyed by
+element/Application name with no ApplicationSet-level inheritance). Presence of
+a key opts in, missing file/key opts out, `probe: true` remains explicit, and
+dormant/disabled apps such as `zigbee2mqtt` keep a valid dormant file ignored
+until re-enabled. `apps/values.yaml` stays production-only (no e2e fields) and
+`apps/values.schema.json` contains only chart values fields, not test metadata.
+`astrarium.toml` keeps `[catalog]` with `apps` and `common_values`, adds
+`e2e_file = "tests/e2e.yaml"` relative to each application's `source.path`
+(legacy central `[catalog].e2e` remains supported for other repositories and
+mutually exclusive), adds `[[catalog.helm_repositories]]` and
+`[catalog.defaults.upgrade]` centrally, and uses `e2e/` paths; `e2e/schema.json`
+is Draft-07 strict as defined above. Validation requires e2e-file keys to match
+Applications whose `source.path` is that directory (orphan/typo keys fail),
+`requires` targets to be opted-in, `from_values` to resolve relative to the
+chart directory, rejects Kustomize `upgrade` blocks, and checks all
 `*/tests/e2e.yaml` (schema/keys for referenced dirs, schema-only for dormant
-unreferenced dirs). Editing `<app>/tests/e2e.yaml` selects the affected app(s)
-by source path without treating `apps/values.yaml` as changed; editing the
-shared vector file selects both vector apps, as expected. `rwx` moves into
+unreferenced dirs). For Kustomize, `prod` renders `kustomize build
+<source.path>` and `kind` renders `kustomize build <source.path>/overlays/kind`
+when present, else `<source.path>`; Helm-only values layers
+(`e2e/values-common.yaml`, production `valueFiles`, `<chart>/values-kind.yaml`)
+do not apply to Kustomize. Editing `<app>/tests/e2e.yaml` selects the affected
+app(s) by source path without treating `apps/values.yaml` as changed; editing
+the shared vector file selects both vector apps, as expected. `rwx` moves into
 `namespaces:` and leaves `apps/templates/namespaces.yaml` only after a semantic
 golden-diff check proves parsed, normalized Kubernetes objects are identical
 (ignoring `# Source:` comments, document order and scalar quoting such as `rwx`
@@ -480,21 +513,33 @@ because its contracts run in Layer 1; job names follow RFD 0009.
    invocation for updated components) and drop its `kubectl`/`pipx` setup
    before the old scripts/tasks are deleted.
 3. **Catalogue model/schema/relocation:** expose the full-catalogue chart-values
-   model and Draft-07 schema tests; add the `E2eFile` type, generated
-   `e2e/schema.json`, per-app `tests/e2e.yaml` reader/validation
-   (`applications:` map, key/orphan/requires/`from_values` rules, dormant
-   schema-only validation), `[catalog].e2e_file` with legacy `[catalog].e2e`
-   mutually exclusive, and central `[catalog.defaults.upgrade]`/
+   model and Draft-07 schema tests; add the `E2eFile` type, generated strict
+   Draft-07 `e2e/schema.json` (`additionalProperties: false` on structural
+   objects) with freshness and negative-mutation tests including an unknown
+   field in a dormant file; add per-app `tests/e2e.yaml`
+   reader/validation (`applications:` map, key/orphan/requires/`from_values`
+   rules, Helm-only upgrade rejection for Kustomize, dormant schema-only
+   validation), `[catalog].e2e_file` with legacy `[catalog].e2e` mutually
+   exclusive, and central `[catalog.defaults.upgrade]`/
    `[[catalog.helm_repositories]]`; update `astrarium.toml`; migrate
-   `hack/e2e/apps.yaml` metadata to `<source.path>/tests/e2e.yaml`; move shared
-   inputs to `e2e/`; move `rwx` after the semantic golden diff; add
-   Renovate-annotated node images; and update RFD 0003/0005 via forward links or
-   focused amendments.
+   `hack/e2e/apps.yaml` metadata to `<source.path>/tests/e2e.yaml`. Add missing
+   Job-level `metadata.labels` (`e2e.uplink.io/app: mosquitto`,
+   `app.kubernetes.io/component: e2e-probe`) to
+   `mosquitto/overlays/kind/job.yaml`, set `probe: true` in
+   `mosquitto/tests/e2e.yaml`, and apply the same Job-level labels/probe flag
+   to any other Kustomize overlay probe-bearing app. Move shared inputs to
+   `e2e/`; move `rwx` after the semantic golden diff; add Renovate-annotated
+   node images; and update RFD 0003/0005 via forward links or focused
+   amendments.
 4. **Layer 1:** add crate, tool-less constructor, `TemplateRenderer`, catalogue
-   and repository chart/Kustomization profiles, native tools, typed policies
-   (root app-of-apps, namespace exemptions), schema validation of
+   and repository chart/Kustomization profiles (including Kustomize `prod`
+   `<source.path>` and `kind` `<source.path>/overlays/kind`-when-present rules,
+   with Helm-only values layers excluded), native tools, typed policies (root
+   app-of-apps, namespace exemptions, probe contract accepting both Helm and
+   Argo CD hook forms, kind-profile non-vacuity), schema validation of
    `apps/values.yaml` and all `*/tests/e2e.yaml` including dormant files, and
-   fixtures; run non-required until green.
+   negative fixtures (unknown dormant field, orphan keys, Kustomize upgrade
+   block); run non-required until green.
 5. **Layer 2:** implement `dry-run` over every Layer 1 render with
    `astrarium-check`; keep non-required until green on a PR head.
 6. **Required-check cutover:** add new check names to the `PR before merge`
