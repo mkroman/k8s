@@ -7,9 +7,9 @@
 #   ./hack/ci/validate-ci-images.sh [APP]
 #
 # Always checks the kind node image and the images in astrarium/compose.yaml.
-# When APP names an e2e app with `upgrade.enabled: true`, it renders that app's
-# chart with the e2e value files and checks every image in the rendered
-# manifests, including probe images.
+# When APP has an upgrade block in its chart-local `tests/e2e.yaml` with
+# `enabled: true`, it renders that app's chart with the e2e value files and
+# checks every image in the rendered manifests, including probe images.
 #
 # The check uses `docker buildx imagetools inspect`, which is part of the Docker
 # CLI already installed on GitHub-hosted runners. It inspects the manifest in
@@ -94,7 +94,7 @@ inspect_image() {
 
 add_upgrade_images() {
   local app="$1"
-  local enabled entry path namespace chart
+  local enabled entry path namespace chart e2e_file
   local -a args=()
   local -a baseline_args=()
   local -a files=()
@@ -125,27 +125,28 @@ add_upgrade_images() {
                   helm: {
                     valueFiles: [.valueFile]
                   }
-                },
-                e2e: .e2e
+                }
               }
           )
         ] | .[0] // empty
       '
   )"
   [[ -n "${entry}" ]] || die "${app} is not defined in apps/values.yaml"
-  if ! jq -e '(.e2e? // {}) | type == "object" and has("upgrade")' <<<"${entry}" >/dev/null; then
+  path="$(jq -r '.source.path // .name' <<<"${entry}")"
+  namespace="$(jq -r '.destination.namespace // .name' <<<"${entry}")"
+  chart="${REPO_ROOT}/${path}"
+  e2e_file="${chart}/tests/e2e.yaml"
+
+  if [[ ! -r "${e2e_file}" ]] ||
+    ! APP="${app}" yq -e '(.applications[strenv(APP)] // {}) | has("upgrade")' "${e2e_file}" >/dev/null 2>&1; then
     printf 'No upgrade image preflight for %s\n' "${app}"
     return 0
   fi
-  enabled="$(jq -r 'if (.e2e.upgrade | has("enabled")) then .e2e.upgrade.enabled else true end' <<<"${entry}")"
+  enabled="$(APP="${app}" yq -r '.applications[strenv(APP)].upgrade as $upgrade | if ($upgrade | has("enabled")) then $upgrade.enabled else true end' "${e2e_file}")"
   if [[ "${enabled}" != "true" ]]; then
     printf 'No upgrade image preflight for %s\n' "${app}"
     return 0
   fi
-
-  path="$(jq -r '.source.path // .name' <<<"${entry}")"
-  namespace="$(jq -r '.destination.namespace // .name' <<<"${entry}")"
-  chart="${REPO_ROOT}/${path}"
 
   [[ -f "${chart}/Chart.yaml" ]] ||
     die "${app} upgrade image validation requires a Helm chart at ${path}"
@@ -179,7 +180,7 @@ add_upgrade_images() {
     [[ -f "${chart}/${from_file}" ]] ||
       die "${app} is missing upgrade.from_values file ${from_file}"
     baseline_args+=(-f "${chart}/${from_file}")
-  done < <(jq -r '.e2e.upgrade.from_values[]?' <<<"${entry}")
+  done < <(APP="${app}" yq -r '.applications[strenv(APP)].upgrade.from_values[]?' "${e2e_file}")
   if ((${#baseline_args[@]} > ${#args[@]})); then
     if ! helm template "${app}" "${chart}" --namespace "${namespace}" \
       --include-crds "${baseline_args[@]}" >"${rendered_baseline}"; then

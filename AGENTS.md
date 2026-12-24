@@ -63,8 +63,9 @@ Deeper docs: `hack/ci/README.md` (CI scripts, mise-managed tools),
   use `gh`, `docker compose`, `tar`, `sha256sum`, etc.
 - Native `astrarium.toml` mode remains supported. This repository opts into
   the typed, read-only `[catalog]` adapter for its existing app-of-apps
-  catalogue (`apps/values.yaml` with inline `e2e` metadata; a legacy e2e file
-  remains supported). The adapter imports projects, namespaces, applications,
+  catalogue (`apps/values.yaml` plus source-relative `tests/e2e.yaml` files
+  selected by `[catalog].e2e_file`; a legacy central e2e file remains
+  supported). The adapter imports projects, namespaces, applications,
   applicationSets and Helm repositories before normal validation; it does not
   use the production `apps` chart for deployment.
   A manifest must use either native tables or `[catalog]`, never both. Create
@@ -104,7 +105,8 @@ Deeper docs: `hack/ci/README.md` (CI scripts, mise-managed tools),
   are available and otherwise pulls the public image.
 - Do not add new shell e2e scripts; extend Astrarium instead. `e2e/` contains
   only shared inputs (kind config, shared values and Argo CD overlay); e2e app
-  metadata is inline in `apps/values.yaml`.
+  metadata lives in `<source.path>/tests/e2e.yaml` keyed by Application name
+  (and `e2e/schema.json` describes that file).
 - Agent workflow: define shared interfaces first, then parallelize by module
   in separate worktrees. The manager reviews each change for API consistency,
   idiom, security, and tests before merging.
@@ -214,7 +216,7 @@ git diff --check
 ## E2E (kind + Argo CD)
 
 Astrarium is the only e2e runner. `astrarium.toml` uses the typed `[catalog]`
-adapter; inline `e2e` entries in `apps/values.yaml` supply the e2e metadata,
+adapter; source-relative `tests/e2e.yaml` files supply the e2e metadata,
 `e2e/kind.yaml` the cluster layout, and `e2e/argocd` the headless Argo CD
 overlay.
 `E2E required` is the stable check for the branch ruleset: the workflow runs
@@ -262,8 +264,9 @@ astrarium run --app spegel --reuse-cluster --fast-fail
   `e2e.uplink.io/app: <release>` labels. `hack/ci/validate-e2e-contract.sh`
   enforces the shared probe contract. Shared probe image/timeout defaults live
   in `e2e/values-common.yaml` and are injected as `global.e2e`.
-- Apps can opt into the generic in-cluster upgrade test with an inline
-  `e2e.upgrade` block in `apps/values.yaml`. `astrarium upgrade` installs into
+- Apps can opt into the generic in-cluster upgrade test with an `upgrade`
+  block in their source-relative `tests/e2e.yaml`. `astrarium upgrade` installs
+  into
   `<namespace>-rollout-<run>` with `upgrade.from_values` (a pinned previous
   image/config), upgrades to the current values, then checks pod replacement,
   marker persistence and PVC retention. `from_revision` is unsupported. The e2e workflow runs it with
@@ -287,8 +290,8 @@ astrarium run --app spegel --reuse-cluster --fast-fail
   - Treat only HTTP 404 as "deleted".
   - A metric check must fail when the metric is absent, not treat it as zero.
   - Read ports from chart values instead of hardcoding them.
-- A probe must be idempotent, or declare its cold-start preconditions inline
-  under `e2e` in `apps/values.yaml` (`requires_fresh_image`,
+- A probe must be idempotent, or declare its cold-start preconditions in the
+  app's source-relative `tests/e2e.yaml` entry (`requires_fresh_image`,
   `retry_limit: 0`, `stale_probe_resources`), as Spegel does. Recreate the
   cluster rather than reusing it when validating cold-image or DHT behaviour.
 

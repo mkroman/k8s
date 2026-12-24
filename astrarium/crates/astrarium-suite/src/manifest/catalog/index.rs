@@ -196,7 +196,6 @@ mod tests {
             },
             annotations: BTreeMap::new(),
             sync_policy: None,
-            e2e: None,
         }
     }
 

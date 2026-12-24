@@ -43,7 +43,9 @@ pub use app::{
     default_upgrade_timeout,
 };
 pub use catalog::{
-    CatalogConfig, CatalogDefaults, CatalogError, CatalogUpgradeDefaults, values_catalog_schema,
+    CatalogConfig, CatalogDefaults, CatalogError, CatalogPrometheusTargets, CatalogResourceRef,
+    CatalogStaleProbeResources, CatalogUpgrade, CatalogUpgradeDefaults, E2eApp, E2eFile,
+    e2e_file_schema, values_catalog_schema,
 };
 pub use config::{
     ArgoCdConfig, ClusterConfig, ClusterProvider, HOST_PLACEHOLDER, HelmRepository, ProjectConfig,

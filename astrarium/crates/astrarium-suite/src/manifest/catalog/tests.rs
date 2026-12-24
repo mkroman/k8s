@@ -8,7 +8,7 @@ use super::test_support;
 use crate::manifest::{Manifest, ManifestError, RendererKind, UpgradeSecurityProfile};
 use crate::{AppName, NamespaceName};
 
-const INLINE_E2E_CATALOG: &str = r"
+const LOCAL_E2E_APPS: &str = r"
 projects:
   - name: alpha
     destinations:
@@ -24,66 +24,70 @@ applications:
     project: alpha
     source:
       path: alpha
-    e2e:
-      probe: true
-      requires:
-        - beta
-      resources:
-        - apiVersion: v1
-          kind: ConfigMap
-          namespace: alpha
-          name: demo
-      prometheus_targets:
-        namespace: alpha
-        service: metrics
-        port: 9090
-        jobs:
-          - job-a
-      timeout_seconds: 900
-      requires_fresh_image: true
-      requires_containerd_config: true
-      stale_probe_resources:
-        namespace: alpha
-        resource_names:
-          - daemonset/cleanup
-        pod_label_selectors:
-          - app=demo
-      retry_limit: 3
-      upgrade:
-        enabled: true
-        from_values:
-          - values-upgrade-from.yaml
-        container: demo
-        data_path: /var/lib/demo
-      extra_manifests:
-        - argo-cd/overlays/production/manifests/repository.cr-agentgateway-dev.yaml
-      probe_extra_ignored: true
   - name: beta
     project: beta
     source:
       path: alpha
-    e2e: {}
+";
+
+const LOCAL_E2E_METADATA: &str = r"
+applications:
+  alpha:
+    probe: true
+    requires:
+      - beta
+    resources:
+      - apiVersion: v1
+        kind: ConfigMap
+        namespace: alpha
+        name: demo
+    prometheus_targets:
+      namespace: alpha
+      service: metrics
+      port: 9090
+      jobs:
+        - job-a
+    timeout_seconds: 900
+    requires_fresh_image: true
+    requires_containerd_config: true
+    stale_probe_resources:
+      namespace: alpha
+      resource_names:
+        - daemonset/cleanup
+      pod_label_selectors:
+        - app=demo
+    retry_limit: 3
+    upgrade:
+      enabled: true
+      from_values:
+        - values-upgrade-from.yaml
+      container: demo
+      data_path: /var/lib/demo
+    extra_manifests:
+      - argo-cd/overlays/production/manifests/repository.cr-agentgateway-dev.yaml
+  beta: {}
 ";
 
 #[test]
-fn converts_inline_e2e_metadata() {
+fn converts_chart_local_e2e_metadata() {
     let directory = tempfile::tempdir().expect("tempdir");
     test_support::write_chart(directory.path(), "alpha");
-    test_support::write_inline_catalog(directory.path(), INLINE_E2E_CATALOG);
+    test_support::write_apps_catalog(directory.path(), LOCAL_E2E_APPS);
+    test_support::write_e2e_file(directory.path(), "alpha", LOCAL_E2E_METADATA);
 
-    let values: super::model::ValuesCatalog =
-        load::read_yaml(&directory.path().join("apps.yaml")).expect("values catalog");
-    let inline = values.applications[0].e2e.as_ref().expect("inline e2e");
-    assert!(inline.probe);
+    let file: super::E2eFile =
+        load::read_yaml(&directory.path().join("alpha/tests/e2e.yaml")).expect("e2e file");
+    let alpha_meta = &file.applications["alpha"];
+    assert!(alpha_meta.probe);
     assert_eq!(
-        inline.extra_manifests,
+        alpha_meta.extra_manifests,
         vec![PathBuf::from(
             "argo-cd/overlays/production/manifests/repository.cr-agentgateway-dev.yaml"
         )]
     );
 
-    let manifest = Manifest::from_toml_str(test_support::INLINE_MANIFEST, directory.path())
-        .expect("inline catalog manifest");
+    let manifest = Manifest::from_toml_str(test_support::E2E_FILE_MANIFEST, directory.path())
+        .expect("catalog manifest");
     let alpha = manifest.app("alpha").expect("alpha");
     assert_eq!(
         alpha
@@ -127,10 +131,7 @@ fn converts_inline_e2e_metadata() {
     assert_eq!(upgrade.timeout_seconds, 600);
     assert_eq!(upgrade.security_profile, UpgradeSecurityProfile::Restricted);
     assert!(upgrade.verify_pvc_retention);
-
-    let beta = manifest.app("beta").expect("beta");
-    assert_eq!(beta.sync_policy.retry_limit, 20);
-    assert!(beta.upgrade.is_none());
+    assert!(manifest.app("beta").is_some());
 }
 
 #[test]
@@ -147,27 +148,12 @@ fn legacy_e2e_catalogues_still_select_apps() {
 }
 
 #[test]
-fn empty_merged_e2e_metadata_is_rejected() {
+fn empty_local_e2e_metadata_is_rejected() {
     let directory = tempfile::tempdir().expect("tempdir");
     test_support::write_chart(directory.path(), "alpha");
-    test_support::write_inline_catalog(
-        directory.path(),
-        r"
-projects:
-  - name: alpha
-    destinations:
-      - namespace: alpha
-namespaces:
-  - name: alpha
-applications:
-  - name: alpha
-    project: alpha
-    source:
-      path: alpha
-",
-    );
+    test_support::write_apps_catalog(directory.path(), test_support::APPS);
 
-    let error = Manifest::from_toml_str(test_support::INLINE_MANIFEST, directory.path())
+    let error = Manifest::from_toml_str(test_support::E2E_FILE_MANIFEST, directory.path())
         .expect_err("empty e2e metadata");
     assert!(
         matches!(error, ManifestError::Catalog(CatalogError::EmptyE2e { .. })),
@@ -177,10 +163,85 @@ applications:
 }
 
 #[test]
-fn duplicate_inline_and_legacy_e2e_metadata_is_rejected() {
+fn empty_legacy_e2e_catalog_is_rejected() {
     let directory = tempfile::tempdir().expect("tempdir");
     test_support::write_chart(directory.path(), "alpha");
-    test_support::write_catalogs(
+    test_support::write_catalogs(directory.path(), test_support::APPS, "apps: {}\n");
+
+    let error = Manifest::from_toml_str(test_support::MANIFEST, directory.path())
+        .expect_err("empty legacy e2e catalog");
+    assert!(
+        matches!(error, ManifestError::Catalog(CatalogError::EmptyE2e { .. })),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn rejects_conflicting_e2e_and_e2e_file_config() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let source = test_support::MANIFEST.replace(
+        "e2e = \"e2e.yaml\"",
+        "e2e = \"e2e.yaml\"\ne2e_file = \"tests/e2e.yaml\"",
+    );
+    let error =
+        Manifest::from_toml_str(&source, directory.path()).expect_err("conflicting e2e sources");
+    assert!(
+        matches!(
+            error,
+            ManifestError::Catalog(CatalogError::ConflictingE2eSource)
+        ),
+        "{error:?}"
+    );
+    let message = error.to_string();
+    assert!(message.contains("e2e"), "{message}");
+    assert!(message.contains("e2e_file"), "{message}");
+}
+
+#[test]
+fn rejects_missing_e2e_source_config() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let source = test_support::E2E_FILE_MANIFEST.replace("e2e_file = \"tests/e2e.yaml\"\n", "");
+    let error = Manifest::from_toml_str(&source, directory.path()).expect_err("missing e2e source");
+    assert!(
+        matches!(
+            error,
+            ManifestError::Catalog(CatalogError::MissingE2eSource)
+        ),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("e2e_file"), "{error}");
+}
+
+#[test]
+fn rejects_escaping_e2e_file_paths() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    for path in [
+        "",
+        "../outside.yaml",
+        "/tmp/outside.yaml",
+        "tests/../e2e.yaml",
+    ] {
+        let source = test_support::E2E_FILE_MANIFEST.replace(
+            "e2e_file = \"tests/e2e.yaml\"",
+            &format!("e2e_file = {path:?}"),
+        );
+        let error =
+            Manifest::from_toml_str(&source, directory.path()).expect_err("unsafe e2e_file path");
+        assert!(
+            matches!(
+                error,
+                ManifestError::Catalog(CatalogError::InvalidE2eFilePath { .. })
+            ),
+            "{path:?}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn missing_e2e_file_and_entry_opt_out() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_apps_catalog(
         directory.path(),
         r"
 projects:
@@ -194,31 +255,146 @@ applications:
     project: alpha
     source:
       path: alpha
-    e2e: {}
-",
-        r"
-apps:
-  alpha: {}
+  - name: beta
+    project: alpha
+    source:
+      path: alpha
+  - name: gamma
+    project: alpha
+    source:
+      path: gamma
 ",
     );
+    test_support::write_e2e_file(directory.path(), "alpha", "applications:\n  alpha: {}\n");
 
-    let error = Manifest::from_toml_str(test_support::MANIFEST, directory.path())
-        .expect_err("duplicate e2e metadata");
+    let manifest = Manifest::from_toml_str(test_support::E2E_FILE_MANIFEST, directory.path())
+        .expect("opt-out catalog");
+    assert_eq!(
+        manifest
+            .apps
+            .iter()
+            .map(|app| app.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["alpha"]
+    );
+}
+
+#[test]
+fn unknown_application_in_e2e_file_is_rejected() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_apps_catalog(directory.path(), test_support::APPS);
+    test_support::write_e2e_file(
+        directory.path(),
+        "alpha",
+        "applications:\n  alpha: {}\n  ghost: {}\n",
+    );
+
+    let error = Manifest::from_toml_str(test_support::E2E_FILE_MANIFEST, directory.path())
+        .expect_err("unknown e2e application");
     assert!(
         matches!(
             error,
-            ManifestError::Catalog(CatalogError::DuplicateE2eMetadata { ref app, .. })
-                if app == "alpha"
+            ManifestError::Catalog(CatalogError::UnknownE2eApplication { ref app, ref path })
+                if app == "ghost" && path.ends_with("alpha/tests/e2e.yaml")
         ),
         "{error:?}"
     );
 }
 
 #[test]
-fn inline_mode_uses_configured_upgrade_defaults() {
+fn e2e_file_rejects_unknown_top_level_fields() {
     let directory = tempfile::tempdir().expect("tempdir");
     test_support::write_chart(directory.path(), "alpha");
-    test_support::write_inline_catalog(
+    test_support::write_apps_catalog(directory.path(), test_support::APPS);
+    test_support::write_e2e_file(
+        directory.path(),
+        "alpha",
+        "applications:\n  alpha: {}\nunknown: true\n",
+    );
+
+    let error = Manifest::from_toml_str(test_support::E2E_FILE_MANIFEST, directory.path())
+        .expect_err("unknown top-level e2e field");
+    assert!(
+        matches!(error, ManifestError::Catalog(CatalogError::Parse { .. })),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("unknown field"), "{error}");
+}
+
+#[test]
+fn dormant_application_e2e_file_is_ignored() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_apps_catalog(directory.path(), test_support::APPS);
+    test_support::write_e2e_file(directory.path(), "alpha", "applications:\n  alpha: {}\n");
+    test_support::write_e2e_file(
+        directory.path(),
+        "zigbee2mqtt",
+        "applications:\n  ghost: {}\n",
+    );
+
+    let manifest = Manifest::from_toml_str(test_support::E2E_FILE_MANIFEST, directory.path())
+        .expect("dormant file ignored");
+    assert!(manifest.app("alpha").is_some());
+    assert!(manifest.app("zigbee2mqtt").is_none());
+}
+
+#[test]
+fn shared_e2e_file_selects_multiple_applications() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "vector");
+    test_support::write_apps_catalog(
+        directory.path(),
+        r"
+projects:
+  - name: vector
+    destinations:
+      - namespace: vector
+namespaces:
+  - name: vector
+applications:
+  - name: vector-agent
+    project: vector
+    source:
+      path: vector
+  - name: vector-aggregator
+    project: vector
+    source:
+      path: vector
+",
+    );
+    test_support::write_e2e_file(
+        directory.path(),
+        "vector",
+        r"
+applications:
+  vector-agent:
+    requires:
+      - vector-aggregator
+  vector-aggregator: {}
+",
+    );
+
+    let manifest = Manifest::from_toml_str(test_support::E2E_FILE_MANIFEST, directory.path())
+        .expect("shared e2e file");
+    let agent = manifest.app("vector-agent").expect("vector-agent");
+    assert_eq!(
+        agent
+            .requires
+            .iter()
+            .map(AppName::as_str)
+            .collect::<Vec<_>>(),
+        vec!["vector-aggregator"]
+    );
+    assert!(manifest.app("vector-aggregator").is_some());
+}
+
+#[test]
+fn missing_e2e_prerequisite_in_local_file_is_reported() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_apps_catalog(
         directory.path(),
         r"
 projects:
@@ -232,14 +408,33 @@ applications:
     project: alpha
     source:
       path: alpha
-    e2e:
-      upgrade:
-        enabled: true
-        from_values:
-          - values-upgrade-from.yaml
 ",
     );
-    let source = test_support::INLINE_MANIFEST.replace(
+    test_support::write_e2e_file(
+        directory.path(),
+        "alpha",
+        "applications:\n  alpha:\n    requires:\n      - ghost\n",
+    );
+
+    let error = Manifest::from_toml_str(test_support::E2E_FILE_MANIFEST, directory.path())
+        .expect_err("missing prerequisite");
+    assert!(
+        matches!(
+            error,
+            ManifestError::Catalog(CatalogError::MissingE2eApp { ref app, ref required })
+                if app == "alpha" && required == "ghost"
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn e2e_file_uses_configured_upgrade_defaults() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_apps_catalog(directory.path(), LOCAL_E2E_APPS);
+    test_support::write_e2e_file(directory.path(), "alpha", LOCAL_E2E_METADATA);
+    let source = test_support::E2E_FILE_MANIFEST.replace(
         "[telemetry]",
         r#"[catalog.defaults.upgrade]
 timeout_seconds = 30
@@ -263,7 +458,7 @@ verify_pvc_retention = false
 #[test]
 fn configured_upgrade_defaults_reject_unknown_fields() {
     let directory = tempfile::tempdir().expect("tempdir");
-    let source = test_support::INLINE_MANIFEST.replace(
+    let source = test_support::E2E_FILE_MANIFEST.replace(
         "[telemetry]",
         "[catalog.defaults.upgrade]\ntimeout = 600\n\n[telemetry]",
     );
@@ -278,8 +473,9 @@ fn configured_upgrade_defaults_reject_unknown_fields() {
 fn configured_upgrade_defaults_accept_legacy_aliases() {
     let directory = tempfile::tempdir().expect("tempdir");
     test_support::write_chart(directory.path(), "alpha");
-    test_support::write_inline_catalog(directory.path(), INLINE_E2E_CATALOG);
-    let source = test_support::INLINE_MANIFEST.replace(
+    test_support::write_apps_catalog(directory.path(), LOCAL_E2E_APPS);
+    test_support::write_e2e_file(directory.path(), "alpha", LOCAL_E2E_METADATA);
+    let source = test_support::E2E_FILE_MANIFEST.replace(
         "[telemetry]",
         r#"[catalog.defaults.upgrade]
 timeoutSeconds = 42
@@ -356,32 +552,20 @@ verify_pvc_retention = true
 fn helm_repositories_combine_and_reject_duplicate_names() {
     let directory = tempfile::tempdir().expect("tempdir");
     test_support::write_chart(directory.path(), "alpha");
-    test_support::write_inline_catalog(
+    test_support::write_catalogs(
         directory.path(),
+        test_support::APPS,
         r"
-projects:
-  - name: alpha
-    destinations:
-      - namespace: alpha
-namespaces:
-  - name: alpha
-applications:
-  - name: alpha
-    project: alpha
-    source:
-      path: alpha
-    e2e: {}
+helm_repositories:
+  - name: legacy
+    url: https://legacy.example
+apps:
+  alpha: {}
 ",
     );
-    std::fs::write(
-        directory.path().join("e2e.yaml"),
-        "helm_repositories:\n  - name: legacy\n    url: https://legacy.example\napps: {}\n",
-    )
-    .expect("write legacy e2e file");
-    let source = test_support::INLINE_MANIFEST.replace(
-        "apps = \"apps.yaml\"",
-        r#"apps = "apps.yaml"
-e2e = "e2e.yaml"
+    let source = test_support::MANIFEST.replace(
+        "e2e = \"e2e.yaml\"",
+        r#"e2e = "e2e.yaml"
 helm_repositories = [
   { name = "configured", url = "https://configured.example" },
 ]"#,
@@ -413,7 +597,7 @@ helm_repositories = [
 }
 
 #[test]
-fn schema_describes_catalogues_and_inline_e2e_fields() {
+fn values_schema_omits_e2e_metadata() {
     let schema = super::values_catalog_schema();
     let properties = schema["properties"]
         .as_object()
@@ -425,6 +609,34 @@ fn schema_describes_catalogues_and_inline_e2e_fields() {
         schema["$schema"], "http://json-schema.org/draft-07/schema#",
         "Helm validates draft 7 schemas"
     );
+    let definitions = schema["definitions"]
+        .as_object()
+        .expect("schema definitions");
+    let application = definitions["CatalogApplication"]
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+        .expect("CatalogApplication properties");
+    assert!(!application.contains_key("e2e"));
+    let element = definitions["CatalogApplicationSetElement"]
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+        .expect("CatalogApplicationSetElement properties");
+    assert!(!element.contains_key("e2e"));
+    assert!(!definitions.contains_key("E2eApp"));
+}
+
+#[test]
+fn e2e_file_schema_describes_applications() {
+    let schema = super::e2e_file_schema();
+    assert_eq!(
+        schema["$schema"], "http://json-schema.org/draft-07/schema#",
+        "Helm validates draft 7 schemas"
+    );
+    assert_eq!(schema["additionalProperties"], false);
+    let properties = schema["properties"]
+        .as_object()
+        .expect("root schema properties");
+    assert!(properties.contains_key("applications"));
     let definitions = schema["definitions"]
         .as_object()
         .expect("schema definitions");
@@ -462,16 +674,6 @@ fn schema_describes_catalogues_and_inline_e2e_fields() {
     ] {
         assert!(upgrade.contains_key(name), "missing CatalogUpgrade.{name}");
     }
-    let application = definitions["CatalogApplication"]
-        .get("properties")
-        .and_then(serde_json::Value::as_object)
-        .expect("CatalogApplication properties");
-    assert!(application.contains_key("e2e"));
-    let element = definitions["CatalogApplicationSetElement"]
-        .get("properties")
-        .and_then(serde_json::Value::as_object)
-        .expect("CatalogApplicationSetElement properties");
-    assert!(element.contains_key("e2e"));
 }
 
 #[test]
@@ -901,10 +1103,10 @@ fn catalog_paths_are_shared_inputs() {
 }
 
 #[test]
-fn inline_e2e_on_application_set_elements_selects_and_converts() {
+fn chart_local_e2e_on_application_set_elements_selects_and_converts() {
     let directory = tempfile::tempdir().expect("tempdir");
     test_support::write_chart(directory.path(), "group");
-    test_support::write_inline_catalog(
+    test_support::write_apps_catalog(
         directory.path(),
         r"
 projects:
@@ -927,17 +1129,24 @@ applicationSets:
       - name: alpha
         project: alpha
         valueFile: values-alpha.yaml
-        e2e:
-          requires:
-            - beta
       - name: beta
         valueFile: values-beta.yaml
-        e2e: {}
+",
+    );
+    test_support::write_e2e_file(
+        directory.path(),
+        "group",
+        r"
+applications:
+  alpha:
+    requires:
+      - beta
+  beta: {}
 ",
     );
 
-    let manifest = Manifest::from_toml_str(test_support::INLINE_MANIFEST, directory.path())
-        .expect("appset inline manifest");
+    let manifest = Manifest::from_toml_str(test_support::E2E_FILE_MANIFEST, directory.path())
+        .expect("appset e2e file manifest");
     let alpha = manifest.app("alpha").expect("alpha");
     assert_eq!(alpha.values, vec![PathBuf::from("values-alpha.yaml")]);
     assert_eq!(
@@ -949,4 +1158,24 @@ applicationSets:
         vec!["beta"]
     );
     assert!(manifest.app("beta").is_some());
+}
+
+#[test]
+fn chart_local_e2e_files_are_not_shared_paths() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_apps_catalog(directory.path(), test_support::APPS);
+    test_support::write_e2e_file(directory.path(), "alpha", "applications:\n  alpha: {}\n");
+    let source = test_support::E2E_FILE_MANIFEST.replace(
+        "e2e_file = \"tests/e2e.yaml\"",
+        "e2e_file = \"tests/e2e.yaml\"\ncommon_values = \"values-common.yaml\"",
+    );
+    let manifest = Manifest::from_toml_str(&source, directory.path()).expect("local e2e catalog");
+    assert_eq!(
+        manifest.project.shared_paths,
+        vec![
+            PathBuf::from("apps.yaml"),
+            PathBuf::from("values-common.yaml"),
+        ]
+    );
 }

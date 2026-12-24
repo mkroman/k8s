@@ -23,15 +23,15 @@ enabled = false
 mirrors = []
 "#;
 
-/// A minimal manifest that opts into the catalogue adapter without a legacy
-/// e2e metadata file, so e2e metadata must come from inline entries.
-pub(super) const INLINE_MANIFEST: &str = r#"
+/// A minimal manifest that opts into chart-local e2e metadata files.
+pub(super) const E2E_FILE_MANIFEST: &str = r#"
 [project]
 name = "test"
 root = "."
 
 [catalog]
 apps = "apps.yaml"
+e2e_file = "tests/e2e.yaml"
 
 [telemetry]
 enabled = false
@@ -68,9 +68,16 @@ pub(super) fn write_catalogs(directory: &Path, apps: &str, e2e: &str) {
     fs::write(directory.join("e2e.yaml"), e2e).expect("e2e catalog");
 }
 
-/// Writes an inline-only production catalogue into `directory`.
-pub(super) fn write_inline_catalog(directory: &Path, apps: &str) {
+/// Writes the production catalogue into `directory`.
+pub(super) fn write_apps_catalog(directory: &Path, apps: &str) {
     fs::write(directory.join("apps.yaml"), apps).expect("apps catalog");
+}
+
+/// Writes a source-relative `tests/e2e.yaml` metadata file.
+pub(super) fn write_e2e_file(directory: &Path, source: &str, contents: &str) {
+    let tests = directory.join(source).join("tests");
+    fs::create_dir_all(&tests).expect("tests directory");
+    fs::write(tests.join("e2e.yaml"), contents).expect("e2e metadata file");
 }
 
 /// Creates a Helm chart source for a catalogue application.

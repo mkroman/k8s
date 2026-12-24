@@ -2,7 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::{Component, Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 
@@ -12,24 +13,35 @@ use super::convert;
 use super::convert::AppConversion;
 use super::index;
 use super::index::{CatalogSuite, Indexed};
-use super::model::{CatalogApplication, CatalogHelmRepository, E2eApp, E2eCatalog, ValuesCatalog};
-use crate::manifest::HelmRepository;
+use super::model::{
+    CatalogApplication, CatalogHelmRepository, E2eApp, E2eCatalog, E2eFile, ValuesCatalog,
+};
+use crate::manifest::{self, HelmRepository};
 
-/// Reads the production catalogue (and optional legacy e2e metadata) and
+/// Reads the production catalogue plus chart-local or legacy e2e metadata and
 /// converts the selected test subset to native manifest values.
 ///
-/// Inline `e2e` metadata on applications and applicationSet elements is
-/// merged with the optional legacy e2e catalogue. Duplicate app names between
-/// the two sources are rejected, and an empty merged e2e set is an error
-/// rather than a silently empty suite.
+/// `[catalog]` must set exactly one of `e2e` (a legacy central metadata file)
+/// or `e2e_file` (a path relative to each application's source directory).
+/// Applications with an entry in their source directory's e2e file are opted
+/// in; missing files or entries leave an Application out of the suite. An
+/// empty opted-in set is an error rather than a silently empty suite.
 pub(in crate::manifest) fn load(
     root: &Path,
     apps_path: &Path,
     e2e_path: Option<&Path>,
+    e2e_file: Option<&Path>,
     common_values: Option<&Path>,
     upgrade_defaults: &CatalogUpgradeDefaults,
     configured_repositories: &[HelmRepository],
 ) -> Result<CatalogSuite, CatalogError> {
+    match (e2e_path, e2e_file) {
+        (Some(_), Some(_)) => return Err(CatalogError::ConflictingE2eSource),
+        (None, None) => return Err(CatalogError::MissingE2eSource),
+        (Some(_), None) => {}
+        (None, Some(path)) => validate_e2e_file_path(path)?,
+    }
+
     let values: ValuesCatalog = read_yaml(apps_path)?;
 
     let projects = index::index_projects(values.projects)?;
@@ -45,7 +57,6 @@ pub(in crate::manifest) fn load(
             Ok((path.to_path_buf(), read_yaml(path)?))
         })
         .transpose()?;
-    let legacy_path = loaded_legacy.as_ref().map(|(path, _)| path.clone());
 
     let mut merged_upgrade_defaults = upgrade_defaults.clone();
     let (mut e2e_apps, legacy_repositories) = match loaded_legacy {
@@ -63,12 +74,9 @@ pub(in crate::manifest) fn load(
         None => (BTreeMap::new(), Vec::new()),
     };
 
-    merge_inline_e2e(
-        &mut e2e_apps,
-        &applications,
-        apps_path,
-        legacy_path.as_deref(),
-    )?;
+    if let Some(e2e_file) = e2e_file {
+        load_e2e_files(root, e2e_file, &applications, &mut e2e_apps)?;
+    }
 
     if e2e_apps.is_empty() {
         return Err(CatalogError::EmptyE2e {
@@ -138,34 +146,95 @@ pub(in crate::manifest) fn load(
     })
 }
 
-/// Merges inline e2e metadata from the production catalogue into the map
-/// loaded from the optional legacy e2e catalogue.
-fn merge_inline_e2e(
-    e2e_apps: &mut BTreeMap<String, E2eApp>,
-    applications: &Indexed<CatalogApplication>,
-    apps_path: &Path,
-    legacy_path: Option<&Path>,
-) -> Result<(), CatalogError> {
-    for application in applications.values() {
-        let Some(inline) = &application.e2e else {
-            continue;
-        };
-        if e2e_apps.contains_key(&application.name) {
-            if let Some(legacy) = legacy_path {
-                return Err(CatalogError::DuplicateE2eMetadata {
-                    app: application.name.clone(),
-                    catalog: apps_path.to_path_buf(),
-                    legacy: legacy.to_path_buf(),
-                });
-            }
-            return Err(CatalogError::Duplicate {
-                kind: "e2e app",
-                name: application.name.clone(),
-            });
-        }
-        e2e_apps.insert(application.name.clone(), inline.clone());
+/// Validates that `[catalog].e2e_file` is a safe source-relative path.
+fn validate_e2e_file_path(path: &Path) -> Result<(), CatalogError> {
+    let has_unsafe_component = path.is_absolute()
+        || path.components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        });
+    if path.as_os_str().is_empty() || has_unsafe_component {
+        return Err(CatalogError::InvalidE2eFilePath {
+            path: path.to_path_buf(),
+        });
     }
     Ok(())
+}
+
+/// Loads chart-local e2e metadata files for every expanded Application.
+///
+/// Each unique normalized source directory is read at most once. A missing
+/// file or a missing Application entry means that Application is not opted in.
+/// Every key in a file must name an Application that uses that source
+/// directory; files under source directories no catalogue Application
+/// references are never read.
+fn load_e2e_files(
+    root: &Path,
+    e2e_file: &Path,
+    applications: &Indexed<CatalogApplication>,
+    e2e_apps: &mut BTreeMap<String, E2eApp>,
+) -> Result<(), CatalogError> {
+    let mut by_source: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
+    for application in applications.values() {
+        let source = normalized_source_path(application)?;
+        by_source
+            .entry(source)
+            .or_default()
+            .insert(application.name.clone());
+    }
+
+    for (source, names) in by_source {
+        let file_path = root.join(&source).join(e2e_file);
+        let source_text = match fs::read_to_string(&file_path) {
+            Ok(source_text) => source_text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(source) => {
+                return Err(CatalogError::Read {
+                    path: file_path,
+                    source,
+                });
+            }
+        };
+        let file: E2eFile =
+            yaml_serde::from_str(&source_text).map_err(|source| CatalogError::Parse {
+                path: file_path.clone(),
+                source,
+            })?;
+        for (app, metadata) in file.applications {
+            if !names.contains(&app) {
+                return Err(CatalogError::UnknownE2eApplication {
+                    app,
+                    path: file_path,
+                });
+            }
+            if e2e_apps.insert(app.clone(), metadata).is_some() {
+                return Err(CatalogError::Duplicate {
+                    kind: "e2e app",
+                    name: app,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Normalizes an application's source path for locating its e2e file.
+fn normalized_source_path(application: &CatalogApplication) -> Result<PathBuf, CatalogError> {
+    let path = Path::new(&application.source.path);
+    if path.is_absolute() || path.as_os_str().is_empty() {
+        return Err(CatalogError::PathEscape {
+            path: path.to_path_buf(),
+        });
+    }
+    let normalized = manifest::normalize_lexically(path);
+    if normalized.as_os_str().is_empty() {
+        return Err(CatalogError::PathEscape {
+            path: path.to_path_buf(),
+        });
+    }
+    Ok(normalized)
 }
 
 /// Merges legacy e2e upgrade defaults over the configured `[catalog]` base

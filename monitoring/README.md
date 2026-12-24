@@ -136,8 +136,8 @@ in-cluster CA and `serverName: kubernetes`.
    `prometheus/scrape/kustomization.yaml`. The label transformer adds
    `metrics.uplink.io/monitor: prometheus` and
    `app.kubernetes.io/part-of: monitoring`; do not repeat them in the resource.
-3. Add the expected `job` label to the inline `e2e.prometheus_targets.jobs`
-   for the `monitoring` app in `apps/values.yaml` and to the table above. If the job
+3. Add the expected `job` label to `applications.monitoring.prometheus_targets.jobs`
+   in `monitoring/tests/e2e.yaml` and to the table above. If the job
    can have several targets, the e2e check requires all of them to be `up`.
 4. If the target is not available in kind, put it in a component/overlay rather
    than the always-on `scrape/` directory. Keep the kind overlay free of
@@ -155,8 +155,9 @@ in-cluster CA and `serverName: kubernetes`.
 `astrarium run --app monitoring` deploys `monitoring/overlays/kind`, which
 contains only the production-free Prometheus composition. After the Application
 is Synced and Healthy, Astrarium queries `/api/v1/targets?state=active` through
-the Kubernetes service proxy. The `e2e.prometheus_targets.jobs` entry in
-`apps/values.yaml` lists the expected jobs; every target for those jobs must
+the Kubernetes service proxy. The `prometheus_targets.jobs` entry for
+`monitoring` in `monitoring/tests/e2e.yaml` lists the expected jobs; every
+target for those jobs must
 report `up`. This check lives in Astrarium, not in a monitoring-specific Job.
 
 Kind's control-plane runs kubeadm. `e2e/kind.yaml` patches the

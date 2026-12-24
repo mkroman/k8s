@@ -44,24 +44,37 @@ pub enum CatalogError {
         /// The duplicated name.
         name: String,
     },
+    /// Catalog mode does not select an e2e metadata source.
+    #[error(
+        "catalog mode requires [catalog].e2e (legacy central metadata) or [catalog].e2e_file (per-application metadata)"
+    )]
+    MissingE2eSource,
+    /// Catalog mode selects both a legacy central file and per-application
+    /// e2e files.
+    #[error("catalog mode cannot set both [catalog].e2e and [catalog].e2e_file")]
+    ConflictingE2eSource,
+    /// The per-application e2e metadata path is not a safe relative path.
+    #[error("catalog e2e_file {path:?} must be a relative path without parent or root components")]
+    InvalidE2eFilePath {
+        /// The rejected path.
+        path: PathBuf,
+    },
+    /// A per-application e2e metadata file declares an app that does not use
+    /// its source directory.
+    #[error("e2e file {path} declares unknown application {app:?} for its source directory")]
+    UnknownE2eApplication {
+        /// The unknown application name.
+        app: String,
+        /// The e2e metadata file path.
+        path: PathBuf,
+    },
     /// The merged e2e metadata has no applications.
     #[error(
-        "no e2e applications found in {catalog}; add inline e2e metadata under applications or applicationSets elements, or configure [catalog].e2e"
+        "no e2e applications found for {catalog}; add per-application entries under [catalog].e2e_file or configure a legacy [catalog].e2e file"
     )]
     EmptyE2e {
         /// The production catalogue path.
         catalog: PathBuf,
-    },
-    /// The same app has e2e metadata in a legacy e2e catalogue and inline in
-    /// the production catalogue.
-    #[error("e2e metadata for app {app:?} is declared both inline in {catalog} and in {legacy}")]
-    DuplicateE2eMetadata {
-        /// The duplicated app name.
-        app: String,
-        /// The production catalogue path.
-        catalog: PathBuf,
-        /// The legacy e2e catalogue path.
-        legacy: PathBuf,
     },
     /// An e2e app has no application in the production catalogue.
     #[error("e2e app {app:?} has no application in {catalog}")]

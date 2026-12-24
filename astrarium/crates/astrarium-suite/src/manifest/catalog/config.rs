@@ -13,10 +13,15 @@ use crate::manifest::HelmRepository;
 pub struct CatalogConfig {
     /// Repository-relative path to the production app-of-apps values file.
     pub apps: PathBuf,
-    /// Optional repository-relative path to a legacy e2e application metadata
-    /// file. Inline `e2e` entries in the production catalogue are preferred.
+    /// Optional repository-relative path to a legacy central e2e metadata
+    /// file. Mutually exclusive with [`CatalogConfig::e2e_file`].
     #[serde(default)]
     pub e2e: Option<PathBuf>,
+    /// Optional path relative to each application's source directory that
+    /// holds chart-local e2e metadata (for example `tests/e2e.yaml`).
+    /// Mutually exclusive with [`CatalogConfig::e2e`].
+    #[serde(default)]
+    pub e2e_file: Option<PathBuf>,
     /// A Helm values file shared by every imported app, merged before the
     /// app's own value files. The e2e suite uses it for `global.e2e` probe
     /// defaults.

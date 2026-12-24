@@ -1,0 +1,63 @@
+# Astrarium e2e metadata for this source directory.
+#
+# Keys under `applications` are Application names from apps/values.yaml. An
+# entry opts the Application into the e2e suite; `probe: true` opts it into the
+# shared probe contract checks.
+applications:
+  stalwart:
+    probe: true
+    requires:
+      - cert-manager
+      - prometheus-operator
+    timeout_seconds: 900
+    upgrade:
+      enabled: true
+      from_values:
+        - values-upgrade-from.yaml
+      container: stalwart
+      data_path: /var/lib/stalwart
+    resources:
+      - apiVersion: apps/v1
+        kind: StatefulSet
+        namespace: stalwart
+        name: stalwart
+      - apiVersion: v1
+        kind: Service
+        namespace: stalwart
+        name: stalwart
+      - apiVersion: v1
+        kind: Service
+        namespace: stalwart
+        name: stalwart-admin
+      - apiVersion: v1
+        kind: ConfigMap
+        namespace: stalwart
+        name: stalwart-config
+      - apiVersion: v1
+        kind: ServiceAccount
+        namespace: stalwart
+        name: stalwart
+      - apiVersion: v1
+        kind: PersistentVolumeClaim
+        namespace: stalwart
+        name: data-stalwart-0
+      - apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        namespace: stalwart
+        name: stalwart
+      - apiVersion: cert-manager.io/v1
+        kind: Certificate
+        namespace: stalwart
+        name: stalwart
+      - apiVersion: v1
+        kind: Secret
+        namespace: stalwart
+        name: stalwart-tls
+      - apiVersion: monitoring.coreos.com/v1
+        kind: ServiceMonitor
+        namespace: stalwart
+        name: stalwart
+      - apiVersion: monitoring.coreos.com/v1
+        kind: PrometheusRule
+        namespace: stalwart
+        name: stalwart

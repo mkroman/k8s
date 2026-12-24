@@ -471,6 +471,47 @@ fn nested_app_paths_do_not_select_the_parent() {
 }
 
 #[test]
+fn chart_local_e2e_metadata_selects_the_source_app() {
+    let mut fixture = Fixture::new();
+    fixture.commit(
+        "initial",
+        &[
+            ("alpha/Chart.yaml", "alpha"),
+            ("beta/Chart.yaml", "beta"),
+            ("gamma/Chart.yaml", "gamma"),
+            ("delta/Chart.yaml", "delta"),
+            ("delta/tests/e2e.yaml", "applications:\n  delta: {}\n"),
+            ("vector/values-a.yaml", "a"),
+            ("vector/values-b.yaml", "b"),
+            ("vector/tests/e2e.yaml", "applications:\n  vector-a: {}\n"),
+        ],
+    );
+    fixture.commit(
+        "change metadata",
+        &[
+            (
+                "delta/tests/e2e.yaml",
+                "applications:\n  delta:\n    probe: true\n",
+            ),
+            (
+                "vector/tests/e2e.yaml",
+                "applications:\n  vector-agent: {}\n",
+            ),
+        ],
+    );
+    let plan = fixture.select(&SelectionRequest::default());
+    assert_eq!(names(&plan), vec!["delta", "vector-a", "vector-b"]);
+    assert!(matches!(
+        plan.apps[0].reason,
+        SelectionReason::Changed(ref paths) if paths == &[PathBuf::from("delta/tests/e2e.yaml")]
+    ));
+    assert!(matches!(
+        plan.apps[1].reason,
+        SelectionReason::Changed(ref paths) if paths == &[PathBuf::from("vector/tests/e2e.yaml")]
+    ));
+}
+
+#[test]
 fn common_values_are_shared_inputs() {
     let mut fixture = Fixture::new();
     fixture.commit(

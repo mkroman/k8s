@@ -54,7 +54,6 @@ pub(in crate::manifest::catalog) fn application_set_applications(
                 },
                 annotations: BTreeMap::new(),
                 sync_policy: sync_policy.clone(),
-                e2e: element.e2e,
             });
         }
     }

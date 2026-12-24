@@ -692,21 +692,12 @@ applications:
           duration: 5s
           factor: 2
           maxDuration: 3m
-    e2e:
-      requires:
-        - gateway-api
-        - prometheus-operator
-      extra_manifests:
-        - argo-cd/overlays/production/manifests/repository.cr-agentgateway-dev.yaml
 
   - name: cert-manager
     project: cert-manager
     source:
       repoURL: https://github.com/mkroman/k8s
       path: cert-manager
-    # The ServiceMonitor is disabled in values-kind.yaml because Prometheus
-    # Operator depends on cert-manager, so there is nothing to assert here.
-    e2e: {}
 
   - name: cloudnative-pg
     project: cloudnative-pg
@@ -723,10 +714,6 @@ applications:
         - ApplyOutOfSyncOnly=true
         # We need to use server-side apply because the CRD metadata is too large.
         - ServerSideApply=true
-    e2e:
-      requires:
-        - cert-manager
-        - prometheus-operator
 
   # Gateway API CRDs must be installed before the agentgateway control plane,
   # hence the earlier sync wave.
@@ -753,7 +740,6 @@ applications:
           duration: 5s
           factor: 2
           maxDuration: 3m
-    e2e: {}
 
   - name: grafana
     project: monitoring
@@ -777,10 +763,6 @@ applications:
           duration: 5s
           factor: 2
           maxDuration: 3m
-    e2e:
-      probe: true
-      requires:
-        - prometheus-operator
 
   # Immich was installed manually with Helm in immich-dev before this
   # Application existed. Adopt those resources with automated sync, but keep
@@ -833,25 +815,6 @@ applications:
       helm:
         valueFiles:
           - values-prod.yaml
-    # No Traefik or cert-manager prerequisite: values-kind.yaml disables the
-    # IngressRoutes and Certificate and runs a disposable PostgreSQL fixture.
-    # The chart's PostSync probe requests `/`, which also proves database
-    # connectivity.
-    e2e:
-      probe: true
-      resources:
-        - apiVersion: apps/v1
-          kind: Deployment
-          namespace: magistr-prod
-          name: magistr
-        - apiVersion: v1
-          kind: Service
-          namespace: magistr-prod
-          name: magistr
-        - apiVersion: apps/v1
-          kind: Deployment
-          namespace: magistr-prod
-          name: magistr-postgres
 
   - name: monitoring
     project: monitoring
@@ -860,22 +823,6 @@ applications:
     source:
       repoURL: https://github.com/mkroman/k8s
       path: monitoring
-    e2e:
-      requires:
-        - prometheus-operator
-      timeout_seconds: 900
-      # After the Application is healthy, query the Prometheus target API through
-      # the Kubernetes service proxy. Every target for these jobs must be up.
-      prometheus_targets:
-        namespace: monitoring
-        service: prometheus
-        port: 9090
-        jobs:
-          - kubelet
-          - kube-dns
-          - apiserver
-          - kube-scheduler
-          - kube-controller-manager
 
   - name: cluster-exporters
     project: monitoring
@@ -884,9 +831,6 @@ applications:
     source:
       repoURL: https://github.com/mkroman/k8s
       path: monitoring/cluster-exporters
-    e2e:
-      requires:
-        - prometheus-operator
 
   - name: mosquitto
     project: mosquitto
@@ -895,16 +839,6 @@ applications:
     source:
       repoURL: https://github.com/mkroman/k8s
       path: mosquitto
-    e2e:
-      resources:
-        - apiVersion: apps/v1
-          kind: Deployment
-          namespace: mosquitto
-          name: mosquitto
-        - apiVersion: v1
-          kind: ConfigMap
-          namespace: mosquitto
-          name: mosquitto-e2e-config
 
   - name: mumble
     project: mumble
@@ -929,17 +863,6 @@ applications:
     source:
       repoURL: https://github.com/mkroman/k8s
       path: node-feature-discovery
-    e2e:
-      requires:
-        - prometheus-operator
-      resources:
-        - apiVersion: nfd.k8s-sigs.io/v1alpha1
-          kind: NodeFeatureRule
-          name: silicon-labs-cc2652rb-usb
-        - apiVersion: monitoring.coreos.com/v1
-          kind: PodMonitor
-          namespace: node-feature-discovery
-          name: node-feature-discovery
 
   - name: open-webui
     project: open-webui
@@ -998,14 +921,6 @@ applications:
         - ApplyOutOfSyncOnly=true
         # We need to use server-side apply because the CRD metadata is too large.
         - ServerSideApply=true
-    e2e:
-      requires:
-        - cert-manager
-      resources:
-        - apiVersion: monitoring.coreos.com/v1
-          kind: ServiceMonitor
-          namespace: prometheus-operator
-          name: prometheus-operator
 
   - name: quickwit
     annotations:
@@ -1038,14 +953,6 @@ applications:
     source:
       repoURL: https://github.com/mkroman/k8s
       path: sealed-secrets
-    e2e:
-      requires:
-        - prometheus-operator
-      resources:
-        - apiVersion: monitoring.coreos.com/v1
-          kind: PodMonitor
-          namespace: kube-system
-          name: sealed-secrets-controller
 
   # Sync before Zigbee2MQTT so its Service exists when the StatefulSet starts.
   # The bridge is pinned to the coordinator node and is the only privileged
@@ -1080,27 +987,6 @@ applications:
           duration: 5s
           factor: 2
           maxDuration: 3m
-    # The PostSync probe verifies cross-node P2P layer serving against the
-    # containerd mirror patch configured in kind.yaml. It needs the pull image
-    # absent from every node, and an Argo CD retry would reuse the image pulled
-    # by the failed attempt, so retries are disabled for this app.
-    e2e:
-      probe: true
-      requires_fresh_image: true
-      retry_limit: 0
-      requires_containerd_config: true
-      # Pods A and B are created through the Kubernetes API by the probe, not by
-      # Argo CD. A failed run can leave them running and keep the pull image in
-      # use. Deleting the previous Application also leaves the chart's post-delete
-      # cleanup DaemonSet and wait pod behind; those pods match the probe's own
-      # Spegel selector, so remove them too before redeploying.
-      stale_probe_resources:
-        namespace: spegel
-        resource_names:
-          - daemonset/spegel-cleanup
-        pod_label_selectors:
-          - e2e.spegel.io/pull
-          - "app.kubernetes.io/component in (cleanup,cleanup-wait)"
 
   # Stalwart keeps almost all configuration in its data store. The chart ships
   # the hardened Kubernetes shell; domains, listeners, TLS Certificate objects,
@@ -1118,63 +1004,6 @@ applications:
       helm:
         valueFiles:
           - values-prod.yaml
-    e2e:
-      probe: true
-      requires:
-        - cert-manager
-        - prometheus-operator
-      timeout_seconds: 900
-      upgrade:
-        enabled: true
-        from_values:
-          - values-upgrade-from.yaml
-        container: stalwart
-        data_path: /var/lib/stalwart
-      resources:
-        - apiVersion: apps/v1
-          kind: StatefulSet
-          namespace: stalwart
-          name: stalwart
-        - apiVersion: v1
-          kind: Service
-          namespace: stalwart
-          name: stalwart
-        - apiVersion: v1
-          kind: Service
-          namespace: stalwart
-          name: stalwart-admin
-        - apiVersion: v1
-          kind: ConfigMap
-          namespace: stalwart
-          name: stalwart-config
-        - apiVersion: v1
-          kind: ServiceAccount
-          namespace: stalwart
-          name: stalwart
-        - apiVersion: v1
-          kind: PersistentVolumeClaim
-          namespace: stalwart
-          name: data-stalwart-0
-        - apiVersion: networking.k8s.io/v1
-          kind: NetworkPolicy
-          namespace: stalwart
-          name: stalwart
-        - apiVersion: cert-manager.io/v1
-          kind: Certificate
-          namespace: stalwart
-          name: stalwart
-        - apiVersion: v1
-          kind: Secret
-          namespace: stalwart
-          name: stalwart-tls
-        - apiVersion: monitoring.coreos.com/v1
-          kind: ServiceMonitor
-          namespace: stalwart
-          name: stalwart
-        - apiVersion: monitoring.coreos.com/v1
-          kind: PrometheusRule
-          namespace: stalwart
-          name: stalwart
 
   - name: traefik
     project: traefik
@@ -1183,10 +1012,6 @@ applications:
     source:
       repoURL: https://github.com/mkroman/k8s
       path: traefik
-    e2e:
-      requires:
-        - prometheus-operator
-        - vector-aggregator
 
   - name: vector-agent
     project: vector-agent
@@ -1198,24 +1023,6 @@ applications:
       helm:
         valueFiles:
           - values-agent.yaml
-    e2e:
-      probe: true
-      requires:
-        - prometheus-operator
-        - vector-aggregator
-      resources:
-        - apiVersion: networking.k8s.io/v1
-          kind: NetworkPolicy
-          namespace: vector
-          name: vector-agent
-        - apiVersion: v1
-          kind: Service
-          namespace: vector
-          name: vector-agent
-        - apiVersion: monitoring.coreos.com/v1
-          kind: PodMonitor
-          namespace: vector
-          name: vector-agent
 
   - name: vector-aggregator
     project: vector-aggregator
@@ -1227,31 +1034,6 @@ applications:
       helm:
         valueFiles:
           - values-aggregator.yaml
-    e2e:
-      probe: true
-      requires:
-        - prometheus-operator
-      resources:
-        - apiVersion: networking.k8s.io/v1
-          kind: NetworkPolicy
-          namespace: vector
-          name: vector-aggregator
-        - apiVersion: v1
-          kind: Service
-          namespace: vector
-          name: vector-aggregator
-        - apiVersion: apps/v1
-          kind: StatefulSet
-          namespace: vector
-          name: vector-aggregator
-        - apiVersion: monitoring.coreos.com/v1
-          kind: PodMonitor
-          namespace: vector
-          name: vector-aggregator
-        - apiVersion: monitoring.coreos.com/v1
-          kind: PrometheusRule
-          namespace: vector
-          name: vector-aggregator
 
   # Disabled with ser2net: Zigbee2MQTT reaches the coordinator through the
   # serial bridge, which is commented out above. Re-enable ser2net first, then
@@ -1268,23 +1050,6 @@ applications:
   #   source:
   #     repoURL: https://github.com/mkroman/k8s
   #     path: zigbee2mqtt
-  # Restore this e2e metadata together with the Application once ser2net is
-  # re-enabled. The e2e deployment runs without real Zigbee hardware: the chart
-  # mounts a Z-Stack coordinator emulator sidecar and connects over pod-local
-  # TCP, so it only needs a reachable MQTT broker.
-  #   e2e:
-  #     requires:
-  #       - mosquitto
-  #     timeout_seconds: 900
-  #     resources:
-  #       - apiVersion: apps/v1
-  #         kind: StatefulSet
-  #         namespace: zigbee2mqtt
-  #         name: zigbee2mqtt
-  #       - apiVersion: v1
-  #         kind: ConfigMap
-  #         namespace: zigbee2mqtt
-  #         name: zigbee2mqtt
 
 # -- Charts deployed as multiple instances; one element per Application.
 #    Elements share the applicationSet's source and render one Application

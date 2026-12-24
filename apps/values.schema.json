@@ -20,16 +20,6 @@
             }
           ]
         },
-        "e2e": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/E2eApp"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "name": {
           "type": "string"
         },
@@ -98,16 +88,6 @@
     },
     "CatalogApplicationSetElement": {
       "properties": {
-        "e2e": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/E2eApp"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "name": {
           "type": "string"
         },
@@ -288,35 +268,6 @@
       ],
       "type": "object"
     },
-    "CatalogPrometheusTargets": {
-      "properties": {
-        "jobs": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "namespace": {
-          "type": "string"
-        },
-        "port": {
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "service": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "namespace",
-        "service",
-        "port"
-      ],
-      "type": "object"
-    },
     "CatalogResourceKind": {
       "properties": {
         "group": {
@@ -329,32 +280,6 @@
       },
       "required": [
         "kind"
-      ],
-      "type": "object"
-    },
-    "CatalogResourceRef": {
-      "properties": {
-        "apiVersion": {
-          "type": "string"
-        },
-        "kind": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "namespace": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "apiVersion",
-        "kind",
-        "name"
       ],
       "type": "object"
     },
@@ -379,31 +304,6 @@
       ],
       "type": "object"
     },
-    "CatalogStaleProbeResources": {
-      "properties": {
-        "namespace": {
-          "type": "string"
-        },
-        "pod_label_selectors": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "resource_names": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "namespace"
-      ],
-      "type": "object"
-    },
     "CatalogSyncPolicy": {
       "properties": {
         "automated": {
@@ -422,146 +322,6 @@
             "type": "string"
           },
           "type": "array"
-        }
-      },
-      "type": "object"
-    },
-    "CatalogUpgrade": {
-      "properties": {
-        "container": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "data_path": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "enabled": {
-          "default": true,
-          "type": "boolean"
-        },
-        "from_values": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "security_profile": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "timeout_seconds": {
-          "default": null,
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "verify_pvc_retention": {
-          "default": null,
-          "type": [
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "E2eApp": {
-      "properties": {
-        "extra_manifests": {
-          "default": [],
-          "description": "Extra manifest paths retained from the legacy e2e metadata. The\ncatalog adapter keeps them for schema/documentation completeness;\nruntime consumption is unchanged and ignores this list.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "probe": {
-          "default": false,
-          "description": "Explicit opt-in for the shared probe contract checks. The generated\nvalues schema and CI checks consume it; the native manifest model no\nlonger carries a probe flag because the run orchestrator does not use\none.",
-          "type": "boolean"
-        },
-        "prometheus_targets": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/CatalogPrometheusTargets"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "requires": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "requires_containerd_config": {
-          "default": false,
-          "type": "boolean"
-        },
-        "requires_fresh_image": {
-          "default": false,
-          "type": "boolean"
-        },
-        "resources": {
-          "items": {
-            "$ref": "#/definitions/CatalogResourceRef"
-          },
-          "type": "array"
-        },
-        "retry_limit": {
-          "default": null,
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "stale_probe_resources": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/CatalogStaleProbeResources"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "timeout_seconds": {
-          "default": null,
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "upgrade": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/CatalogUpgrade"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "type": "object"

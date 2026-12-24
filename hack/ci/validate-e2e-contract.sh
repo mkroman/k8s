@@ -3,11 +3,11 @@
 # Enforce the shared e2e probe contract across every Helm application that
 # participates in the Argo CD e2e harness.
 #
-# An application opts in with inline `e2e.probe: true` metadata in
-# apps/values.yaml; charts with an `e2e` values key and a values-kind.yaml are
-# rendered and their probe Jobs must carry the standard discovery labels and
-# the hardened pod/container security context. This keeps the harness generic
-# as the number of services grows.
+# An application opts in with `.applications.<name>.probe: true` in its source
+# directory's `tests/e2e.yaml`; charts with an `e2e` values key and a
+# values-kind.yaml are rendered and their probe Jobs must carry the standard
+# discovery labels and the hardened pod/container security context. This keeps
+# the harness generic as the number of services grows.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -189,6 +189,31 @@ check_app() {
     "${rendered}" | jq -c 'select(. != null)')
 }
 
+probe_apps() {
+  local app source file
+
+  while IFS=$'\t' read -r app source; do
+    [[ -n "${app}" ]] || continue
+    file="${REPO_ROOT}/${source}/tests/e2e.yaml"
+    [[ -r "${file}" ]] || continue
+    if [[ "$(APP="${app}" yq -r '.applications[strenv(APP)].probe // false' "${file}")" == "true" ]]; then
+      printf '%s\n' "${app}"
+    fi
+  done < <(
+    yq -o=json -I=0 \
+      '{"applications": (.applications // []), "applicationSets": (.applicationSets // [])}' \
+      "${VALUES_FILE}" |
+      jq -r '
+        ((.applications // [])[] | select(.source.path != null) | [.name, .source.path] | @tsv),
+        (
+          (.applicationSets // [])[] as $applicationSet
+          | ($applicationSet.elements // [])[]
+          | [.name, $applicationSet.source.path] | @tsv
+        )
+      '
+  )
+}
+
 main() {
   local app
 
@@ -201,21 +226,7 @@ main() {
   while IFS= read -r app; do
     [[ -n "${app}" ]] || continue
     check_app "${app}"
-  done < <(
-    yq -r '
-      (
-        (.applications // [])[]
-        | select(.e2e != null and .e2e.probe == true)
-        | .name
-      ),
-      (
-        (.applicationSets // [])[]
-        | .elements[]?
-        | select(.e2e != null and .e2e.probe == true)
-        | .name
-      )
-    ' "${VALUES_FILE}"
-  )
+  done < <(probe_apps)
 
   if ((${#FAILURES[@]} > 0)); then
     printf '\n' >&2

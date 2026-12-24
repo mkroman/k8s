@@ -34,8 +34,9 @@ pub use content_hash::ContentHash;
 pub use documents::{DocumentError, manifest_count, split_kubernetes_documents};
 pub use duration::HumanDuration;
 pub use manifest::{
-    AppSpec, Manifest, ManifestError, NamespaceSpec, ProjectSpec, RendererKind,
-    values_catalog_schema,
+    AppSpec, CatalogPrometheusTargets, CatalogResourceRef, CatalogStaleProbeResources,
+    CatalogUpgrade, E2eApp, E2eFile, Manifest, ManifestError, NamespaceSpec, ProjectSpec,
+    RendererKind, e2e_file_schema, values_catalog_schema,
 };
 pub use name::{AppName, ClusterName, NamespaceName, ProjectName};
 pub use plan::{

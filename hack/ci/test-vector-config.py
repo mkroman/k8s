@@ -1247,19 +1247,10 @@ def check_app_projects() -> None:
         "restricted",
         "Namespace/quickwit-prod must enforce the restricted Pod Security Standard",
     )
-    values = load_yaml_file(REPO_ROOT / "apps" / "values.yaml")[0]
-
-    def inline_e2e(name: str) -> dict[str, Any]:
-        for application in values.get("applications", []):
-            if application.get("name") == name:
-                return application.get("e2e") or {}
-        for application_set in values.get("applicationSets", []):
-            for element in application_set.get("elements", []):
-                if element.get("name") == name:
-                    return element.get("e2e") or {}
-        fail(f"{name}: missing inline e2e metadata in apps/values.yaml")
-
-    e2e_vector = inline_e2e("vector-aggregator").get("resources") or []
+    vector_e2e = load_yaml_file(REPO_ROOT / "vector" / "tests" / "e2e.yaml")
+    e2e_vector = (
+        nested(vector_e2e[0], "applications", "vector-aggregator", "resources") or []
+    )
     require(
         any(
             item.get("kind") == "PrometheusRule"
@@ -1269,7 +1260,10 @@ def check_app_projects() -> None:
         ),
         "Vector aggregator e2e resource assertions must include its PrometheusRule",
     )
-    traefik_requires = inline_e2e("traefik").get("requires") or []
+    traefik_e2e = load_yaml_file(REPO_ROOT / "traefik" / "tests" / "e2e.yaml")
+    traefik_requires = (
+        nested(traefik_e2e[0], "applications", "traefik", "requires") or []
+    )
     require_contains(
         traefik_requires,
         "vector-aggregator",

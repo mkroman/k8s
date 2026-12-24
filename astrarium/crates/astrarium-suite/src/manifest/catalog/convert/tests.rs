@@ -53,12 +53,10 @@ applications:
     project: mosquitto
     source:
       path: mosquitto
-    e2e: {}
   - name: cert-manager
     project: cert-manager
     source:
       path: cert-manager
-    e2e: {}
   - name: vector-agent
     project: vector
     source:
@@ -66,7 +64,6 @@ applications:
       helm:
         valueFiles:
           - values-agent.yaml
-    e2e: {}
   - name: gateway-api
     annotations:
       argocd.argoproj.io/sync-wave: "-1"
@@ -80,27 +77,22 @@ applications:
       syncOptions:
         - ApplyOutOfSyncOnly=true
         - ServerSideApply=true
-    e2e: {}
   - name: monitoring
     project: monitoring
     source:
       path: monitoring
-    e2e: {}
   - name: cloudnative-pg
     project: cloudnative-pg
     source:
       path: cert-manager
-    e2e: {}
   - name: sealed-secrets
     project: sealed-secrets
     source:
       path: cert-manager
-    e2e: {}
   - name: spegel
     project: spegel
     source:
       path: alpha
-    e2e: {}
 "#;
 
 fn write_fixture(directory: &Path) {
@@ -119,14 +111,28 @@ fn write_fixture(directory: &Path) {
         fs::write(overlay.join("kustomization.yaml"), "resources: []\n").expect("kustomization");
     }
 
-    test_support::write_inline_catalog(directory, FIXTURE_APPS);
+    test_support::write_apps_catalog(directory, FIXTURE_APPS);
+    test_support::write_e2e_file(directory, "mosquitto", "applications:\n  mosquitto: {}\n");
+    test_support::write_e2e_file(
+        directory,
+        "cert-manager",
+        "applications:\n  cert-manager: {}\n  cloudnative-pg: {}\n  sealed-secrets: {}\n",
+    );
+    test_support::write_e2e_file(directory, "vector", "applications:\n  vector-agent: {}\n");
+    test_support::write_e2e_file(
+        directory,
+        "gateway-api",
+        "applications:\n  gateway-api: {}\n",
+    );
+    test_support::write_e2e_file(directory, "monitoring", "applications:\n  monitoring: {}\n");
+    test_support::write_e2e_file(directory, "alpha", "applications:\n  spegel: {}\n");
 }
 
 #[test]
 fn converts_sources_renderers_and_values() {
     let directory = tempfile::tempdir().expect("tempdir");
     write_fixture(directory.path());
-    let manifest = Manifest::from_toml_str(test_support::INLINE_MANIFEST, directory.path())
+    let manifest = Manifest::from_toml_str(test_support::E2E_FILE_MANIFEST, directory.path())
         .expect("fixture manifest");
 
     let mosquitto = manifest.app("mosquitto").expect("mosquitto");
@@ -176,7 +182,7 @@ fn converts_sources_renderers_and_values() {
 fn converts_project_defaults_and_lists() {
     let directory = tempfile::tempdir().expect("tempdir");
     write_fixture(directory.path());
-    let manifest = Manifest::from_toml_str(test_support::INLINE_MANIFEST, directory.path())
+    let manifest = Manifest::from_toml_str(test_support::E2E_FILE_MANIFEST, directory.path())
         .expect("fixture manifest");
 
     let agentgateway = manifest.project("agentgateway").expect("agentgateway");

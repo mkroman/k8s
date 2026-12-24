@@ -13,8 +13,8 @@ does not ship its own rules.
 - It is included **only** by `monitoring/prometheus/overlays/production`
   (`- ../../rules`), **not** by `overlays/kind` or `prometheus/overlays/kind`.
   This keeps kind e2e free of production-only dependencies and alert state.
-  (`apps/values.yaml` inline `e2e.prometheus_targets.jobs` for `monitoring` is
-  unchanged because no new scrape targets are added.)
+  (`monitoring/tests/e2e.yaml`'s `applications.monitoring.prometheus_targets.jobs`
+  is unchanged because no new scrape targets are added.)
 - Prometheus CR selectors (`monitoring/prometheus/base/manifests/prometheus.yaml`)
   match `ruleSelector: {matchLabels: {metrics.uplink.io/monitor: prometheus}}`
   and `ruleNamespaceSelector: {matchLabels: {}}` (all namespaces), so rules in

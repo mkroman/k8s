@@ -141,6 +141,7 @@ impl Manifest {
             &self.project.root,
             &apps_path,
             e2e_path.as_deref(),
+            config.e2e_file.as_deref(),
             config.common_values.as_deref(),
             &config.defaults.upgrade,
             &config.helm_repositories,

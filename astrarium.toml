@@ -2,9 +2,9 @@
 #
 # This suite opts into the read-only YAML catalogue adapter instead of
 # duplicating the production app-of-apps definitions in TOML. `apps` points at
-# the production catalogue, whose inline `e2e` entries select the e2e subset:
-#   - only applications with inline `e2e` metadata in `apps/values.yaml` are
-#     included;
+# the production catalogue, and `e2e_file` names chart-local metadata relative
+# to each application's source directory (`<source.path>/tests/e2e.yaml`):
+#   - only applications with an entry in their source's e2e file are included;
 #   - projects come from `apps/values.yaml`, reduced to the referenced ones;
 #   - namespaces are derived from application and project destinations, using
 #     the production labels when declared and empty specs for cluster-created
@@ -23,7 +23,9 @@
 #     after the production value files;
 #   - an `overlays/kind` source also watches the production path;
 #   - `probe` is explicit e2e metadata for the shared probe contract checks;
-#     the run orchestrator does not inspect it.
+#     the run orchestrator does not inspect it. Applications sharing a source
+#     path (for example vector-agent and vector-aggregator) share one file
+#     keyed by Application name.
 #
 # RFDs: astrarium/rfd/
 # Usage: astrarium plan
@@ -57,12 +59,14 @@ shared_paths = [
 ]
 
 # The adapter appends these paths to project.shared_paths, so a catalogue
-# change selects every app.
+# change selects every app. Per-application `tests/e2e.yaml` files live inside
+# their app source directories, so changes there select only the affected app.
 [catalog]
 apps = "apps/values.yaml"
+e2e_file = "tests/e2e.yaml"
 common_values = "e2e/values-common.yaml"
 
-# Defaults inherited by inline e2e upgrade tests.
+# Defaults inherited by chart-local e2e upgrade tests.
 [catalog.defaults.upgrade]
 timeout_seconds = 600
 security_profile = "restricted"

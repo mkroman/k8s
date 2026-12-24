@@ -1,8 +1,9 @@
 //! Serde models for the YAML catalogues.
 //!
-//! These types mirror the production `apps/values.yaml` and optional legacy
-//! e2e metadata files. They are private to the adapter; the conversion step
-//! maps them onto the native manifest types.
+//! These types mirror the production `apps/values.yaml`, chart-local
+//! `tests/e2e.yaml` files and optional legacy central e2e metadata files.
+//! Catalogue models are private to the adapter; the e2e metadata model is
+//! public so the suite can generate and validate its schema.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -83,8 +84,6 @@ pub(super) struct CatalogApplication {
     pub(super) annotations: BTreeMap<String, String>,
     #[serde(default, rename = "syncPolicy")]
     pub(super) sync_policy: Option<CatalogSyncPolicy>,
-    #[serde(default)]
-    pub(super) e2e: Option<E2eApp>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
@@ -112,8 +111,6 @@ pub(super) struct CatalogApplicationSetElement {
     pub(super) namespace: Option<String>,
     #[serde(rename = "valueFile")]
     pub(super) value_file: PathBuf,
-    #[serde(default)]
-    pub(super) e2e: Option<E2eApp>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
@@ -145,7 +142,7 @@ pub(super) struct CatalogAutomated {
     pub(super) self_heal: bool,
 }
 
-/// A legacy e2e metadata catalogue.
+/// A legacy central e2e metadata catalogue.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct E2eCatalog {
     #[serde(default)]
@@ -167,83 +164,122 @@ pub(super) struct CatalogHelmRepository {
     pub(super) url: String,
 }
 
+/// A chart-local e2e metadata file keyed by Application name.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
-pub(super) struct E2eApp {
+#[serde(deny_unknown_fields)]
+pub struct E2eFile {
+    /// Application names mapped to their e2e opt-in metadata.
+    pub applications: BTreeMap<String, E2eApp>,
+}
+
+/// E2e metadata for one Application.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+pub struct E2eApp {
+    /// Other opted-in Applications that must be healthy first.
     #[serde(default)]
-    pub(super) requires: Vec<String>,
+    pub requires: Vec<String>,
+    /// Kubernetes objects that must exist after the Application is healthy.
     #[serde(default)]
-    pub(super) resources: Vec<CatalogResourceRef>,
+    pub resources: Vec<CatalogResourceRef>,
+    /// Prometheus targets that must be up after the Application is healthy.
     #[serde(default)]
-    pub(super) prometheus_targets: Option<CatalogPrometheusTargets>,
+    pub prometheus_targets: Option<CatalogPrometheusTargets>,
+    /// Override the per-app wait timeout in seconds.
     #[serde(default)]
-    pub(super) timeout_seconds: Option<u64>,
+    pub timeout_seconds: Option<u64>,
+    /// The probe needs an image that is absent from every node.
     #[serde(default)]
-    pub(super) requires_fresh_image: bool,
+    pub requires_fresh_image: bool,
+    /// The probe requires the kind containerd configuration.
     #[serde(default)]
-    pub(super) requires_containerd_config: bool,
+    pub requires_containerd_config: bool,
+    /// Resources that must be removed before a cold-image redeploy.
     #[serde(default)]
-    pub(super) stale_probe_resources: Option<CatalogStaleProbeResources>,
+    pub stale_probe_resources: Option<CatalogStaleProbeResources>,
+    /// Override the sync retry limit for this Application.
     #[serde(default)]
-    pub(super) retry_limit: Option<u32>,
+    pub retry_limit: Option<u32>,
+    /// Optional in-cluster upgrade test definition.
     #[serde(default)]
-    pub(super) upgrade: Option<CatalogUpgrade>,
+    pub upgrade: Option<CatalogUpgrade>,
     /// Explicit opt-in for the shared probe contract checks. The generated
-    /// values schema and CI checks consume it; the native manifest model no
-    /// longer carries a probe flag because the run orchestrator does not use
-    /// one.
+    /// schema and CI checks consume it; the native manifest model has no probe
+    /// flag because the run orchestrator does not use one.
     #[serde(default)]
     #[allow(dead_code)]
-    pub(super) probe: bool,
-    /// Extra manifest paths retained from the legacy e2e metadata. The
-    /// catalog adapter keeps them for schema/documentation completeness;
-    /// runtime consumption is unchanged and ignores this list.
+    pub probe: bool,
+    /// Extra manifest paths retained from the legacy e2e metadata. The catalog
+    /// adapter keeps them for schema/documentation completeness; runtime
+    /// consumption is unchanged and ignores this list.
     #[serde(default)]
     #[allow(dead_code)]
-    pub(super) extra_manifests: Vec<PathBuf>,
+    pub extra_manifests: Vec<PathBuf>,
 }
 
+/// Optional in-cluster upgrade test metadata.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
-pub(super) struct CatalogUpgrade {
+pub struct CatalogUpgrade {
+    /// Whether the upgrade test is enabled. Defaults to true.
     #[serde(default = "default_true")]
-    pub(super) enabled: bool,
+    pub enabled: bool,
+    /// Values merged for the baseline deployment, relative to the source.
     #[serde(default)]
-    pub(super) from_values: Vec<PathBuf>,
+    pub from_values: Vec<PathBuf>,
+    /// Container that owns the persistence marker.
     #[serde(default)]
-    pub(super) container: Option<String>,
+    pub container: Option<String>,
+    /// Directory inside the container for the persistence marker.
     #[serde(default, alias = "dataPath")]
-    pub(super) data_path: Option<String>,
+    pub data_path: Option<String>,
+    /// Override the upgrade timeout in seconds.
     #[serde(default, alias = "timeoutSeconds")]
-    pub(super) timeout_seconds: Option<u64>,
+    pub timeout_seconds: Option<u64>,
+    /// Override the pod security profile: `restricted` or `none`.
     #[serde(default, alias = "securityProfile")]
-    pub(super) security_profile: Option<String>,
+    pub security_profile: Option<String>,
+    /// Override whether PVCs must survive `helm uninstall`.
     #[serde(default, alias = "verifyPvcRetention")]
-    pub(super) verify_pvc_retention: Option<bool>,
+    pub verify_pvc_retention: Option<bool>,
 }
 
+/// A Kubernetes object that must exist after the Application is healthy.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
-pub(super) struct CatalogResourceRef {
+pub struct CatalogResourceRef {
+    /// The object's API version.
     #[serde(rename = "apiVersion")]
-    pub(super) api_version: String,
-    pub(super) kind: String,
+    pub api_version: String,
+    /// The object's kind.
+    pub kind: String,
+    /// Optional object namespace.
     #[serde(default)]
-    pub(super) namespace: Option<String>,
-    pub(super) name: String,
+    pub namespace: Option<String>,
+    /// The object's name.
+    pub name: String,
 }
 
+/// Prometheus targets that must be up after the Application is healthy.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
-pub(super) struct CatalogPrometheusTargets {
-    pub(super) namespace: String,
-    pub(super) service: String,
-    pub(super) port: u16,
+pub struct CatalogPrometheusTargets {
+    /// Namespace of the Prometheus service.
+    pub namespace: String,
+    /// Prometheus service name.
+    pub service: String,
+    /// Prometheus service port.
+    pub port: u16,
+    /// Job labels whose targets must all be up.
     #[serde(default)]
-    pub(super) jobs: Vec<String>,
+    pub jobs: Vec<String>,
 }
 
+/// Resources removed before a cold-image redeploy.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
-pub(super) struct CatalogStaleProbeResources {
-    pub(super) namespace: String,
+pub struct CatalogStaleProbeResources {
+    /// Namespace containing the stale resources.
+    pub namespace: String,
+    /// Resource names such as `daemonset/cleanup`.
     #[serde(default)]
-    pub(super) resource_names: Vec<String>,
+    pub resource_names: Vec<String>,
+    /// Pod label selectors to delete.
     #[serde(default)]
-    pub(super) pod_label_selectors: Vec<String>,
+    pub pod_label_selectors: Vec<String>,
 }

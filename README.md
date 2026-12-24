@@ -23,9 +23,10 @@ Astrarium, the Rust end-to-end test orchestrator for this GitOps repository.
 It creates namespaces, AppProjects and Applications directly, renders Helm and
 Kustomize sources into a local chart repository, and emits OpenTelemetry traces
 to Jaeger. The suite is declared in [`astrarium.toml`](astrarium.toml), which
-uses Astrarium's typed catalog adapter to import the inline `e2e` subset of
-[`apps/values.yaml`](apps/values.yaml); the workspace, RFDs and CI/release
-workflows live in [`astrarium/`](astrarium/) and
+uses Astrarium's typed catalog adapter to import the e2e subset of
+[`apps/values.yaml`](apps/values.yaml) selected by chart-local `tests/e2e.yaml`
+metadata; the workspace, RFDs and CI/release workflows live in
+[`astrarium/`](astrarium/) and
 [`.github/workflows/astrarium-*.yaml`](.github/workflows/). Shared e2e inputs
 live in [`e2e/`](e2e/) (kind config, shared values and the headless Argo CD
 overlay), not a separate shell harness.
