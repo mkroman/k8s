@@ -87,7 +87,8 @@ never `--set`; chart cases serialize structured `values` to JSON. Render namespa
 
 | Check | Behavior |
 | --- | --- |
-| Native validators | `helm lint`/render; `kustomize build`; `kubeconform -strict` (missing CR schemas fail Layer 2); `yamllint`; `vector validate --no-environment --deny-warnings` + `vector test`/VRL; `promtool check/test rules`. |
+| Validators | `helm lint`/render; `kustomize build`; `yamllint`; `vector validate --no-environment --deny-warnings` + `vector test`/VRL; `promtool check/test rules`. |
+| Kubeconform | `kubeconform -strict` validates available schemas only (built-in kinds strictly; unknown CR schemas skipped); Layer 2 validates missing CR schemas against the API server. |
 | YAML scope | Root `.yamllint.yaml` has no ignore patterns; discovery excludes `templates/`, `charts/`, `.github/workflows/`; Helm templates use `helm lint`, workflows `jactionlint`. |
 | Coverage | All 34 entries (27 applications + 7 ApplicationSet elements), 26 charts, 24 Kustomizations validated; undeployed targets skip only destination/project and Layer 3 policies. |
 | Root app: apps | Replaces `validate-app-of-apps.sh`: `Application/apps` has `ServerSideApply=true`, `ServerSideDiff=true`. |
@@ -98,7 +99,6 @@ never `--set`; chart cases serialize structured `values` to JSON. Render namespa
 ## Layer 2: `repo-check dry-run`
 Layer 2 dry-runs every Layer 1 render: all 34 catalogue profiles (`prod`, `kind`, declared `upgrade-from`) plus repository chart/Kustomization outputs,
 including `apps` and `argo-cd/overlays/production`.
-
 1. Create disposable single-node kind cluster `astrarium-check` via `astrarium-kube` (owned `astrarium-*`; stale owned removed) with explicit
    `e2e/kind.yaml` image; no workload images/registry creds.
 2. Apply all rendered CRDs (vendored Argo CD/operator) server-side; wait Established; apply rendered `Namespace` objects for real with catalogue/app labels
@@ -143,7 +143,7 @@ Each e2e file sits beside chart values files, the app kind overlay, or future fi
 ### Generated schemas and magic comments
 - Both schemas use `schemars::generate::SchemaSettings::draft2020_12()` as **JSON Schema 2020-12**,
   `$schema: https://json-schema.org/draft/2020-12/schema`; Helm 4 validates the `apps` values schema.
-- `apps/values.schema.json` excludes test metadata; header magic comment `# yaml-language-server: $schema=./values.schema.json` followed by a blank line.
+- `apps/values.schema.json` excludes test metadata; `apps/values.yaml` starts with `# yaml-language-server: $schema=./values.schema.json` then a blank line.
 
 | Chart-values object | Covered fields |
 | --- | --- |
@@ -160,10 +160,10 @@ Each e2e file sits beside chart values files, the app kind overlay, or future fi
 - `e2e/schema.json` comes from `E2eFile` with strict `additionalProperties: false` (`deny_unknown_fields`) on `E2eFile`, `applications` entries and
   `E2eApp` fields; explicit open map/pass-through fields (labels, annotations, resources, extra paths) may allow extra properties. Unknown fields/typos
   fail, including dormant schema-only files.
-- Magic comments are top-of-file header modelines (yaml-language-server ignores EOF comments). `apps/values.yaml` uses
-  `# yaml-language-server: $schema=./values.schema.json` followed by a blank line; `tests/e2e.yaml` uses
-  `# yaml-language-server: $schema=../../e2e/schema.json` (`../../../e2e/schema.json` for nested `monitoring/cluster-exporters/tests/e2e.yaml`) followed by
-  a `#` separator line, then `applications: {}`.
+- Magic comments are header comments at the top of the file. `apps/values.yaml` starts with
+  `# yaml-language-server: $schema=./values.schema.json` followed by a blank line; each `tests/e2e.yaml` starts with
+  `# yaml-language-server: $schema=../../e2e/schema.json` (`../../../e2e/schema.json` for nested
+  `monitoring/cluster-exporters/tests/e2e.yaml`), then a `#` separator line, ordinary comment lines, and the populated `applications:` map.
 - Freshness (`repo-check schema --check` + Rust tests) and negative-mutation tests cover missing required keys, bad types, unknown structural fields,
   unknown field in a dormant file, orphan/duplicate keys, `requires` outside suite, and Kustomize `upgrade` blocks.
 
@@ -245,6 +245,7 @@ Probe policy is opt-in via `probe: true`; `hack/e2e/apps.yaml` has no `probe` fi
   [Vector unit tests](https://vector.dev/docs/reference/configuration/unit-tests/).
 - `chart-testing` (`ct`), `kube-score`, [kuttl](https://github.com/kudobuilder/kuttl), [Chainsaw](https://kyverno.github.io/chainsaw/) are prior art.
 ## Open questions and future possibilities
-- **Must answer before `published`:** is kind fast/reliable as a check on every PR incl. forks without secrets? Confirm timeout; keep vendored check separate?
+- **Must answer before `published`:** is kind fast/reliable as a check on every PR incl. forks without secrets? Confirm timeout; should
+  `Validate vendored manifests` remain a separate required check or run in the `Validate Manifests` workflow?
 - **Deferred:** image preflight/pull CLI; `repo-check` annotations/SARIF/per-entry JSON for #705/#706/#707; RFD 0003/0004/0005 links, `[render].dry_run` naming.
 - **Future:** local checks/annotations; more chart policies; enable appset controller with test; wire in-run dry-run helper; shared cache/merge queue.
