@@ -12,7 +12,7 @@ locally so failures can be reproduced without pushing.
 | `validate-app-of-apps.sh` | The root `apps` Application keeps `ServerSideApply=true` and `ServerSideDiff=true`, so Argo CD's controller-owned delete-hook finalizers stay out of the app-of-apps diff. |
 | `validate-helm.sh` | Every chart builds its dependencies, lints, and renders with its default values; kubeconform validates the result. Every values file referenced by applications and applicationSets in `apps/values.yaml` is also rendered, and a missing referenced file fails the check. |
 | `validate-chart-cases.sh` | Data-driven render and negative-render cases under `chart-cases/`. |
-| `validate-e2e-contract.sh` | Apps opted in with `.applications.<name>.probe: true` in their source-relative `tests/e2e.yaml` have the standard probe labels, hooks, image, and restricted security context. |
+| `validate-e2e-contract.sh` | Helm apps opted in with `.applications.<name>.probe: true` in their source-relative `tests/e2e.yaml` have the standard probe labels, hooks, image, and restricted security context. Kustomize overlays such as `mosquitto/overlays/kind` follow the Argo CD hook/delete annotation and label contract checked by future repo-check policy. |
 | `validate-ci-images.sh` | The kind node image, compose images, and rendered upgrade-app images exist in the prefixed registry. Uses `docker buildx imagetools inspect`. |
 | `prepare-ci-images.sh` | Pulls host-side images through the prefixed registry and retags them with their original names for kind and compose. |
 | `validate-dashboards.py` | Grafana dashboard JSON: declared datasource name/uid pairs, datasource references, variable convention, nested panel IDs, Quickwit query types, and removed panel types. |

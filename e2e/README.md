@@ -10,8 +10,19 @@ active Application in `apps/values.yaml` (such as the dormant
 `zigbee2mqtt/tests/e2e.yaml`) are ignored until the Application is restored.
 `[catalog].e2e_file = "tests/e2e.yaml"` sets this lookup path in
 `astrarium.toml`, and `e2e/schema.json` is the generated Draft 7 schema for
-these files. A legacy central `[catalog].e2e` metadata file remains supported
-for other suites.
+these files. The schema is strict: every structural object sets
+`additionalProperties: false`, and the Rust loader rejects unknown top-level,
+app or nested fields (including in dormant files when parsed). A legacy
+central `[catalog].e2e` metadata file remains supported for other suites.
+
+Kustomize Applications render `<source.path>/overlays/kind` when that overlay
+is present. Their e2e probes run as Jobs with Argo CD hook annotations
+(`argocd.argoproj.io/hook: PostSync` and
+`argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded`)
+and Job-level `app.kubernetes.io/component: e2e-probe` and
+`e2e.uplink.io/app: <name>` labels; Helm probes use the corresponding Helm
+hook annotations. The generic `upgrade` test is Helm-only: a Kustomize
+Application with an `upgrade` block is rejected by the catalog adapter.
 
 This directory holds only cluster-wide shared inputs:
 

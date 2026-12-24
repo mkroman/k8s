@@ -12,7 +12,7 @@ use super::e2e;
 use super::source;
 use super::sync_policy;
 use super::upgrade;
-use crate::manifest::{AppSpec, HelmOptions, KustomizeOptions};
+use crate::manifest::{AppSpec, HelmOptions, KustomizeOptions, RendererKind};
 use crate::{AppName, NamespaceName, ProjectName};
 
 /// Shared conversion inputs for the e2e-selected catalogue applications.
@@ -75,6 +75,11 @@ impl AppConversion<'_> {
         let (application, project) = self.resolve(name)?;
         let namespace = index::destination_namespace(application, project)?;
         let source = source::resolve_source(self.root, application, name)?;
+        if source.renderer == RendererKind::Kustomize && e2e.upgrade.is_some() {
+            return Err(CatalogError::UpgradeNotHelm {
+                app: name.to_owned(),
+            });
+        }
 
         Ok(AppSpec {
             name: AppName::new(name)?,

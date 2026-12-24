@@ -3,7 +3,9 @@
 //! These types mirror the production `apps/values.yaml`, chart-local
 //! `tests/e2e.yaml` files and optional legacy central e2e metadata files.
 //! Catalogue models are private to the adapter; the e2e metadata model is
-//! public so the suite can generate and validate its schema.
+//! public so the suite can generate and validate its schema. All e2e metadata
+//! structs deny unknown fields, and the generated Draft 7 schema marks every
+//! structural object with `additionalProperties: false`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -165,6 +167,8 @@ pub(super) struct CatalogHelmRepository {
 }
 
 /// A chart-local e2e metadata file keyed by Application name.
+///
+/// Unknown top-level and entry fields are rejected.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct E2eFile {
@@ -172,8 +176,9 @@ pub struct E2eFile {
     pub applications: BTreeMap<String, E2eApp>,
 }
 
-/// E2e metadata for one Application.
+/// E2e metadata for one Application. Unknown fields are rejected.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct E2eApp {
     /// Other opted-in Applications that must be healthy first.
     #[serde(default)]
@@ -216,8 +221,10 @@ pub struct E2eApp {
     pub extra_manifests: Vec<PathBuf>,
 }
 
-/// Optional in-cluster upgrade test metadata.
+/// Optional in-cluster upgrade test metadata (Helm sources only; Kustomize
+/// Applications with an upgrade block are rejected by the catalog adapter).
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CatalogUpgrade {
     /// Whether the upgrade test is enabled. Defaults to true.
     #[serde(default = "default_true")]
@@ -244,6 +251,7 @@ pub struct CatalogUpgrade {
 
 /// A Kubernetes object that must exist after the Application is healthy.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CatalogResourceRef {
     /// The object's API version.
     #[serde(rename = "apiVersion")]
@@ -259,6 +267,7 @@ pub struct CatalogResourceRef {
 
 /// Prometheus targets that must be up after the Application is healthy.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CatalogPrometheusTargets {
     /// Namespace of the Prometheus service.
     pub namespace: String,
@@ -273,6 +282,7 @@ pub struct CatalogPrometheusTargets {
 
 /// Resources removed before a cold-image redeploy.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CatalogStaleProbeResources {
     /// Namespace containing the stale resources.
     pub namespace: String,

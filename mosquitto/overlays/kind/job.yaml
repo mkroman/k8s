@@ -8,6 +8,9 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: mosquitto-e2e-probe
+  labels:
+    app.kubernetes.io/component: e2e-probe
+    e2e.uplink.io/app: mosquitto
   annotations:
     argocd.argoproj.io/hook: PostSync
     # Delete the previous failed probe before creating this one; a fixed-name

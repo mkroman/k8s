@@ -391,6 +391,49 @@ applications:
 }
 
 #[test]
+fn rejects_kustomize_upgrade_metadata() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let source_dir = directory.path().join("alpha");
+    std::fs::create_dir_all(&source_dir).expect("source dir");
+    std::fs::write(
+        source_dir.join("kustomization.yaml"),
+        "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: []\n",
+    )
+    .expect("kustomization");
+    test_support::write_apps_catalog(
+        directory.path(),
+        r"
+projects:
+  - name: alpha
+    destinations:
+      - namespace: alpha
+namespaces:
+  - name: alpha
+applications:
+  - name: alpha
+    project: alpha
+    source:
+      path: alpha
+",
+    );
+    test_support::write_e2e_file(
+        directory.path(),
+        "alpha",
+        "applications:\n  alpha:\n    upgrade:\n      enabled: false\n",
+    );
+
+    let error = Manifest::from_toml_str(test_support::E2E_FILE_MANIFEST, directory.path())
+        .expect_err("kustomize upgrade rejected");
+    assert!(
+        matches!(
+            error,
+            ManifestError::Catalog(CatalogError::UpgradeNotHelm { ref app }) if app == "alpha"
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn missing_e2e_prerequisite_in_local_file_is_reported() {
     let directory = tempfile::tempdir().expect("tempdir");
     test_support::write_chart(directory.path(), "alpha");
@@ -626,6 +669,30 @@ fn values_schema_omits_e2e_metadata() {
 }
 
 #[test]
+fn e2e_file_rejects_unknown_nested_fields() {
+    for nested in [
+        "  alpha:\n    unexpected_app_field: true\n",
+        "  alpha:\n    upgrade:\n      unexpected_upgrade_field: true\n",
+        "  alpha:\n    resources:\n      - apiVersion: v1\n        kind: ConfigMap\n        name: demo\n        unexpected_resource_field: true\n",
+        "  alpha:\n    prometheus_targets:\n      namespace: alpha\n      service: metrics\n      port: 9090\n      unexpected_targets_field: true\n",
+        "  alpha:\n    stale_probe_resources:\n      namespace: alpha\n      unexpected_stale_field: true\n",
+    ] {
+        let directory = tempfile::tempdir().expect("tempdir");
+        test_support::write_chart(directory.path(), "alpha");
+        test_support::write_apps_catalog(directory.path(), test_support::APPS);
+        let contents = format!("applications:\n{nested}");
+        test_support::write_e2e_file(directory.path(), "alpha", &contents);
+        let error = Manifest::from_toml_str(test_support::E2E_FILE_MANIFEST, directory.path())
+            .expect_err("unknown nested e2e field");
+        assert!(
+            matches!(error, ManifestError::Catalog(CatalogError::Parse { .. })),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("unknown field"), "{error}");
+    }
+}
+
+#[test]
 fn e2e_file_schema_describes_applications() {
     let schema = super::e2e_file_schema();
     assert_eq!(
@@ -640,6 +707,18 @@ fn e2e_file_schema_describes_applications() {
     let definitions = schema["definitions"]
         .as_object()
         .expect("schema definitions");
+    for name in [
+        "E2eApp",
+        "CatalogUpgrade",
+        "CatalogResourceRef",
+        "CatalogPrometheusTargets",
+        "CatalogStaleProbeResources",
+    ] {
+        assert_eq!(
+            definitions[name]["additionalProperties"], false,
+            "{name} must reject unknown fields"
+        );
+    }
     let e2e_app = definitions["E2eApp"]
         .get("properties")
         .and_then(serde_json::Value::as_object)

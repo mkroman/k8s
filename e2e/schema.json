@@ -3,6 +3,7 @@
   "additionalProperties": false,
   "definitions": {
     "CatalogPrometheusTargets": {
+      "additionalProperties": false,
       "description": "Prometheus targets that must be up after the Application is healthy.",
       "properties": {
         "jobs": {
@@ -37,6 +38,7 @@
       "type": "object"
     },
     "CatalogResourceRef": {
+      "additionalProperties": false,
       "description": "A Kubernetes object that must exist after the Application is healthy.",
       "properties": {
         "apiVersion": {
@@ -68,6 +70,7 @@
       "type": "object"
     },
     "CatalogStaleProbeResources": {
+      "additionalProperties": false,
       "description": "Resources removed before a cold-image redeploy.",
       "properties": {
         "namespace": {
@@ -97,7 +100,8 @@
       "type": "object"
     },
     "CatalogUpgrade": {
-      "description": "Optional in-cluster upgrade test metadata.",
+      "additionalProperties": false,
+      "description": "Optional in-cluster upgrade test metadata (Helm sources only; Kustomize\nApplications with an upgrade block are rejected by the catalog adapter).",
       "properties": {
         "container": {
           "default": null,
@@ -158,7 +162,8 @@
       "type": "object"
     },
     "E2eApp": {
-      "description": "E2e metadata for one Application.",
+      "additionalProperties": false,
+      "description": "E2e metadata for one Application. Unknown fields are rejected.",
       "properties": {
         "extra_manifests": {
           "default": [],
@@ -255,7 +260,7 @@
       "type": "object"
     }
   },
-  "description": "A chart-local e2e metadata file keyed by Application name.",
+  "description": "A chart-local e2e metadata file keyed by Application name.\n\nUnknown top-level and entry fields are rejected.",
   "properties": {
     "applications": {
       "additionalProperties": {

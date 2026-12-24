@@ -121,12 +121,22 @@ share one file (`vector-agent` and `vector-aggregator` are both in
 ignored until the Application is restored.
 `[catalog].e2e_file = "tests/e2e.yaml"` sets the per-source lookup path; a
 legacy central `[catalog].e2e` file remains supported for other suites.
+Kustomize Applications render `<source.path>/overlays/kind` when present and
+run probes as Jobs carrying Argo CD hook annotations
+(`argocd.argoproj.io/hook: PostSync`,
+`argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded`)
+plus the standard probe labels; Helm probes use Helm hook annotations. The
+generic `upgrade` test is Helm-only, and the catalog adapter rejects a
+Kustomize Application that declares an `upgrade` block.
 
 `e2e/schema.json` is generated from the Rust catalog model and validates these
-per-application files; `apps/values.schema.json` describes
-`apps/values.yaml` alone. Integration tests keep both schemas fresh. Because
-the metadata files live inside the application source directories, normal
-change selection picks the affected app without adding them to shared paths.
+per-application files strictly: `E2eFile`, `E2eApp` and nested metadata types
+reject unknown fields and emit `additionalProperties: false` in Draft 7.
+`apps/values.schema.json` describes `apps/values.yaml` alone. Integration
+tests keep both schemas fresh and parse every repository `tests/e2e.yaml`
+file, including dormant directories. Because the metadata files live inside
+the application source directories, normal change selection picks the
+affected app without adding them to shared paths.
 
 The `e2e/` directory holds only cluster-wide shared Astrarium inputs, not a
 separate harness:

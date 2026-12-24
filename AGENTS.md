@@ -265,8 +265,9 @@ astrarium run --app spegel --reuse-cluster --fast-fail
   enforces the shared probe contract. Shared probe image/timeout defaults live
   in `e2e/values-common.yaml` and are injected as `global.e2e`.
 - Apps can opt into the generic in-cluster upgrade test with an `upgrade`
-  block in their source-relative `tests/e2e.yaml`. `astrarium upgrade` installs
-  into
+  block in their source-relative `tests/e2e.yaml`. Upgrade tests are Helm-only;
+  the catalog adapter rejects an `upgrade` block on a Kustomize Application.
+  `astrarium upgrade` installs into
   `<namespace>-rollout-<run>` with `upgrade.from_values` (a pinned previous
   image/config), upgrades to the current values, then checks pod replacement,
   marker persistence and PVC retention. `from_revision` is unsupported. The e2e workflow runs it with
@@ -275,11 +276,18 @@ astrarium run --app spegel --reuse-cluster --fast-fail
 
 ## Probe conventions
 
-- Probes are Helm hooks with `post-install,post-upgrade` (Argo CD maps these
-  to PostSync), delete policy `before-hook-creation,hook-succeeded`, and a
-  bounded `activeDeadlineSeconds`. Gate them on `.Values.e2e.enabled`.
+- Helm probes are Helm hooks with `post-install,post-upgrade` (Argo CD maps
+  these to PostSync), delete policy `before-hook-creation,hook-succeeded`, and
+  a bounded `activeDeadlineSeconds`. Gate them on `.Values.e2e.enabled`.
   `helm.sh/hook: test` never runs under Argo CD. Reference implementations:
   `grafana/templates/e2e/`, `spegel/templates/e2e/checks.yaml`.
+- Kustomize probes render from `<source.path>/overlays/kind` when present and
+  use Argo CD hook annotations (`argocd.argoproj.io/hook: PostSync`,
+  `argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded`)
+  plus Job-level `app.kubernetes.io/component: e2e-probe` and
+  `e2e.uplink.io/app: <name>` labels (for example `mosquitto/overlays/kind/job.yaml`).
+  E2e metadata and schema files reject unknown fields (`additionalProperties:
+  false` in `e2e/schema.json`).
 - Probe RBAC must be normal resources, not hooks. Argo CD's hook cleanup for
   passive resources does not follow Helm's per-hook lifecycle.
 - Never set `spec.selector` on probe Jobs; the server-side validation in CI

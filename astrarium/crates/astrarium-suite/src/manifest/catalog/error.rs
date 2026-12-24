@@ -148,6 +148,12 @@ pub enum CatalogError {
         /// The source path.
         path: PathBuf,
     },
+    /// A Kustomize application declares an upgrade test, which needs Helm.
+    #[error("e2e app {app:?} uses a Kustomize source; upgrade tests require Helm")]
+    UpgradeNotHelm {
+        /// The e2e app name.
+        app: String,
+    },
     /// An upgrade test uses an unknown security profile.
     #[error("e2e app {app:?} upgrade.security_profile must be restricted or none (got {value:?})")]
     InvalidUpgradeProfile {

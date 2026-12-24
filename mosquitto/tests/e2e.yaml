@@ -5,6 +5,7 @@
 # shared probe contract checks.
 applications:
   mosquitto:
+    probe: true
     resources:
       - apiVersion: apps/v1
         kind: Deployment
