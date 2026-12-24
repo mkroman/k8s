@@ -37,6 +37,7 @@ mod validate;
 #[cfg(test)]
 mod test_support;
 
+pub use crate::{HelmRepositoryUrl, HelmRepositoryUrlError};
 pub use app::{
     AppSpec, HelmOptions, KustomizeOptions, PrometheusTargets, RendererKind, ResourceRef,
     StaleProbeResources, SyncPolicySpec, UpgradeSecurityProfile, UpgradeSpec,

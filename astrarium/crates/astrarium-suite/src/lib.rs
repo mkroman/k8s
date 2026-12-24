@@ -18,6 +18,7 @@
 mod chart_version;
 mod content_hash;
 mod duration;
+mod helm_repository_url;
 mod name;
 mod revision;
 mod value_error;
@@ -33,6 +34,7 @@ pub use clock::{Clock, SystemClock};
 pub use content_hash::ContentHash;
 pub use documents::{DocumentError, manifest_count, split_kubernetes_documents};
 pub use duration::HumanDuration;
+pub use helm_repository_url::{HelmRepositoryUrl, HelmRepositoryUrlError};
 pub use manifest::{
     AppSpec, CatalogPrometheusTargets, CatalogResourceRef, CatalogStaleProbeResources,
     CatalogUpgrade, E2eApp, E2eFile, Manifest, ManifestError, NamespaceSpec, ProjectSpec,

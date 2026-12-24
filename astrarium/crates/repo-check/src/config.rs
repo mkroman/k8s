@@ -14,11 +14,10 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use astrarium_suite::NamespaceName;
 use astrarium_suite::manifest::HelmRepository;
+use astrarium_suite::{HelmRepositoryUrl, NamespaceName};
 use serde::Deserialize;
 use thiserror::Error;
-use url::Url;
 
 use crate::paths;
 
@@ -225,7 +224,7 @@ impl RepoConfig {
         let mut helm_repositories = Vec::with_capacity(catalog.helm_repositories.len());
         let mut repository_names = BTreeSet::new();
         for repository in catalog.helm_repositories {
-            if repository.name.trim().is_empty() || repository.url.trim().is_empty() {
+            if repository.name.trim().is_empty() {
                 return Err(ConfigError::InvalidSetting {
                     field: "catalog.helm_repositories",
                     message: "entries need a non-empty name and url".to_owned(),
@@ -237,34 +236,15 @@ impl RepoConfig {
                     message: format!("duplicate repository name {:?}", repository.name),
                 });
             }
-            if repository.url.chars().any(char::is_whitespace) {
-                return Err(ConfigError::InvalidSetting {
+            let url = HelmRepositoryUrl::new(repository.url).map_err(|error| {
+                ConfigError::InvalidSetting {
                     field: "catalog.helm_repositories",
-                    message: format!(
-                        "repository {:?} url {:?} must not contain whitespace",
-                        repository.name, repository.url
-                    ),
-                });
-            }
-            let url = Url::parse(&repository.url).map_err(|error| ConfigError::InvalidSetting {
-                field: "catalog.helm_repositories",
-                message: format!(
-                    "repository {:?} url {:?} is not a URL: {error}",
-                    repository.name, repository.url
-                ),
+                    message: format!("repository {:?} {error}", repository.name),
+                }
             })?;
-            if !matches!(url.scheme(), "http" | "https" | "oci") || url.host_str().is_none() {
-                return Err(ConfigError::InvalidSetting {
-                    field: "catalog.helm_repositories",
-                    message: format!(
-                        "repository {:?} must be an http(s) or oci URL with a host, not {:?}",
-                        repository.name, repository.url
-                    ),
-                });
-            }
             helm_repositories.push(HelmRepository {
                 name: repository.name,
-                url: repository.url,
+                url,
             });
         }
         Ok(Self {
@@ -418,7 +398,7 @@ key = 'value'
         assert_eq!(config.catalog.helm_repositories.len(), 1);
         assert_eq!(config.catalog.helm_repositories[0].name, "configured-repo");
         assert_eq!(
-            config.catalog.helm_repositories[0].url,
+            config.catalog.helm_repositories[0].url.as_str(),
             "https://charts.example.test"
         );
         assert_eq!(config.render.helm, "/opt/tools/helm");

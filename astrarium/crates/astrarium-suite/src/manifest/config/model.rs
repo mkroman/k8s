@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::HelmRepositoryUrl;
+
 /// The serde default for boolean fields that opt in by default.
 #[must_use]
 pub(crate) const fn default_true() -> bool {
@@ -38,8 +40,8 @@ pub struct ProjectConfig {
 pub struct HelmRepository {
     /// The local Helm repository name.
     pub name: String,
-    /// The repository URL.
-    pub url: String,
+    /// The validated repository URL.
+    pub url: HelmRepositoryUrl,
 }
 
 fn default_root() -> PathBuf {

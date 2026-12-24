@@ -16,7 +16,7 @@ use url::Url;
 use astrarium_kube::cluster::{RegistryAuth, RegistryCredentials};
 
 use super::ImageOperations;
-use super::reference::{self, Mirror, ResolvedImage, redacted_url};
+use super::reference::{self, Mirror, ResolvedImage};
 use crate::run::RunError;
 
 /// How long one manifest or token request may take.
@@ -421,13 +421,13 @@ pub(crate) async fn check_images(
                     checked += 1;
                     debug!(
                         image = %image,
-                        url = %redacted_url(&target.manifest_url),
+                        url = %target.manifest_url,
                         "image manifest verified"
                     );
                 }
                 Err(error) => failures.push(Failure {
                     image: image.clone(),
-                    mirror_url: Some(redacted_url(&target.manifest_url)),
+                    mirror_url: Some(target.manifest_url.clone()),
                     reason: error.to_string(),
                 }),
             },
@@ -491,7 +491,7 @@ pub(crate) async fn check_images(
 
 struct Failure {
     image: String,
-    mirror_url: Option<String>,
+    mirror_url: Option<Url>,
     reason: String,
 }
 

@@ -10,7 +10,7 @@ use url::Url;
 
 use astrarium_suite::manifest::{HOST_PLACEHOLDER, RegistryMirror};
 
-use super::mirror::{normalize_upstream, resolve_endpoint};
+use super::mirror::{directories, normalize_upstream, resolve_endpoint};
 use crate::cluster::ClusterError;
 
 /// One validated registry mirror configuration.
@@ -42,7 +42,7 @@ pub fn validate_registry_mirrors(
     mirrors: &[RegistryMirror],
     host: Option<&str>,
 ) -> Result<Vec<ValidatedRegistryMirror>, ClusterError> {
-    let mut directories = BTreeSet::new();
+    let mut seen_directories = BTreeSet::new();
     let mut endpoints = BTreeSet::new();
     let mut validated = Vec::with_capacity(mirrors.len());
     for mirror in mirrors {
@@ -55,16 +55,10 @@ pub fn validate_registry_mirrors(
                 "a registry mirror endpoint for {upstream} uses {HOST_PLACEHOLDER} but no host address was resolved"
             )));
         }
-        let (endpoint_text, endpoint) =
-            resolve_endpoint(&mirror.endpoint, host.unwrap_or(""), upstream)?;
+        let endpoint = resolve_endpoint(&mirror.endpoint, host.unwrap_or(""), upstream)?;
 
-        let names: Vec<String> = if normalized_upstream == "docker.io" {
-            vec!["docker.io".to_owned(), "registry-1.docker.io".to_owned()]
-        } else {
-            vec![normalized_upstream.clone()]
-        };
-        for name in names {
-            if !directories.insert(name.clone()) {
+        for name in directories(&normalized_upstream) {
+            if !seen_directories.insert(name.clone()) {
                 return Err(ClusterError::Registry(format!(
                     "duplicate registry mirror for {name}"
                 )));
@@ -73,7 +67,7 @@ pub fn validate_registry_mirrors(
         let endpoint_key = endpoint.as_str().to_owned();
         if !endpoints.insert(endpoint_key) {
             return Err(ClusterError::Registry(format!(
-                "duplicate registry mirror endpoint {endpoint_text}"
+                "duplicate registry mirror endpoint {endpoint}"
             )));
         }
 
@@ -131,6 +125,10 @@ mod tests {
             "https://mirror.example.com:0",
             "https://user:secret@mirror.example.com",
             "https://mirror.example.com/?token=secret",
+            "{host}:5001",
+            "ftp://registry.example.com",
+            "user:secret@registry.example.com/v2/docker.io",
+            "//user:secret@registry.example.com/v2/docker.io",
         ] {
             assert!(
                 validate_registry_mirrors(&[mirror("docker.io", endpoint)], None).is_err(),

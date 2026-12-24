@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use tracing::{info, warn};
 
 use super::ImageOperations;
-use super::reference::{self, Mirror, redacted_url};
+use super::reference::{self, Mirror};
 use crate::run::RunError;
 
 /// Pre-pulls every explicit kind node image through its configured mirror.
@@ -46,7 +46,7 @@ pub(crate) async fn prepull_host_images(
                     }
                     Err(error) => failures.push(format!(
                         "  - {image} ({}): {error}",
-                        redacted_url(&target.endpoint)
+                        target.endpoint
                     )),
                 }
             }

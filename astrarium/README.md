@@ -101,7 +101,7 @@ repository-specific CI image scripts in a later release:
   endpoint URLs must be valid http(s) URLs with valid host labels and ports
   and may use single-label service names such as `http://registry` for
   containerd; endpoint credentials, queries and fragments are rejected, and
-  all endpoint errors are redacted. Duplicate mirror directories (including
+  endpoint validation errors never echo the raw endpoint text. Duplicate mirror directories (including
   Docker Hub's `registry-1.docker.io` alias) and duplicate endpoints are
   rejected, and manifest URLs are built with URL path-segment APIs. Host-side
   Docker pre-pull rejects single-label mirror endpoints without a port even

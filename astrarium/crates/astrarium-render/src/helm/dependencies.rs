@@ -7,6 +7,7 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use tracing::{debug, warn};
 
+use astrarium_suite::HelmRepositoryUrl;
 use astrarium_suite::manifest::HelmRepository;
 use astrarium_toolchain::command::{CommandRunner, CommandSpec, Tool};
 
@@ -53,7 +54,7 @@ impl HelmDependencies<'_> {
         &self,
         metadata: &ChartMetadata,
         declared: &[HelmRepository],
-        registered: Option<&Mutex<BTreeMap<String, String>>>,
+        registered: Option<&Mutex<BTreeMap<String, HelmRepositoryUrl>>>,
     ) -> Result<(), RenderError> {
         let repositories = chart::repositories_for_chart(metadata, declared);
         for repository in repositories {
@@ -73,8 +74,8 @@ impl HelmDependencies<'_> {
                     }
                     return Err(RenderError::RepositoryConflict {
                         name: repository.name,
-                        registered_url: existing_url.clone(),
-                        url: repository.url,
+                        registered_url: Box::new(existing_url.clone()),
+                        url: Box::new(repository.url),
                     });
                 }
                 let succeeded = self.register_one(&repository, is_declared).await?;
@@ -106,13 +107,11 @@ impl HelmDependencies<'_> {
             self.timeout.min(Duration::from_secs(30)),
             self.environment,
         )
-        .args([
-            "repo",
-            "add",
-            &repository.name,
-            &repository.url,
-            "--force-update",
-        ]);
+        .arg("repo")
+        .arg("add")
+        .arg(&repository.name)
+        .arg(repository.url.as_str())
+        .arg("--force-update");
         match self.retry.run(self.runner, command).await {
             Ok(_) => Ok(true),
             Err(error) if is_declared => Err(error),

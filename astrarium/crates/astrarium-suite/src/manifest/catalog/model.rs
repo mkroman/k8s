@@ -15,6 +15,7 @@ use serde::Deserialize;
 
 use super::super::config::default_true;
 use super::config::CatalogUpgradeDefaults;
+use crate::HelmRepositoryUrl;
 
 /// The production catalogue. Chart-wide keys such as `repository` and
 /// `argocdNamespace` are intentionally ignored; only the project, namespace,
@@ -163,7 +164,7 @@ pub(super) struct E2eDefaults {
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(super) struct CatalogHelmRepository {
     pub(super) name: String,
-    pub(super) url: String,
+    pub(super) url: HelmRepositoryUrl,
 }
 
 /// A chart-local e2e metadata file keyed by Application name.

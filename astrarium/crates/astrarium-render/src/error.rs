@@ -7,9 +7,9 @@ use serde_json::Error as JsonError;
 use thiserror::Error;
 use yaml_serde::Error as YamlError;
 
-use astrarium_suite::ValueError;
 use astrarium_suite::documents::DocumentError;
 use astrarium_suite::manifest::ManifestError;
+use astrarium_suite::{HelmRepositoryUrl, ValueError};
 use astrarium_toolchain::command::CommandError;
 
 /// An error while rendering or packaging a chart.
@@ -75,15 +75,15 @@ pub enum RenderError {
     },
     /// Two Helm repositories share a name but point to different URLs.
     #[error(
-        "Helm repository name {name:?} is already registered for {registered_url:?}; refusing to replace it with {url:?}"
+        "Helm repository name {name:?} is already registered for {registered_url}; refusing to replace it with {url}"
     )]
     RepositoryConflict {
         /// The conflicting repository name.
         name: String,
         /// The URL already registered under the name.
-        registered_url: String,
+        registered_url: Box<HelmRepositoryUrl>,
         /// The conflicting URL that was requested.
-        url: String,
+        url: Box<HelmRepositoryUrl>,
     },
     /// The chart repository HTTP server could not bind its socket.
     #[error("failed to start the chart repository server on {address}: {source}")]

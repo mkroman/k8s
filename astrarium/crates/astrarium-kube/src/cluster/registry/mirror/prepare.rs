@@ -30,20 +30,15 @@ pub(crate) fn prepare(
     host: &str,
     mirrors: &[RegistryMirror],
 ) -> Result<Vec<MirrorMount>, ClusterError> {
-    super::super::validate::validate_registry_mirrors(mirrors, Some(host))?;
+    let validated = super::super::validate::validate_registry_mirrors(mirrors, Some(host))?;
     let directory = work_dir.join("registry");
     fs::create_dir_all(&directory).map_err(|source| ClusterError::io(&directory, source))?;
 
     let mut files = BTreeMap::<String, (PathBuf, String)>::new();
-    for mirror in mirrors {
-        let (directories, contents) = hosts::render(mirror, host)?;
+    for mirror in &validated {
+        let (directories, contents) = hosts::render(mirror);
 
         for name in directories {
-            if files.contains_key(&name) {
-                return Err(ClusterError::Registry(format!(
-                    "duplicate registry mirror for {name}"
-                )));
-            }
             let path = directory.join(&name).join("hosts.toml");
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).map_err(|source| ClusterError::io(parent, source))?;
@@ -73,7 +68,7 @@ pub(crate) fn prepare(
         match (user, password) {
             (Some(user), Some(password)) => {
                 let path = directory.join("auth.json");
-                auth::write_auth_file(&path, mirrors, &user, &password)?;
+                auth::write_auth_file(&path, &validated, &user, &password)?;
                 mounts.push(auth::auth_mount(&path)?);
             }
             (None, None) => {}

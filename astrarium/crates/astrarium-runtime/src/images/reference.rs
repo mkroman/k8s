@@ -48,7 +48,7 @@ impl Mirror {
             .map(|error| {
                 format!(
                     "mirror endpoint {} cannot be used for host image pulls with Docker: {}",
-                    redacted_url(&self.endpoint),
+                    self.endpoint,
                     registry_error_message(error)
                 )
             })
@@ -61,7 +61,7 @@ impl Mirror {
         let namespace = self.docker_namespace.as_deref().ok_or_else(|| {
             format!(
                 "mirror endpoint {} with override_path={} cannot be mapped to a Docker image reference",
-                redacted_url(&self.endpoint),
+                self.endpoint,
                 self.override_path
             )
         })?;
@@ -136,7 +136,7 @@ fn registry_from_url(url: &Url) -> Result<String, String> {
         Some(Host::Ipv6(address)) => format!("[{address}]"),
         Some(Host::Domain(domain)) => domain.to_owned(),
         None => {
-            return Err(format!("mirror endpoint {} has no host", redacted_url(url)));
+            return Err(format!("mirror endpoint {url} has no host"));
         }
     };
     Ok(url
@@ -523,18 +523,6 @@ fn build_passthrough(
         manifest_url: base,
         mirror_reference,
     })
-}
-
-/// Formats a URL without user information, query or fragment for logs and
-/// errors.
-#[must_use]
-pub(crate) fn redacted_url(url: &Url) -> String {
-    let mut redacted = url.clone();
-    let _ = redacted.set_username("");
-    let _ = redacted.set_password(None);
-    redacted.set_query(None);
-    redacted.set_fragment(None);
-    redacted.to_string()
 }
 
 #[cfg(test)]
@@ -941,19 +929,5 @@ mod tests {
             assert!(!error.contains("secret"), "{error}");
             assert!(!error.contains("token"), "{error}");
         }
-    }
-
-    #[test]
-    fn redacted_urls_hide_user_information_query_and_fragment() {
-        let url =
-            Url::parse("https://user:secret@registry.example.com/v2/docker.io?token=abc#frag")
-                .expect("url");
-        let redacted = redacted_url(&url);
-        assert!(!redacted.contains("user"));
-        assert!(!redacted.contains("secret"));
-        assert!(!redacted.contains("token"));
-        assert!(!redacted.contains("abc"));
-        assert!(!redacted.contains("frag"));
-        assert_eq!(redacted, "https://registry.example.com/v2/docker.io");
     }
 }
