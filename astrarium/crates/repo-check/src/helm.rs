@@ -137,9 +137,11 @@ fn plan_stage(
         Ok(entries) => (entries, false),
         Err(()) => (Vec::new(), true),
     };
-    if !catalogue_failed {
-        validate_app_filters(&entries, filters, report);
-    }
+    let unknown_app_filters = if catalogue_failed {
+        0
+    } else {
+        validate_app_filters(&entries, filters, report)
+    };
     let common_values = root.join(&config.catalog.common_values);
     let kind_available = common_values.is_file();
     let common_missing_finding =
@@ -155,16 +157,17 @@ fn plan_stage(
             .with_path(config.catalog.common_values.clone()),
         );
     }
+    let planned_checks = planned_checks(
+        root,
+        filters,
+        chart_dirs,
+        &entries,
+        kind_available,
+        catalogue_failed,
+        common_missing_finding,
+    ) + unknown_app_filters;
     StagePlan {
-        planned_checks: planned_checks(
-            root,
-            filters,
-            chart_dirs,
-            &entries,
-            kind_available,
-            catalogue_failed,
-            common_missing_finding,
-        ),
+        planned_checks,
         has_helm_targets: has_helm_targets(root, filters, chart_dirs, &entries),
         entries,
         common_values,
@@ -630,13 +633,19 @@ fn load_catalogue_entries(
     }
 }
 
-fn validate_app_filters(entries: &[CatalogEntry], filters: &StageFilters, report: &mut Report) {
+fn validate_app_filters(
+    entries: &[CatalogEntry],
+    filters: &StageFilters,
+    report: &mut Report,
+) -> usize {
     let known_names = entries
         .iter()
         .map(|entry| entry.name.as_str())
         .collect::<BTreeSet<_>>();
+    let mut unknown = 0;
     for requested in &filters.apps {
         if !known_names.contains(requested.as_str()) {
+            unknown += 1;
             report.add(
                 Finding::new(
                     STAGE,
@@ -646,6 +655,7 @@ fn validate_app_filters(entries: &[CatalogEntry], filters: &StageFilters, report
             );
         }
     }
+    unknown
 }
 
 fn is_kustomization(source_root: &Path) -> bool {
@@ -1171,7 +1181,7 @@ applicationSets:
             &AvailableTools,
         )
         .await;
-        assert_eq!(result.report.checks, 5);
+        assert_eq!(result.report.checks, 6);
         assert!(result.report.findings.iter().any(|finding| {
             finding
                 .subject
@@ -1187,6 +1197,51 @@ applicationSets:
                     .message
                     .contains("values file values-prod.yaml does not exist")
         }));
+    }
+
+    #[tokio::test]
+    async fn unknown_app_filter_counts_a_check_in_kustomize_only_repo() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        write(
+            root,
+            "kustomized/kustomization.yaml",
+            "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: []\n",
+        );
+        write(root, "e2e/values-common.yaml", "global:\n  e2e: {}\n");
+        write(
+            root,
+            "apps/values.yaml",
+            r"
+projects:
+  - name: proj
+    destinations:
+      - namespace: ns
+applications:
+  - name: kustomized
+    project: proj
+    source:
+      path: kustomized
+applicationSets: []
+",
+        );
+        let runner = Arc::new(FakeCommandRunner::new());
+        let result = run(
+            root,
+            &StageFilters {
+                paths: Vec::new(),
+                apps: vec!["missing-app".to_owned()],
+            },
+            runner,
+            &AvailableTools,
+        )
+        .await;
+        assert_eq!(result.report.checks, 1);
+        assert_eq!(result.report.findings.len(), 1);
+        assert_eq!(
+            result.report.findings[0].subject.as_deref(),
+            Some("--app missing-app")
+        );
     }
 
     #[tokio::test]

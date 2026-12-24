@@ -28,11 +28,18 @@ reports a finding.
   `kustomize build`, and validates all outputs with
   `kubeconform -strict -ignore-missing-schemas -summary`.
 - `helm`: copies each repository chart once into an isolated temporary
-  `HelmHome`, builds dependencies, renders chart defaults and all 34 catalogue
-  entries' Helm profiles (`prod`, `kind`, and declared `upgrade-from`), lints
-  each profile, and validates all rendered manifests with `kubeconform`.
-  Kustomize catalogue entries are validated by the `kustomize` stage and are
-  listed as skipped by the Helm stage.
+  `HelmHome`, builds dependencies, registers configured and inferred Helm
+  repositories at most once per shared renderer/Helm home, renders chart
+  defaults and 27 Helm catalogue entries' profiles (`prod`, `kind`, and declared
+  `upgrade-from`) — 7 Kustomize catalogue entries are skipped by the Helm stage
+  and validated by the `kustomize` stage — lints each profile, and validates
+  all rendered manifests with `kubeconform`.
+- `checks` in CLI summaries counts planned/attempted targets, including
+  profiles whose inputs failed early (for example a missing values file still
+  counts all of its planned profiles), catalogue/validation findings, and
+  unknown `--app` filter findings. Missing-tool preflight is the intentional
+  exception: it reports `checks = 0` because the stage skipped its target loop
+  without attempting any targets.
 
 The minimal `astrarium.toml` reader honours `[catalog].apps`,
 `[catalog].common_values`, `[[catalog.helm_repositories]]`, `[render].helm` and

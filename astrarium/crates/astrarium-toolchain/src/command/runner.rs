@@ -151,6 +151,15 @@ mod tests {
     }
 
     #[test]
+    fn tail_lines_truncates_to_a_utf8_character_boundary() {
+        let text = format!("é{}", "a".repeat(ERROR_OUTPUT_TAIL_BYTES - 1));
+        assert_eq!(text.len(), ERROR_OUTPUT_TAIL_BYTES + 1);
+        let tail = tail_lines(&text, 40);
+        assert!(tail.len() <= ERROR_OUTPUT_TAIL_BYTES);
+        assert_eq!(tail, "a".repeat(ERROR_OUTPUT_TAIL_BYTES - 1));
+    }
+
+    #[test]
     fn tail_lines_bounds_single_long_line_bytes() {
         let text = format!("{}tail", "x".repeat(ERROR_OUTPUT_TAIL_BYTES + 100));
         let tail = tail_lines(&text, 40);

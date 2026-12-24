@@ -1,8 +1,10 @@
 //! Shared Helm repository registration and dependency builds.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
+use tokio::sync::Mutex;
 use tracing::{debug, warn};
 
 use astrarium_suite::manifest::HelmRepository;
@@ -38,51 +40,81 @@ pub(super) struct HelmDependencies<'a> {
 
 impl HelmDependencies<'_> {
     /// Registers repositories required by the chart's HTTP(S) dependencies.
+    ///
+    /// When `registered` is provided, repository names are shared across
+    /// charts: the lock is held while registering so concurrent chart
+    /// preparations do not race duplicate `helm repo add` calls. Declared
+    /// repository failures are fatal; inferred repository failures warn and
+    /// continue so the dependency build can decide.
     pub(super) async fn register_repositories(
         &self,
         metadata: &ChartMetadata,
         declared: &[HelmRepository],
+        registered: Option<&Mutex<BTreeSet<String>>>,
     ) -> Result<(), RenderError> {
         let repositories = chart::repositories_for_chart(metadata, declared);
         for repository in repositories {
             let is_declared = declared
                 .iter()
                 .any(|candidate| candidate.url == repository.url);
-            debug!(
-                repository = %repository.name,
-                url = %repository.url,
-                "registering Helm repository"
-            );
-            let command = helm_spec(
-                self.helm_program,
-                // Repository index downloads are small; do not let a black-holed
-                // endpoint consume the full render timeout on every retry.
-                self.timeout.min(Duration::from_secs(30)),
-                self.environment,
-            )
-            .args([
-                "repo",
-                "add",
-                &repository.name,
-                &repository.url,
-                "--force-update",
-            ]);
-            match self.retry.run(self.runner, command).await {
-                Ok(_) => {}
-                Err(error) if is_declared => return Err(error),
-                Err(error) => {
-                    // Helm can still download a direct URL dependency when the
-                    // repository index cannot be registered; the dependency
-                    // build below decides whether that was fatal.
-                    warn!(
+            if let Some(registered) = registered {
+                let mut guard = registered.lock().await;
+                if !guard.insert(repository.name.clone()) {
+                    debug!(
                         repository = %repository.name,
-                        %error,
-                        "could not register inferred Helm repository"
+                        url = %repository.url,
+                        "skipping already registered Helm repository"
                     );
+                    continue;
                 }
+                self.register_one(&repository, is_declared).await?;
+                drop(guard);
+            } else {
+                self.register_one(&repository, is_declared).await?;
             }
         }
         Ok(())
+    }
+
+    async fn register_one(
+        &self,
+        repository: &HelmRepository,
+        is_declared: bool,
+    ) -> Result<(), RenderError> {
+        debug!(
+            repository = %repository.name,
+            url = %repository.url,
+            "registering Helm repository"
+        );
+        let command = helm_spec(
+            self.helm_program,
+            // Repository index downloads are small; do not let a black-holed
+            // endpoint consume the full render timeout on every retry.
+            self.timeout.min(Duration::from_secs(30)),
+            self.environment,
+        )
+        .args([
+            "repo",
+            "add",
+            &repository.name,
+            &repository.url,
+            "--force-update",
+        ]);
+        match self.retry.run(self.runner, command).await {
+            Ok(_) => Ok(()),
+            Err(error) if is_declared => Err(error),
+            Err(error) => {
+                // Helm can still download a direct URL dependency when the
+                // repository index cannot be registered; the dependency
+                // build below decides whether that was fatal.
+                warn!(
+                    repository = %repository.name,
+                    %error,
+                    "could not register inferred Helm repository"
+                );
+                Ok(())
+            }
+        }
     }
 
     /// Runs `helm dependency build` with retries for the copied chart.

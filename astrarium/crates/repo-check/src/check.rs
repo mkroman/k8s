@@ -73,7 +73,14 @@ impl Default for CheckOptions {
 pub struct StageSummary {
     /// The stage.
     pub stage: Stage,
-    /// The number of checks attempted.
+    /// The number of planned or attempted checks.
+    ///
+    /// This includes profiles whose inputs failed early (for example a missing
+    /// values file still counts all its planned profiles), catalogue and
+    /// validation findings, and unknown `--app` filter findings. Missing-tool
+    /// preflight is the exception: it intentionally reports `checks = 0`
+    /// because the stage skipped its target loop without attempting any
+    /// targets.
     pub checks: usize,
     /// The number of findings produced.
     pub findings: usize,

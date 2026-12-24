@@ -103,7 +103,7 @@ impl HelmRenderer {
             environment: &environment,
         };
         dependencies
-            .register_repositories(&metadata, &request.toolchain.repositories)
+            .register_repositories(&metadata, &request.toolchain.repositories, None)
             .await?;
         dependencies.dependency_build(&chart_directory).await?;
 

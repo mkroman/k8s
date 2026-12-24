@@ -49,7 +49,11 @@ impl Finding {
 pub struct Report {
     /// Every finding collected so far.
     pub findings: Vec<Finding>,
-    /// The number of validation targets attempted.
+    /// The number of planned or attempted validation targets.
+    ///
+    /// Early input failures still count their planned targets, catalogue and
+    /// filter validation findings count as checks, and missing-tool preflight
+    /// intentionally leaves this at zero when a stage skips its target loop.
     pub checks: usize,
 }
 

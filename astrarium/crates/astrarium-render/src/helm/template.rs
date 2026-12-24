@@ -5,12 +5,14 @@
 //! used by repository validation, which renders profiles without producing
 //! packaged charts.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use tempfile::{Builder, NamedTempFile};
+use tokio::sync::Mutex;
 
 use astrarium_suite::manifest::HelmRepository;
 use astrarium_toolchain::command::{CommandRunner, Tool};
@@ -90,6 +92,7 @@ pub struct TemplateRenderer {
     timeout: Duration,
     helm_program: String,
     repositories: Vec<HelmRepository>,
+    registered_repositories: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl fmt::Debug for TemplateRenderer {
@@ -116,6 +119,7 @@ impl TemplateRenderer {
             timeout: DEFAULT_TIMEOUT,
             helm_program: Tool::Helm.default_program().to_owned(),
             repositories: Vec::new(),
+            registered_repositories: Arc::new(Mutex::new(BTreeSet::new())),
         }
     }
 
@@ -181,7 +185,11 @@ impl TemplateRenderer {
             environment: &environment,
         };
         dependencies
-            .register_repositories(&metadata, &self.repositories)
+            .register_repositories(
+                &metadata,
+                &self.repositories,
+                Some(self.registered_repositories.as_ref()),
+            )
             .await?;
         dependencies.dependency_build(&chart_directory).await?;
         Ok(PreparedChart {
@@ -345,6 +353,7 @@ fn write_inline_values(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::path::Path;
     use std::sync::Arc;
     use std::time::Duration;
@@ -375,6 +384,120 @@ mod tests {
             format!("apiVersion: v2\nname: demo\nversion: 0.1.0\n{dependencies}"),
         )
         .expect("Chart.yaml");
+    }
+
+    fn chart_with_dependency(directory: &Path, repository_url: &str) {
+        std::fs::create_dir_all(directory).expect("chart directory");
+        std::fs::write(
+            directory.join("Chart.yaml"),
+            format!(
+                "apiVersion: v2\nname: demo\nversion: 0.1.0\ndependencies:\n  - name: dep\n    version: 1.0.0\n    repository: {repository_url}\n"
+            ),
+        )
+        .expect("Chart.yaml");
+    }
+
+    #[tokio::test]
+    async fn registers_configured_repo_once_for_two_charts() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let first = directory.path().join("first");
+        let second = directory.path().join("second");
+        chart(&first, false, false);
+        chart(&second, false, false);
+        let runner = Arc::new(FakeCommandRunner::new());
+        let renderer =
+            TemplateRenderer::new(runner.clone()).with_repositories(vec![HelmRepository {
+                name: "configured".to_owned(),
+                url: "https://configured.example.test".to_owned(),
+            }]);
+        renderer
+            .prepare_chart(&first)
+            .await
+            .expect("first prepared");
+        renderer
+            .prepare_chart(&second)
+            .await
+            .expect("second prepared");
+        let calls = runner.calls();
+        let repo_adds = calls
+            .iter()
+            .filter(|call| {
+                call.args.first().is_some_and(|argument| argument == "repo")
+                    && call.args.get(1).is_some_and(|argument| argument == "add")
+            })
+            .count();
+        assert_eq!(repo_adds, 1);
+        assert_eq!(calls.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn registers_repositories_once_across_concurrent_chart_preparations() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let first = directory.path().join("first");
+        let second = directory.path().join("second");
+        let third = directory.path().join("third");
+        chart_with_dependency(&first, "https://one.example.test");
+        chart_with_dependency(&second, "https://two.example.test");
+        chart_with_dependency(&third, "https://one.example.test");
+        let runner = Arc::new(FakeCommandRunner::new());
+        let renderer =
+            TemplateRenderer::new(runner.clone()).with_repositories(vec![HelmRepository {
+                name: "configured".to_owned(),
+                url: "https://configured.example.test".to_owned(),
+            }]);
+
+        let (first, second, third) = tokio::join!(
+            renderer.prepare_chart(&first),
+            renderer.prepare_chart(&second),
+            renderer.prepare_chart(&third),
+        );
+        first.expect("first prepared");
+        second.expect("second prepared");
+        third.expect("third prepared");
+
+        let calls = runner.calls();
+        let repo_adds: Vec<_> = calls
+            .iter()
+            .filter(|call| {
+                call.args.first().is_some_and(|argument| argument == "repo")
+                    && call.args.get(1).is_some_and(|argument| argument == "add")
+            })
+            .collect();
+        assert_eq!(repo_adds.len(), 3);
+        let urls = repo_adds
+            .iter()
+            .filter_map(|call| call.args.get(3).map(String::as_str))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            urls,
+            BTreeSet::from([
+                "https://configured.example.test",
+                "https://one.example.test",
+                "https://two.example.test",
+            ])
+        );
+        let names = repo_adds
+            .iter()
+            .filter_map(|call| call.args.get(2).map(String::as_str))
+            .collect::<BTreeSet<_>>();
+        assert!(names.contains("configured"));
+        assert_eq!(
+            names
+                .iter()
+                .filter(|name| name.starts_with("astrarium-"))
+                .count(),
+            2
+        );
+        let dependency_builds = calls
+            .iter()
+            .filter(|call| {
+                call.args
+                    .first()
+                    .is_some_and(|argument| argument == "dependency")
+                    && call.args.get(1).is_some_and(|argument| argument == "build")
+            })
+            .count();
+        assert_eq!(dependency_builds, 3);
     }
 
     #[tokio::test]

@@ -3797,6 +3797,7 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
+ "url",
  "which",
  "yaml_serde",
 ]

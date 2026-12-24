@@ -7,12 +7,15 @@
 //! `[[catalog.helm_repositories]]`, `[render].helm` and `[render].namespace`.
 //! A missing `astrarium.toml` uses the repository defaults.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use astrarium_suite::NamespaceName;
 use astrarium_suite::manifest::HelmRepository;
 use serde::Deserialize;
 use thiserror::Error;
+use url::Url;
 
 use crate::paths;
 
@@ -199,11 +202,34 @@ impl RepoConfig {
                 .unwrap_or_else(|| Path::new(DEFAULT_COMMON_VALUES_PATH)),
         )?;
         let mut helm_repositories = Vec::with_capacity(raw.catalog.helm_repositories.len());
+        let mut repository_names = BTreeSet::new();
         for repository in raw.catalog.helm_repositories {
             if repository.name.trim().is_empty() || repository.url.trim().is_empty() {
                 return Err(ConfigError::InvalidSetting {
                     field: "catalog.helm_repositories",
                     message: "entries need a non-empty name and url".to_owned(),
+                });
+            }
+            if !repository_names.insert(repository.name.clone()) {
+                return Err(ConfigError::InvalidSetting {
+                    field: "catalog.helm_repositories",
+                    message: format!("duplicate repository name {:?}", repository.name),
+                });
+            }
+            let url = Url::parse(&repository.url).map_err(|error| ConfigError::InvalidSetting {
+                field: "catalog.helm_repositories",
+                message: format!(
+                    "repository {:?} url {:?} is not a URL: {error}",
+                    repository.name, repository.url
+                ),
+            })?;
+            if !matches!(url.scheme(), "http" | "https" | "oci") || url.host_str().is_none() {
+                return Err(ConfigError::InvalidSetting {
+                    field: "catalog.helm_repositories",
+                    message: format!(
+                        "repository {:?} must be an http(s) or oci URL with a host, not {:?}",
+                        repository.name, repository.url
+                    ),
                 });
             }
             helm_repositories.push(HelmRepository {
@@ -221,15 +247,11 @@ impl RepoConfig {
                 message: "must not be empty".to_owned(),
             });
         }
-        if let Some(namespace) = &raw.render.namespace
-            && (namespace.trim().is_empty()
-                || namespace.chars().any(char::is_whitespace)
-                || namespace.trim() == "*")
-        {
-            return Err(ConfigError::InvalidSetting {
+        if let Some(namespace) = &raw.render.namespace {
+            NamespaceName::new(namespace.clone()).map_err(|error| ConfigError::InvalidSetting {
                 field: "render.namespace",
-                message: format!("invalid namespace {namespace:?}"),
-            });
+                message: format!("invalid namespace {namespace:?}: {error}"),
+            })?;
         }
         Ok(Self {
             catalog: CatalogSettings {
@@ -366,15 +388,70 @@ key = 'value'
             RepoConfig::from_toml_str("[render]\nhelm = ' '\n", Path::new("astrarium.toml"))
                 .expect_err("empty helm");
         assert!(matches!(error, ConfigError::InvalidSetting { .. }));
-        let error =
-            RepoConfig::from_toml_str("[render]\nnamespace = '*'\n", Path::new("astrarium.toml"))
-                .expect_err("wildcard namespace");
-        assert!(matches!(error, ConfigError::InvalidSetting { .. }));
+        for source in [
+            "[render]\nnamespace = '*'\n",
+            "[render]\nnamespace = ''\n",
+            "[render]\nnamespace = '  '\n",
+            "[render]\nnamespace = 'BAD_NS'\n",
+            "[render]\nnamespace = '-bad'\n",
+        ] {
+            let error = RepoConfig::from_toml_str(source, Path::new("astrarium.toml"))
+                .expect_err("invalid namespace");
+            assert!(
+                matches!(error, ConfigError::InvalidSetting { .. }),
+                "{error:?}"
+            );
+        }
         let error = RepoConfig::from_toml_str(
             "[[catalog.helm_repositories]]\nname = ''\nurl = 'https://example.test'\n",
             Path::new("astrarium.toml"),
         )
         .expect_err("empty repository name");
         assert!(matches!(error, ConfigError::InvalidSetting { .. }));
+    }
+
+    #[test]
+    fn rejects_duplicate_and_invalid_helm_repositories() {
+        for source in [
+            "[[catalog.helm_repositories]]\nname = 'dup'\nurl = 'https://example.test'\n[[catalog.helm_repositories]]\nname = 'dup'\nurl = 'https://example.test'\n",
+            "[[catalog.helm_repositories]]\nname = 'dup'\nurl = 'https://one.example.test'\n[[catalog.helm_repositories]]\nname = 'dup'\nurl = 'https://two.example.test'\n",
+        ] {
+            let error = RepoConfig::from_toml_str(source, Path::new("astrarium.toml"))
+                .expect_err("duplicate repository");
+            assert!(matches!(error, ConfigError::InvalidSetting { .. }));
+            assert!(error.to_string().contains("duplicate"));
+        }
+        for url in [
+            "not a url",
+            "charts.example.test/foo",
+            "/relative/charts",
+            "https://",
+            "ftp://example.test/charts",
+            "oci:charts",
+        ] {
+            let source = format!("[[catalog.helm_repositories]]\nname = 'bad'\nurl = '{url}'\n");
+            let error = RepoConfig::from_toml_str(&source, Path::new("astrarium.toml"))
+                .expect_err("invalid repository url");
+            assert!(
+                matches!(error, ConfigError::InvalidSetting { .. }),
+                "{url}: {error:?}"
+            );
+        }
+        let valid = r"
+[[catalog.helm_repositories]]
+name = 'http'
+url = 'http://charts.example.test'
+
+[[catalog.helm_repositories]]
+name = 'https'
+url = 'https://charts.example.test/path'
+
+[[catalog.helm_repositories]]
+name = 'oci'
+url = 'oci://registry.example.test/charts'
+";
+        let config = RepoConfig::from_toml_str(valid, Path::new("astrarium.toml"))
+            .expect("valid repository urls");
+        assert_eq!(config.catalog.helm_repositories.len(), 3);
     }
 }
