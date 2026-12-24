@@ -1,4 +1,5 @@
 # yaml-language-server: $schema=../../../e2e/schema.json
+#
 # Astrarium e2e metadata for this source directory.
 #
 # Keys under `applications` are Application names from apps/values.yaml. An

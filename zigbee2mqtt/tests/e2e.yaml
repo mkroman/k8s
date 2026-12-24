@@ -1,4 +1,5 @@
 # yaml-language-server: $schema=../../e2e/schema.json
+#
 # Astrarium e2e metadata for the dormant zigbee2mqtt Application.
 #
 # Restore the zigbee2mqtt Application in apps/values.yaml (together with
