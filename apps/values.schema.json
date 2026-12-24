@@ -1,0 +1,359 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "CatalogApplication": {
+      "properties": {
+        "annotations": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "destination": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CatalogDestination"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/definitions/CatalogSource"
+        },
+        "syncPolicy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CatalogSyncPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "project",
+        "source"
+      ],
+      "type": "object"
+    },
+    "CatalogApplicationSet": {
+      "properties": {
+        "elements": {
+          "items": {
+            "$ref": "#/definitions/CatalogApplicationSetElement"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "project": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/definitions/CatalogApplicationSetSource"
+        },
+        "syncPolicy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CatalogSyncPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "elements"
+      ],
+      "type": "object"
+    },
+    "CatalogApplicationSetElement": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "namespace": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "valueFile": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "valueFile"
+      ],
+      "type": "object"
+    },
+    "CatalogApplicationSetSource": {
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "CatalogAutomated": {
+      "properties": {
+        "prune": {
+          "default": false,
+          "type": "boolean"
+        },
+        "selfHeal": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "CatalogDestination": {
+      "properties": {
+        "name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "server": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "namespace"
+      ],
+      "type": "object"
+    },
+    "CatalogHelm": {
+      "properties": {
+        "valueFiles": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "CatalogNamespace": {
+      "properties": {
+        "annotations": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "CatalogProject": {
+      "properties": {
+        "clusterResourceBlacklist": {
+          "items": {
+            "$ref": "#/definitions/CatalogResourceKind"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "clusterResourceWhitelist": {
+          "items": {
+            "$ref": "#/definitions/CatalogResourceKind"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "destinations": {
+          "items": {
+            "$ref": "#/definitions/CatalogDestination"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "namespaceResourceBlacklist": {
+          "items": {
+            "$ref": "#/definitions/CatalogResourceKind"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "namespaceResourceWhitelist": {
+          "items": {
+            "$ref": "#/definitions/CatalogResourceKind"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "sourceRepos": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "CatalogResourceKind": {
+      "properties": {
+        "group": {
+          "default": "",
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "CatalogSource": {
+      "properties": {
+        "helm": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CatalogHelm"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "CatalogSyncPolicy": {
+      "properties": {
+        "automated": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CatalogAutomated"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "syncOptions": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "description": "The production catalogue. Chart-wide keys such as `repository` and\n`argocdNamespace` are intentionally ignored; only the project, namespace,\napplication and applicationSet lists are imported.",
+  "properties": {
+    "applicationSets": {
+      "items": {
+        "$ref": "#/definitions/CatalogApplicationSet"
+      },
+      "type": "array"
+    },
+    "applications": {
+      "items": {
+        "$ref": "#/definitions/CatalogApplication"
+      },
+      "type": "array"
+    },
+    "namespaces": {
+      "items": {
+        "$ref": "#/definitions/CatalogNamespace"
+      },
+      "type": "array"
+    },
+    "projects": {
+      "items": {
+        "$ref": "#/definitions/CatalogProject"
+      },
+      "type": "array"
+    }
+  },
+  "title": "ValuesCatalog",
+  "type": "object"
+}

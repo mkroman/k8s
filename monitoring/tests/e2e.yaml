@@ -1,0 +1,20 @@
+# Astrarium e2e metadata for this source directory.
+#
+# Keys under `applications` are Application names from apps/values.yaml. An
+# entry opts the Application into the e2e suite; `probe: true` opts it into the
+# shared probe contract checks.
+applications:
+  monitoring:
+    requires:
+      - prometheus-operator
+    timeout_seconds: 900
+    prometheus_targets:
+      namespace: monitoring
+      service: prometheus
+      port: 9090
+      jobs:
+        - kubelet
+        - kube-dns
+        - apiserver
+        - kube-scheduler
+        - kube-controller-manager

@@ -1,0 +1,14 @@
+# Astrarium e2e metadata for this source directory.
+#
+# Keys under `applications` are Application names from apps/values.yaml. An
+# entry opts the Application into the e2e suite; `probe: true` opts it into the
+# shared probe contract checks.
+applications:
+  sealed-secrets:
+    requires:
+      - prometheus-operator
+    resources:
+      - apiVersion: monitoring.coreos.com/v1
+        kind: PodMonitor
+        namespace: kube-system
+        name: sealed-secrets-controller

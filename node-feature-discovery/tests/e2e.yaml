@@ -1,0 +1,17 @@
+# Astrarium e2e metadata for this source directory.
+#
+# Keys under `applications` are Application names from apps/values.yaml. An
+# entry opts the Application into the e2e suite; `probe: true` opts it into the
+# shared probe contract checks.
+applications:
+  node-feature-discovery:
+    requires:
+      - prometheus-operator
+    resources:
+      - apiVersion: nfd.k8s-sigs.io/v1alpha1
+        kind: NodeFeatureRule
+        name: silicon-labs-cc2652rb-usb
+      - apiVersion: monitoring.coreos.com/v1
+        kind: PodMonitor
+        namespace: node-feature-discovery
+        name: node-feature-discovery

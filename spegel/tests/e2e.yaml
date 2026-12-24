@@ -1,0 +1,18 @@
+# Astrarium e2e metadata for this source directory.
+#
+# Keys under `applications` are Application names from apps/values.yaml. An
+# entry opts the Application into the e2e suite; `probe: true` opts it into the
+# shared probe contract checks.
+applications:
+  spegel:
+    probe: true
+    requires_fresh_image: true
+    retry_limit: 0
+    requires_containerd_config: true
+    stale_probe_resources:
+      namespace: spegel
+      resource_names:
+        - daemonset/spegel-cleanup
+      pod_label_selectors:
+        - e2e.spegel.io/pull
+        - "app.kubernetes.io/component in (cleanup,cleanup-wait)"

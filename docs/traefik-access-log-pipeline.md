@@ -207,7 +207,8 @@ remain.
 4. Check the Prometheus targets and the Vector/Quickwit alerts after traffic.
 
 Run the contract checks locally with the pinned tools, PyYAML, and the Helm
-repositories registered from `hack/e2e/apps.yaml` (see `hack/ci/README.md`):
+repositories registered from `astrarium.toml`'s `[catalog].helm_repositories`
+(see `hack/ci/README.md`):
 
 ```bash
 mise install --locked

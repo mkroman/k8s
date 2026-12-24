@@ -209,10 +209,11 @@ The application has no dedicated health, readiness, or metrics endpoint.
 
 ## E2E
 
-The chart is registered in `apps/values.yaml` as `magistr` and in
-`hack/e2e/apps.yaml`. Astrarium appends `values-kind.yaml` to
-`values-prod.yaml`, starts the PostgreSQL fixture, and waits for the PostSync
-probe to receive HTTP 200 from `/` through the Service.
+The chart is registered in `apps/values.yaml` as `magistr` and opted into the
+suite by `magistr/tests/e2e.yaml`. Astrarium appends `values-kind.yaml` to
+`values-prod.yaml`, starts
+the PostgreSQL fixture, and waits for the PostSync probe to receive HTTP 200
+from `/` through the Service.
 
 ```bash
 astrarium run --app magistr --keep-cluster

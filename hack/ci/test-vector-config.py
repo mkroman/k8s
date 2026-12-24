@@ -10,7 +10,7 @@ Run from the repository root:
     python3 hack/ci/test-vector-config.py
 
 Requires: helm, vector, PyYAML. Helm repositories must already be registered;
-CI reads them from hack/e2e/apps.yaml.
+CI reads them from astrarium.toml.
 """
 
 from __future__ import annotations
@@ -1247,8 +1247,10 @@ def check_app_projects() -> None:
         "restricted",
         "Namespace/quickwit-prod must enforce the restricted Pod Security Standard",
     )
-    e2e_values = load_yaml_file(REPO_ROOT / "hack" / "e2e" / "apps.yaml")
-    e2e_vector = nested(e2e_values[0], "apps", "vector-aggregator", "resources") or []
+    vector_e2e = load_yaml_file(REPO_ROOT / "vector" / "tests" / "e2e.yaml")
+    e2e_vector = (
+        nested(vector_e2e[0], "applications", "vector-aggregator", "resources") or []
+    )
     require(
         any(
             item.get("kind") == "PrometheusRule"
@@ -1258,8 +1260,9 @@ def check_app_projects() -> None:
         ),
         "Vector aggregator e2e resource assertions must include its PrometheusRule",
     )
+    traefik_e2e = load_yaml_file(REPO_ROOT / "traefik" / "tests" / "e2e.yaml")
     traefik_requires = (
-        nested(e2e_values[0], "apps", "traefik", "requires") or []
+        nested(traefik_e2e[0], "applications", "traefik", "requires") or []
     )
     require_contains(
         traefik_requires,

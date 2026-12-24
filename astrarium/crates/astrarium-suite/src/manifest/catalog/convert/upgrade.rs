@@ -1,7 +1,8 @@
 //! Conversion of e2e upgrade test declarations into native upgrade specs.
 
 use super::super::CatalogError;
-use super::super::model::{CatalogUpgrade, CatalogUpgradeDefaults};
+use super::super::config::CatalogUpgradeDefaults;
+use super::super::model::CatalogUpgrade;
 use crate::manifest;
 use crate::manifest::{UpgradeSecurityProfile, UpgradeSpec};
 

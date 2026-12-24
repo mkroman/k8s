@@ -1,0 +1,19 @@
+# Astrarium e2e metadata for the dormant zigbee2mqtt Application.
+#
+# Restore the zigbee2mqtt Application in apps/values.yaml (together with
+# ser2net) to opt it into the e2e suite. Until then Astrarium never reads this
+# source directory because no catalog Application references it.
+applications:
+  zigbee2mqtt:
+    requires:
+      - mosquitto
+    timeout_seconds: 900
+    resources:
+      - apiVersion: apps/v1
+        kind: StatefulSet
+        namespace: zigbee2mqtt
+        name: zigbee2mqtt
+      - apiVersion: v1
+        kind: ConfigMap
+        namespace: zigbee2mqtt
+        name: zigbee2mqtt

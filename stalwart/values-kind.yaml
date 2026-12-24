@@ -73,4 +73,4 @@ networkPolicy:
 
 e2e:
   enabled: true
-  # probeImage comes from hack/e2e/values-common.yaml (global.e2e).
+  # probeImage comes from e2e/values-common.yaml (global.e2e).

@@ -44,6 +44,38 @@ pub enum CatalogError {
         /// The duplicated name.
         name: String,
     },
+    /// Catalog mode does not select an e2e metadata source.
+    #[error(
+        "catalog mode requires [catalog].e2e (legacy central metadata) or [catalog].e2e_file (per-application metadata)"
+    )]
+    MissingE2eSource,
+    /// Catalog mode selects both a legacy central file and per-application
+    /// e2e files.
+    #[error("catalog mode cannot set both [catalog].e2e and [catalog].e2e_file")]
+    ConflictingE2eSource,
+    /// The per-application e2e metadata path is not a safe relative path.
+    #[error("catalog e2e_file {path:?} must be a relative path without parent or root components")]
+    InvalidE2eFilePath {
+        /// The rejected path.
+        path: PathBuf,
+    },
+    /// A per-application e2e metadata file declares an app that does not use
+    /// its source directory.
+    #[error("e2e file {path} declares unknown application {app:?} for its source directory")]
+    UnknownE2eApplication {
+        /// The unknown application name.
+        app: String,
+        /// The e2e metadata file path.
+        path: PathBuf,
+    },
+    /// The merged e2e metadata has no applications.
+    #[error(
+        "no e2e applications found for {catalog}; add per-application entries under [catalog].e2e_file or configure a legacy [catalog].e2e file"
+    )]
+    EmptyE2e {
+        /// The production catalogue path.
+        catalog: PathBuf,
+    },
     /// An e2e app has no application in the production catalogue.
     #[error("e2e app {app:?} has no application in {catalog}")]
     MissingApplication {
@@ -115,6 +147,22 @@ pub enum CatalogError {
         app: String,
         /// The source path.
         path: PathBuf,
+    },
+    /// An e2e app declares an invalid extra manifest path.
+    #[error(
+        "e2e app {app:?} extra_manifests entry {path:?} must be a non-empty repository-relative path without `.` or `..` components"
+    )]
+    InvalidExtraManifest {
+        /// The e2e app name.
+        app: String,
+        /// The rejected path.
+        path: PathBuf,
+    },
+    /// A Kustomize application declares an upgrade test, which needs Helm.
+    #[error("e2e app {app:?} uses a Kustomize source; upgrade tests require Helm")]
+    UpgradeNotHelm {
+        /// The e2e app name.
+        app: String,
     },
     /// An upgrade test uses an unknown security profile.
     #[error("e2e app {app:?} upgrade.security_profile must be restricted or none (got {value:?})")]

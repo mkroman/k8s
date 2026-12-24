@@ -12,7 +12,7 @@ locally so failures can be reproduced without pushing.
 | `validate-app-of-apps.sh` | The root `apps` Application keeps `ServerSideApply=true` and `ServerSideDiff=true`, so Argo CD's controller-owned delete-hook finalizers stay out of the app-of-apps diff. |
 | `validate-helm.sh` | Every chart builds its dependencies, lints, and renders with its default values; kubeconform validates the result. Every values file referenced by applications and applicationSets in `apps/values.yaml` is also rendered, and a missing referenced file fails the check. |
 | `validate-chart-cases.sh` | Data-driven render and negative-render cases under `chart-cases/`. |
-| `validate-e2e-contract.sh` | Every Helm app that exposes `e2e` has the standard probe labels, hooks, image, and restricted security context. |
+| `validate-e2e-contract.sh` | Helm apps opted in with `.applications.<name>.probe: true` in their source-relative `tests/e2e.yaml` have the standard probe labels, hooks, image, and restricted security context. Kustomize overlays such as `mosquitto/overlays/kind` follow the Argo CD hook/delete annotation and label contract checked by future repo-check policy. |
 | `validate-ci-images.sh` | The kind node image, compose images, and rendered upgrade-app images exist in the prefixed registry. Uses `docker buildx imagetools inspect`. |
 | `prepare-ci-images.sh` | Pulls host-side images through the prefixed registry and retags them with their original names for kind and compose. |
 | `validate-dashboards.py` | Grafana dashboard JSON: declared datasource name/uid pairs, datasource references, variable convention, nested panel IDs, Quickwit query types, and removed panel types. |
@@ -66,18 +66,22 @@ select a group:
 
 ## Application e2e tests
 
-The Argo CD application tests live in [`hack/e2e/`](../e2e/). The workflow runs
-only the applications changed in a pull request, creates a throwaway kind
-cluster, and deploys them through Argo CD using the normal `apps` chart and
-kind-specific values or overlays. `E2E required` aggregates the plan, build and
-matrix jobs; it always reports and is the check to require in the ruleset.
+The Argo CD application tests are driven by Astrarium from chart-local
+`tests/e2e.yaml` metadata under each Application's `source.path` in
+[`apps/values.yaml`](../../apps/values.yaml); cluster-wide shared inputs live in
+[`e2e/README.md`](../../e2e/README.md). The workflow runs only the applications
+changed in a pull request, creates a throwaway kind cluster, and deploys them
+through Argo CD using the normal `apps` chart and kind-specific values or
+overlays. `E2E required` aggregates the plan, build and matrix jobs; it always
+reports and is the check to require in the ruleset.
 
 `Astrarium Rust required` and `Revendor Rust required` do the same for the two
 Rust workspaces. The Rust CI workflow is unconditional; each required job runs
 a workspace action that skips the expensive steps when nothing relevant
 changed, and still reports success for that case.
 
-See [`hack/e2e/README.md`](../e2e/README.md) for the flow, the kind support
+See [`astrarium/README.md`](../../astrarium/README.md) and
+[`e2e/README.md`](../../e2e/README.md) for the flow, shared inputs, kind support
 conventions, and how to add an app or a prerequisite.
 
 ## Local setup
@@ -102,7 +106,8 @@ mise run check              # lint + validate + rust
 ```
 
 `mise run validate:vector` runs `test-vector-config.py`; it needs PyYAML and
-the Helm repositories from `hack/e2e/apps.yaml` registered first.
+the Helm repositories from `astrarium.toml`'s `[catalog].helm_repositories`
+registered first.
 `mise run check:all` adds that opt-in check to `check`.
 
 The image checks are not mise tasks because they need Docker and a prior login
@@ -144,7 +149,7 @@ every configured tool. If a task needs a new tool, add it to that job's
   changes skip the expensive steps.
 - `.github/workflows/astrarium-e2e.yaml` runs the changed-application e2e
   tests on kind through Astrarium; see [`astrarium/README.md`](../../astrarium/README.md)
-  and [`hack/e2e/README.md`](../e2e/README.md). The authenticated `app` job is
+  and [`e2e/`](../../e2e/). The authenticated `app` job is
   skipped for fork pull requests because repository secrets are not exposed
   there; the Renovate validator falls back to a direct public pull.
 - `.github/workflows/rust-release.yaml` publishes the `astrarium` and `revendor`

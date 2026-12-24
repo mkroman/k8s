@@ -1,7 +1,7 @@
 //! Shared fixtures for the catalogue unit tests.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::manifest::ResourceKind;
 
@@ -14,6 +14,24 @@ root = "."
 [catalog]
 apps = "apps.yaml"
 e2e = "e2e.yaml"
+
+[telemetry]
+enabled = false
+
+[registry]
+enabled = false
+mirrors = []
+"#;
+
+/// A minimal manifest that opts into chart-local e2e metadata files.
+pub(super) const E2E_FILE_MANIFEST: &str = r#"
+[project]
+name = "test"
+root = "."
+
+[catalog]
+apps = "apps.yaml"
+e2e_file = "tests/e2e.yaml"
 
 [telemetry]
 enabled = false
@@ -50,6 +68,18 @@ pub(super) fn write_catalogs(directory: &Path, apps: &str, e2e: &str) {
     fs::write(directory.join("e2e.yaml"), e2e).expect("e2e catalog");
 }
 
+/// Writes the production catalogue into `directory`.
+pub(super) fn write_apps_catalog(directory: &Path, apps: &str) {
+    fs::write(directory.join("apps.yaml"), apps).expect("apps catalog");
+}
+
+/// Writes a source-relative `tests/e2e.yaml` metadata file.
+pub(super) fn write_e2e_file(directory: &Path, source: &str, contents: &str) {
+    let tests = directory.join(source).join("tests");
+    fs::create_dir_all(&tests).expect("tests directory");
+    fs::write(tests.join("e2e.yaml"), contents).expect("e2e metadata file");
+}
+
 /// Creates a Helm chart source for a catalogue application.
 pub(super) fn write_chart(directory: &Path, name: &str) {
     let chart = directory.join(name);
@@ -59,12 +89,6 @@ pub(super) fn write_chart(directory: &Path, name: &str) {
         format!("apiVersion: v2\nname: {name}\nversion: 0.1.0\n"),
     )
     .expect("chart metadata");
-}
-
-/// The repository checkout that contains `astrarium.toml`.
-#[must_use]
-pub(super) fn repository_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
 /// Renders resource kinds as `(group, kind)` pairs for assertions.

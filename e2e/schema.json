@@ -1,0 +1,278 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "CatalogPrometheusTargets": {
+      "additionalProperties": false,
+      "description": "Prometheus targets that must be up after the Application is healthy.",
+      "properties": {
+        "jobs": {
+          "default": [],
+          "description": "Job labels whose targets must all be up.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "namespace": {
+          "description": "Namespace of the Prometheus service.",
+          "type": "string"
+        },
+        "port": {
+          "description": "Prometheus service port.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "service": {
+          "description": "Prometheus service name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "namespace",
+        "service",
+        "port"
+      ],
+      "type": "object"
+    },
+    "CatalogResourceRef": {
+      "additionalProperties": false,
+      "description": "A Kubernetes object that must exist after the Application is healthy.",
+      "properties": {
+        "apiVersion": {
+          "description": "The object's API version.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "The object's kind.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The object's name.",
+          "type": "string"
+        },
+        "namespace": {
+          "default": null,
+          "description": "Optional object namespace.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
+    "CatalogStaleProbeResources": {
+      "additionalProperties": false,
+      "description": "Resources removed before a cold-image redeploy.",
+      "properties": {
+        "namespace": {
+          "description": "Namespace containing the stale resources.",
+          "type": "string"
+        },
+        "pod_label_selectors": {
+          "default": [],
+          "description": "Pod label selectors to delete.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "resource_names": {
+          "default": [],
+          "description": "Resource names such as `daemonset/cleanup`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "namespace"
+      ],
+      "type": "object"
+    },
+    "CatalogUpgrade": {
+      "additionalProperties": false,
+      "description": "Optional in-cluster upgrade test metadata (Helm sources only; Kustomize\nApplications with an upgrade block are rejected by the catalog adapter).",
+      "properties": {
+        "container": {
+          "default": null,
+          "description": "Container that owns the persistence marker.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data_path": {
+          "default": null,
+          "description": "Directory inside the container for the persistence marker.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "default": true,
+          "description": "Whether the upgrade test is enabled. Defaults to true.",
+          "type": "boolean"
+        },
+        "from_values": {
+          "default": [],
+          "description": "Values merged for the baseline deployment, relative to the source.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "security_profile": {
+          "default": null,
+          "description": "Override the pod security profile: `restricted` or `none`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeout_seconds": {
+          "default": null,
+          "description": "Override the upgrade timeout in seconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "verify_pvc_retention": {
+          "default": null,
+          "description": "Override whether PVCs must survive `helm uninstall`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "E2eApp": {
+      "additionalProperties": false,
+      "description": "E2e metadata for one Application. Unknown fields are rejected.",
+      "properties": {
+        "extra_manifests": {
+          "default": [],
+          "description": "Extra manifest paths retained from the legacy e2e metadata. The catalog\nadapter keeps them for schema/documentation completeness; runtime\nconsumption is unchanged and ignores this list.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "probe": {
+          "default": false,
+          "description": "Explicit opt-in for the shared probe contract checks. The generated\nschema and CI checks consume it; the native manifest model has no probe\nflag because the run orchestrator does not use one.",
+          "type": "boolean"
+        },
+        "prometheus_targets": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CatalogPrometheusTargets"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Prometheus targets that must be up after the Application is healthy."
+        },
+        "requires": {
+          "default": [],
+          "description": "Other opted-in Applications that must be healthy first.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "requires_containerd_config": {
+          "default": false,
+          "description": "The probe requires the kind containerd configuration.",
+          "type": "boolean"
+        },
+        "requires_fresh_image": {
+          "default": false,
+          "description": "The probe needs an image that is absent from every node.",
+          "type": "boolean"
+        },
+        "resources": {
+          "description": "Kubernetes objects that must exist after the Application is healthy.",
+          "items": {
+            "$ref": "#/definitions/CatalogResourceRef"
+          },
+          "type": "array"
+        },
+        "retry_limit": {
+          "default": null,
+          "description": "Override the sync retry limit for this Application.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stale_probe_resources": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CatalogStaleProbeResources"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Resources that must be removed before a cold-image redeploy."
+        },
+        "timeout_seconds": {
+          "default": null,
+          "description": "Override the per-app wait timeout in seconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "upgrade": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CatalogUpgrade"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional in-cluster upgrade test definition."
+        }
+      },
+      "type": "object"
+    }
+  },
+  "description": "A chart-local e2e metadata file keyed by Application name.\n\nUnknown top-level and entry fields are rejected.",
+  "properties": {
+    "applications": {
+      "additionalProperties": {
+        "$ref": "#/definitions/E2eApp"
+      },
+      "description": "Application names mapped to their e2e opt-in metadata.",
+      "type": "object"
+    }
+  },
+  "required": [
+    "applications"
+  ],
+  "title": "E2eFile",
+  "type": "object"
+}

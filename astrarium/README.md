@@ -3,8 +3,8 @@
 Clockwork test orchestration for Kubernetes GitOps.
 
 Astrarium is a generic end-to-end test orchestrator for Argo CD-based GitOps
-repositories. It replaces the ad-hoc shell harness in `hack/e2e/` with a typed
-Rust tool that renders an app's Helm chart or Kustomize overlay, serves the
+repositories. It replaces the ad-hoc shell harness with a typed Rust tool that
+renders an app's Helm chart or Kustomize overlay, serves the
 packaged chart over HTTP, creates the Argo CD resources directly, waits for the
 app to become healthy, and emits diagnostics and OpenTelemetry traces.
 
@@ -84,10 +84,13 @@ the file as an `astrarium-<app>-trace` artifact on every run.
   suite. Native `[[projects]]`, `[[namespaces]]`, `[[apps]]` and
   `[[helm_repositories]]` tables remain supported. This repository opts into
   the read-only `[catalog]` adapter, which imports its existing
-  `apps/values.yaml` and `hack/e2e/apps.yaml` before validation, plus a
-  `[catalog].common_values` file such as `hack/e2e/values-common.yaml`.
-  Astrarium creates `Namespace`, `AppProject` and `Application` objects
-  directly; it does not bootstrap the production `apps` chart.
+  `apps/values.yaml` and per-application `tests/e2e.yaml` metadata selected by
+  `[catalog].e2e_file` (a legacy central e2e metadata file remains optional for
+  other suites) before validation, plus a `[catalog].common_values` file such
+  as `e2e/values-common.yaml`. `[catalog].defaults.upgrade` and
+  `[catalog].helm_repositories` hold shared upgrade defaults and chart
+  repositories. Astrarium creates `Namespace`, `AppProject` and `Application`
+  objects directly; it does not bootstrap the production `apps` chart.
 - **Only three external CLI programs.** The Rust binary invokes `helm`,
   `kustomize` and `kind`. Git access uses `gix`, Kubernetes access uses `kube`,
   HTTP uses `reqwest`, and dates/times use `jiff`. Cold-image removal and node
@@ -104,6 +107,58 @@ the file as an `astrarium-<app>-trace` artifact on every run.
   `foo/mod.rs`), domain modules, newtypes for semantic strings, `thiserror` in
   libraries, `miette` at the CLI boundary, and no `unwrap`/`expect` in
   production code.
+
+## Shared e2e inputs
+
+Per-application e2e metadata lives next to each chart or source directory in
+`<source.path>/tests/e2e.yaml`, keyed by Application name under
+`applications:`. An entry opts the Application into the suite and carries its
+prerequisites, resources, Prometheus targets, timeouts, cold-image settings,
+upgrade tests and `probe` opt-in flag. Applications sharing a source directory
+share one file (`vector-agent` and `vector-aggregator` are both in
+`vector/tests/e2e.yaml`). Files under source directories not referenced by
+`apps/values.yaml` (such as the dormant `zigbee2mqtt/tests/e2e.yaml`) are
+ignored until the Application is restored.
+`[catalog].e2e_file = "tests/e2e.yaml"` sets the per-source lookup path; a
+legacy central `[catalog].e2e` file remains supported for other suites.
+Kustomize Applications render `<source.path>/overlays/kind` when present and
+run probes as Jobs carrying Argo CD hook annotations
+(`argocd.argoproj.io/hook: PostSync`,
+`argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded`)
+plus the standard probe labels; Helm probes use Helm hook annotations. The
+generic `upgrade` test is Helm-only, and the catalog adapter rejects a
+Kustomize Application that declares an `upgrade` block.
+
+`e2e/schema.json` is generated from the Rust catalog model and validates these
+per-application files strictly: `E2eFile`, `E2eApp` and nested metadata types
+reject unknown fields and emit `additionalProperties: false` in Draft 7.
+Retained `extra_manifests` paths are validated at catalog load as clean
+repository-relative paths (for example
+`argo-cd/overlays/production/manifests/repository.cr-agentgateway-dev.yaml`);
+runtime consumption remains unchanged.
+`apps/values.schema.json` describes `apps/values.yaml` alone. Integration
+tests keep both schemas fresh and parse every repository `tests/e2e.yaml`
+file, including dormant directories. Because the metadata files live inside
+the application source directories, normal change selection picks the
+affected app without adding them to shared paths.
+
+The `e2e/` directory holds only cluster-wide shared Astrarium inputs, not a
+separate harness:
+
+- `e2e/kind.yaml` is the kind cluster layout, including the kubeadm and
+  containerd patches used by the registry mirrors and the Spegel probe. Node
+  images are pinned explicitly on every node.
+- `e2e/values-common.yaml` holds shared Helm values such as the `global.e2e`
+  probe image and timeout; the catalog adapter merges it into every app.
+- `e2e/argocd/` is the headless Argo CD Kustomize overlay. It runs the
+  application controller and repo server while keeping the API server, UI,
+  DEX, notifications and ApplicationSet controllers disabled (scaled to zero)
+  until an ApplicationSet-based app/test joins e2e.
+- `e2e/schema.json` is the generated Draft 7 schema for `tests/e2e.yaml`.
+
+Astrarium writes containerd `hosts.toml` mirror entries for every configured
+registry and generates the node Docker config from the registry credentials;
+CI pre-pulls host-side images through the same `registry.rwx.im` proxy.
 
 ## Workspace
 

@@ -23,7 +23,7 @@ readonly SCRIPT_DIR
 REPO_ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel)"
 readonly REPO_ROOT
 readonly CASE_DIR="${SCRIPT_DIR}/chart-cases"
-readonly COMMON_VALUES="${REPO_ROOT}/hack/e2e/values-common.yaml"
+readonly COMMON_VALUES="${REPO_ROOT}/e2e/values-common.yaml"
 
 TEMP_DIR="$(mktemp -d)"
 readonly TEMP_DIR

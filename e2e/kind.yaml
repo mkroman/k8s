@@ -5,8 +5,14 @@ apiVersion: kind.x-k8s.io/v1alpha4
 # workloads (for example the Prometheus Operator admission webhook) honest.
 nodes:
   - role: control-plane
+    # renovate: datasource=docker depName=kindest/node
+    image: kindest/node:v1.37.0
   - role: worker
+    # renovate: datasource=docker depName=kindest/node
+    image: kindest/node:v1.37.0
   - role: worker
+    # renovate: datasource=docker depName=kindest/node
+    image: kindest/node:v1.37.0
 
 # kubeadm binds the scheduler and controller-manager metrics to localhost.
 # Expose them on the node address so Prometheus can scrape them in e2e, matching
