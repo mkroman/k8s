@@ -4,9 +4,10 @@
 //! shared probe checks. Its `kind` profile must render at least one probe Job;
 //! every probe Job in any profile must carry the discovery labels, a positive
 //! `activeDeadlineSeconds`, no `spec.selector`, renderer-specific hook
-//! annotations, and the restricted pod/container security context with an
-//! explicit `automountServiceAccountToken` key. Probe-related RBAC and
-//! `ServiceAccounts` must render as normal resources rather than hooks.
+//! annotations, and the restricted pod/container security subset documented
+//! in the crate README with an explicit `automountServiceAccountToken` key.
+//! Probe-related RBAC and `ServiceAccounts` must render as normal resources
+//! rather than hooks.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,6 +26,8 @@ const PROBE_APP_LABEL: &str = "e2e.uplink.io/app";
 pub(crate) struct ProbeEntry {
     /// The Application name.
     pub(crate) name: String,
+    /// The Application default destination namespace.
+    pub(crate) namespace: String,
     /// Whether the source is a Helm chart (otherwise Kustomize).
     pub(crate) helm: bool,
     /// Whether chart-local metadata explicitly opts into probes.
@@ -55,18 +58,18 @@ pub(crate) fn evaluate_probe_contract(
         if let Some(profiles) = profiles {
             for profile_docs in profiles {
                 for document in profile_docs.docs {
-                    if !is_probe_job(document) {
-                        continue;
-                    }
-                    if profile_docs.profile == Profile::Kind {
+                    if is_job(document)
+                        && is_probe_job(document)
+                        && profile_docs.profile == Profile::Kind
+                    {
                         kind_probe_jobs += 1;
                     }
-                    if let Some(service_account) = document
-                        .pointer("/spec/template/spec/serviceAccountName")
-                        .and_then(Value::as_str)
-                        .filter(|name| !name.is_empty())
-                    {
-                        probe_service_accounts.insert(service_account.to_owned());
+                    if !is_probe_candidate(document, entry) {
+                        continue;
+                    }
+                    if let Some(service_account) = probe_service_account_name(document) {
+                        let namespace = document_namespace(document, &entry.namespace);
+                        probe_service_accounts.insert((namespace, service_account.to_owned()));
                     }
                     probe_jobs.push((profile_docs.profile, document));
                 }
@@ -90,59 +93,136 @@ pub(crate) fn evaluate_probe_contract(
             validate_probe_job(&entry.name, entry.helm, *profile, job, findings);
         }
         if let Some(profiles) = profiles {
-            let marked = collect_probe_rbac(&entry.name, profiles, &probe_service_accounts);
-            if !marked.is_empty() {
-                for profile_docs in profiles {
-                    for document in profile_docs.docs {
-                        if !is_rbac_candidate(document) {
-                            continue;
-                        }
-                        let Some(identity) = resource_identity(document) else {
-                            continue;
-                        };
-                        if !marked.contains(&identity) {
-                            continue;
-                        }
-                        *checks += 1;
-                        let hook_annotations = hook_annotations(document);
-                        if hook_annotations.is_empty() {
-                            continue;
-                        }
-                        let kind = document
-                            .get("kind")
-                            .and_then(Value::as_str)
-                            .unwrap_or("resource");
-                        let name = document
-                            .pointer("/metadata/name")
-                            .and_then(Value::as_str)
-                            .unwrap_or("<unnamed>");
-                        findings.push(policy_finding(
-                            "probe-rbac-hook",
-                            format!(
-                                "app {} ({})",
-                                entry.name,
-                                profile_docs.profile.as_str()
-                            ),
-                            format!(
-                                "{kind}/{name}: probe-related RBAC/ServiceAccount must render as normal resources, never hooks (found {})",
-                                hook_annotations.join(", ")
-                            ),
-                        ));
-                    }
-                }
-            }
+            validate_probe_rbac(entry, profiles, &probe_service_accounts, checks, findings);
         }
     }
 }
 
-fn is_probe_job(document: &Value) -> bool {
+fn validate_probe_rbac(
+    entry: &ProbeEntry,
+    profiles: &[ProfileDocs<'_>],
+    probe_service_accounts: &BTreeSet<(String, String)>,
+    checks: &mut usize,
+    findings: &mut Vec<Finding>,
+) {
+    let marked = collect_probe_rbac(
+        &entry.name,
+        &entry.namespace,
+        profiles,
+        probe_service_accounts,
+    );
+    if marked.is_empty() {
+        return;
+    }
+    for profile_docs in profiles {
+        for document in profile_docs.docs {
+            if !is_rbac_candidate(document) {
+                continue;
+            }
+            let Some(identity) = resource_identity(document, &entry.namespace) else {
+                continue;
+            };
+            if !marked.contains(&identity) {
+                continue;
+            }
+            *checks += 1;
+            let hook_annotations = hook_annotations(document);
+            if hook_annotations.is_empty() {
+                continue;
+            }
+            let kind = document
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("resource");
+            let name = document
+                .pointer("/metadata/name")
+                .and_then(Value::as_str)
+                .unwrap_or("<unnamed>");
+            findings.push(policy_finding(
+                "probe-rbac-hook",
+                format!("app {} ({})", entry.name, profile_docs.profile.as_str()),
+                format!(
+                    "{kind}/{name}: probe-related RBAC/ServiceAccount must render as normal resources, never hooks (found {})",
+                    hook_annotations.join(", ")
+                ),
+            ));
+        }
+    }
+}
+
+fn is_job(document: &Value) -> bool {
     document.get("kind").and_then(Value::as_str) == Some("Job")
+}
+
+fn is_probe_job(document: &Value) -> bool {
+    is_job(document)
         && document
             .pointer("/metadata/labels")
             .and_then(Value::as_object)
             .and_then(|labels| labels.get(PROBE_COMPONENT_LABEL))
             .and_then(Value::as_str)
             == Some(PROBE_COMPONENT_VALUE)
+}
+
+fn is_probe_candidate(document: &Value, entry: &ProbeEntry) -> bool {
+    if !is_job(document) {
+        return false;
+    }
+    if is_probe_job(document) {
+        return true;
+    }
+    let labels = document
+        .pointer("/metadata/labels")
+        .and_then(Value::as_object);
+    if labels
+        .and_then(|labels| labels.get(PROBE_APP_LABEL))
+        .and_then(Value::as_str)
+        == Some(entry.name.as_str())
+    {
+        return true;
+    }
+    entry.probe
+        && has_expected_probe_hook(
+            document
+                .pointer("/metadata/annotations")
+                .and_then(Value::as_object),
+            entry.helm,
+        )
+}
+
+fn has_expected_probe_hook(
+    annotations: Option<&serde_json::Map<String, Value>>,
+    helm: bool,
+) -> bool {
+    let (key, expected) = if helm {
+        ("helm.sh/hook", &["post-install", "post-upgrade"][..])
+    } else {
+        ("argocd.argoproj.io/hook", &["PostSync"][..])
+    };
+    let expected_set: BTreeSet<String> = expected.iter().map(|value| (*value).to_owned()).collect();
+    annotation_tokens(annotations.and_then(|values| values.get(key))).as_ref()
+        == Some(&expected_set)
+}
+
+fn document_namespace(document: &Value, default_namespace: &str) -> String {
+    document
+        .pointer("/metadata/namespace")
+        .and_then(Value::as_str)
+        .filter(|namespace| !namespace.is_empty())
+        .unwrap_or(default_namespace)
+        .to_owned()
+}
+
+fn probe_service_account_name(document: &Value) -> Option<&str> {
+    let pod = document.pointer("/spec/template/spec")?;
+    pod.get("serviceAccountName")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .or_else(|| {
+            pod.get("serviceAccount")
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+        })
 }
 
 fn validate_probe_job(
@@ -158,16 +238,28 @@ fn validate_probe_job(
         .unwrap_or("<unnamed>");
     let subject = format!("app {app} ({})", profile.as_str());
     let labels = job.pointer("/metadata/labels").and_then(Value::as_object);
+    let component = labels
+        .and_then(|labels| labels.get(PROBE_COMPONENT_LABEL))
+        .and_then(Value::as_str);
     let app_label = labels
         .and_then(|labels| labels.get(PROBE_APP_LABEL))
         .and_then(Value::as_str);
+    let mut label_issues = Vec::new();
+    if component != Some(PROBE_COMPONENT_VALUE) {
+        label_issues.push(format!(
+            "metadata.labels[{PROBE_COMPONENT_LABEL:?}] must be {PROBE_COMPONENT_VALUE:?} (found {component:?})"
+        ));
+    }
     if app_label != Some(app) {
+        label_issues.push(format!(
+            "metadata.labels[{PROBE_APP_LABEL:?}] must be {app:?} (found {app_label:?})"
+        ));
+    }
+    if !label_issues.is_empty() {
         findings.push(policy_finding(
             "probe-job-label",
             subject.clone(),
-            format!(
-                "Job/{name}: metadata.labels[{PROBE_APP_LABEL:?}] must be {app:?} (found {app_label:?})"
-            ),
+            format!("Job/{name}: {}", label_issues.join("; ")),
         ));
     }
     let deadline = job
@@ -271,17 +363,34 @@ fn validate_probe_security(
     let pod_spec = job
         .pointer("/spec/template/spec")
         .and_then(Value::as_object);
-    let automount_valid = pod_spec
-        .and_then(|spec| spec.get("automountServiceAccountToken"))
-        .is_some_and(Value::is_boolean);
-    if !automount_valid {
-        findings.push(policy_finding(
+    let automount = pod_spec.and_then(|spec| spec.get("automountServiceAccountToken"));
+    let uses_service_account = pod_spec
+        .and_then(|spec| spec.get("serviceAccountName"))
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .or_else(|| {
+            pod_spec
+                .and_then(|spec| spec.get("serviceAccount"))
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+        })
+        .is_some();
+    match automount.and_then(Value::as_bool) {
+        Some(true) if !uses_service_account => findings.push(policy_finding(
+            "probe-automount-token",
+            subject.clone(),
+            format!(
+                "Job/{job_name}: spec.template.spec.automountServiceAccountToken may be true only when the probe explicitly uses a ServiceAccount (serviceAccountName or deprecated serviceAccount)"
+            ),
+        )),
+        Some(_) => {}
+        None => findings.push(policy_finding(
             "probe-automount-token",
             subject.clone(),
             format!(
                 "Job/{job_name}: spec.template.spec must carry an explicit boolean automountServiceAccountToken key"
             ),
-        ));
+        )),
     }
     let Some(pod_spec) = pod_spec else {
         findings.push(policy_finding(
@@ -293,39 +402,8 @@ fn validate_probe_security(
     };
     let pod_security_context = pod_spec.get("securityContext").and_then(Value::as_object);
     let mut violations = Vec::new();
-    match pod_spec.get("containers").and_then(Value::as_array) {
-        Some(containers) if !containers.is_empty() => {
-            for (index, container) in containers.iter().enumerate() {
-                validate_container(
-                    "containers",
-                    index,
-                    container,
-                    pod_security_context,
-                    &mut violations,
-                );
-            }
-        }
-        _ => violations
-            .push("spec.template.spec.containers must contain at least one container".to_owned()),
-    }
-    if let Some(init_containers) = pod_spec.get("initContainers") {
-        match init_containers.as_array() {
-            Some(entries) => {
-                for (index, container) in entries.iter().enumerate() {
-                    validate_container(
-                        "initContainers",
-                        index,
-                        container,
-                        pod_security_context,
-                        &mut violations,
-                    );
-                }
-            }
-            None => {
-                violations.push("spec.template.spec.initContainers must be an array".to_owned());
-            }
-        }
-    }
+    validate_pod_context(pod_spec, pod_security_context, &mut violations);
+    validate_containers(pod_spec, pod_security_context, &mut violations);
     if !violations.is_empty() {
         findings.push(policy_finding(
             "probe-security-context",
@@ -335,6 +413,96 @@ fn validate_probe_security(
                 violations.join("; ")
             ),
         ));
+    }
+}
+
+fn validate_pod_context(
+    pod_spec: &serde_json::Map<String, Value>,
+    pod_security_context: Option<&serde_json::Map<String, Value>>,
+    violations: &mut Vec<String>,
+) {
+    for key in ["hostNetwork", "hostPID", "hostIPC", "hostUsers"] {
+        if pod_spec.get(key).and_then(Value::as_bool) == Some(true) {
+            violations.push(format!("spec.{key} must not be true"));
+        }
+    }
+    if pod_security_context
+        .and_then(|security| security.get("runAsUser"))
+        .and_then(Value::as_i64)
+        == Some(0)
+    {
+        violations.push("pod securityContext.runAsUser must not be 0".to_owned());
+    }
+    if pod_security_context
+        .and_then(|security| security.get("runAsNonRoot"))
+        .and_then(Value::as_bool)
+        == Some(false)
+    {
+        violations.push("pod securityContext.runAsNonRoot must not be false".to_owned());
+    }
+    if let Some(profile) = pod_security_context
+        .and_then(|security| security.get("seccompProfile"))
+        .filter(|value| !value.is_null())
+        && profile.get("type").and_then(Value::as_str) != Some("RuntimeDefault")
+    {
+        violations
+            .push("pod securityContext.seccompProfile.type must be RuntimeDefault".to_owned());
+    }
+    if let Some(volumes) = pod_spec.get("volumes").filter(|value| !value.is_null()) {
+        match volumes.as_array() {
+            Some(entries) => {
+                for (index, volume) in entries.iter().enumerate() {
+                    if volume.get("hostPath").is_some_and(|path| !path.is_null()) {
+                        violations.push(format!("volumes[{index}] must not use hostPath"));
+                    }
+                }
+            }
+            None => violations.push("spec.template.spec.volumes must be an array".to_owned()),
+        }
+    }
+}
+
+fn validate_containers(
+    pod_spec: &serde_json::Map<String, Value>,
+    pod_security_context: Option<&serde_json::Map<String, Value>>,
+    violations: &mut Vec<String>,
+) {
+    match pod_spec.get("containers").and_then(Value::as_array) {
+        Some(containers) if !containers.is_empty() => {
+            for (index, container) in containers.iter().enumerate() {
+                validate_container(
+                    "containers",
+                    index,
+                    container,
+                    pod_security_context,
+                    violations,
+                );
+            }
+        }
+        _ => violations
+            .push("spec.template.spec.containers must contain at least one container".to_owned()),
+    }
+    for field in ["initContainers", "ephemeralContainers"] {
+        validate_optional_container_list(pod_spec, field, pod_security_context, violations);
+    }
+}
+
+fn validate_optional_container_list(
+    pod_spec: &serde_json::Map<String, Value>,
+    field: &str,
+    pod_security_context: Option<&serde_json::Map<String, Value>>,
+    violations: &mut Vec<String>,
+) {
+    let Some(value) = pod_spec.get(field).filter(|value| !value.is_null()) else {
+        return;
+    };
+    match value.as_array() {
+        Some(entries) => {
+            for (index, container) in entries.iter().enumerate() {
+                validate_container(field, index, container, pod_security_context, violations);
+            }
+        }
+        None => violations.push(format!("spec.template.spec.{field} must be an array")),
     }
 }
 
@@ -357,6 +525,15 @@ fn validate_container(
     let container_security_context = container_object
         .get("securityContext")
         .and_then(Value::as_object);
+    if container_security_context
+        .and_then(|security| security.get("privileged"))
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        violations.push(format!(
+            "{label}: securityContext.privileged must not be true"
+        ));
+    }
     if inherited_bool(
         container_security_context,
         pod_security_context,
@@ -365,6 +542,16 @@ fn validate_container(
     {
         violations.push(format!(
             "{label}: runAsNonRoot must be true (on the pod or container)"
+        ));
+    }
+    if effective_i64(
+        container_security_context,
+        pod_security_context,
+        "runAsUser",
+    ) == Some(0)
+    {
+        violations.push(format!(
+            "{label}: effective runAsUser must not be 0 (on the pod or container)"
         ));
     }
     if container_security_context
@@ -385,9 +572,25 @@ fn validate_container(
             "{label}: securityContext.readOnlyRootFilesystem must be true"
         ));
     }
-    let drops_all = container_security_context
+    validate_capabilities(&label, container_security_context, violations);
+    if effective_seccomp(container_security_context, pod_security_context) != Some("RuntimeDefault")
+    {
+        violations.push(format!(
+            "{label}: seccompProfile.type must be RuntimeDefault (on the pod or container)"
+        ));
+    }
+    validate_container_ports(&label, container_object, violations);
+}
+
+fn validate_capabilities(
+    label: &str,
+    container_security_context: Option<&serde_json::Map<String, Value>>,
+    violations: &mut Vec<String>,
+) {
+    let capabilities = container_security_context
         .and_then(|security| security.get("capabilities"))
-        .and_then(Value::as_object)
+        .and_then(Value::as_object);
+    let drops_all = capabilities
         .and_then(|capabilities| capabilities.get("drop"))
         .and_then(Value::as_array)
         .is_some_and(|drops| drops.iter().any(|drop| drop.as_str() == Some("ALL")));
@@ -396,11 +599,46 @@ fn validate_container(
             "{label}: securityContext.capabilities.drop must include \"ALL\""
         ));
     }
-    if effective_seccomp(container_security_context, pod_security_context) != Some("RuntimeDefault")
-    {
-        violations.push(format!(
-            "{label}: seccompProfile.type must be RuntimeDefault (on the pod or container)"
-        ));
+    let Some(added) = capabilities
+        .and_then(|capabilities| capabilities.get("add"))
+        .filter(|value| !value.is_null())
+    else {
+        return;
+    };
+    match added.as_array() {
+        Some(entries) => {
+            for entry in entries {
+                if entry.as_str() != Some("NET_BIND_SERVICE") {
+                    violations.push(format!(
+                        "{label}: securityContext.capabilities.add may only add NET_BIND_SERVICE (found {entry})"
+                    ));
+                }
+            }
+        }
+        None => violations.push(format!(
+            "{label}: securityContext.capabilities.add must be an array"
+        )),
+    }
+}
+
+fn validate_container_ports(
+    label: &str,
+    container_object: &serde_json::Map<String, Value>,
+    violations: &mut Vec<String>,
+) {
+    let Some(ports) = container_object.get("ports").and_then(Value::as_array) else {
+        return;
+    };
+    for (port_index, port) in ports.iter().enumerate() {
+        if let Some(host_port) = port
+            .get("hostPort")
+            .and_then(Value::as_i64)
+            .filter(|host_port| *host_port != 0)
+        {
+            violations.push(format!(
+                "{label}: ports[{port_index}].hostPort must not be set (found {host_port})"
+            ));
+        }
     }
 }
 
@@ -409,24 +647,48 @@ fn inherited_bool(
     pod_security_context: Option<&serde_json::Map<String, Value>>,
     key: &str,
 ) -> Option<bool> {
-    if let Some(value) = container_security_context.and_then(|security| security.get(key)) {
+    if let Some(value) = container_security_context
+        .and_then(|security| security.get(key))
+        .filter(|value| !value.is_null())
+    {
         return value.as_bool();
     }
     pod_security_context
         .and_then(|security| security.get(key))
+        .filter(|value| !value.is_null())
         .and_then(Value::as_bool)
+}
+
+fn effective_i64(
+    container_security_context: Option<&serde_json::Map<String, Value>>,
+    pod_security_context: Option<&serde_json::Map<String, Value>>,
+    key: &str,
+) -> Option<i64> {
+    if let Some(value) = container_security_context
+        .and_then(|security| security.get(key))
+        .filter(|value| !value.is_null())
+    {
+        return value.as_i64();
+    }
+    pod_security_context
+        .and_then(|security| security.get(key))
+        .filter(|value| !value.is_null())
+        .and_then(Value::as_i64)
 }
 
 fn effective_seccomp(
     container_security_context: Option<&serde_json::Map<String, Value>>,
     pod_security_context: Option<&serde_json::Map<String, Value>>,
 ) -> Option<&'static str> {
-    let source = if let Some(profile) =
-        container_security_context.and_then(|security| security.get("seccompProfile"))
+    let source = if let Some(profile) = container_security_context
+        .and_then(|security| security.get("seccompProfile"))
+        .filter(|value| !value.is_null())
     {
         profile
     } else {
-        pod_security_context.and_then(|security| security.get("seccompProfile"))?
+        pod_security_context
+            .and_then(|security| security.get("seccompProfile"))
+            .filter(|value| !value.is_null())?
     };
     match source.get("type").and_then(Value::as_str) {
         Some("RuntimeDefault") => Some("RuntimeDefault"),
@@ -441,20 +703,33 @@ fn is_rbac_candidate(document: &Value) -> bool {
     )
 }
 
-fn resource_identity(document: &Value) -> Option<String> {
+fn is_cluster_rbac_kind(document: &Value) -> bool {
+    matches!(
+        document.get("kind").and_then(Value::as_str),
+        Some("ClusterRole" | "ClusterRoleBinding")
+    )
+}
+
+fn resource_identity(document: &Value, default_namespace: &str) -> Option<String> {
     let kind = document.get("kind").and_then(Value::as_str)?;
     let name = document.pointer("/metadata/name").and_then(Value::as_str)?;
-    let namespace = document
-        .pointer("/metadata/namespace")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let namespace = if is_cluster_rbac_kind(document) {
+        document
+            .pointer("/metadata/namespace")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        document_namespace(document, default_namespace)
+    };
     Some(format!("{kind}|{namespace}|{name}"))
 }
 
 fn collect_probe_rbac(
     app: &str,
+    default_namespace: &str,
     profiles: &[ProfileDocs<'_>],
-    probe_service_accounts: &BTreeSet<String>,
+    probe_service_accounts: &BTreeSet<(String, String)>,
 ) -> BTreeSet<String> {
     let candidates: Vec<&Value> = profiles
         .iter()
@@ -463,7 +738,7 @@ fn collect_probe_rbac(
         .collect();
     let mut marked = BTreeSet::new();
     for document in &candidates {
-        let identity = resource_identity(document);
+        let identity = resource_identity(document, default_namespace);
         let labels_match = document
             .pointer("/metadata/labels")
             .and_then(Value::as_object)
@@ -477,7 +752,10 @@ fn collect_probe_rbac(
             && document
                 .pointer("/metadata/name")
                 .and_then(Value::as_str)
-                .is_some_and(|name| probe_service_accounts.contains(name));
+                .is_some_and(|name| {
+                    let namespace = document_namespace(document, default_namespace);
+                    probe_service_accounts.contains(&(namespace, name.to_owned()))
+                });
         let subject_match = matches!(
             document.get("kind").and_then(Value::as_str),
             Some("RoleBinding" | "ClusterRoleBinding")
@@ -485,12 +763,20 @@ fn collect_probe_rbac(
             .get("subjects")
             .and_then(Value::as_array)
             .is_some_and(|subjects| {
+                let binding_namespace = document_namespace(document, default_namespace);
                 subjects.iter().any(|subject| {
-                    subject.get("kind").and_then(Value::as_str) == Some("ServiceAccount")
-                        && subject
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .is_some_and(|name| probe_service_accounts.contains(name))
+                    if subject.get("kind").and_then(Value::as_str) != Some("ServiceAccount") {
+                        return false;
+                    }
+                    let Some(name) = subject.get("name").and_then(Value::as_str) else {
+                        return false;
+                    };
+                    let namespace = subject
+                        .get("namespace")
+                        .and_then(Value::as_str)
+                        .filter(|namespace| !namespace.is_empty())
+                        .unwrap_or(&binding_namespace);
+                    probe_service_accounts.contains(&(namespace.to_owned(), name.to_owned()))
                 })
             });
         if (labels_match || service_account_match || subject_match)
@@ -508,7 +794,7 @@ fn collect_probe_rbac(
             ) {
                 continue;
             }
-            let Some(identity) = resource_identity(document) else {
+            let Some(identity) = resource_identity(document, default_namespace) else {
                 continue;
             };
             if !marked.contains(&identity) {
@@ -519,10 +805,7 @@ fn collect_probe_rbac(
             };
             let role_kind = role_ref.get("kind").and_then(Value::as_str);
             let role_name = role_ref.get("name").and_then(Value::as_str);
-            let binding_namespace = document
-                .pointer("/metadata/namespace")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let binding_namespace = document_namespace(document, default_namespace);
             for role in &candidates {
                 if role.get("kind").and_then(Value::as_str) != role_kind {
                     continue;
@@ -530,18 +813,12 @@ fn collect_probe_rbac(
                 if role.pointer("/metadata/name").and_then(Value::as_str) != role_name {
                     continue;
                 }
-                let role_namespace = role
-                    .pointer("/metadata/namespace")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
                 if role_kind == Some("Role")
-                    && !binding_namespace.is_empty()
-                    && !role_namespace.is_empty()
-                    && binding_namespace != role_namespace
+                    && document_namespace(role, default_namespace) != binding_namespace
                 {
                     continue;
                 }
-                if let Some(role_identity) = resource_identity(role)
+                if let Some(role_identity) = resource_identity(role, default_namespace)
                     && marked.insert(role_identity)
                 {
                     changed = true;
@@ -668,6 +945,7 @@ mod tests {
     fn entry(name: &str, helm: bool, probe: bool) -> ProbeEntry {
         ProbeEntry {
             name: name.to_owned(),
+            namespace: "demo".to_owned(),
             helm,
             probe,
         }
@@ -951,6 +1229,195 @@ mod tests {
         let (_, findings) = evaluate(
             entry("demo", true, true),
             &[(Profile::Kind, vec![valid_helm_job(), pod, unrelated_rbac])],
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+    #[test]
+    fn enforces_automount_token_value_semantics() {
+        let mut job = valid_helm_job();
+        job["spec"]["template"]["spec"]["automountServiceAccountToken"] = json!(true);
+        let (_, findings) = evaluate(entry("demo", true, true), &[(Profile::Kind, vec![job])]);
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.message.contains("[probe-automount-token]")),
+            "{findings:?}"
+        );
+
+        let mut job = valid_helm_job();
+        job["spec"]["template"]["spec"]["automountServiceAccountToken"] = json!(true);
+        job["spec"]["template"]["spec"]["serviceAccountName"] = json!("probe-sa");
+        let (_, findings) = evaluate(entry("demo", true, true), &[(Profile::Kind, vec![job])]);
+        assert!(findings.is_empty(), "{findings:?}");
+
+        let mut job = valid_helm_job();
+        job["spec"]["template"]["spec"]["automountServiceAccountToken"] = json!(true);
+        job["spec"]["template"]["spec"]["serviceAccount"] = json!("probe-alias");
+        let (_, findings) = evaluate(entry("demo", true, true), &[(Profile::Kind, vec![job])]);
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn associates_probe_rbac_with_namespaced_service_accounts_and_alias() {
+        let mut job = valid_helm_job();
+        job["metadata"]["namespace"] = json!("demo");
+        job["spec"]["template"]["spec"]["serviceAccount"] = json!("probe-alias");
+        let role = json!({
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "Role",
+            "metadata": {
+                "name": "demo-role",
+                "namespace": "demo",
+                "annotations": {"helm.sh/hook": "post-install"}
+            }
+        });
+        let binding = json!({
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "RoleBinding",
+            "metadata": {"name": "demo-binding", "namespace": "demo"},
+            "roleRef": {"kind": "Role", "name": "demo-role"},
+            "subjects": [{"kind": "ServiceAccount", "name": "probe-alias"}]
+        });
+        let (_, findings) = evaluate(
+            entry("demo", true, true),
+            &[(Profile::Kind, vec![job.clone(), role.clone(), binding])],
+        );
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].message.contains("Role/demo-role"));
+
+        let other_namespace_sa = json!({
+            "apiVersion": "v1",
+            "kind": "ServiceAccount",
+            "metadata": {
+                "name": "probe-alias",
+                "namespace": "other",
+                "annotations": {"helm.sh/hook": "post-install"}
+            }
+        });
+        let (_, findings) = evaluate(
+            entry("demo", true, true),
+            &[(Profile::Kind, vec![job.clone(), other_namespace_sa])],
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+
+        let wrong_namespace_binding = json!({
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "RoleBinding",
+            "metadata": {"name": "demo-binding", "namespace": "demo"},
+            "roleRef": {"kind": "Role", "name": "demo-role"},
+            "subjects": [{"kind": "ServiceAccount", "name": "probe-alias", "namespace": "other"}]
+        });
+        let (_, findings) = evaluate(
+            entry("demo", true, true),
+            &[(Profile::Kind, vec![job, role, wrong_namespace_binding])],
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn rejects_explicit_non_restricted_pod_settings() {
+        type Mutation = (&'static str, fn(&mut Value));
+        let mutations: Vec<Mutation> = vec![
+            ("privileged", |job| {
+                job["spec"]["template"]["spec"]["containers"][0]["securityContext"]["privileged"] =
+                    json!(true);
+            }),
+            ("hostNetwork", |job| {
+                job["spec"]["template"]["spec"]["hostNetwork"] = json!(true);
+            }),
+            ("hostPath", |job| {
+                job["spec"]["template"]["spec"]["volumes"] = json!([
+                    {"name": "host", "hostPath": {"path": "/var/run/containerd"}}
+                ]);
+            }),
+            ("hostPort", |job| {
+                job["spec"]["template"]["spec"]["containers"][0]["ports"] =
+                    json!([{"containerPort": 8080, "hostPort": 8080}]);
+            }),
+            ("pod-run-as-user-zero", |job| {
+                job["spec"]["template"]["spec"]["securityContext"]["runAsUser"] = json!(0);
+            }),
+            ("pod-run-as-non-root-false", |job| {
+                job["spec"]["template"]["spec"]["securityContext"]["runAsNonRoot"] = json!(false);
+                job["spec"]["template"]["spec"]["containers"][0]["securityContext"]["runAsNonRoot"] =
+                    json!(true);
+            }),
+            ("pod-seccomp-unconfined", |job| {
+                job["spec"]["template"]["spec"]["securityContext"]["seccompProfile"]["type"] =
+                    json!("Unconfined");
+            }),
+            ("container-run-as-user-zero", |job| {
+                job["spec"]["template"]["spec"]["containers"][0]["securityContext"]["runAsUser"] =
+                    json!(0);
+            }),
+            ("capabilities-add", |job| {
+                job["spec"]["template"]["spec"]["containers"][0]["securityContext"]["capabilities"]
+                    ["add"] = json!(["NET_ADMIN"]);
+            }),
+            ("ephemeral-container", |job| {
+                job["spec"]["template"]["spec"]["ephemeralContainers"] = json!([{"name": "debug"}]);
+            }),
+        ];
+        for (label, mutate) in mutations {
+            let mut job = valid_helm_job();
+            mutate(&mut job);
+            let (_, findings) = evaluate(entry("demo", true, true), &[(Profile::Kind, vec![job])]);
+            assert!(
+                findings
+                    .iter()
+                    .any(|finding| finding.message.contains("[probe-security-context]")),
+                "{label}: {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn allows_net_bind_service_and_ignores_null_inherited_fields() {
+        let mut job = valid_helm_job();
+        job["spec"]["template"]["spec"]["containers"][0]["securityContext"]["capabilities"]["add"] =
+            json!(["NET_BIND_SERVICE"]);
+        job["spec"]["template"]["spec"]["containers"][0]["securityContext"]["runAsNonRoot"] =
+            json!(null);
+        job["spec"]["template"]["spec"]["containers"][0]["securityContext"]["seccompProfile"] =
+            json!(null);
+        job["spec"]["template"]["spec"]["initContainers"] = json!(null);
+        let (_, findings) = evaluate(entry("demo", true, true), &[(Profile::Kind, vec![job])]);
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn discovers_probe_jobs_with_missing_component_label_or_hook_only() {
+        let mut job = valid_helm_job();
+        job["metadata"]["labels"]
+            .as_object_mut()
+            .expect("labels")
+            .remove("app.kubernetes.io/component");
+        let (_, findings) = evaluate(entry("demo", true, true), &[(Profile::Kind, vec![job])]);
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.message.contains("[probe-job-label]"))
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.message.contains("[probe-scope]"))
+        );
+
+        let mut hook_only = valid_helm_job();
+        hook_only["metadata"]["labels"] = json!({});
+        let (_, findings) = evaluate(
+            entry("demo", true, true),
+            &[(Profile::Kind, vec![hook_only.clone()])],
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.message.contains("[probe-job-label]"))
+        );
+        let (_, findings) = evaluate(
+            entry("demo", true, false),
+            &[(Profile::Kind, vec![hook_only])],
         );
         assert!(findings.is_empty(), "{findings:?}");
     }

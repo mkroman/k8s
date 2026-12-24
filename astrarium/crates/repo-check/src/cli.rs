@@ -62,7 +62,7 @@ pub struct CheckArgs {
         value_name = "STAGE"
     )]
     pub only: Vec<OnlyStage>,
-    /// Restrict Helm charts/catalogue sources, Kustomize builds and policies to paths under PATH (does not apply to yaml).
+    /// Restrict Helm charts/catalogue sources, Kustomize builds and policies to paths under PATH; unmatched or invalid paths fail when render stages or policies run (does not apply to yaml).
     #[arg(long = "path", value_name = "PATH", action = clap::ArgAction::Append)]
     pub paths: Vec<PathBuf>,
     /// Restrict catalogue application profiles and policies to NAME.

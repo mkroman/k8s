@@ -335,3 +335,75 @@ async fn policies_only_surfaces_policy_findings_and_exits_nonzero() {
     assert!(rendered.contains("[root-argocd-sync-policy]"), "{rendered}");
     assert!(rendered.contains("policies: 2 issue(s)"), "{rendered}");
 }
+
+async fn run_policies_only_with_filter(
+    stages: Vec<Stage>,
+    filter: &str,
+) -> repo_check::check::CheckOutcome {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let root = directory.path();
+    write(
+        root,
+        "apps/Chart.yaml",
+        "apiVersion: v2\nname: applications\nversion: 0.1.0\n",
+    );
+    write(
+        root,
+        "apps/values.yaml",
+        "projects: []\napplications: []\napplicationSets: []\n",
+    );
+    write(
+        root,
+        "argo-cd/overlays/production/kustomization.yaml",
+        "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: []\n",
+    );
+    let runner = Arc::new(FakeCommandRunner::new());
+    runner.push_output_for(
+        "--namespace",
+        policy_root_docs(&[
+            "ApplyOutOfSyncOnly=true",
+            "ServerSideApply=true",
+            "ClientSideApplyMigration=false",
+        ]),
+    );
+    let argo_docs = policy_argo_docs(&["ServerSideApply=true", "ServerSideDiff=true"]);
+    runner.push_output_for("argo-cd/overlays/production", argo_docs.clone());
+    runner.push_output_for("argo-cd/overlays/production", argo_docs);
+    run(
+        &CheckOptions {
+            root: root.to_path_buf(),
+            stages,
+            filters: StageFilters {
+                paths: vec![std::path::PathBuf::from(filter)],
+                apps: Vec::new(),
+            },
+        },
+        runner,
+        &AvailableTools,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn policies_only_rejects_unmatched_and_invalid_path_filters() {
+    for stages in [vec![Stage::Policies], vec![Stage::Yaml, Stage::Policies]] {
+        let outcome = run_policies_only_with_filter(stages, "nonexistent").await;
+        assert_eq!(outcome.exit_code(), 1, "{}", outcome.render());
+        let rendered = outcome.render();
+        assert!(
+            rendered.contains("no Helm or Kustomize targets match --path nonexistent"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("policies: 1 issue(s)"), "{rendered}");
+    }
+
+    let invalid = run_policies_only_with_filter(vec![Stage::Policies], "../outside").await;
+    assert_eq!(invalid.exit_code(), 1);
+    assert!(
+        invalid
+            .render()
+            .contains("path filter escapes the repository root"),
+        "{}",
+        invalid.render()
+    );
+}

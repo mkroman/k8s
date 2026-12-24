@@ -14,6 +14,7 @@ repo-check check --only helm --app stalwart
 repo-check check --only policies --app stalwart
 repo-check check --only helm --path monitoring
 repo-check check --only helm --path monitoring/../grafana
+repo-check check --only policies --path nonexistent
 repo-check schema apps-values
 repo-check schema apps-values --check
 repo-check schema apps-values --write
@@ -52,14 +53,18 @@ and `.astrarium` are skipped.
   target directory once with `kustomize build`, and validates outputs with
   batched `kubeconform -strict -ignore-missing-schemas -cache <shared-temp-dir>`
   runs (no `-summary`, at most 8 files or 256 KiB per batch). Kustomize and Helm
-  share one schema cache per check run. The same stage also emits profile
-  `RenderedUnit`s for every selected Kustomize catalogue application:
-  `prod` builds `<source.path>`; `kind` builds `<source.path>/overlays/kind`
-  when that overlay exists (otherwise it reuses the source build). No Helm
-  values layers apply to Kustomize. Build targets are deduplicated, so
-  catalogue profiles and worktree Kustomizations that point at the same
-  directory share one command; the stage exposes all profile outputs and all
-  worktree Kustomization outputs to `policies`.
+  share one schema cache per check run; `kubeconform` invocations sharing that
+  cache are serialized by an async mutex because `kubeconform` writes schema
+  files non-atomically. The same stage also emits profile `RenderedUnit`s for
+  every selected Kustomize catalogue application: `prod` builds
+  `<source.path>`; `kind` builds `<source.path>/overlays/kind` when that overlay
+  exists (otherwise it reuses the source build). No Helm values layers apply to
+  Kustomize. Build targets are deduplicated, so catalogue profiles and worktree
+  Kustomizations that point at the same directory share one command; the stage
+  exposes all profile outputs and all worktree Kustomization outputs to
+  `policies`. Catalogue parse/expansion errors encountered while planning
+  Kustomize profiles are reported as `kustomize` findings rather than silently
+  skipping profile rendering.
 - `helm`: validates all chart-local e2e metadata under `<source>/<e2e_file>`
   using the strict public `E2eFile`/`E2eApp` types from `astrarium-suite`,
   including dormant `**/tests/e2e.yaml` files (schema-only, no orphan-key
@@ -92,8 +97,11 @@ and `.astrarium` are skipped.
   profile, all worktree Kustomization outputs, and worktree CRD manifests.
   When active filters exclude the root manifests, minimal dedicated renders of
   the `apps` chart default profile and `argo-cd/overlays/production` are
-  performed so root policies and the project model remain complete. See
-  [Policies](#policies).
+  performed so root policies and the project model remain complete; each
+  fallback render attempt is counted as one policy check. Catalogue expansion
+  and e2e metadata errors loaded by the policy stage are surfaced as `catalog`
+  and `e2e-metadata` findings rather than swallowed (in a normal run the Helm
+  prerequisite also reports its own copy). See [Policies](#policies).
 
 ### Filters
 
@@ -109,9 +117,12 @@ is ignored, while invalid paths are still rejected). Filters are lexically
 normalized relative to the repository root, so in-root `..` is resolved (for
 example `monitoring/../grafana` selects `grafana`) and `.` selects everything.
 Absolute or root-escaping paths are findings. When Helm or Kustomize is selected
-(or run as a policies prerequisite), a normalized filter that matches no target
-across the render stages is also a finding, with filter findings counted as
-checks so the run does not succeed with zero checks.
+or implicitly runs as a policies prerequisite, a normalized filter that matches
+no target across the effective render stages is also a finding, with filter
+findings counted as checks so `--only policies --path nonexistent` (and
+`--only yaml,policies --path nonexistent`) fails instead of exiting 0. A
+multi-source Application is selected when any of its `sources[].path` values
+matches `--path`; `--path .` is treated as unfiltered for policy project scope.
 
 Root/sync policies always check the rendered root `Application/apps` and
 `Application/argo-cd`, and the general `syncPolicy` guard covers every
@@ -131,11 +142,14 @@ Missing-tool preflight is the intentional exception: it reports `checks = 0`
 because the stage skipped its target loop without attempting any targets.
 
 - `kustomize` checks count unique build targets (catalogue profile units reuse
-  those builds), including profile targets added for selected catalogue apps.
+  those builds), including profile targets added for selected catalogue apps,
+  plus catalogue/expansion findings produced while planning profiles.
 - `policies` checks count attempted policy targets: root/sync applications,
+  the root application admission check and each rendered root output document,
   each selected Application admission check, each rendered profile object
-  checked against AppProject resource rules, each destination namespace
-  declaration check, each selected `probe: true` kind non-vacuity check, each
+  (including `prod`, `kind` and `upgrade-from`) checked against AppProject
+  resource rules, each destination namespace declaration check, fallback root
+  render attempts, each selected `probe: true` kind non-vacuity check, each
   probe Job contract check, and each associated probe RBAC/ServiceAccount
   normality check.
 - Prerequisite render stages selected implicitly by `policies` contribute their
@@ -144,8 +158,8 @@ because the stage skipped its target loop without attempting any targets.
 
 Batching limits diagnostics to keep within the toolchain's 40-line/16 KiB
 error-output tail. A single rendered file containing many invalid resources can
-still exceed that per-invocation tail; the shared schema cache avoids repeated
-schema downloads.
+still exceed that per-invocation tail; the shared serialized schema cache avoids
+overlapping schema downloads and partial-write races.
 
 The minimal `astrarium.toml` reader honours `[catalog].apps`,
 `[catalog].e2e_file` (required when `[catalog]` is present; legacy central
@@ -175,39 +189,62 @@ materialized defaults such as empty cluster whitelists and default namespace
 blacklists. Applications come from rendered direct `Application` objects and
 rendered `ApplicationSet` list generators expanded with their element values
 (project/destination/source/helm values), covering all 34 catalogue
-Applications plus `Application/argo-cd`; root `Application/apps` is handled as
-the root app, not a workload app.
+Applications plus `Application/argo-cd`; root `Application/apps` is admitted as
+the root app (project exists, destination allowed/declared, source repo
+permitted, project resource rules for its rendered output).
 
-For each selected workload Application:
+Project matcher semantics mirror Argo CD's app-project contract:
 
-- `project-exists`: the referenced `AppProject` is rendered.
-- `project-destination`: the destination namespace matches a project
-  destination or `*`.
-- `project-source-repo`: every source `repoURL` matches project `sourceRepos`
-  or `*`.
-- `project-resource`: every rendered object in the Application's `prod` and
-  `kind` profiles is permitted by the project's resource whitelist/blacklist
-  for its effective scope. Rendered whitelist entries are exclusive when
-  present; blacklist entries deny matches; resource matchers support group,
-  kind and optional name wildcards. Scope comes from a built-in cluster-scoped
-  kind table, CRD `spec.scope` collected from rendered outputs and worktree
-  YAML CRD manifests, and a curated fallback map for external CRDs (Argo CD,
-  cert-manager, Sealed Secrets, 1Password, Traefik, Prometheus Operator, NFD,
-  CloudNativePG, Gateway API, Longhorn). Unknown custom group/kind pairs fail
-  closed with `custom-resource-scope`.
+- Patterns use Go `filepath.Match`-style globs (`*`, `?`, character classes)
+  without crossing `/`; a leading `!` negates a pattern. SourceRepos supports
+  positive/negative pattern lists.
+- Git source URLs are normalized for matching (scheme/host case, trailing `/`
+  and `.git` suffix; SCP-like `user@host:path` normalizes to `ssh://`).
+- Destinations match all requested fields `namespace`, cluster `server` and
+  cluster `name` against project destination patterns; an Application
+  destination `*` is checked like any other value and must be explicitly
+  allowed by a project destination pattern.
+- Cluster-scoped resource lists require a present, non-empty
+  `clusterResourceWhitelist` whose entry matches (group/kind/name), and then
+  reject blacklist matches. Namespaced resource lists allow when
+  `namespaceResourceWhitelist` is absent (or JSON `null`), deny when it is an
+  explicit empty list, reject a non-match when non-empty, and then reject
+  blacklist matches. JSON/Rust `null` is treated as absent; `[]` is an
+  explicit empty list. Namespaced lists use group/kind matching only and ignore
+  optional `name` fields; cluster lists honor `name`.
+- Scope comes from a built-in cluster-scoped kind table, CRD `spec.scope`
+  collected from rendered outputs and worktree YAML CRD manifests, and a
+  curated fallback map for external CRDs (Argo CD, cert-manager, Sealed
+  Secrets, 1Password, Traefik, Prometheus Operator, NFD, CloudNativePG, Gateway
+  API, Longhorn). Unknown custom group/kind pairs fail closed with
+  `custom-resource-scope`.
+- An `Application` without a project defaults to `"default"` like the chart
+  template; the built-in Argo CD `default` project is not assumed unless a
+  rendered `AppProject/default` exists (missing projects fail with
+  `project-exists`).
+
+Rules: `project-exists`, `project-destination`, `project-source-repo`,
+`project-resource`, `custom-resource-scope`, `applicationset-generator`
+(unsupported/malformed ApplicationSet generators or list/template rendering
+fail closed instead of silently dropping Applications).
 
 ### Namespace declarations
 
-Every selected Application destination and its referenced project destinations
-(or all rendered project destinations in an unfiltered run) must be declared
-in rendered `Namespace` objects: the `apps` chart namespaces,
-`argo-cd/overlays/production`, or Namespaces rendered by an application's own
-manifests (such as `cloudnative-pg` rendering `cnpg-system`). `kube-system` is
+Every selected Application destination, the root `Application/apps`
+destination, and referenced project destinations (or all rendered project
+destinations in an unfiltered or `--path .` run) must be declared in rendered
+`Namespace` objects from production sources only: the `apps` chart namespaces,
+`argo-cd/overlays/production`, or an application's `prod` profile (currently
+`cloudnative-pg` rendering `cnpg-system`). Namespace objects found only in
+dormant chart default renders, `kind`/`upgrade-from` renders, or unrelated
+worktree Kustomization outputs do not satisfy a declaration. `kube-system` is
 the explicit documented exemption (`EXEMPT_NAMESPACES` in
 `src/policies/project.rs`): it exists in every cluster, is used by
 `sealed-secrets` and the `cert-manager` project, and is never managed by the
 `apps` chart. Missing declarations report `namespace-declared`; wildcard `*`
-destinations are not treated as declarations.
+and other non-concrete destination patterns are not treated as declarations.
+Namespace origin is the enforced contract here; Pod Security label review is
+handled outside this policy.
 
 ### Root and sync policies
 
@@ -218,10 +255,12 @@ destinations are not treated as declarations.
   must set `syncOptions` `ApplyOutOfSyncOnly=true`, `ServerSideApply=true`,
   `ClientSideApplyMigration=false`, `automated.prune=false` and
   `automated.selfHeal=true`.
-- `sync-policy-automated`: Applications rendered by `apps`/AppSets that set a
-  `syncPolicy` with `syncOptions` but no `automated` block are rejected because
-  Argo CD replaces the entire `syncPolicy` wholesale (losing default automated
-  sync).
+- `sync-policy-automated`: any Applications rendered by `apps`/AppSets with an
+  explicit non-null `syncPolicy` object that lacks a valid `automated` object
+  (including `syncOptions`-only, `retry`-only,
+  `preserveResourcesOnDeletion`-only, `automated: null` or empty `syncPolicy`)
+  are rejected because Argo CD replaces the entire `syncPolicy` wholesale
+  (losing default automated sync).
 
 ### Probe contract
 
@@ -233,11 +272,14 @@ is `grafana`, `magistr`, `mosquitto`, `spegel`, `stalwart`, `vector-agent`
 - `probe-scope`: each selected `probe: true` Application's `kind` profile must
   render at least one Job labeled
   `app.kubernetes.io/component: e2e-probe`. `prod` and `upgrade-from` may
-  render zero; any probe Job in any profile is still contract-checked.
+  render zero; any probe Job in any profile is still contract-checked. Probe
+  discovery catches Jobs with a matching `e2e.uplink.io/app` label or, for
+  `probe: true` Applications, expected probe hook annotations even when the
+  component label is missing or malformed.
 - `probe-job-label`, `probe-job-deadline`, `probe-job-selector`: every probe
-  Job must carry `e2e.uplink.io/app: <Application name>` and
-  `app.kubernetes.io/component: e2e-probe`, have `spec.activeDeadlineSeconds >
-  0`, and omit `spec.selector`.
+  Job must carry both `app.kubernetes.io/component: e2e-probe` and
+  `e2e.uplink.io/app: <Application name>` labels, have
+  `spec.activeDeadlineSeconds > 0`, and omit `spec.selector`.
 - `probe-job-hooks`: Helm Applications require
   `helm.sh/hook: post-install,post-upgrade` and
   `helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded`; Kustomize
@@ -246,20 +288,28 @@ is `grafana`, `magistr`, `mosquitto`, `spegel`, `stalwart`, `vector-agent`
   (token order/whitespace tolerated, values verified as sets). Using the wrong
   renderer's hook annotations fails.
 - `probe-automount-token`: the pod spec must carry an explicit boolean
-  `automountServiceAccountToken` key (`true` only when the probe uses a service
-  account).
-- `probe-security-context`: every container and initContainer must effectively
-  satisfy the restricted pod security profile: `runAsNonRoot: true` (pod-level
-  or per-container), `allowPrivilegeEscalation: false`,
-  `readOnlyRootFilesystem: true`, `capabilities.drop` containing `ALL`, and
-  `seccompProfile.type: RuntimeDefault` (pod-level or per-container). All
-  violations for a Job are aggregated in one finding.
+  `automountServiceAccountToken` key. `true` is accepted only when the probe
+  explicitly uses a ServiceAccount (`serviceAccountName`, or the deprecated
+  `serviceAccount` alias); otherwise it must be `false`.
+- `probe-security-context`: every container, initContainer and
+  ephemeralContainer must satisfy the enforced restricted Pod Security subset:
+  `runAsNonRoot: true` (pod-level or per-container with `null` inheriting the
+  pod value), effective `runAsUser` not `0`, `allowPrivilegeEscalation: false`,
+  `readOnlyRootFilesystem: true`, `capabilities.drop` containing `ALL`,
+  `capabilities.add` only optionally `NET_BIND_SERVICE`, and
+  `seccompProfile.type: RuntimeDefault` (pod-level or per-container).
+  Container `privileged: true`, pod `hostNetwork`/`hostPID`/`hostIPC`/
+  `hostUsers`, hostPath volumes, non-zero container `hostPort`s, and missing
+  restricted settings on init/ephemeral containers are rejected. All violations for a Job
+  are aggregated in one finding.
 - `probe-rbac-hook`: probe-related ServiceAccounts/RBAC render as normal
   resources, never hooks (no `helm.sh/hook` or `argocd.argoproj.io/hook`
   annotation). Association uses the probe labels
   (`app.kubernetes.io/component: e2e-probe` or `e2e.uplink.io/app`), the
-  probe Jobs' `serviceAccountName`, RoleBinding/ClusterRoleBinding subjects
-  referencing those ServiceAccounts, and their `roleRef` Role/ClusterRole.
+  probe Jobs' `serviceAccountName`/deprecated `serviceAccount`, and
+  RoleBinding/ClusterRoleBinding subjects matching the same
+  `(namespace, name)` ServiceAccount (defaulting document namespace to the
+  Application destination), plus their `roleRef` Role/ClusterRole.
 
 ## Deferred
 

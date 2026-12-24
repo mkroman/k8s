@@ -18,7 +18,9 @@ use tempfile::Builder;
 
 use crate::catalog::{Catalog, CatalogEntry};
 use crate::check::StageFilters;
-use crate::command::{describe_command_error, preflight, run_kubeconform_batches};
+use crate::command::{
+    KubeconformCache, describe_command_error, preflight, run_kubeconform_batches,
+};
 use crate::config::RepoConfig;
 use crate::render::{Profile, RenderedUnit};
 use crate::report::{Finding, Report};
@@ -100,14 +102,12 @@ pub(crate) struct KustomizeStageResult {
     pub(crate) kustomizations: Vec<KustomizationOutput>,
 }
 
-impl KustomizeStageResult {
-    fn empty(matched_path_filters: BTreeSet<usize>) -> Self {
-        Self {
-            report: Report::default(),
-            matched_path_filters,
-            rendered: Vec::new(),
-            kustomizations: Vec::new(),
-        }
+fn empty_kustomize_result(matched_path_filters: BTreeSet<usize>) -> KustomizeStageResult {
+    KustomizeStageResult {
+        report: Report::default(),
+        matched_path_filters,
+        rendered: Vec::new(),
+        kustomizations: Vec::new(),
     }
 }
 
@@ -149,13 +149,13 @@ pub async fn run(
 }
 
 /// Runs the Kustomize stage, optionally using a shared `kubeconform` schema
-/// cache directory.
+/// cache.
 pub(crate) async fn run_stage(
     root: &Path,
     filters: &StageFilters,
     runner: Arc<dyn CommandRunner>,
     probe: &dyn ToolProbe,
-    cache: Option<&Path>,
+    cache: Option<&KubeconformCache>,
 ) -> KustomizeStageResult {
     let mut report = Report::default();
     let discovered = match discover_kustomizations(root, filters) {
@@ -163,7 +163,7 @@ pub(crate) async fn run_stage(
         Err(error) => {
             report.checks = 1;
             report.add(Finding::new(STAGE, error.to_string()));
-            let mut result = KustomizeStageResult::empty(BTreeSet::new());
+            let mut result = empty_kustomize_result(BTreeSet::new());
             result.report = report;
             return result;
         }
@@ -176,7 +176,11 @@ pub(crate) async fn run_stage(
             .collect::<Vec<_>>(),
         &filters.paths,
     );
-    let profile_plans = plan_profiles(root, filters);
+    let (profile_plans, profile_findings) = plan_profiles(root, filters);
+    for finding in profile_findings {
+        report.checks += 1;
+        report.add(finding);
+    }
     let mut targets: BTreeMap<PathBuf, Kustomization> = discovered
         .into_iter()
         .map(|kustomization| (kustomization.directory.clone(), kustomization))
@@ -192,32 +196,35 @@ pub(crate) async fn run_stage(
         }
     }
     if targets.is_empty() {
-        return KustomizeStageResult::empty(matched_path_filters);
+        report.sort_findings();
+        let mut result = empty_kustomize_result(matched_path_filters);
+        result.report = report;
+        return result;
     }
     let missing = preflight(probe, STAGE, &["kustomize", "kubeconform"]);
     if !missing.is_empty() {
         for finding in missing {
             report.add(finding);
         }
-        let mut result = KustomizeStageResult::empty(matched_path_filters);
+        report.sort_findings();
+        let mut result = empty_kustomize_result(matched_path_filters);
         result.report = report;
         return result;
     }
     let temporary = match Builder::new().prefix("repo-check-kustomize-").tempdir() {
         Ok(temporary) => temporary,
         Err(error) => {
-            report.checks = 1;
+            report.checks += 1;
             report.add(Finding::new(
                 STAGE,
                 format!("failed to create temporary directory: {error}"),
             ));
-            let mut result = KustomizeStageResult::empty(matched_path_filters);
+            let mut result = empty_kustomize_result(matched_path_filters);
             result.report = report;
             return result;
         }
     };
-    let target_count = targets.len();
-    report.checks = target_count;
+    report.checks += targets.len();
     let outcomes = build_kustomizations(root, targets.into_values().collect(), &runner).await;
     let recorded = record_build_outcomes(outcomes, temporary.path(), &mut report);
 
@@ -239,16 +246,62 @@ pub(crate) async fn run_stage(
     }
 }
 
-fn plan_profiles(root: &Path, filters: &StageFilters) -> Vec<KustomizeProfilePlan> {
-    let Ok(config) = RepoConfig::load(root) else {
-        return Vec::new();
+fn plan_profiles(root: &Path, filters: &StageFilters) -> (Vec<KustomizeProfilePlan>, Vec<Finding>) {
+    let config = match RepoConfig::load(root) {
+        Ok(config) => config,
+        Err(error) => {
+            return (
+                Vec::new(),
+                vec![
+                    Finding::new(
+                        STAGE,
+                        format!("failed to load configuration for Kustomize profiles: {error}"),
+                    )
+                    .with_subject("astrarium.toml")
+                    .with_path(PathBuf::from("astrarium.toml")),
+                ],
+            );
+        }
     };
-    let Ok(catalog) = Catalog::load(&root.join(&config.catalog.apps)) else {
-        return Vec::new();
+    let apps_path = root.join(&config.catalog.apps);
+    if !apps_path.exists() {
+        return (Vec::new(), Vec::new());
+    }
+    let catalog = match Catalog::load(&apps_path) {
+        Ok(catalog) => catalog,
+        Err(error) => {
+            return (
+                Vec::new(),
+                vec![
+                    Finding::new(STAGE, error.to_string())
+                        .with_subject(config.catalog.apps.display().to_string())
+                        .with_path(config.catalog.apps.clone()),
+                ],
+            );
+        }
     };
-    let Ok((entries, _)) = catalog.expand_collecting() else {
-        return Vec::new();
+    let (entries, errors) = match catalog.expand_collecting() {
+        Ok(entries) => entries,
+        Err(error) => {
+            return (
+                Vec::new(),
+                vec![
+                    Finding::new(STAGE, error.to_string())
+                        .with_subject(config.catalog.apps.display().to_string())
+                        .with_path(config.catalog.apps.clone()),
+                ],
+            );
+        }
     };
+    let mut findings: Vec<Finding> = errors
+        .into_iter()
+        .map(|error| {
+            Finding::new(STAGE, error.to_string())
+                .with_subject(config.catalog.apps.display().to_string())
+                .with_path(config.catalog.apps.clone())
+        })
+        .collect();
+    findings.sort();
     let mut plans = Vec::new();
     for entry in entries {
         let selected_by_app =
@@ -273,7 +326,7 @@ fn plan_profiles(root: &Path, filters: &StageFilters) -> Vec<KustomizeProfilePla
             entry,
         });
     }
-    plans
+    (plans, findings)
 }
 
 fn kustomization_file(root: &Path, directory: &Path) -> PathBuf {
@@ -409,21 +462,21 @@ async fn validate_rendered_outputs(
     runner: &dyn CommandRunner,
     rendered_dir: &Path,
     mappings: &BTreeMap<String, String>,
-    cache: Option<&Path>,
+    cache: Option<&KubeconformCache>,
     report: &mut Report,
 ) {
     if mappings.is_empty() {
         return;
     }
     let local_cache;
-    let cache_dir = if let Some(cache) = cache {
+    let cache = if let Some(cache) = cache {
         cache
     } else {
         local_cache = match Builder::new()
             .prefix("repo-check-kubeconform-cache-")
             .tempdir()
         {
-            Ok(cache) => cache,
+            Ok(cache) => KubeconformCache::new(cache.path()),
             Err(error) => {
                 report.add(
                     Finding::new(
@@ -435,9 +488,9 @@ async fn validate_rendered_outputs(
                 return;
             }
         };
-        local_cache.path()
+        &local_cache
     };
-    run_kubeconform_batches(runner, STAGE, rendered_dir, mappings, cache_dir, report).await;
+    run_kubeconform_batches(runner, STAGE, rendered_dir, mappings, cache, report).await;
 }
 
 fn display_directory(directory: &Path) -> String {
@@ -907,5 +960,32 @@ applications:
                 .count(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn reports_catalogue_errors_while_planning_kustomize_profiles() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        write_kustomization(root, "mosquitto");
+        write_file(root, "apps/values.yaml", "applications: [\n");
+        let runner = Arc::new(FakeCommandRunner::new());
+        let result = run_stage(
+            root,
+            &StageFilters::default(),
+            runner,
+            &AvailableTools,
+            None,
+        )
+        .await;
+        assert!(
+            result
+                .report
+                .findings
+                .iter()
+                .any(|finding| finding.message.contains("failed to parse catalogue")),
+            "{:?}",
+            result.report
+        );
+        assert!(result.report.checks >= 1);
     }
 }

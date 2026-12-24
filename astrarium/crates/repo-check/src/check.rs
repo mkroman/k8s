@@ -2,12 +2,13 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use astrarium_toolchain::command::CommandRunner;
 use tempfile::Builder;
 
+use crate::command::KubeconformCache;
 use crate::helm::{self, RenderedUnit};
 use crate::kustomize::{self, KustomizationOutput};
 use crate::policies;
@@ -180,9 +181,11 @@ pub async fn run(
         .prefix("repo-check-kubeconform-cache-")
         .tempdir()
         .ok();
-    let cache = kubeconform_cache.as_ref().map(tempfile::TempDir::path);
+    let cache = kubeconform_cache
+        .as_ref()
+        .map(|directory| KubeconformCache::new(directory.path()));
     let (mut yaml_report, mut kustomize_result, mut helm_result) =
-        run_render_stages(options, Arc::clone(&runner), probe, cache).await;
+        run_render_stages(options, Arc::clone(&runner), probe, cache.as_ref()).await;
 
     let matched_policies = PathFilterMatches {
         kustomize: kustomize_result
@@ -241,7 +244,7 @@ async fn run_render_stages(
     options: &CheckOptions,
     runner: Arc<dyn CommandRunner>,
     probe: &dyn ToolProbe,
-    cache: Option<&Path>,
+    cache: Option<&KubeconformCache>,
 ) -> (
     Option<Report>,
     Option<kustomize::KustomizeStageResult>,
@@ -445,10 +448,10 @@ fn path_filter_findings(
             ),
         }
     }
-    let scope = match (
-        stages.contains(&Stage::Helm),
-        stages.contains(&Stage::Kustomize),
-    ) {
+    let policies = stages.contains(&Stage::Policies);
+    let includes_helm = stages.contains(&Stage::Helm) || policies;
+    let includes_kustomize = stages.contains(&Stage::Kustomize) || policies;
+    let scope = match (includes_helm, includes_kustomize) {
         (true, true) => Some("Helm or Kustomize targets"),
         (true, false) => Some("Helm targets"),
         (false, true) => Some("Kustomize targets"),

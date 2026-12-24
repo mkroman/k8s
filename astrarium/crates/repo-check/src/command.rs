@@ -4,12 +4,13 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use astrarium_render::RenderError;
 use astrarium_toolchain::command::{CommandError, CommandRunner, CommandSpec};
 use futures::stream::{self, StreamExt};
+use tokio::sync::Mutex;
 
 use crate::report::{Finding, Report};
 use crate::tools::ToolProbe;
@@ -59,6 +60,35 @@ pub(crate) fn native_spec(program: &str, timeout: Duration) -> CommandSpec {
     program.clone_into(&mut spec.program);
     spec.timeout = Some(timeout);
     spec
+}
+
+/// Shared `kubeconform` schema cache with serialized command execution.
+///
+/// `kubeconform` writes downloaded schemas non-atomically, so concurrent
+/// invocations sharing one cache directory can observe a partially written
+/// schema file. The mutex serializes invocations across batches and across the
+/// Kustomize and Helm stages while retaining a single shared schema cache.
+#[derive(Debug)]
+pub(crate) struct KubeconformCache {
+    directory: PathBuf,
+    lock: Mutex<()>,
+}
+
+impl KubeconformCache {
+    /// Creates a cache wrapper for `directory`.
+    #[must_use]
+    pub(crate) fn new(directory: impl Into<PathBuf>) -> Self {
+        Self {
+            directory: directory.into(),
+            lock: Mutex::new(()),
+        }
+    }
+
+    /// Returns the schema cache directory passed to `kubeconform`.
+    #[must_use]
+    pub(crate) fn directory(&self) -> &Path {
+        &self.directory
+    }
 }
 
 /// Builds one batched `kubeconform` validation command for rendered files.
@@ -112,7 +142,7 @@ pub(crate) async fn run_kubeconform_batches(
     stage: &'static str,
     directory: &Path,
     mappings: &BTreeMap<String, String>,
-    cache: &Path,
+    cache: &KubeconformCache,
     report: &mut Report,
 ) {
     if mappings.is_empty() {
@@ -121,7 +151,8 @@ pub(crate) async fn run_kubeconform_batches(
     let batches = kubeconform_batches(directory, mappings);
     let outcomes = stream::iter(batches.into_iter().enumerate())
         .map(|(index, files)| async move {
-            let spec = kubeconform_spec(directory, cache, &files);
+            let spec = kubeconform_spec(directory, cache.directory(), &files);
+            let _guard = cache.lock.lock().await;
             let result = runner.run(spec).await;
             (index, result)
         })
@@ -252,8 +283,8 @@ mod tests {
     use astrarium_test_support::FakeCommandRunner;
 
     use super::{
-        is_missing_program, kubeconform_batches, kubeconform_failure, kubeconform_spec,
-        native_spec, preflight, run_kubeconform_batches, translate_output,
+        KubeconformCache, is_missing_program, kubeconform_batches, kubeconform_failure,
+        kubeconform_spec, native_spec, preflight, run_kubeconform_batches, translate_output,
     };
     use crate::report::Report;
     use crate::tools::MissingTools;
@@ -402,12 +433,13 @@ mod tests {
             },
         );
         let mut report = Report::new();
+        let cache = KubeconformCache::new(cache.path());
         run_kubeconform_batches(
             runner.as_ref(),
             "helm",
             directory.path(),
             &mappings,
-            cache.path(),
+            &cache,
             &mut report,
         )
         .await;
@@ -441,7 +473,7 @@ mod tests {
                 && call
                     .args
                     .iter()
-                    .any(|arg| arg == &cache.path().display().to_string())
+                    .any(|arg| arg == &cache.directory().display().to_string())
                 && !call.args.iter().any(|arg| arg == "-summary")
         }));
         let mut names: Vec<String> = calls

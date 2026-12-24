@@ -163,11 +163,18 @@ impl Fixture {
                 ("demo".to_owned(), Profile::Kind, vec![demo_kind]),
             ],
             kustomize_profiles: Vec::new(),
-            files: Vec::new(),
+            files: vec![(
+                "apps/values.yaml".to_owned(),
+                "projects: []\napplications: []\napplicationSets: []\n".to_owned(),
+            )],
         }
     }
 
     async fn run(&self) -> Report {
+        self.run_with_filters(&StageFilters::default()).await
+    }
+
+    async fn run_with_filters(&self, filters: &StageFilters) -> Report {
         let directory = tempfile::tempdir().expect("tempdir");
         let root = directory.path();
         for (relative, contents) in &self.files {
@@ -210,7 +217,7 @@ impl Fixture {
         let runner = Arc::new(FakeCommandRunner::new());
         policies::run(
             root,
-            &StageFilters::default(),
+            filters,
             &helm_units,
             &kustomize_units,
             &kustomizations,
@@ -684,5 +691,200 @@ async fn probe_contract_reports_violations_and_hooked_probe_rbac() {
         report_messages
             .iter()
             .any(|message| message.contains("[probe-job-deadline]"))
+    );
+}
+
+#[tokio::test]
+async fn upgrade_from_profile_objects_are_admitted_by_the_project() {
+    let mut fixture = Fixture::baseline();
+    fixture.helm_profiles.push((
+        "demo".to_owned(),
+        Profile::UpgradeFrom,
+        vec![doc(
+            "rbac.authorization.k8s.io/v1",
+            "ClusterRole",
+            "",
+            "demo",
+        )],
+    ));
+    let report = fixture.run().await;
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.message.contains("[project-resource]")
+                && finding.message.contains("upgrade-from")
+                && finding.message.contains("ClusterRole/demo")
+        }),
+        "{report}"
+    );
+}
+
+#[tokio::test]
+async fn namespace_declarations_ignore_dormant_and_kind_only_namespace_renders() {
+    for profile in [Profile::Default, Profile::Kind] {
+        let mut fixture = Fixture::baseline();
+        fixture.root_apps[1] = project(
+            "proj",
+            &json!({
+                "sourceRepos": [REPO],
+                "destinations": [
+                    {"namespace": "app-ns"},
+                    {"namespace": "dormant-ns"}
+                ],
+                "clusterResourceWhitelist": [
+                    {"group": "", "kind": "Namespace", "name": "dormant-ns"}
+                ],
+                "namespaceResourceBlacklist": []
+            }),
+        );
+        fixture.root_apps[2] = application("demo", "proj", "dormant-ns", REPO, None);
+        fixture
+            .helm_profiles
+            .push(("dormant".to_owned(), profile, vec![namespace("dormant-ns")]));
+        let report = fixture.run().await;
+        assert!(
+            report.findings.iter().any(|finding| {
+                finding.message.contains("[namespace-declared]")
+                    && finding.message.contains("dormant-ns")
+            }),
+            "{profile}: {report}"
+        );
+    }
+
+    let mut fixture = Fixture::baseline();
+    fixture.root_apps[1] = project(
+        "proj",
+        &json!({
+            "sourceRepos": [REPO],
+            "destinations": [
+                {"namespace": "app-ns"},
+                {"namespace": "dormant-ns"}
+            ],
+            "clusterResourceWhitelist": [
+                {"group": "", "kind": "Namespace", "name": "dormant-ns"}
+            ],
+            "namespaceResourceBlacklist": []
+        }),
+    );
+    fixture.root_apps[2] = application("demo", "proj", "dormant-ns", REPO, None);
+    fixture.helm_profiles.push((
+        "dormant".to_owned(),
+        Profile::Prod,
+        vec![namespace("dormant-ns")],
+    ));
+    let report = fixture.run().await;
+    assert_eq!(report.findings, Vec::new(), "{report}");
+}
+
+#[tokio::test]
+async fn root_application_admission_reports_project_destination_and_namespace_errors() {
+    let mut fixture = Fixture::baseline();
+    fixture.argo_cd[1] = application(
+        "apps",
+        "missing-project",
+        "app-ns",
+        REPO,
+        Some(root_argo_sync_policy()),
+    );
+    let report = fixture.run().await;
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.message.contains("[project-exists]")
+                && finding.subject.as_deref() == Some("root Application/apps")
+        }),
+        "{report}"
+    );
+
+    let mut fixture = Fixture::baseline();
+    fixture.argo_cd[0] = project(
+        "production",
+        &json!({
+            "sourceRepos": ["*"],
+            "destinations": [{"namespace": "other-ns"}],
+            "clusterResourceWhitelist": [{"group": "*", "kind": "*"}]
+        }),
+    );
+    let report = fixture.run().await;
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.message.contains("[project-destination]")
+                && finding.subject.as_deref() == Some("root Application/apps")
+        }),
+        "{report}"
+    );
+
+    let mut fixture = Fixture::baseline();
+    fixture.argo_cd[1] = application(
+        "apps",
+        "production",
+        "unknown-ns",
+        REPO,
+        Some(root_argo_sync_policy()),
+    );
+    let report = fixture.run().await;
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.message.contains("[namespace-declared]")
+                && finding.subject.as_deref() == Some("root Application/apps")
+        }),
+        "{report}"
+    );
+}
+
+#[tokio::test]
+async fn unsupported_application_set_generators_are_reported_not_skipped() {
+    let mut fixture = Fixture::baseline();
+    fixture.root_apps.push(json!({
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "ApplicationSet",
+        "metadata": {"name": "broken", "namespace": "argocd"},
+        "spec": {
+            "generators": [{"clusters": {}}],
+            "template": {"metadata": {"name": "x"}, "spec": {"project": "proj"}}
+        }
+    }));
+    let report = fixture.run().await;
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.message.contains("[applicationset-generator]")
+                && finding.message.contains("unsupported generator")
+        }),
+        "{report}"
+    );
+}
+
+#[tokio::test]
+async fn catalog_and_e2e_errors_are_surfaced_by_the_policy_stage() {
+    let mut fixture = Fixture::baseline();
+    fixture.files = vec![(
+        "apps/values.yaml".to_owned(),
+        "applications: [\n".to_owned(),
+    )];
+    let report = fixture.run().await;
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.message.contains("[catalog]")
+                && finding.subject.as_deref() == Some("apps/values.yaml")
+        }),
+        "{report}"
+    );
+
+    let mut fixture = Fixture::baseline();
+    fixture.files = vec![
+        (
+            "apps/values.yaml".to_owned(),
+            "projects:\n  - name: proj\n    destinations:\n      - namespace: app-ns\napplications:\n  - name: demo\n    project: proj\n    source:\n      path: demo\napplicationSets: []\n".to_owned(),
+        ),
+        (
+            "demo/tests/e2e.yaml".to_owned(),
+            "applications:\n  demo:\n    unknown_field: true\n".to_owned(),
+        ),
+    ];
+    let report = fixture.run().await;
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.message.contains("[e2e-metadata]")
+                && finding.path.as_deref() == Some(Path::new("demo/tests/e2e.yaml"))
+        }),
+        "{report}"
     );
 }

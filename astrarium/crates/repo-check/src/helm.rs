@@ -24,7 +24,7 @@ use tracing::debug;
 
 use crate::catalog::{Catalog, CatalogEntry, load_local_e2e_metadata};
 use crate::check::StageFilters;
-use crate::command::{describe_render_error, preflight, run_kubeconform_batches};
+use crate::command::{KubeconformCache, describe_render_error, preflight, run_kubeconform_batches};
 use crate::config::RepoConfig;
 use crate::report::{Finding, Report};
 use crate::tools::ToolProbe;
@@ -165,7 +165,7 @@ pub(crate) async fn run_with_cache(
     filters: &StageFilters,
     runner: Arc<dyn CommandRunner>,
     probe: &dyn ToolProbe,
-    cache: Option<&Path>,
+    cache: Option<&KubeconformCache>,
 ) -> HelmStageResult {
     let mut result = HelmStageResult::default();
     let config = match RepoConfig::load(root) {
@@ -257,7 +257,7 @@ async fn render_jobs(
     renderer: &Arc<TemplateRenderer>,
     runner: &dyn CommandRunner,
     jobs: Vec<Job>,
-    cache: Option<&Path>,
+    cache: Option<&KubeconformCache>,
     result: &mut HelmStageResult,
 ) {
     let temporary = match Builder::new().prefix("repo-check-helm-").tempdir() {
@@ -348,21 +348,21 @@ async fn run_kubeconform(
     runner: &dyn CommandRunner,
     rendered_dir: &Path,
     mappings: &BTreeMap<String, String>,
-    cache: Option<&Path>,
+    cache: Option<&KubeconformCache>,
     report: &mut Report,
 ) {
     if mappings.is_empty() {
         return;
     }
     let local_cache;
-    let cache_dir = if let Some(cache) = cache {
+    let cache = if let Some(cache) = cache {
         cache
     } else {
         local_cache = match Builder::new()
             .prefix("repo-check-kubeconform-cache-")
             .tempdir()
         {
-            Ok(cache) => cache,
+            Ok(cache) => KubeconformCache::new(cache.path()),
             Err(error) => {
                 report.add(
                     Finding::new(
@@ -374,9 +374,9 @@ async fn run_kubeconform(
                 return;
             }
         };
-        local_cache.path()
+        &local_cache
     };
-    run_kubeconform_batches(runner, STAGE, rendered_dir, mappings, cache_dir, report).await;
+    run_kubeconform_batches(runner, STAGE, rendered_dir, mappings, cache, report).await;
 }
 
 fn discover_chart_directories(

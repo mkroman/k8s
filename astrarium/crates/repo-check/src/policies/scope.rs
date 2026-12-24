@@ -47,7 +47,7 @@ impl ScopeResolver {
 
     /// Inserts the scope declared by a `CustomResourceDefinition` document.
     pub(crate) fn insert_document(&mut self, document: &Value) {
-        let Some(crd) = CrudDocument::parse(document) else {
+        let Some(crd) = parse_crd_document(document) else {
             return;
         };
         self.insert(&crd.group, &crd.kind, crd.scope);
@@ -71,27 +71,25 @@ impl ScopeResolver {
     }
 }
 
-struct CrudDocument {
+struct CrdDocument {
     group: String,
     kind: String,
     scope: ResourceScope,
 }
 
-impl CrudDocument {
-    fn parse(document: &Value) -> Option<Self> {
-        if document.get("kind").and_then(Value::as_str) != Some("CustomResourceDefinition") {
-            return None;
-        }
-        let spec = document.get("spec")?.as_object()?;
-        let group = spec.get("group")?.as_str()?.to_owned();
-        let kind = spec.get("names")?.get("kind")?.as_str()?.to_owned();
-        let scope = match spec.get("scope")?.as_str()? {
-            "Cluster" => ResourceScope::Cluster,
-            "Namespaced" => ResourceScope::Namespaced,
-            _ => return None,
-        };
-        Some(Self { group, kind, scope })
+fn parse_crd_document(document: &Value) -> Option<CrdDocument> {
+    if document.get("kind").and_then(Value::as_str) != Some("CustomResourceDefinition") {
+        return None;
     }
+    let spec = document.get("spec")?.as_object()?;
+    let group = spec.get("group")?.as_str()?.to_owned();
+    let kind = spec.get("names")?.get("kind")?.as_str()?.to_owned();
+    let scope = match spec.get("scope")?.as_str()? {
+        "Cluster" => ResourceScope::Cluster,
+        "Namespaced" => ResourceScope::Namespaced,
+        _ => return None,
+    };
+    Some(CrdDocument { group, kind, scope })
 }
 
 fn is_builtin_group(group: &str) -> bool {
@@ -153,12 +151,20 @@ fn is_cluster_scoped_builtin(group: &str, kind: &str) -> bool {
             )
             | ("scheduling.k8s.io", "PriorityClass")
             | ("node.k8s.io", "RuntimeClass")
-            | ("networking.k8s.io", "IngressClass")
-            | ("gateway.networking.k8s.io", "GatewayClass")
+            | (
+                "networking.k8s.io",
+                "IngressClass" | "IPAddress" | "ServiceCIDR"
+            )
             | (
                 "certificates.k8s.io",
                 "CertificateSigningRequest" | "ClusterTrustBundle"
             )
+            | ("authentication.k8s.io", "TokenReview" | "SelfSubjectReview")
+            | (
+                "authorization.k8s.io",
+                "SubjectAccessReview" | "SelfSubjectAccessReview" | "SelfSubjectRulesReview"
+            )
+            | ("storagemigration.k8s.io", "StorageVersionMigration")
             | (
                 "flowcontrol.apiserver.k8s.io",
                 "FlowSchema" | "PriorityLevelConfiguration"
@@ -394,6 +400,26 @@ mod tests {
         );
         assert_eq!(
             resolver.resolve("apps", "Deployment"),
+            Some(ResourceScope::Namespaced)
+        );
+        assert_eq!(
+            resolver.resolve("networking.k8s.io", "ServiceCIDR"),
+            Some(ResourceScope::Cluster)
+        );
+        assert_eq!(
+            resolver.resolve("networking.k8s.io", "IPAddress"),
+            Some(ResourceScope::Cluster)
+        );
+        assert_eq!(
+            resolver.resolve("storagemigration.k8s.io", "StorageVersionMigration"),
+            Some(ResourceScope::Cluster)
+        );
+        assert_eq!(
+            resolver.resolve("authentication.k8s.io", "TokenReview"),
+            Some(ResourceScope::Cluster)
+        );
+        assert_eq!(
+            resolver.resolve("authorization.k8s.io", "LocalSubjectAccessReview"),
             Some(ResourceScope::Namespaced)
         );
         assert_eq!(

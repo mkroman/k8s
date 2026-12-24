@@ -84,7 +84,7 @@ pub async fn run(
             return build_report(checks, findings);
         }
     };
-    let entries = load_entries(root, &config);
+    let entries = load_entries(root, &config, &mut checks, &mut findings);
     let inputs = load_inputs(
         root,
         &config,
@@ -106,7 +106,15 @@ pub async fn run(
 
     let mut projects = project::parse_projects(root_apps_docs);
     projects.extend(project::parse_projects(argo_docs));
-    let workload_apps = project::extract_applications(root_apps_docs);
+    let (workload_apps, expansion_issues) = project::extract_applications(root_apps_docs);
+    for issue in expansion_issues {
+        checks += 1;
+        findings.push(policy_finding(
+            "applicationset-generator",
+            issue.subject,
+            issue.message,
+        ));
+    }
     let root_app = project::find_direct_application(argo_docs, "apps");
     let argo_cd_app = workload_apps.iter().find(|app| app.name == "argo-cd");
     let selected_apps: Vec<&project::Application> = workload_apps
@@ -117,12 +125,7 @@ pub async fn run(
     let profile_docs = build_profile_docs(parsed_units, argo_docs);
     let probe_profiles = build_probe_profiles(parsed_units);
     let probe_entries = build_probe_entries(root, &entries, filters);
-    let declared_namespaces = collect_declared_namespaces(
-        root_apps_docs,
-        argo_docs,
-        parsed_units,
-        parsed_kustomizations,
-    );
+    let declared_namespaces = collect_declared_namespaces(root_apps_docs, argo_docs, parsed_units);
     let mut scope = collect_scope(
         root_apps_docs,
         argo_docs,
@@ -135,10 +138,21 @@ pub async fn run(
         &selected_apps,
         &projects,
         &declared_namespaces,
-        filters.apps.is_empty() && filters.paths.is_empty(),
+        filters_are_unfiltered(filters),
         &mut checks,
         &mut findings,
     );
+    if let Some(root_application) = root_app.as_ref() {
+        project::evaluate_root_admission(
+            root_application,
+            root_apps_docs,
+            &projects,
+            &declared_namespaces,
+            &scope,
+            &mut checks,
+            &mut findings,
+        );
+    }
     project::evaluate_project_admission(
         &selected_apps,
         &projects,
@@ -227,15 +241,8 @@ async fn load_inputs(
     let root_apps_fallback = if root_apps_present {
         None
     } else {
-        render_root_apps(
-            root,
-            config,
-            Arc::clone(&runner),
-            tool_probe,
-            checks,
-            findings,
-        )
-        .await
+        *checks += 1;
+        render_root_apps(root, config, Arc::clone(&runner), tool_probe, findings).await
     };
     let argo_present = parsed_kustomizations.iter().any(|kustomization| {
         kustomization.directory == Path::new(ARGO_CD_OVERLAY_DIR) && !kustomization.docs.is_empty()
@@ -243,6 +250,7 @@ async fn load_inputs(
     let argo_fallback = if argo_present {
         None
     } else {
+        *checks += 1;
         render_argo_cd_overlay(root, runner, tool_probe, findings).await
     };
     LoadedInputs {
@@ -262,7 +270,10 @@ fn build_profile_docs<'a>(
         let Some(app) = &unit.app else {
             continue;
         };
-        if !matches!(unit.profile, Profile::Prod | Profile::Kind) {
+        if !matches!(
+            unit.profile,
+            Profile::Prod | Profile::Kind | Profile::UpgradeFrom
+        ) {
             continue;
         }
         let documents = profile_docs.entry(app.clone()).or_default();
@@ -307,6 +318,7 @@ fn build_probe_entries(
         .filter(|entry| entry_selected(root, entry, filters))
         .map(|entry| probe::ProbeEntry {
             name: entry.name.clone(),
+            namespace: entry.namespace.clone(),
             helm: root.join(&entry.source).join("Chart.yaml").is_file(),
             probe: entry.e2e.as_ref().is_some_and(|metadata| metadata.probe),
         })
@@ -317,16 +329,18 @@ fn collect_declared_namespaces(
     root_apps_docs: &[Value],
     argo_docs: &[Value],
     parsed_units: &[ParsedUnit],
-    parsed_kustomizations: &[ParsedKustomization],
 ) -> BTreeSet<String> {
     let mut declared = BTreeSet::new();
     collect_namespace_names(root_apps_docs, &mut declared);
     collect_namespace_names(argo_docs, &mut declared);
+    // Only an application's production profile may contribute its own
+    // Namespace (currently cloudnative-pg's cnpg-system); dormant chart
+    // defaults, kind-only overlays and unrelated worktree Kustomizations are
+    // not declarations.
     for unit in parsed_units {
-        collect_namespace_names(&unit.docs, &mut declared);
-    }
-    for kustomization in parsed_kustomizations {
-        collect_namespace_names(&kustomization.docs, &mut declared);
+        if unit.app.is_some() && unit.profile == Profile::Prod {
+            collect_namespace_names(&unit.docs, &mut declared);
+        }
     }
     declared
 }
@@ -365,14 +379,66 @@ fn policy_finding(rule: &str, subject: impl Into<String>, message: impl Into<Str
     Finding::new(STAGE, format!("[{rule}] {}", message.into())).with_subject(subject)
 }
 
-fn load_entries(root: &Path, config: &RepoConfig) -> Vec<CatalogEntry> {
-    let Ok(catalog) = Catalog::load(&root.join(&config.catalog.apps)) else {
-        return Vec::new();
+fn load_entries(
+    root: &Path,
+    config: &RepoConfig,
+    checks: &mut usize,
+    findings: &mut Vec<Finding>,
+) -> Vec<CatalogEntry> {
+    let catalog = match Catalog::load(&root.join(&config.catalog.apps)) {
+        Ok(catalog) => catalog,
+        Err(error) => {
+            *checks += 1;
+            findings.push(
+                policy_finding(
+                    "catalog",
+                    config.catalog.apps.display().to_string(),
+                    error.to_string(),
+                )
+                .with_path(config.catalog.apps.clone()),
+            );
+            return Vec::new();
+        }
     };
-    let Ok((mut entries, _errors)) = catalog.expand_collecting() else {
-        return Vec::new();
+    let (mut entries, errors) = match catalog.expand_collecting() {
+        Ok(result) => result,
+        Err(error) => {
+            *checks += 1;
+            findings.push(
+                policy_finding(
+                    "catalog",
+                    config.catalog.apps.display().to_string(),
+                    error.to_string(),
+                )
+                .with_path(config.catalog.apps.clone()),
+            );
+            return Vec::new();
+        }
     };
-    let _findings = load_local_e2e_metadata(root, &config.catalog.e2e_file, &mut entries);
+    for error in errors {
+        *checks += 1;
+        findings.push(
+            policy_finding(
+                "catalog",
+                config.catalog.apps.display().to_string(),
+                error.to_string(),
+            )
+            .with_path(config.catalog.apps.clone()),
+        );
+    }
+    let e2e_findings = load_local_e2e_metadata(root, &config.catalog.e2e_file, &mut entries);
+    for finding in e2e_findings {
+        *checks += 1;
+        let mut converted = policy_finding(
+            "e2e-metadata",
+            finding.subject.unwrap_or_else(|| "e2e metadata".to_owned()),
+            finding.message,
+        );
+        if let Some(path) = finding.path {
+            converted = converted.with_path(path);
+        }
+        findings.push(converted);
+    }
     entries
 }
 
@@ -440,7 +506,6 @@ async fn render_root_apps(
     config: &RepoConfig,
     runner: Arc<dyn CommandRunner>,
     tool_probe: &dyn ToolProbe,
-    checks: &mut usize,
     findings: &mut Vec<Finding>,
 ) -> Option<Vec<Value>> {
     let missing = preflight(tool_probe, STAGE, &[config.render.helm.as_str()]);
@@ -454,7 +519,6 @@ async fn render_root_apps(
         Ok(raw_yaml) => match split_kubernetes_documents(&raw_yaml) {
             Ok(docs) => Some(docs),
             Err(error) => {
-                *checks += 1;
                 findings.push(
                     policy_finding(
                         "render-parse",
@@ -467,7 +531,6 @@ async fn render_root_apps(
             }
         },
         Err(message) => {
-            *checks += 1;
             findings.push(
                 policy_finding(
                     "root-render",
@@ -593,9 +656,20 @@ fn application_selected(
         return true;
     }
     application
-        .source_path
-        .as_deref()
-        .is_some_and(|path| worktree::matches_path_filters(root, Path::new(path), &filters.paths))
+        .source_paths
+        .iter()
+        .any(|path| worktree::matches_path_filters(root, Path::new(path), &filters.paths))
+}
+
+fn filters_are_unfiltered(filters: &StageFilters) -> bool {
+    filters.apps.is_empty()
+        && (filters.paths.is_empty()
+            || filters.paths.iter().any(|path| {
+                matches!(
+                    worktree::normalize_path_filter(path),
+                    Ok(normalized) if normalized.as_os_str().is_empty()
+                )
+            }))
 }
 
 fn entry_selected(root: &Path, entry: &CatalogEntry, filters: &StageFilters) -> bool {
@@ -615,9 +689,13 @@ fn display_directory(directory: &Path) -> String {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{ARGO_CD_OVERLAY_DIR, STAGE, load_entries};
+    use super::{
+        ARGO_CD_OVERLAY_DIR, STAGE, application_selected, filters_are_unfiltered, load_entries,
+    };
     use crate::catalog::Catalog;
+    use crate::check::StageFilters;
     use crate::config::RepoConfig;
+    use crate::policies::project::{Application, ApplicationOrigin, Destination};
     use crate::report::Report;
 
     #[test]
@@ -635,11 +713,12 @@ mod tests {
     fn real_repository_probe_opt_in_set_is_exactly_six_entries() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let apps = root.join("apps/values.yaml");
-        if !apps.is_file() {
-            return;
-        }
+        assert!(apps.is_file(), "repository catalogue must be present");
         let config = RepoConfig::load(&root).expect("config");
-        let entries = load_entries(&root, &config);
+        let mut checks = 0;
+        let mut findings = Vec::new();
+        let entries = load_entries(&root, &config, &mut checks, &mut findings);
+        assert_eq!(checks, 0, "{findings:?}");
         assert_eq!(entries.len(), 34);
         let probes: Vec<&str> = entries
             .iter()
@@ -667,5 +746,51 @@ mod tests {
                 .and_then(|entry| entry.e2e.as_ref())
                 .is_some_and(|metadata| metadata.probe)
         );
+    }
+
+    #[test]
+    fn dot_path_filter_counts_as_unfiltered_for_project_scope() {
+        assert!(filters_are_unfiltered(&StageFilters::default()));
+        assert!(filters_are_unfiltered(&StageFilters {
+            paths: vec![PathBuf::from(".")],
+            apps: Vec::new(),
+        }));
+        assert!(filters_are_unfiltered(&StageFilters {
+            paths: vec![PathBuf::from("monitoring/..")],
+            apps: Vec::new(),
+        }));
+        assert!(!filters_are_unfiltered(&StageFilters {
+            paths: vec![PathBuf::from("monitoring")],
+            apps: Vec::new(),
+        }));
+        assert!(!filters_are_unfiltered(&StageFilters {
+            paths: Vec::new(),
+            apps: vec!["demo".to_owned()],
+        }));
+    }
+
+    #[test]
+    fn path_filters_match_any_multi_source_path() {
+        let application = Application {
+            name: "multi".to_owned(),
+            project: "proj".to_owned(),
+            destination: Some(Destination {
+                namespace: Some("app-ns".to_owned()),
+                ..Destination::default()
+            }),
+            source_repos: vec!["*".to_owned()],
+            source_paths: vec!["first".to_owned(), "second".to_owned()],
+            sync_policy: None,
+            origin: ApplicationOrigin::Direct,
+        };
+        let filters = StageFilters {
+            paths: vec![PathBuf::from("second")],
+            apps: Vec::new(),
+        };
+        assert!(application_selected(
+            std::path::Path::new("/repo"),
+            &application,
+            &filters
+        ));
     }
 }
