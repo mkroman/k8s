@@ -116,12 +116,14 @@ pub struct SchemaArgs {
 #[derive(Debug, Subcommand)]
 pub enum SchemaCommand {
     /// Print, write or check apps/values.schema.json.
-    AppsValues(AppsValuesArgs),
+    AppsValues(SchemaModeArgs),
+    /// Print, write or check e2e/schema.json for chart-local e2e metadata.
+    E2e(SchemaModeArgs),
 }
 
-/// Arguments for `repo-check schema apps-values`.
+/// Flags shared by `repo-check schema` subcommands.
 #[derive(Debug, Args)]
-pub struct AppsValuesArgs {
+pub struct SchemaModeArgs {
     /// Fail when the committed schema is stale.
     #[arg(long, conflicts_with = "write")]
     pub check: bool,
@@ -130,7 +132,7 @@ pub struct AppsValuesArgs {
     pub write: bool,
 }
 
-impl AppsValuesArgs {
+impl SchemaModeArgs {
     /// Returns the requested schema action.
     #[must_use]
     pub const fn action(&self) -> SchemaAction {
@@ -207,7 +209,9 @@ mod tests {
         let Command::Schema(args) = print.command else {
             panic!("expected schema command");
         };
-        let SchemaCommand::AppsValues(values) = args.command;
+        let SchemaCommand::AppsValues(values) = args.command else {
+            panic!("expected apps-values schema");
+        };
         assert_eq!(values.action(), SchemaAction::Print);
 
         let write = Cli::try_parse_from(["repo-check", "schema", "apps-values", "--write"])
@@ -215,7 +219,9 @@ mod tests {
         let Command::Schema(args) = write.command else {
             panic!("expected schema command");
         };
-        let SchemaCommand::AppsValues(values) = args.command;
+        let SchemaCommand::AppsValues(values) = args.command else {
+            panic!("expected apps-values schema");
+        };
         assert_eq!(values.action(), SchemaAction::Write);
 
         let check = Cli::try_parse_from(["repo-check", "schema", "apps-values", "--check"])
@@ -223,12 +229,27 @@ mod tests {
         let Command::Schema(args) = check.command else {
             panic!("expected schema command");
         };
-        let SchemaCommand::AppsValues(values) = args.command;
+        let SchemaCommand::AppsValues(values) = args.command else {
+            panic!("expected apps-values schema");
+        };
+        assert_eq!(values.action(), SchemaAction::Check);
+
+        let e2e = Cli::try_parse_from(["repo-check", "schema", "e2e", "--check"])
+            .expect("e2e schema check");
+        let Command::Schema(args) = e2e.command else {
+            panic!("expected schema command");
+        };
+        let SchemaCommand::E2e(values) = args.command else {
+            panic!("expected e2e schema");
+        };
         assert_eq!(values.action(), SchemaAction::Check);
 
         assert!(
             Cli::try_parse_from(["repo-check", "schema", "apps-values", "--check", "--write",])
                 .is_err()
+        );
+        assert!(
+            Cli::try_parse_from(["repo-check", "schema", "e2e", "--check", "--write"]).is_err()
         );
     }
 }

@@ -71,6 +71,42 @@ fn schema_cli_writes_checks_and_prints_the_schema() {
 }
 
 #[test]
+fn schema_e2e_cli_writes_checks_and_prints_the_e2e_schema() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    binary()
+        .args(["--root"])
+        .arg(directory.path())
+        .args(["schema", "e2e", "--write"])
+        .assert()
+        .success()
+        .stdout(contains("Wrote e2e/schema.json"));
+    let schema_path = directory.path().join("e2e/schema.json");
+    let written = std::fs::read_to_string(&schema_path).expect("written e2e schema");
+    assert_eq!(
+        written,
+        repo_check::schema::rendered_e2e_schema().expect("rendered e2e schema")
+    );
+
+    binary()
+        .args(["--root"])
+        .arg(directory.path())
+        .args(["schema", "e2e", "--check"])
+        .assert()
+        .success()
+        .stdout(contains("is up to date"));
+
+    binary()
+        .args(["--root"])
+        .arg(directory.path())
+        .args(["schema", "e2e"])
+        .assert()
+        .success()
+        .stdout(contains("\"E2eApp\""));
+    let parsed: serde_json::Value = serde_json::from_str(&written).expect("valid e2e schema JSON");
+    assert_eq!(parsed, astrarium_suite::e2e_file_schema());
+}
+
+#[test]
 fn schema_cli_check_exits_nonzero_for_a_stale_schema() {
     let directory = tempfile::tempdir().expect("tempdir");
     std::fs::create_dir_all(directory.path().join("apps")).expect("apps directory");

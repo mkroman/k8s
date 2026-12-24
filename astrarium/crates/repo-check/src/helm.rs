@@ -1,4 +1,10 @@
 //! Helm chart and catalogue profile rendering stage.
+//!
+//! Chart-local e2e metadata is validated for all worktree `**/tests/e2e.yaml`
+//! files (including dormant files) and attached to catalogue entries before
+//! Helm profiles are planned. Kustomize catalogue entries remain explicitly
+//! skipped by this stage and validated by the `kustomize` stage; their local
+//! e2e metadata is still validated for follow-up profile policies.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -6,12 +12,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use astrarium_render::{HelmHome, PreparedChart, TemplateRenderer, TemplateRequest};
+use astrarium_suite::manifest::CatalogUpgrade;
 use astrarium_toolchain::command::CommandRunner;
 use futures::stream::{self, StreamExt};
 use tempfile::Builder;
 use tracing::debug;
 
-use crate::catalog::{Catalog, CatalogEntry, UpgradeMeta};
+use crate::catalog::{Catalog, CatalogEntry, load_local_e2e_metadata};
 use crate::check::StageFilters;
 use crate::command::{describe_render_error, kubeconform_failure, kubeconform_spec, preflight};
 use crate::config::RepoConfig;
@@ -133,10 +140,15 @@ fn plan_stage(
     config: &RepoConfig,
     report: &mut Report,
 ) -> StagePlan {
-    let (entries, catalogue_failed) = match load_catalogue_entries(root, config, report) {
+    let (mut entries, catalogue_failed) = match load_catalogue_entries(root, config, report) {
         Ok(entries) => (entries, false),
         Err(()) => (Vec::new(), true),
     };
+    let e2e_findings = load_local_e2e_metadata(root, &config.catalog.e2e_file, &mut entries);
+    let e2e_checks = e2e_findings.len();
+    for finding in e2e_findings {
+        report.add(finding);
+    }
     let unknown_app_filters = if catalogue_failed {
         0
     } else {
@@ -165,7 +177,8 @@ fn plan_stage(
         kind_available,
         catalogue_failed,
         common_missing_finding,
-    ) + unknown_app_filters;
+    ) + unknown_app_filters
+        + e2e_checks;
     StagePlan {
         planned_checks,
         has_helm_targets: has_helm_targets(root, filters, chart_dirs, &entries),
@@ -742,7 +755,7 @@ fn resolve_upgrade_values(
     entry: &CatalogEntry,
     source_root: &Path,
     mut values: Vec<PathBuf>,
-    upgrade: &UpgradeMeta,
+    upgrade: &CatalogUpgrade,
     report: &mut Report,
 ) -> Option<Vec<PathBuf>> {
     let mut missing = false;
@@ -914,6 +927,11 @@ mod tests {
         write(root, "demo/values-upgrade-from.yaml", "image: old\n");
         write(
             root,
+            "demo/tests/e2e.yaml",
+            "applications:\n  demoapp:\n    upgrade:\n      from_values:\n        - values-upgrade-from.yaml\n",
+        );
+        write(
+            root,
             "kustomized/kustomization.yaml",
             "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: []\n",
         );
@@ -942,10 +960,6 @@ applications:
       helm:
         valueFiles:
           - values-prod.yaml
-    e2e:
-      upgrade:
-        from_values:
-          - values-upgrade-from.yaml
   - name: custom
     project: custom-proj
     destination:
@@ -1292,6 +1306,11 @@ applicationSets: []
         let root = directory.path();
         write(
             root,
+            "demo/tests/e2e.yaml",
+            "applications:\n  normalized: {}\n",
+        );
+        write(
+            root,
             "apps/values.yaml",
             r"
 projects:
@@ -1323,6 +1342,32 @@ applications:
                 .iter()
                 .any(|unit| unit.subject == "app normalized (kind)")
         );
+    }
+
+    #[tokio::test]
+    async fn chart_local_e2e_findings_are_counted() {
+        let directory = fixture();
+        let root = directory.path();
+        write(
+            root,
+            "zigbee2mqtt/tests/e2e.yaml",
+            "applications:\n  zigbee2mqtt:\n    unknown_field: true\n",
+        );
+        let runner = Arc::new(FakeCommandRunner::new());
+        let result = run(root, &StageFilters::default(), runner, &AvailableTools).await;
+        assert_eq!(result.report.checks, 10);
+        assert_eq!(result.report.findings.len(), 1);
+        let finding = &result.report.findings[0];
+        assert!(
+            finding
+                .message
+                .contains("failed to parse chart-local e2e metadata")
+        );
+        assert_eq!(
+            finding.path,
+            Some(PathBuf::from("zigbee2mqtt/tests/e2e.yaml"))
+        );
+        assert_eq!(result.rendered.len(), 9);
     }
 
     #[tokio::test]
@@ -1401,6 +1446,11 @@ applications:
     fn configured_fixture() -> tempfile::TempDir {
         let directory = fixture();
         let root = directory.path();
+        write(
+            root,
+            "demo/tests/e2e.yaml",
+            "applications:\n  configured-app: {}\n",
+        );
         write(root, "custom/common.yaml", "global:\n  custom: true\n");
         write(
             root,
@@ -1429,6 +1479,7 @@ applicationSets: []
             r#"
 [catalog]
 apps = "custom/values.yaml"
+e2e_file = "tests/e2e.yaml"
 common_values = "./custom/common.yaml"
 
 [[catalog.helm_repositories]]
@@ -1539,7 +1590,7 @@ unknown = true
         write(
             root,
             "astrarium.toml",
-            "[catalog]\ncommon_values = \"custom/missing.yaml\"\n",
+            "[catalog]\ne2e_file = \"tests/e2e.yaml\"\ncommon_values = \"custom/missing.yaml\"\n",
         );
         let runner = Arc::new(FakeCommandRunner::new());
         let result = run(root, &StageFilters::default(), runner, &AvailableTools).await;

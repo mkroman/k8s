@@ -3,13 +3,16 @@
 //! The full Astrarium manifest owns much more than offline repository checks
 //! need. This module reads only the settings that affect the catalogue and
 //! Helm stages while ignoring unknown fields, so the manifest can evolve
-//! independently: `[catalog].apps`, `[catalog].common_values`,
-//! `[[catalog.helm_repositories]]`, `[render].helm` and `[render].namespace`.
-//! A missing `astrarium.toml` uses the repository defaults.
+//! independently: `[catalog].apps`, `[catalog].e2e_file`,
+//! `[catalog].common_values`, `[[catalog.helm_repositories]]`,
+//! `[render].helm` and `[render].namespace`. A missing `astrarium.toml` uses
+//! the repository defaults. When `[catalog]` is present it must select an
+//! `e2e_file` like Astrarium's manifest loader; this minimal reader supports
+//! chart-local metadata only, not the legacy central `[catalog].e2e` file.
 
 use std::collections::BTreeSet;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use astrarium_suite::NamespaceName;
 use astrarium_suite::manifest::HelmRepository;
@@ -21,6 +24,10 @@ use crate::paths;
 
 /// The default catalogue path relative to the repository root.
 pub const DEFAULT_APPS_PATH: &str = "apps/values.yaml";
+
+/// The default chart-local e2e metadata path relative to each application's
+/// source directory.
+pub const DEFAULT_E2E_FILE: &str = "tests/e2e.yaml";
 
 /// The default shared kind values path relative to the repository root.
 pub const DEFAULT_COMMON_VALUES_PATH: &str = "e2e/values-common.yaml";
@@ -42,6 +49,8 @@ pub struct RepoConfig {
 pub struct CatalogSettings {
     /// Repository-relative catalogue path.
     pub apps: PathBuf,
+    /// Application-source-relative path to chart-local e2e metadata.
+    pub e2e_file: PathBuf,
     /// Repository-relative shared values path for kind profiles.
     pub common_values: PathBuf,
     /// Whether `common_values` was explicitly configured in the manifest.
@@ -54,6 +63,7 @@ impl Default for CatalogSettings {
     fn default() -> Self {
         Self {
             apps: PathBuf::from(DEFAULT_APPS_PATH),
+            e2e_file: PathBuf::from(DEFAULT_E2E_FILE),
             common_values: PathBuf::from(DEFAULT_COMMON_VALUES_PATH),
             common_values_explicit: false,
             helm_repositories: Vec::new(),
@@ -124,7 +134,7 @@ pub enum ConfigError {
 #[derive(Debug, Default, Deserialize)]
 struct RawConfig {
     #[serde(default)]
-    catalog: RawCatalog,
+    catalog: Option<RawCatalog>,
     #[serde(default)]
     render: RawRender,
 }
@@ -133,6 +143,10 @@ struct RawConfig {
 struct RawCatalog {
     #[serde(default)]
     apps: Option<PathBuf>,
+    #[serde(default)]
+    e2e: Option<PathBuf>,
+    #[serde(default)]
+    e2e_file: Option<PathBuf>,
     #[serde(default)]
     common_values: Option<PathBuf>,
     #[serde(default)]
@@ -186,24 +200,31 @@ impl RepoConfig {
             path: path.to_path_buf(),
             source,
         })?;
+        let Some(catalog) = raw.catalog else {
+            return Ok(Self {
+                catalog: CatalogSettings::default(),
+                render: resolve_render(raw.render)?,
+            });
+        };
+        let e2e_file = resolve_e2e_file(catalog.e2e.as_deref(), catalog.e2e_file.as_deref())?;
         let apps = normalize_config_path(
             "catalog.apps",
-            raw.catalog
+            catalog
                 .apps
                 .as_deref()
                 .unwrap_or_else(|| Path::new(DEFAULT_APPS_PATH)),
         )?;
-        let common_values_explicit = raw.catalog.common_values.is_some();
+        let common_values_explicit = catalog.common_values.is_some();
         let common_values = normalize_config_path(
             "catalog.common_values",
-            raw.catalog
+            catalog
                 .common_values
                 .as_deref()
                 .unwrap_or_else(|| Path::new(DEFAULT_COMMON_VALUES_PATH)),
         )?;
-        let mut helm_repositories = Vec::with_capacity(raw.catalog.helm_repositories.len());
+        let mut helm_repositories = Vec::with_capacity(catalog.helm_repositories.len());
         let mut repository_names = BTreeSet::new();
-        for repository in raw.catalog.helm_repositories {
+        for repository in catalog.helm_repositories {
             if repository.name.trim().is_empty() || repository.url.trim().is_empty() {
                 return Err(ConfigError::InvalidSetting {
                     field: "catalog.helm_repositories",
@@ -246,35 +267,84 @@ impl RepoConfig {
                 url: repository.url,
             });
         }
-        let helm = raw
-            .render
-            .helm
-            .unwrap_or_else(|| DEFAULT_HELM_PROGRAM.to_owned());
-        if helm.trim().is_empty() {
-            return Err(ConfigError::InvalidSetting {
-                field: "render.helm",
-                message: "must not be empty".to_owned(),
-            });
-        }
-        if let Some(namespace) = &raw.render.namespace {
-            NamespaceName::new(namespace.clone()).map_err(|error| ConfigError::InvalidSetting {
-                field: "render.namespace",
-                message: format!("invalid namespace {namespace:?}: {error}"),
-            })?;
-        }
         Ok(Self {
             catalog: CatalogSettings {
                 apps,
+                e2e_file,
                 common_values,
                 common_values_explicit,
                 helm_repositories,
             },
-            render: RenderSettings {
-                helm,
-                namespace: raw.render.namespace,
-            },
+            render: resolve_render(raw.render)?,
         })
     }
+}
+
+fn resolve_e2e_file(
+    legacy: Option<&Path>,
+    e2e_file: Option<&Path>,
+) -> Result<PathBuf, ConfigError> {
+    match (legacy, e2e_file) {
+        (Some(_), Some(_)) => Err(ConfigError::InvalidSetting {
+            field: "catalog.e2e_file",
+            message: "catalog mode cannot set both [catalog].e2e and [catalog].e2e_file"
+                .to_owned(),
+        }),
+        (Some(_), None) => Err(ConfigError::InvalidSetting {
+            field: "catalog.e2e",
+            message: "legacy [catalog].e2e is not supported by repo-check; use [catalog].e2e_file with chart-local metadata"
+                .to_owned(),
+        }),
+        (None, None) => Err(ConfigError::InvalidSetting {
+            field: "catalog.e2e_file",
+            message:
+                "catalog mode requires [catalog].e2e_file for chart-local e2e metadata"
+                    .to_owned(),
+        }),
+        (None, Some(path)) => {
+            validate_e2e_file_path(path)?;
+            Ok(path.to_path_buf())
+        }
+    }
+}
+
+fn validate_e2e_file_path(path: &Path) -> Result<(), ConfigError> {
+    let unsafe_path = path.is_absolute()
+        || path.as_os_str().is_empty()
+        || path.components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        });
+    if unsafe_path {
+        return Err(ConfigError::InvalidPath {
+            field: "catalog.e2e_file",
+            path: path.to_path_buf(),
+            reason: "must be a relative path without parent or root components".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn resolve_render(raw: RawRender) -> Result<RenderSettings, ConfigError> {
+    let helm = raw.helm.unwrap_or_else(|| DEFAULT_HELM_PROGRAM.to_owned());
+    if helm.trim().is_empty() {
+        return Err(ConfigError::InvalidSetting {
+            field: "render.helm",
+            message: "must not be empty".to_owned(),
+        });
+    }
+    if let Some(namespace) = &raw.namespace {
+        NamespaceName::new(namespace.clone()).map_err(|error| ConfigError::InvalidSetting {
+            field: "render.namespace",
+            message: format!("invalid namespace {namespace:?}: {error}"),
+        })?;
+    }
+    Ok(RenderSettings {
+        helm,
+        namespace: raw.namespace,
+    })
 }
 
 fn normalize_config_path(field: &'static str, path: &Path) -> Result<PathBuf, ConfigError> {
@@ -290,8 +360,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        ConfigError, DEFAULT_APPS_PATH, DEFAULT_COMMON_VALUES_PATH, DEFAULT_HELM_PROGRAM,
-        RepoConfig,
+        ConfigError, DEFAULT_APPS_PATH, DEFAULT_COMMON_VALUES_PATH, DEFAULT_E2E_FILE,
+        DEFAULT_HELM_PROGRAM, RepoConfig,
     };
 
     #[test]
@@ -299,6 +369,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let config = RepoConfig::load(directory.path()).expect("default config");
         assert_eq!(config.catalog.apps, PathBuf::from(DEFAULT_APPS_PATH));
+        assert_eq!(config.catalog.e2e_file, PathBuf::from(DEFAULT_E2E_FILE));
         assert_eq!(
             config.catalog.common_values,
             PathBuf::from(DEFAULT_COMMON_VALUES_PATH)
@@ -318,6 +389,7 @@ unknown = true
 
 [catalog]
 apps = './custom/values.yaml'
+e2e_file = 'custom/e2e.yaml'
 common_values = 'custom/common.yaml'
 extra_catalog_key = 'ignored'
 
@@ -337,6 +409,7 @@ key = 'value'
         let config = RepoConfig::from_toml_str(source, Path::new("astrarium.toml"))
             .expect("explicit config");
         assert_eq!(config.catalog.apps, PathBuf::from("custom/values.yaml"));
+        assert_eq!(config.catalog.e2e_file, PathBuf::from("custom/e2e.yaml"));
         assert_eq!(
             config.catalog.common_values,
             PathBuf::from("custom/common.yaml")
@@ -360,6 +433,7 @@ key = 'value'
         }
         let config = RepoConfig::load(&root).expect("repository config");
         assert_eq!(config.catalog.apps, PathBuf::from("apps/values.yaml"));
+        assert_eq!(config.catalog.e2e_file, PathBuf::from("tests/e2e.yaml"));
         assert_eq!(
             config.catalog.common_values,
             PathBuf::from("e2e/values-common.yaml")
@@ -381,15 +455,42 @@ key = 'value'
     #[test]
     fn rejects_invalid_configured_paths_and_settings() {
         let invalid_paths = [
-            "[catalog]\napps = '/abs/values.yaml'\n",
-            "[catalog]\napps = '../values.yaml'\n",
-            "[catalog]\ncommon_values = '../common.yaml'\n",
+            "apps = '/abs/values.yaml'\n",
+            "apps = '../values.yaml'\n",
+            "common_values = '../common.yaml'\n",
         ];
-        for source in invalid_paths {
-            let error = RepoConfig::from_toml_str(source, Path::new("astrarium.toml"))
+        for line in invalid_paths {
+            let source = format!("[catalog]\ne2e_file = 'tests/e2e.yaml'\n{line}");
+            let error = RepoConfig::from_toml_str(&source, Path::new("astrarium.toml"))
                 .expect_err("invalid path");
             assert!(
                 matches!(error, ConfigError::InvalidPath { .. }),
+                "{error:?}"
+            );
+        }
+        for path in [
+            "''",
+            "'../outside.yaml'",
+            "'/tmp/outside.yaml'",
+            "'tests/../e2e.yaml'",
+        ] {
+            let source = format!("[catalog]\ne2e_file = {path}\n");
+            let error = RepoConfig::from_toml_str(&source, Path::new("astrarium.toml"))
+                .expect_err("invalid e2e_file path");
+            assert!(
+                matches!(error, ConfigError::InvalidPath { field, .. } if field == "catalog.e2e_file"),
+                "{path}: {error:?}"
+            );
+        }
+        for source in [
+            "[catalog]\ne2e = 'e2e.yaml'\ne2e_file = 'tests/e2e.yaml'\n",
+            "[catalog]\ne2e = 'e2e.yaml'\n",
+            "[catalog]\napps = 'apps/values.yaml'\n",
+        ] {
+            let error = RepoConfig::from_toml_str(source, Path::new("astrarium.toml"))
+                .expect_err("invalid e2e source configuration");
+            assert!(
+                matches!(error, ConfigError::InvalidSetting { .. }),
                 "{error:?}"
             );
         }
@@ -422,8 +523,8 @@ key = 'value'
     #[test]
     fn rejects_duplicate_and_invalid_helm_repositories() {
         for source in [
-            "[[catalog.helm_repositories]]\nname = 'dup'\nurl = 'https://example.test'\n[[catalog.helm_repositories]]\nname = 'dup'\nurl = 'https://example.test'\n",
-            "[[catalog.helm_repositories]]\nname = 'dup'\nurl = 'https://one.example.test'\n[[catalog.helm_repositories]]\nname = 'dup'\nurl = 'https://two.example.test'\n",
+            "[catalog]\ne2e_file = 'tests/e2e.yaml'\n[[catalog.helm_repositories]]\nname = 'dup'\nurl = 'https://example.test'\n[[catalog.helm_repositories]]\nname = 'dup'\nurl = 'https://example.test'\n",
+            "[catalog]\ne2e_file = 'tests/e2e.yaml'\n[[catalog.helm_repositories]]\nname = 'dup'\nurl = 'https://one.example.test'\n[[catalog.helm_repositories]]\nname = 'dup'\nurl = 'https://two.example.test'\n",
         ] {
             let error = RepoConfig::from_toml_str(source, Path::new("astrarium.toml"))
                 .expect_err("duplicate repository");
@@ -442,7 +543,9 @@ key = 'value'
             " oci://registry.example.test/charts ",
             "http://\tcharts.example.test",
         ] {
-            let source = format!("[[catalog.helm_repositories]]\nname = 'bad'\nurl = '{url}'\n");
+            let source = format!(
+                "[catalog]\ne2e_file = 'tests/e2e.yaml'\n[[catalog.helm_repositories]]\nname = 'bad'\nurl = '{url}'\n"
+            );
             let error = RepoConfig::from_toml_str(&source, Path::new("astrarium.toml"))
                 .expect_err("invalid repository url");
             assert!(
@@ -451,6 +554,9 @@ key = 'value'
             );
         }
         let valid = r"
+[catalog]
+e2e_file = 'tests/e2e.yaml'
+
 [[catalog.helm_repositories]]
 name = 'http'
 url = 'http://charts.example.test'

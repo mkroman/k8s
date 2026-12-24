@@ -1,13 +1,23 @@
 //! Minimal typed view of the production `apps/values.yaml` catalogue.
 //!
 //! `repo-check` reads the full unselected catalogue so every application and
-//! `ApplicationSet` element is validated, including entries without inline
-//! `e2e` metadata. Astrarium's `astrarium-suite` catalogue adapter currently
-//! exposes only the e2e-selected apps, so this module models the few fields the
-//! offline Helm profiles need and mirrors the adapter's validation and
-//! normalization semantics until the shared full-catalogue model from RFD 0010
-//! lands: duplicate names, project existence, destination namespace
-//! resolution, relative source paths and relative in-chart values files.
+//! `ApplicationSet` element is validated. Astrarium's `astrarium-suite`
+//! catalogue adapter exposes only the e2e-selected apps, so this module models
+//! the few catalogue fields the offline Helm profiles need and mirrors the
+//! adapter's validation and normalization semantics until the shared
+//! full-catalogue model from RFD 0010 lands: duplicate names, project
+//! existence, destination namespace resolution, relative source paths and
+//! relative in-chart values files.
+//!
+//! Chart-local e2e metadata is loaded from
+//! `<root>/<source.path>/<e2e_file>` using the suite's strict public
+//! [`E2eFile`](astrarium_suite::manifest::E2eFile), [`E2eApp`] and
+//! [`astrarium_suite::e2e_file_schema`] types instead of inline `e2e` fields
+//! in `apps/values.yaml`. Every worktree
+//! `**/tests/e2e.yaml` file, including dormant files for source directories no
+//! catalogue application references, is validated strictly by
+//! [`load_local_e2e_metadata`]; active files must key applications that use
+//! their source directory, while missing files or keys opt an app out.
 //!
 //! Unknown chart-wide and Argo CD pass-through fields are ignored.
 
@@ -16,10 +26,15 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use astrarium_suite::NamespaceName;
+use astrarium_suite::manifest::E2eApp;
 use serde::Deserialize;
 use thiserror::Error;
 
 use crate::paths;
+
+mod e2e;
+
+pub use e2e::load_local_e2e_metadata;
 
 /// The production catalogue.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -47,6 +62,9 @@ pub struct CatalogProject {
 }
 
 /// One direct application entry.
+///
+/// Inline e2e fields are no longer part of the catalogue; metadata lives in
+/// chart-local `tests/e2e.yaml` files.
 #[derive(Clone, Debug, Deserialize)]
 pub struct CatalogApplication {
     /// The application name.
@@ -60,9 +78,6 @@ pub struct CatalogApplication {
     /// The source, when set.
     #[serde(default)]
     pub source: Option<Source>,
-    /// Inline e2e metadata.
-    #[serde(default)]
-    pub e2e: Option<E2eMeta>,
 }
 
 /// One application set entry.
@@ -93,9 +108,6 @@ pub struct Element {
     /// The required element values file.
     #[serde(rename = "valueFile")]
     pub value_file: PathBuf,
-    /// Inline e2e metadata.
-    #[serde(default)]
-    pub e2e: Option<E2eMeta>,
 }
 
 /// An application or application set source.
@@ -124,27 +136,8 @@ pub struct Destination {
     pub namespace: Option<String>,
 }
 
-/// Inline e2e metadata.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-pub struct E2eMeta {
-    /// The optional upgrade test metadata.
-    #[serde(default)]
-    pub upgrade: Option<UpgradeMeta>,
-}
-
-/// Inline e2e upgrade metadata.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct UpgradeMeta {
-    /// Whether the upgrade test is enabled.
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    /// Previous-release values files, resolved relative to the chart.
-    #[serde(default)]
-    pub from_values: Vec<PathBuf>,
-}
-
 /// One validated and normalized catalogue entry.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct CatalogEntry {
     /// The application name, which is also the Helm release name.
     pub name: String,
@@ -157,8 +150,9 @@ pub struct CatalogEntry {
     pub source: PathBuf,
     /// Normalized production Helm values files relative to the chart.
     pub helm_value_files: Vec<PathBuf>,
-    /// Inline e2e metadata with normalized upgrade values paths.
-    pub e2e: Option<E2eMeta>,
+    /// Chart-local e2e metadata for this Application, or `None` when the app
+    /// opts out or its metadata failed validation.
+    pub e2e: Option<E2eApp>,
 }
 
 /// Errors while loading, validating or expanding the catalogue.
@@ -272,6 +266,8 @@ impl Catalog {
     /// reference must exist, namespaces must be concrete Kubernetes namespace
     /// names, source paths must be relative to the repository root, and values
     /// files must be relative to the chart directory without escaping it.
+    /// Chart-local e2e metadata is attached separately by
+    /// [`load_local_e2e_metadata`].
     ///
     /// # Errors
     ///
@@ -342,14 +338,13 @@ fn expand_application(
         resolve_destination_namespace(&name, application.destination.as_ref(), project)?;
     let source_path = normalize_catalog_path(&name, "source", &source.path)?;
     let helm_value_files = normalize_helm_values(&name, source)?;
-    let e2e = normalize_e2e(&name, application.e2e.as_ref())?;
     Ok(CatalogEntry {
         name,
         project: Some(project_name.to_owned()),
         namespace,
         source: source_path,
         helm_value_files,
-        e2e,
+        e2e: None,
     })
 }
 
@@ -389,14 +384,13 @@ fn expand_element(
     let namespace = validate_namespace(&name, &project.name, raw_namespace)?;
     let source_path = normalize_catalog_path(&name, "source", &application_set.source.path)?;
     let value_file = normalize_catalog_path(&name, "valueFile", &element.value_file)?;
-    let e2e = normalize_e2e(&name, element.e2e.as_ref())?;
     Ok(CatalogEntry {
         name,
         project: Some(project_name.to_owned()),
         namespace,
         source: source_path,
         helm_value_files: vec![value_file],
-        e2e,
+        e2e: None,
     })
 }
 
@@ -497,28 +491,6 @@ fn normalize_helm_values(app: &str, source: &Source) -> Result<Vec<PathBuf>, Cat
     )
 }
 
-fn normalize_e2e(app: &str, e2e: Option<&E2eMeta>) -> Result<Option<E2eMeta>, CatalogError> {
-    let Some(e2e) = e2e else {
-        return Ok(None);
-    };
-    let upgrade = match &e2e.upgrade {
-        Some(upgrade) => Some(UpgradeMeta {
-            enabled: upgrade.enabled,
-            from_values: upgrade
-                .from_values
-                .iter()
-                .map(|path| normalize_catalog_path(app, "upgrade.from_values file", path))
-                .collect::<Result<Vec<_>, _>>()?,
-        }),
-        None => None,
-    };
-    Ok(Some(E2eMeta { upgrade }))
-}
-
-const fn default_true() -> bool {
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -564,10 +536,6 @@ applications:
     project: fallback-project
     source:
       path: defaulted
-    e2e:
-      upgrade:
-        from_values:
-          - ./values-old.yaml
 applicationSets:
   - name: shared
     project: base-project
@@ -580,60 +548,36 @@ applicationSets:
         project: override-project
         namespace: shared-ns
         valueFile: values-second.yaml
-        e2e:
-          upgrade:
-            enabled: false
-            from_values:
-              - ignored.yaml
 ";
         let entries = parse(fixture).expect("expanded");
+        let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, ["explicit", "defaulted", "first", "second"]);
+        assert_eq!(entries[0].project.as_deref(), Some("proj"));
+        assert_eq!(entries[0].namespace, "custom");
+        assert_eq!(entries[0].source, PathBuf::from("explicit"));
         assert_eq!(
-            entries,
-            vec![
-                CatalogEntry {
-                    name: "explicit".to_owned(),
-                    project: Some("proj".to_owned()),
-                    namespace: "custom".to_owned(),
-                    source: PathBuf::from("explicit"),
-                    helm_value_files: vec![PathBuf::from("values-prod.yaml")],
-                    e2e: None,
-                },
-                CatalogEntry {
-                    name: "defaulted".to_owned(),
-                    project: Some("fallback-project".to_owned()),
-                    namespace: "fallback-ns".to_owned(),
-                    source: PathBuf::from("defaulted"),
-                    helm_value_files: Vec::new(),
-                    e2e: Some(super::E2eMeta {
-                        upgrade: Some(super::UpgradeMeta {
-                            enabled: true,
-                            from_values: vec![PathBuf::from("values-old.yaml")],
-                        }),
-                    }),
-                },
-                CatalogEntry {
-                    name: "first".to_owned(),
-                    project: Some("base-project".to_owned()),
-                    namespace: "first".to_owned(),
-                    source: PathBuf::from("shared"),
-                    helm_value_files: vec![PathBuf::from("values.yaml")],
-                    e2e: None,
-                },
-                CatalogEntry {
-                    name: "second".to_owned(),
-                    project: Some("override-project".to_owned()),
-                    namespace: "shared-ns".to_owned(),
-                    source: PathBuf::from("shared"),
-                    helm_value_files: vec![PathBuf::from("values-second.yaml")],
-                    e2e: Some(super::E2eMeta {
-                        upgrade: Some(super::UpgradeMeta {
-                            enabled: false,
-                            from_values: vec![PathBuf::from("ignored.yaml")],
-                        }),
-                    }),
-                },
-            ]
+            entries[0].helm_value_files,
+            vec![PathBuf::from("values-prod.yaml")]
         );
+        assert_eq!(entries[1].project.as_deref(), Some("fallback-project"));
+        assert_eq!(entries[1].namespace, "fallback-ns");
+        assert_eq!(entries[1].source, PathBuf::from("defaulted"));
+        assert_eq!(entries[1].helm_value_files, Vec::<PathBuf>::new());
+        assert_eq!(entries[2].project.as_deref(), Some("base-project"));
+        assert_eq!(entries[2].namespace, "first");
+        assert_eq!(entries[2].source, PathBuf::from("shared"));
+        assert_eq!(
+            entries[2].helm_value_files,
+            vec![PathBuf::from("values.yaml")]
+        );
+        assert_eq!(entries[3].project.as_deref(), Some("override-project"));
+        assert_eq!(entries[3].namespace, "shared-ns");
+        assert_eq!(entries[3].source, PathBuf::from("shared"));
+        assert_eq!(
+            entries[3].helm_value_files,
+            vec![PathBuf::from("values-second.yaml")]
+        );
+        assert!(entries.iter().all(|entry| entry.e2e.is_none()));
     }
 
     #[test]
@@ -821,10 +765,6 @@ applications:
       helm:
         valueFiles:
           - ./values.yaml
-    e2e:
-      upgrade:
-        from_values:
-          - ./old.yaml
 ",
         )
         .expect("normalized");
@@ -832,15 +772,6 @@ applications:
         assert_eq!(
             valid[0].helm_value_files,
             vec![PathBuf::from("values.yaml")]
-        );
-        assert_eq!(
-            valid[0]
-                .e2e
-                .as_ref()
-                .and_then(|e2e| e2e.upgrade.as_ref())
-                .expect("upgrade")
-                .from_values,
-            vec![PathBuf::from("old.yaml")]
         );
 
         for (label, field) in [
@@ -854,10 +785,6 @@ applications:
             (
                 "escaping values file",
                 "path: app\n      helm:\n        valueFiles:\n          - ../values.yaml",
-            ),
-            (
-                "escaping upgrade file",
-                "path: app\n    e2e:\n      upgrade:\n        from_values:\n          - ../old.yaml",
             ),
         ] {
             let fixture = format!(
@@ -912,14 +839,7 @@ applicationSets:
         let entries = catalog.expand().expect("catalogue expands");
         assert_eq!(entries.len(), 34);
         assert_eq!(catalog.applications.len(), 27);
-        assert_eq!(
-            entries
-                .iter()
-                .map(|entry| entry.name.as_str())
-                .filter(|name| *name == "stalwart")
-                .count(),
-            1
-        );
+        assert!(entries.iter().all(|entry| entry.e2e.is_none()));
 
         let stalwart = entries
             .iter()
@@ -930,16 +850,6 @@ applicationSets:
         assert_eq!(
             stalwart.helm_value_files,
             vec![PathBuf::from("values-prod.yaml")]
-        );
-        let upgrade = stalwart
-            .e2e
-            .as_ref()
-            .and_then(|e2e| e2e.upgrade.as_ref())
-            .expect("stalwart upgrade metadata");
-        assert!(upgrade.enabled);
-        assert_eq!(
-            upgrade.from_values,
-            vec![PathBuf::from("values-upgrade-from.yaml")]
         );
 
         let cluster_exporters = entries

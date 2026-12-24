@@ -24,8 +24,11 @@ async fn main() -> Result<()> {
             outcome.exit_code()
         }
         Command::Schema(args) => {
-            let SchemaCommand::AppsValues(values) = args.command;
-            let result = schema::run(&cli.root, values.action()).into_diagnostic()?;
+            let result = match args.command {
+                SchemaCommand::AppsValues(mode) => schema::run(&cli.root, mode.action()),
+                SchemaCommand::E2e(mode) => schema::run_e2e(&cli.root, mode.action()),
+            }
+            .into_diagnostic()?;
             print!("{}", result.stdout);
             eprint!("{}", result.stderr);
             result.exit_code
