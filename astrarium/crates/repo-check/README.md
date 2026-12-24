@@ -222,16 +222,18 @@ Project matcher semantics mirror Argo CD's app-project contract:
   preserved. Supported glob syntax is a subset of Argo's (`*`, `?`, character
   classes, `\` escapes); `**` is treated as `*` and brace alternation is not
   supported.
-- Destinations mirror Argo's `isDestinationMatched`: requested namespace is
-  always compared (missing/empty namespace does not match a concrete project
-  destination namespace pattern; `*` does), cluster matching requires a
-  non-empty requested `server` or `name` to match the corresponding project
-  field, and `(server_matched || name_matched) && namespace_matched` is
-  required. Leading `!` destination patterns (namespace/server/name) veto
-  across all entries according to Argo's `isDestinationMatched` switch,
-  including its `!` name/server veto ordering, even when another entry allows
-  the destination. Destination glob patterns have no `/` separator restriction
-  (wildcards may match `/`).
+- Destinations mirror Argo CD v3.6.7 `isDestinationMatched`: requested
+  namespace is always compared (missing/empty namespace does not match a
+  concrete project destination namespace pattern; `*` does), cluster matching
+  requires a non-empty requested `server` or `name` to match the corresponding
+  project field, and `(server_matched || name_matched) && namespace_matched`
+  is required. Leading `!` destination `name`/`server` patterns veto when the
+  namespace matches, with an early check rejecting a matching deny glob even
+  when the other cluster field also matches; a `!` namespace pattern vetoes
+  when the namespace does not match but `name` or `server` does. Vetoes apply
+  across all entries, even when another entry allows the destination.
+  Destination glob patterns have no `/` separator restriction (wildcards may
+  match `/`).
 - Cluster-scoped resource lists require a present, non-empty
   `clusterResourceWhitelist` whose entry matches (group/kind/name), and then
   reject blacklist matches. Namespaced resource lists allow when

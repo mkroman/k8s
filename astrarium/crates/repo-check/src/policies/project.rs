@@ -148,13 +148,30 @@ impl Project {
             let server_matched = !requested_server.is_empty()
                 && glob_match_argo(item_server, requested_server, true, &[]);
             let namespace_matched = glob_match_argo(item_namespace, requested_namespace, true, &[]);
+            if namespace_matched {
+                if let Some(denied_name) = item_name.strip_prefix('!')
+                    && !requested_name.is_empty()
+                    && glob_match_raw(denied_name, requested_name, &[], true).unwrap_or(false)
+                {
+                    return false;
+                }
+                if let Some(denied_server) = item_server.strip_prefix('!')
+                    && !requested_server.is_empty()
+                    && glob_match_raw(denied_server, requested_server, &[], true).unwrap_or(false)
+                {
+                    return false;
+                }
+            }
             let matched = (server_matched || name_matched) && namespace_matched;
+            let name_or_server_deny = ((!name_matched && is_deny_pattern(item_name))
+                || (!server_matched && is_deny_pattern(item_server)))
+                && namespace_matched;
+            let namespace_deny = !namespace_matched
+                && is_deny_pattern(item_namespace)
+                && (server_matched || name_matched);
             if matched {
                 any_matched = true;
-            } else if (!name_matched && is_deny_pattern(item_name))
-                || ((!server_matched && is_deny_pattern(item_server)) && namespace_matched)
-                || (!namespace_matched && is_deny_pattern(item_namespace) && server_matched)
-            {
+            } else if name_or_server_deny || namespace_deny {
                 return false;
             }
         }
@@ -2157,10 +2174,74 @@ mod tests {
                 None
             ))
         );
+    }
 
-        // Go binds && tighter than ||, so a deny name vetoes even when the
-        // entry's namespace does not match the requested namespace.
-        let name_deny = parse_projects(&[project(
+    #[test]
+    fn destination_deny_rules_follow_argo_field_interactions() {
+        let make_destination =
+            |namespace: Option<&str>, server: Option<&str>, name: Option<&str>| Destination {
+                namespace: namespace.map(str::to_owned),
+                server: server.map(str::to_owned),
+                name: name.map(str::to_owned),
+            };
+        let deny_name = parse_projects(&[project(
+            "proj",
+            &json!({
+                "sourceRepos": ["*"],
+                "destinations": [
+                    {"namespace": "team-*", "server": "https://good.example.test", "name": "!blocked"}
+                ]
+            }),
+        )]);
+        assert!(!deny_name["proj"].allows_destination(&make_destination(
+            Some("team-a"),
+            Some("https://good.example.test"),
+            Some("blocked")
+        )));
+        assert!(deny_name["proj"].allows_destination(&make_destination(
+            Some("team-a"),
+            Some("https://good.example.test"),
+            Some("allowed")
+        )));
+
+        let deny_server = parse_projects(&[project(
+            "proj",
+            &json!({
+                "sourceRepos": ["*"],
+                "destinations": [
+                    {
+                        "namespace": "team-*",
+                        "server": "!https://blocked.example.test",
+                        "name": "cluster-good"
+                    }
+                ]
+            }),
+        )]);
+        assert!(!deny_server["proj"].allows_destination(&make_destination(
+            Some("team-a"),
+            Some("https://blocked.example.test"),
+            Some("cluster-good")
+        )));
+
+        let namespace_deny_by_name = parse_projects(&[project(
+            "proj",
+            &json!({
+                "sourceRepos": ["*"],
+                "destinations": [
+                    {"namespace": "*", "name": "cluster-good"},
+                    {"namespace": "!forbidden", "name": "cluster-good"}
+                ]
+            }),
+        )]);
+        assert!(
+            !namespace_deny_by_name["proj"].allows_destination(&make_destination(
+                Some("forbidden"),
+                None,
+                Some("cluster-good")
+            ))
+        );
+
+        let nonmatching_namespace = parse_projects(&[project(
             "proj",
             &json!({
                 "sourceRepos": ["*"],
@@ -2170,11 +2251,13 @@ mod tests {
                 ]
             }),
         )]);
-        assert!(!name_deny["proj"].allows_destination(&make_destination(
-            Some("team-a"),
-            Some("https://good.example.test"),
-            Some("blocked")
-        )));
+        assert!(
+            nonmatching_namespace["proj"].allows_destination(&make_destination(
+                Some("team-a"),
+                Some("https://good.example.test"),
+                Some("blocked")
+            ))
+        );
     }
 
     #[test]
