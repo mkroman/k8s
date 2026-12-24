@@ -34,7 +34,12 @@ pub enum CommandError {
         command: String,
         /// The exit status.
         status: ExitStatus,
-        /// A bounded stderr tail.
+        /// A bounded stdout tail (at most 40 lines and 16 KiB). It is kept
+        /// for diagnostics and is not included in the error's `Display`
+        /// output.
+        stdout: String,
+        /// A bounded stderr tail (at most 40 lines and 16 KiB). It is
+        /// included in the error's `Display` output.
         stderr: String,
     },
 }

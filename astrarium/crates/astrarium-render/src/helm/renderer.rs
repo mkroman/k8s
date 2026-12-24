@@ -3,17 +3,15 @@
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use async_trait::async_trait;
 use tempfile::Builder;
 
-use tracing::{debug, warn};
-
 use astrarium_suite::ContentHash;
 use astrarium_suite::manifest::RendererKind;
-use astrarium_toolchain::command::{CommandRunner, CommandSpec, Tool};
+use astrarium_toolchain::command::CommandRunner;
 
+use super::dependencies::{HelmDependencies, helm_spec};
 use super::home::HelmHome;
 use super::retry::RetryPolicy;
 use super::tree;
@@ -26,20 +24,6 @@ use crate::rendered::RenderedApp;
 use crate::renderer::ChartRenderer;
 use crate::request::RenderRequest;
 use crate::values;
-
-/// Builds a Helm command with a timeout and ordered environment overrides.
-#[must_use]
-pub(crate) fn helm_spec(
-    program: &str,
-    timeout: Duration,
-    environment: &[(String, String)],
-) -> CommandSpec {
-    let mut command = CommandSpec::with_program(Tool::Helm, program).timeout(timeout);
-    for (key, value) in environment {
-        command = command.env(key.clone(), value.clone());
-    }
-    command
-}
 
 /// Renders Helm charts by copying them to a temporary directory, building
 /// dependencies and packaging them.
@@ -111,10 +95,17 @@ impl HelmRenderer {
         std::fs::write(&values_path, &values_bytes)
             .map_err(|source| RenderError::io(values_path.clone(), source))?;
 
-        self.register_repositories(request, &metadata, &environment)
+        let dependencies = HelmDependencies {
+            runner: self.runner.as_ref(),
+            retry: &self.retry,
+            helm_program: &request.toolchain.helm_program,
+            timeout: request.toolchain.timeout,
+            environment: &environment,
+        };
+        dependencies
+            .register_repositories(&metadata, &request.toolchain.repositories, None)
             .await?;
-        self.dependency_build(request, &chart_directory, &environment)
-            .await?;
+        dependencies.dependency_build(&chart_directory).await?;
 
         let template_output = if request.dry_run {
             Some(
@@ -165,78 +156,6 @@ impl HelmRenderer {
                 .map(output::manifest_count)
                 .transpose()?,
         })
-    }
-
-    async fn register_repositories(
-        &self,
-        request: &RenderRequest,
-        metadata: &ChartMetadata,
-        environment: &[(String, String)],
-    ) -> Result<(), RenderError> {
-        let repositories = chart::repositories_for_chart(metadata, &request.toolchain.repositories);
-        for repository in repositories {
-            let is_declared = request
-                .toolchain
-                .repositories
-                .iter()
-                .any(|candidate| candidate.url == repository.url);
-            debug!(
-                repository = %repository.name,
-                url = %repository.url,
-                "registering Helm repository"
-            );
-            let command = helm_spec(
-                &request.toolchain.helm_program,
-                // Repository index downloads are small; do not let a black-holed
-                // endpoint consume the full render timeout on every retry.
-                request.toolchain.timeout.min(Duration::from_secs(30)),
-                environment,
-            )
-            .args([
-                "repo",
-                "add",
-                &repository.name,
-                &repository.url,
-                "--force-update",
-            ]);
-            match self.retry.run(self.runner.as_ref(), command).await {
-                Ok(_) => {}
-                Err(error) if is_declared => return Err(error),
-                Err(error) => {
-                    // Helm can still download a direct URL dependency when the
-                    // repository index cannot be registered; the dependency
-                    // build below decides whether that was fatal.
-                    warn!(
-                        repository = %repository.name,
-                        %error,
-                        "could not register inferred Helm repository"
-                    );
-                }
-            }
-        }
-        Ok(())
-    }
-
-    async fn dependency_build(
-        &self,
-        request: &RenderRequest,
-        chart_directory: &Path,
-        environment: &[(String, String)],
-    ) -> Result<(), RenderError> {
-        let command = helm_spec(
-            &request.toolchain.helm_program,
-            request.toolchain.timeout,
-            environment,
-        )
-        .args([
-            "dependency",
-            "build",
-            &chart_directory.display().to_string(),
-        ]);
-        self.retry
-            .run(self.runner.as_ref(), command)
-            .await
-            .map(|_| ())
     }
 
     async fn template(

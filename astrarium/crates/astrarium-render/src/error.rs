@@ -73,6 +73,18 @@ pub enum RenderError {
         /// The problem.
         message: String,
     },
+    /// Two Helm repositories share a name but point to different URLs.
+    #[error(
+        "Helm repository name {name:?} is already registered for {registered_url:?}; refusing to replace it with {url:?}"
+    )]
+    RepositoryConflict {
+        /// The conflicting repository name.
+        name: String,
+        /// The URL already registered under the name.
+        registered_url: String,
+        /// The conflicting URL that was requested.
+        url: String,
+    },
     /// The chart repository HTTP server could not bind its socket.
     #[error("failed to start the chart repository server on {address}: {source}")]
     Listen {

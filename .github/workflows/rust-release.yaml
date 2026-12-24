@@ -144,7 +144,7 @@ jobs:
       timeout-minutes: 25
       run: |
         set -euo pipefail
-        cargo build --locked --release --target "${TARGET}"
+        cargo build --locked --release --package "${PROJECT}" --target "${TARGET}"
     - name: Package release
       run: |
         set -euo pipefail
