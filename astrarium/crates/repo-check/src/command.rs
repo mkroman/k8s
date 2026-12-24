@@ -1,7 +1,7 @@
 //! Native tool commands, failure descriptions and output translation.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -10,8 +10,37 @@ use std::time::Duration;
 use astrarium_render::RenderError;
 use astrarium_toolchain::command::{CommandError, CommandSpec};
 
+use crate::report::Finding;
+use crate::tools::ToolProbe;
+
 /// Timeout for one `kubeconform` validation run.
 const KUBECONFORM_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Returns one finding for each missing required tool, deduplicated by name.
+#[must_use]
+pub(crate) fn preflight(
+    probe: &dyn ToolProbe,
+    stage: &'static str,
+    programs: &[&str],
+) -> Vec<Finding> {
+    let mut seen = BTreeSet::new();
+    let mut findings = Vec::new();
+    for program in programs {
+        if !seen.insert(*program) {
+            continue;
+        }
+        if !probe.is_available(program) {
+            findings.push(
+                Finding::new(
+                    stage,
+                    format!("required tool `{program}` is not installed or not on PATH"),
+                )
+                .with_subject(*program),
+            );
+        }
+    }
+    findings
+}
 
 /// Builds a command that targets a native tool without a [`Tool`] enum value.
 ///
@@ -146,7 +175,24 @@ mod tests {
 
     use astrarium_toolchain::command::CommandError;
 
-    use super::{is_missing_program, kubeconform_failure, native_spec, translate_output};
+    use super::{
+        is_missing_program, kubeconform_failure, native_spec, preflight, translate_output,
+    };
+    use crate::tools::MissingTools;
+
+    #[test]
+    fn preflight_reports_each_missing_tool_once() {
+        let probe = MissingTools::missing(&["helm", "kubeconform"]);
+        let findings = preflight(
+            &probe,
+            "helm",
+            &["helm", "kubeconform", "helm", "kustomize"],
+        );
+        assert_eq!(findings.len(), 2);
+        assert_eq!(findings[0].subject.as_deref(), Some("helm"));
+        assert_eq!(findings[1].subject.as_deref(), Some("kubeconform"));
+        assert!(findings[0].message.contains("not installed or not on PATH"));
+    }
 
     #[test]
     fn kubeconform_missing_program_has_a_clear_message() {

@@ -7,6 +7,7 @@ use astrarium_test_support::FakeCommandRunner;
 
 use repo_check::check::{CheckOptions, Stage, StageFilters, run};
 use repo_check::helm::Profile;
+use repo_check::tools::AvailableTools;
 
 fn write(root: &Path, relative: &str, contents: &str) {
     let path = root.join(relative);
@@ -42,8 +43,13 @@ async fn helm_stage_renders_profiles_and_notes_skipped_kustomize_entries() {
         root,
         "apps/values.yaml",
         r"
+projects:
+  - name: proj
+    destinations:
+      - namespace: demo
 applications:
   - name: demo
+    project: proj
     destination:
       namespace: demo
     source:
@@ -52,6 +58,7 @@ applications:
         valueFiles:
           - values-prod.yaml
   - name: kustomized
+    project: proj
     source:
       path: kustomized
 ",
@@ -65,6 +72,7 @@ applications:
             filters: StageFilters::default(),
         },
         runner.clone(),
+        &AvailableTools,
     )
     .await;
     assert!(!outcome.report.has_findings(), "{}", outcome.render());

@@ -1,0 +1,47 @@
+# repo-check
+
+`repo-check` is the unpublished, repository-specific offline validation tool for
+this Kubernetes `GitOps` repository. It is a workspace member built from source
+and is not included in Astrarium or Revendor release archives.
+
+## Commands
+
+```bash
+repo-check check
+repo-check check --only yaml,kustomize,helm
+repo-check check --only helm --app stalwart
+repo-check check --only helm --path monitoring
+repo-check schema apps-values
+repo-check schema apps-values --check
+repo-check schema apps-values --write
+```
+
+Global `--root <DIR>` defaults to `.`. `check` exits non-zero when any stage
+reports a finding.
+
+## Implemented stages
+
+- `yaml`: discovers non-ignored `*.yaml`/`*.yml` files, excludes Helm
+  `templates/` and `charts/` directories and `.github/workflows/`, and runs
+  `yamllint --no-warnings` from the repository root.
+- `kustomize`: discovers every `kustomization.yaml`/`.yml`, builds each with
+  `kustomize build`, and validates all outputs with
+  `kubeconform -strict -ignore-missing-schemas -summary`.
+- `helm`: copies each repository chart once into an isolated temporary
+  `HelmHome`, builds dependencies, renders chart defaults and all 34 catalogue
+  entries' Helm profiles (`prod`, `kind`, and declared `upgrade-from`), lints
+  each profile, and validates all rendered manifests with `kubeconform`.
+  Kustomize catalogue entries are validated by the `kustomize` stage and are
+  listed as skipped by the Helm stage.
+
+The minimal `astrarium.toml` reader honours `[catalog].apps`,
+`[catalog].common_values`, `[[catalog.helm_repositories]]`, `[render].helm` and
+`[render].namespace`; unknown fields and tables are ignored. Required binaries
+are preflighted once per stage before target work starts.
+
+## Deferred
+
+Typed cross-resource policies (AppProject/namespace exemptions, probe and Pod
+Security contracts, dashboards, Vector/Prometheus rules), chart cases, the
+cluster-backed `repo-check dry-run` Layer 2, and CI/mise wiring replacing the
+existing `hack/ci` scripts are follow-ups.

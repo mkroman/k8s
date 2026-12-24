@@ -1,4 +1,12 @@
 //! CLI integration tests for `repo-check`.
+//!
+//! The real-repository smoke test is ignored by default because it needs
+//! `helm`, `kustomize`, `kubeconform`, `yamllint` and network access. Run it
+//! explicitly with:
+//!
+//! ```text
+//! cargo test --locked -p repo-check --test cli -- --ignored
+//! ```
 
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -159,6 +167,7 @@ fn can_run_real_repository_smoke() -> bool {
 }
 
 #[test]
+#[ignore = "requires helm/kustomize/kubeconform/yamllint and network access; run explicitly"]
 fn smoke_real_repository_full_check_when_tools_are_available() {
     if !can_run_real_repository_smoke() {
         return;

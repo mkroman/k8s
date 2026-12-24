@@ -41,21 +41,37 @@ impl PreparedChart {
 }
 
 /// One raw Helm lint or template invocation.
+///
+/// [`TemplateRenderer::lint`] uses only the chart, [`TemplateRequest::values_files`]
+/// and [`TemplateRequest::inline_values`]; the remaining fields apply to
+/// [`TemplateRenderer::render`] only.
 #[derive(Clone, Debug, Default)]
 pub struct TemplateRequest {
-    /// The Helm release name.
+    /// The Helm release name. Used by [`TemplateRenderer::render`]; ignored by
+    /// [`TemplateRenderer::lint`].
     pub release_name: String,
-    /// The namespace passed to `helm template`.
+    /// The namespace passed to `helm template --namespace`. Used by
+    /// [`TemplateRenderer::render`]; ignored by [`TemplateRenderer::lint`].
     pub namespace: String,
-    /// Values files passed in order with `-f`.
+    /// Values files passed in order with `-f` to both
+    /// [`TemplateRenderer::lint`] and [`TemplateRenderer::render`].
+    ///
+    /// Absolute paths are passed unchanged. A relative path is resolved
+    /// against the prepared chart copy when that file exists there; otherwise
+    /// it is passed as-is relative to the process working directory.
     pub values_files: Vec<PathBuf>,
-    /// Inline values serialized to a temporary JSON file and passed last.
+    /// Inline values serialized to a pretty JSON temporary file and passed last
+    /// with `-f` to both [`TemplateRenderer::lint`] and
+    /// [`TemplateRenderer::render`].
     pub inline_values: Option<serde_json::Value>,
-    /// Additional API versions advertised to templates.
+    /// Additional API versions passed to `helm template` with repeated
+    /// `--api-versions`; ignored by [`TemplateRenderer::lint`].
     pub api_versions: Vec<String>,
-    /// Whether to pass `--include-crds` to `helm template`.
+    /// Whether to pass `--include-crds` to `helm template`; ignored by
+    /// [`TemplateRenderer::lint`].
     pub include_crds: bool,
-    /// Extra trailing arguments.
+    /// Extra trailing arguments passed to `helm template`; ignored by
+    /// [`TemplateRenderer::lint`].
     pub extra_args: Vec<String>,
 }
 
@@ -72,6 +88,7 @@ pub struct TemplateRenderer {
     retry: RetryPolicy,
     home: Option<HelmHome>,
     timeout: Duration,
+    helm_program: String,
     repositories: Vec<HelmRepository>,
 }
 
@@ -82,6 +99,7 @@ impl fmt::Debug for TemplateRenderer {
             .field("retry", &self.retry)
             .field("home", &self.home)
             .field("timeout", &self.timeout)
+            .field("helm_program", &self.helm_program)
             .field("repositories", &self.repositories)
             .finish_non_exhaustive()
     }
@@ -96,6 +114,7 @@ impl TemplateRenderer {
             retry: RetryPolicy::default(),
             home: None,
             timeout: DEFAULT_TIMEOUT,
+            helm_program: Tool::Helm.default_program().to_owned(),
             repositories: Vec::new(),
         }
     }
@@ -119,6 +138,13 @@ impl TemplateRenderer {
     #[must_use]
     pub const fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    /// Replaces the `helm` executable used for every Helm command.
+    #[must_use]
+    pub fn with_helm_program(mut self, program: impl Into<String>) -> Self {
+        self.helm_program = program.into();
         self
     }
 
@@ -150,7 +176,7 @@ impl TemplateRenderer {
         let dependencies = HelmDependencies {
             runner: self.runner.as_ref(),
             retry: &self.retry,
-            helm_program: Tool::Helm.default_program(),
+            helm_program: &self.helm_program,
             timeout: self.timeout,
             environment: &environment,
         };
@@ -164,14 +190,32 @@ impl TemplateRenderer {
         })
     }
 
-    /// Runs `helm lint --with-subcharts` with the request's values.
+    /// Lints a prepared chart with the request's values.
     ///
-    /// `--strict` is added only for charts that ship a `templates/` directory,
-    /// because wrapper charts without templates fail strict linting even when
-    /// their dependency charts render cleanly. Charts with built dependencies
-    /// are additionally linted without profile values: Helm's
-    /// `--with-subcharts` lint applies parent `-f` values to subchart schemas,
-    /// which rejects wrapper-scoped keys.
+    /// Charts without built dependencies (`charts/` absent) run a single
+    /// `helm lint <chart> --with-subcharts [--strict] [-f values...]`.
+    /// Charts with built dependencies run two commands:
+    ///
+    /// 1. `helm lint <chart> --with-subcharts` with the chart's defaults and
+    ///    no request values;
+    /// 2. `helm lint <chart> [--strict] [-f values...]` without
+    ///    `--with-subcharts`.
+    ///
+    /// The split exists because Helm's `--with-subcharts` mode applies the
+    /// parent chart's `-f` values to subchart schemas, which rejects
+    /// wrapper-scoped keys. The second command validates the parent chart's
+    /// templates and `values.schema.json` against the layered values. The
+    /// residual limit is that subchart templates are linted with defaults
+    /// only; rendered output with profile values is still validated by
+    /// `helm template` and `kubeconform`.
+    ///
+    /// `--strict` is added only when the prepared chart has a `templates/`
+    /// directory, because wrapper charts without templates fail strict linting
+    /// with `templates/: directory does not exist`.
+    ///
+    /// Only the chart and [`TemplateRequest::values_files`] /
+    /// [`TemplateRequest::inline_values`] apply to lint; the other request
+    /// fields apply to [`Self::render`].
     ///
     /// # Errors
     ///
@@ -188,13 +232,13 @@ impl TemplateRenderer {
         let inline = write_inline_values(request.inline_values.as_ref())?;
         let has_dependencies = prepared.path.join("charts").is_dir();
         if has_dependencies {
-            let command = helm_spec(Tool::Helm.default_program(), self.timeout, &environment)
+            let command = helm_spec(&self.helm_program, self.timeout, &environment)
                 .arg("lint")
                 .arg(prepared.path.display().to_string())
                 .arg("--with-subcharts");
             self.runner.run(command).await?;
         }
-        let mut command = helm_spec(Tool::Helm.default_program(), self.timeout, &environment)
+        let mut command = helm_spec(&self.helm_program, self.timeout, &environment)
             .arg("lint")
             .arg(prepared.path.display().to_string());
         if !has_dependencies {
@@ -213,7 +257,12 @@ impl TemplateRenderer {
         Ok(())
     }
 
-    /// Runs `helm template` with the request's values and returns raw YAML.
+    /// Runs `helm template` with all fields of the request and returns raw YAML.
+    ///
+    /// Values files follow the same resolution rule as [`Self::lint`]:
+    /// absolute paths are unchanged, and relative paths are resolved against
+    /// the prepared chart copy when present there, otherwise left relative to
+    /// the process working directory.
     ///
     /// # Errors
     ///
@@ -228,7 +277,7 @@ impl TemplateRenderer {
         let environment = self.environment()?;
         let values_files = resolve_values_files(prepared, &request.values_files);
         let inline = write_inline_values(request.inline_values.as_ref())?;
-        let mut command = helm_spec(Tool::Helm.default_program(), self.timeout, &environment)
+        let mut command = helm_spec(&self.helm_program, self.timeout, &environment)
             .arg("template")
             .arg(&request.release_name)
             .arg(prepared.path.display().to_string())
@@ -473,15 +522,25 @@ mod tests {
         chart(&source, true, false);
         std::fs::create_dir_all(source.join("charts")).expect("charts directory");
         std::fs::write(source.join("charts/dep-1.0.0.tgz"), "placeholder").expect("tgz");
+        let absolute_values = directory.path().join("absolute.yaml");
+        std::fs::write(&absolute_values, "replicas: 2\n").expect("absolute values");
         let runner = Arc::new(FakeCommandRunner::new());
         let renderer = TemplateRenderer::new(runner.clone());
         let prepared = renderer.prepare_chart(&source).await.expect("prepared");
+        std::fs::write(prepared.path().join("relative.yaml"), "enabled: true\n")
+            .expect("relative values");
         runner.clear();
         let request = TemplateRequest {
             release_name: "demo".to_owned(),
-            namespace: "default".to_owned(),
-            include_crds: false,
-            ..TemplateRequest::default()
+            namespace: "ignored-by-lint".to_owned(),
+            values_files: vec![
+                absolute_values.clone(),
+                Path::new("relative.yaml").to_path_buf(),
+            ],
+            inline_values: Some(serde_json::json!({"inline": true})),
+            api_versions: vec!["ignored.example/v1".to_owned()],
+            include_crds: true,
+            extra_args: vec!["--skip-tests".to_owned()],
         };
         renderer
             .lint(&prepared, &request)
@@ -497,14 +556,32 @@ mod tests {
                 "--with-subcharts".to_owned(),
             ]
         );
+        assert_eq!(calls[1].args[0], "lint");
+        assert_eq!(calls[1].args[1], prepared.path().display().to_string());
+        assert_eq!(calls[1].args[2], "--strict");
+        assert_eq!(calls[1].args[3], "-f");
+        assert_eq!(calls[1].args[4], absolute_values.display().to_string());
+        assert_eq!(calls[1].args[5], "-f");
         assert_eq!(
-            calls[1].args,
-            vec![
-                "lint".to_owned(),
-                prepared.path().display().to_string(),
-                "--strict".to_owned(),
-            ]
+            calls[1].args[6],
+            prepared.path().join("relative.yaml").display().to_string()
         );
+        assert_eq!(calls[1].args[7], "-f");
+        assert!(
+            Path::new(&calls[1].args[8])
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+        );
+        assert_eq!(calls[1].args.len(), 9);
+        assert!(!calls[0].args.iter().any(|arg| arg == "--strict"));
+        assert!(!calls[1].args.iter().any(|arg| arg == "--with-subcharts"));
+        for call in &calls {
+            assert!(!call.args.iter().any(|arg| arg == "demo"));
+            assert!(!call.args.iter().any(|arg| arg == "ignored-by-lint"));
+            assert!(!call.args.iter().any(|arg| arg == "ignored.example/v1"));
+            assert!(!call.args.iter().any(|arg| arg == "--include-crds"));
+            assert!(!call.args.iter().any(|arg| arg == "--skip-tests"));
+        }
 
         let wrapper = directory.path().join("wrapper");
         chart(&wrapper, false, false);
@@ -518,8 +595,40 @@ mod tests {
         let calls = runner.calls();
         assert_eq!(calls.len(), 2);
         assert!(calls[0].args.iter().any(|arg| arg == "--with-subcharts"));
-        assert_eq!(calls[1].args.len(), 2);
+        assert_eq!(calls[1].args[0], "lint");
+        assert_eq!(calls[1].args[1], prepared.path().display().to_string());
         assert!(!calls[1].args.iter().any(|arg| arg == "--strict"));
+    }
+
+    #[tokio::test]
+    async fn custom_helm_program_is_used_for_all_commands() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let source = directory.path().join("source");
+        chart(&source, true, false);
+        let runner = Arc::new(FakeCommandRunner::new());
+        let renderer =
+            TemplateRenderer::new(runner.clone()).with_helm_program("/opt/tools/custom-helm");
+        let prepared = renderer.prepare_chart(&source).await.expect("prepared");
+        let request = TemplateRequest {
+            release_name: "demo".to_owned(),
+            namespace: "default".to_owned(),
+            include_crds: false,
+            ..TemplateRequest::default()
+        };
+        renderer
+            .lint(&prepared, &request)
+            .await
+            .expect("lint succeeds");
+        renderer
+            .render(&prepared, &request)
+            .await
+            .expect("render succeeds");
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 3);
+        assert!(calls.iter().all(|call| {
+            call.program == "/opt/tools/custom-helm"
+                && call.tool() == Some(astrarium_toolchain::command::Tool::Helm)
+        }));
     }
 
     #[tokio::test]

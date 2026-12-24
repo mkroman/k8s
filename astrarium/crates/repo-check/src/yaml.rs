@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use astrarium_toolchain::command::CommandRunner;
 
-use crate::command::{describe_command_error, native_spec};
+use crate::command::{describe_command_error, native_spec, preflight};
 use crate::report::{Finding, Report};
+use crate::tools::ToolProbe;
 use crate::worktree;
 
 /// Stage name used in findings.
@@ -43,17 +44,24 @@ fn is_linted_yaml(path: &Path) -> bool {
 }
 
 /// Runs the `yamllint` stage against the repository at `root`.
-pub async fn run(root: &Path, runner: Arc<dyn CommandRunner>) -> Report {
+pub async fn run(root: &Path, runner: Arc<dyn CommandRunner>, probe: &dyn ToolProbe) -> Report {
     let mut report = Report::default();
     let files = match worktree::discover_files(root) {
         Ok(files) => filter_yaml_files(files),
         Err(error) => {
+            report.checks = 1;
             report.add(Finding::new(STAGE, error.to_string()));
             return report;
         }
     };
     if files.is_empty() {
-        println!("No YAML files to lint.");
+        return report;
+    }
+    let missing = preflight(probe, STAGE, &["yamllint"]);
+    if !missing.is_empty() {
+        for finding in missing {
+            report.add(finding);
+        }
         return report;
     }
     report.checks = files.len();
@@ -82,6 +90,7 @@ mod tests {
 
     use super::{filter_yaml_files, run};
     use crate::report::Report;
+    use crate::tools::{AvailableTools, MissingTools};
 
     fn failure_status() -> ExitStatus {
         std::process::Command::new("sh")
@@ -119,7 +128,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         std::fs::write(directory.path().join("values.yaml"), "a: 1\n").expect("yaml");
         let runner = Arc::new(FakeCommandRunner::new());
-        let report = run(directory.path(), runner.clone()).await;
+        let report = run(directory.path(), runner.clone(), &AvailableTools).await;
         assert!(!report.has_findings());
         assert_eq!(report.checks, 1);
         let calls = runner.calls();
@@ -145,7 +154,7 @@ mod tests {
                 stderr: String::new(),
             },
         );
-        let report = run(directory.path(), runner).await;
+        let report = run(directory.path(), runner, &AvailableTools).await;
         assert_eq!(report.checks, 1);
         assert_eq!(report.findings.len(), 1);
         let finding = &report.findings[0];
@@ -159,9 +168,22 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         std::fs::write(directory.path().join("notes.txt"), "not yaml\n").expect("text");
         let runner = Arc::new(FakeCommandRunner::new());
-        let report: Report = run(directory.path(), runner.clone()).await;
+        let report: Report = run(directory.path(), runner.clone(), &AvailableTools).await;
         assert!(!report.has_findings());
         assert_eq!(report.checks, 0);
+        assert_eq!(runner.call_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn missing_yamllint_emits_one_finding_and_skips_the_stage() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        std::fs::write(directory.path().join("values.yaml"), "a: 1\n").expect("yaml");
+        let runner = Arc::new(FakeCommandRunner::new());
+        let probe = MissingTools::missing(&["yamllint"]);
+        let report = run(directory.path(), runner.clone(), &probe).await;
+        assert_eq!(report.checks, 0);
+        assert_eq!(report.findings.len(), 1);
+        assert_eq!(report.findings[0].subject.as_deref(), Some("yamllint"));
         assert_eq!(runner.call_count(), 0);
     }
 }

@@ -9,6 +9,7 @@ use astrarium_toolchain::command::CommandRunner;
 use crate::helm::{self, RenderedUnit};
 use crate::kustomize;
 use crate::report::Report;
+use crate::tools::ToolProbe;
 use crate::yaml;
 
 /// One implemented validation stage.
@@ -140,28 +141,35 @@ impl CheckOutcome {
 ///
 /// Stages run concurrently and are independent; each stage continues after
 /// failures in other targets.
-pub async fn run(options: &CheckOptions, runner: Arc<dyn CommandRunner>) -> CheckOutcome {
+pub async fn run(
+    options: &CheckOptions,
+    runner: Arc<dyn CommandRunner>,
+    probe: &dyn ToolProbe,
+) -> CheckOutcome {
     let run_yaml = options.stages.contains(&Stage::Yaml);
     let run_kustomize = options.stages.contains(&Stage::Kustomize);
     let run_helm = options.stages.contains(&Stage::Helm);
     let (yaml_report, kustomize_report, helm_result) = tokio::join!(
         async {
             if run_yaml {
-                Some(yaml::run(&options.root, Arc::clone(&runner)).await)
+                Some(yaml::run(&options.root, Arc::clone(&runner), probe).await)
             } else {
                 None
             }
         },
         async {
             if run_kustomize {
-                Some(kustomize::run(&options.root, &options.filters, Arc::clone(&runner)).await)
+                Some(
+                    kustomize::run(&options.root, &options.filters, Arc::clone(&runner), probe)
+                        .await,
+                )
             } else {
                 None
             }
         },
         async {
             if run_helm {
-                Some(helm::run(&options.root, &options.filters, Arc::clone(&runner)).await)
+                Some(helm::run(&options.root, &options.filters, Arc::clone(&runner), probe).await)
             } else {
                 None
             }
@@ -170,19 +178,26 @@ pub async fn run(options: &CheckOptions, runner: Arc<dyn CommandRunner>) -> Chec
 
     let mut outcome = CheckOutcome::default();
     if let Some(report) = yaml_report {
-        merge_stage(&mut outcome, Stage::Yaml, report, None);
+        let note = empty_stage_note(&report, "No YAML files to lint.");
+        merge_stage(&mut outcome, Stage::Yaml, report, note);
     }
     if let Some(report) = kustomize_report {
-        merge_stage(&mut outcome, Stage::Kustomize, report, None);
+        let note = empty_stage_note(&report, "No Kustomizations found.");
+        merge_stage(&mut outcome, Stage::Kustomize, report, note);
     }
     if let Some(result) = helm_result {
-        let note = skipped_kustomize_note(&result.skipped_kustomize);
+        let note = skipped_kustomize_note(&result.skipped_kustomize)
+            .or_else(|| empty_stage_note(&result.report, "No Helm targets found."));
         outcome.rendered = result.rendered;
         outcome.skipped_kustomize = result.skipped_kustomize;
         merge_stage(&mut outcome, Stage::Helm, result.report, note);
     }
     outcome.report.sort_findings();
     outcome
+}
+
+fn empty_stage_note(report: &Report, note: &str) -> Option<String> {
+    (report.checks == 0 && !report.has_findings()).then(|| note.to_owned())
 }
 
 fn merge_stage(outcome: &mut CheckOutcome, stage: Stage, report: Report, note: Option<String>) {
@@ -219,6 +234,7 @@ mod tests {
 
     use super::{CheckOptions, Stage, StageFilters, run};
     use crate::report::{Finding, Report};
+    use crate::tools::AvailableTools;
 
     #[tokio::test]
     async fn runs_selected_stages_and_summarises_checks() {
@@ -237,6 +253,7 @@ mod tests {
                 filters: StageFilters::default(),
             },
             runner,
+            &AvailableTools,
         )
         .await;
         assert!(!outcome.report.has_findings(), "{}", outcome.render());
@@ -250,6 +267,8 @@ mod tests {
         assert_eq!(outcome.summaries[2].checks, 0);
         let rendered = outcome.render();
         assert!(rendered.contains("yaml: ok (1 check(s))"));
+        assert!(rendered.contains("kustomize: ok (0 check(s)); No Kustomizations found."));
+        assert!(rendered.contains("helm: ok (0 check(s)); No Helm targets found."));
         assert!(rendered.contains("Found 0 issue(s) across 1 check(s)."));
     }
 

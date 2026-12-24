@@ -10,6 +10,7 @@ use astrarium_toolchain::command::RealCommandRunner;
 use repo_check::check;
 use repo_check::cli::{Cli, Command, SchemaCommand};
 use repo_check::schema;
+use repo_check::tools::WhichToolProbe;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -18,7 +19,7 @@ async fn main() -> Result<()> {
         Command::Check(args) => {
             let options = args.into_options(&cli.root);
             let runner = Arc::new(RealCommandRunner);
-            let outcome = check::run(&options, runner).await;
+            let outcome = check::run(&options, runner, &WhichToolProbe).await;
             print!("{}", outcome.render());
             outcome.exit_code()
         }

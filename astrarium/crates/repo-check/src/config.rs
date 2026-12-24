@@ -1,0 +1,380 @@
+//! Minimal repo-specific `astrarium.toml` configuration.
+//!
+//! The full Astrarium manifest owns much more than offline repository checks
+//! need. This module reads only the settings that affect the catalogue and
+//! Helm stages while ignoring unknown fields, so the manifest can evolve
+//! independently: `[catalog].apps`, `[catalog].common_values`,
+//! `[[catalog.helm_repositories]]`, `[render].helm` and `[render].namespace`.
+//! A missing `astrarium.toml` uses the repository defaults.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use astrarium_suite::manifest::HelmRepository;
+use serde::Deserialize;
+use thiserror::Error;
+
+use crate::paths;
+
+/// The default catalogue path relative to the repository root.
+pub const DEFAULT_APPS_PATH: &str = "apps/values.yaml";
+
+/// The default shared kind values path relative to the repository root.
+pub const DEFAULT_COMMON_VALUES_PATH: &str = "e2e/values-common.yaml";
+
+/// The default Helm executable name.
+pub const DEFAULT_HELM_PROGRAM: &str = "helm";
+
+/// Settings consumed by `repo-check`.
+#[derive(Clone, Debug, Default)]
+pub struct RepoConfig {
+    /// Catalogue settings.
+    pub catalog: CatalogSettings,
+    /// Render settings.
+    pub render: RenderSettings,
+}
+
+/// Catalogue settings read from `[catalog]`.
+#[derive(Clone, Debug)]
+pub struct CatalogSettings {
+    /// Repository-relative catalogue path.
+    pub apps: PathBuf,
+    /// Repository-relative shared values path for kind profiles.
+    pub common_values: PathBuf,
+    /// Whether `common_values` was explicitly configured in the manifest.
+    pub common_values_explicit: bool,
+    /// Helm repositories registered before dependency builds.
+    pub helm_repositories: Vec<HelmRepository>,
+}
+
+impl Default for CatalogSettings {
+    fn default() -> Self {
+        Self {
+            apps: PathBuf::from(DEFAULT_APPS_PATH),
+            common_values: PathBuf::from(DEFAULT_COMMON_VALUES_PATH),
+            common_values_explicit: false,
+            helm_repositories: Vec::new(),
+        }
+    }
+}
+
+/// Render settings read from `[render]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenderSettings {
+    /// The Helm executable used for every Helm command.
+    pub helm: String,
+    /// Optional namespace override for chart-only default renders.
+    pub namespace: Option<String>,
+}
+
+impl Default for RenderSettings {
+    fn default() -> Self {
+        Self {
+            helm: DEFAULT_HELM_PROGRAM.to_owned(),
+            namespace: None,
+        }
+    }
+}
+
+/// Errors while reading the minimal repository configuration.
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    /// The manifest could not be read.
+    #[error("failed to read {path}: {source}")]
+    Io {
+        /// The manifest path.
+        path: PathBuf,
+        /// The underlying I/O error.
+        #[source]
+        source: io::Error,
+    },
+    /// The manifest TOML could not be parsed.
+    #[error("failed to parse {path}: {source}")]
+    Parse {
+        /// The manifest path.
+        path: PathBuf,
+        /// The TOML parse error.
+        #[source]
+        source: toml::de::Error,
+    },
+    /// A configured path is not relative to the repository root.
+    #[error("invalid {field} path {path:?}: {reason}")]
+    InvalidPath {
+        /// The setting name.
+        field: &'static str,
+        /// The rejected path.
+        path: PathBuf,
+        /// The normalization failure.
+        reason: String,
+    },
+    /// A configured value is invalid.
+    #[error("invalid setting {field}: {message}")]
+    InvalidSetting {
+        /// The setting name.
+        field: &'static str,
+        /// The problem.
+        message: String,
+    },
+}
+
+/// Raw TOML shape; unknown fields are deliberately ignored.
+#[derive(Debug, Default, Deserialize)]
+struct RawConfig {
+    #[serde(default)]
+    catalog: RawCatalog,
+    #[serde(default)]
+    render: RawRender,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawCatalog {
+    #[serde(default)]
+    apps: Option<PathBuf>,
+    #[serde(default)]
+    common_values: Option<PathBuf>,
+    #[serde(default)]
+    helm_repositories: Vec<RawHelmRepository>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawHelmRepository {
+    name: String,
+    url: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawRender {
+    #[serde(default)]
+    helm: Option<String>,
+    #[serde(default)]
+    namespace: Option<String>,
+}
+
+impl RepoConfig {
+    /// Loads the minimal configuration from `root/astrarium.toml`.
+    ///
+    /// A missing manifest returns the repository defaults. Unknown tables and
+    /// fields are ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] when the manifest cannot be read or parsed, or
+    /// when a configured path or setting is invalid.
+    pub fn load(root: &Path) -> Result<Self, ConfigError> {
+        let path = root.join("astrarium.toml");
+        let source = match std::fs::read_to_string(&path) {
+            Ok(source) => source,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(source) => return Err(ConfigError::Io { path, source }),
+        };
+        Self::from_toml_str(&source, &path)
+    }
+
+    /// Parses the minimal configuration from a TOML string.
+    ///
+    /// `path` is only used for parse error context.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] when the TOML cannot be parsed, or when a
+    /// configured path or setting is invalid.
+    pub fn from_toml_str(source: &str, path: &Path) -> Result<Self, ConfigError> {
+        let raw: RawConfig = toml::from_str(source).map_err(|source| ConfigError::Parse {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        let apps = normalize_config_path(
+            "catalog.apps",
+            raw.catalog
+                .apps
+                .as_deref()
+                .unwrap_or_else(|| Path::new(DEFAULT_APPS_PATH)),
+        )?;
+        let common_values_explicit = raw.catalog.common_values.is_some();
+        let common_values = normalize_config_path(
+            "catalog.common_values",
+            raw.catalog
+                .common_values
+                .as_deref()
+                .unwrap_or_else(|| Path::new(DEFAULT_COMMON_VALUES_PATH)),
+        )?;
+        let mut helm_repositories = Vec::with_capacity(raw.catalog.helm_repositories.len());
+        for repository in raw.catalog.helm_repositories {
+            if repository.name.trim().is_empty() || repository.url.trim().is_empty() {
+                return Err(ConfigError::InvalidSetting {
+                    field: "catalog.helm_repositories",
+                    message: "entries need a non-empty name and url".to_owned(),
+                });
+            }
+            helm_repositories.push(HelmRepository {
+                name: repository.name,
+                url: repository.url,
+            });
+        }
+        let helm = raw
+            .render
+            .helm
+            .unwrap_or_else(|| DEFAULT_HELM_PROGRAM.to_owned());
+        if helm.trim().is_empty() {
+            return Err(ConfigError::InvalidSetting {
+                field: "render.helm",
+                message: "must not be empty".to_owned(),
+            });
+        }
+        if let Some(namespace) = &raw.render.namespace
+            && (namespace.trim().is_empty()
+                || namespace.chars().any(char::is_whitespace)
+                || namespace.trim() == "*")
+        {
+            return Err(ConfigError::InvalidSetting {
+                field: "render.namespace",
+                message: format!("invalid namespace {namespace:?}"),
+            });
+        }
+        Ok(Self {
+            catalog: CatalogSettings {
+                apps,
+                common_values,
+                common_values_explicit,
+                helm_repositories,
+            },
+            render: RenderSettings {
+                helm,
+                namespace: raw.render.namespace,
+            },
+        })
+    }
+}
+
+fn normalize_config_path(field: &'static str, path: &Path) -> Result<PathBuf, ConfigError> {
+    paths::normalize_relative(path).map_err(|error| ConfigError::InvalidPath {
+        field,
+        path: path.to_path_buf(),
+        reason: error.to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::{
+        ConfigError, DEFAULT_APPS_PATH, DEFAULT_COMMON_VALUES_PATH, DEFAULT_HELM_PROGRAM,
+        RepoConfig,
+    };
+
+    #[test]
+    fn missing_manifest_uses_repository_defaults() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let config = RepoConfig::load(directory.path()).expect("default config");
+        assert_eq!(config.catalog.apps, PathBuf::from(DEFAULT_APPS_PATH));
+        assert_eq!(
+            config.catalog.common_values,
+            PathBuf::from(DEFAULT_COMMON_VALUES_PATH)
+        );
+        assert!(!config.catalog.common_values_explicit);
+        assert!(config.catalog.helm_repositories.is_empty());
+        assert_eq!(config.render.helm, DEFAULT_HELM_PROGRAM);
+        assert_eq!(config.render.namespace, None);
+    }
+
+    #[test]
+    fn parses_explicit_values_and_ignores_unknown_fields() {
+        let source = r"
+[project]
+name = 'repo'
+unknown = true
+
+[catalog]
+apps = './custom/values.yaml'
+common_values = 'custom/common.yaml'
+extra_catalog_key = 'ignored'
+
+[[catalog.helm_repositories]]
+name = 'configured-repo'
+url = 'https://charts.example.test'
+extra_repo_key = 42
+
+[render]
+helm = '/opt/tools/helm'
+namespace = 'custom-ns'
+timeout = '10m'
+
+[ignored]
+key = 'value'
+";
+        let config = RepoConfig::from_toml_str(source, Path::new("astrarium.toml"))
+            .expect("explicit config");
+        assert_eq!(config.catalog.apps, PathBuf::from("custom/values.yaml"));
+        assert_eq!(
+            config.catalog.common_values,
+            PathBuf::from("custom/common.yaml")
+        );
+        assert!(config.catalog.common_values_explicit);
+        assert_eq!(config.catalog.helm_repositories.len(), 1);
+        assert_eq!(config.catalog.helm_repositories[0].name, "configured-repo");
+        assert_eq!(
+            config.catalog.helm_repositories[0].url,
+            "https://charts.example.test"
+        );
+        assert_eq!(config.render.helm, "/opt/tools/helm");
+        assert_eq!(config.render.namespace.as_deref(), Some("custom-ns"));
+    }
+
+    #[test]
+    fn loads_the_real_repository_manifest() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        if !root.join("astrarium.toml").is_file() {
+            return;
+        }
+        let config = RepoConfig::load(&root).expect("repository config");
+        assert_eq!(config.catalog.apps, PathBuf::from("apps/values.yaml"));
+        assert_eq!(
+            config.catalog.common_values,
+            PathBuf::from("e2e/values-common.yaml")
+        );
+        assert!(config.catalog.common_values_explicit);
+        assert_eq!(config.render.helm, "helm");
+        assert_eq!(config.render.namespace, None);
+        assert_eq!(
+            config
+                .catalog
+                .helm_repositories
+                .iter()
+                .map(|repository| repository.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["quickwit", "vector"]
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_configured_paths_and_settings() {
+        let invalid_paths = [
+            "[catalog]\napps = '/abs/values.yaml'\n",
+            "[catalog]\napps = '../values.yaml'\n",
+            "[catalog]\ncommon_values = '../common.yaml'\n",
+        ];
+        for source in invalid_paths {
+            let error = RepoConfig::from_toml_str(source, Path::new("astrarium.toml"))
+                .expect_err("invalid path");
+            assert!(
+                matches!(error, ConfigError::InvalidPath { .. }),
+                "{error:?}"
+            );
+        }
+        let error =
+            RepoConfig::from_toml_str("[render]\nhelm = ' '\n", Path::new("astrarium.toml"))
+                .expect_err("empty helm");
+        assert!(matches!(error, ConfigError::InvalidSetting { .. }));
+        let error =
+            RepoConfig::from_toml_str("[render]\nnamespace = '*'\n", Path::new("astrarium.toml"))
+                .expect_err("wildcard namespace");
+        assert!(matches!(error, ConfigError::InvalidSetting { .. }));
+        let error = RepoConfig::from_toml_str(
+            "[[catalog.helm_repositories]]\nname = ''\nurl = 'https://example.test'\n",
+            Path::new("astrarium.toml"),
+        )
+        .expect_err("empty repository name");
+        assert!(matches!(error, ConfigError::InvalidSetting { .. }));
+    }
+}

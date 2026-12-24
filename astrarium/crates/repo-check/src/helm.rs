@@ -13,8 +13,10 @@ use tracing::debug;
 
 use crate::catalog::{Catalog, CatalogEntry, UpgradeMeta};
 use crate::check::StageFilters;
-use crate::command::{describe_render_error, kubeconform_failure, kubeconform_spec};
+use crate::command::{describe_render_error, kubeconform_failure, kubeconform_spec, preflight};
+use crate::config::RepoConfig;
 use crate::report::{Finding, Report};
+use crate::tools::ToolProbe;
 use crate::worktree;
 
 mod release;
@@ -25,6 +27,11 @@ const STAGE: &str = "helm";
 const PREPARE_CONCURRENCY: usize = 4;
 const RENDER_CONCURRENCY: usize = 8;
 const API_VERSION: &str = "monitoring.coreos.com/v1";
+/// Namespace for chart-only default renders when `[render].namespace` is unset.
+///
+/// This preserves the legacy `hack/ci/validate-helm.sh` render namespace so
+/// chart-only renders keep their historical context.
+const LEGACY_CHART_NAMESPACE: &str = "monitoring";
 
 /// The rendering profile of one Helm target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -110,20 +117,106 @@ struct JobOutcome {
     error: Option<(&'static str, String)>,
 }
 
+/// Catalogue planning results shared by preflight and job construction.
+struct StagePlan {
+    entries: Vec<CatalogEntry>,
+    common_values: PathBuf,
+    kind_available: bool,
+    planned_checks: usize,
+    has_helm_targets: bool,
+}
+
+fn plan_stage(
+    root: &Path,
+    filters: &StageFilters,
+    chart_dirs: &[PathBuf],
+    config: &RepoConfig,
+    report: &mut Report,
+) -> StagePlan {
+    let (entries, catalogue_failed) = match load_catalogue_entries(root, config, report) {
+        Ok(entries) => (entries, false),
+        Err(()) => (Vec::new(), true),
+    };
+    if !catalogue_failed {
+        validate_app_filters(&entries, filters, report);
+    }
+    let common_values = root.join(&config.catalog.common_values);
+    let kind_available = common_values.is_file();
+    let common_missing_finding =
+        !kind_available && (config.catalog.common_values_explicit || !entries.is_empty());
+    if common_missing_finding {
+        let display = config.catalog.common_values.display().to_string();
+        report.add(
+            Finding::new(
+                STAGE,
+                format!("{display} is missing; kind and upgrade-from profiles were skipped"),
+            )
+            .with_subject(display)
+            .with_path(config.catalog.common_values.clone()),
+        );
+    }
+    StagePlan {
+        planned_checks: planned_checks(
+            root,
+            filters,
+            chart_dirs,
+            &entries,
+            kind_available,
+            catalogue_failed,
+            common_missing_finding,
+        ),
+        has_helm_targets: has_helm_targets(root, filters, chart_dirs, &entries),
+        entries,
+        common_values,
+        kind_available,
+    }
+}
+
 /// Runs the Helm chart and catalogue profile rendering stage.
 pub async fn run(
     root: &Path,
     filters: &StageFilters,
     runner: Arc<dyn CommandRunner>,
+    probe: &dyn ToolProbe,
 ) -> HelmStageResult {
     let mut result = HelmStageResult::default();
+    let config = match RepoConfig::load(root) {
+        Ok(config) => config,
+        Err(error) => {
+            result.report.checks = 1;
+            result.report.add(
+                Finding::new(STAGE, error.to_string())
+                    .with_subject("astrarium.toml")
+                    .with_path(PathBuf::from("astrarium.toml")),
+            );
+            return result;
+        }
+    };
     let chart_dirs = match discover_chart_directories(root, filters) {
         Ok(chart_dirs) => chart_dirs,
         Err(error) => {
+            result.report.checks = 1;
             result.report.add(Finding::new(STAGE, error.to_string()));
             return result;
         }
     };
+    let plan = plan_stage(root, filters, &chart_dirs, &config, &mut result.report);
+    if plan.has_helm_targets {
+        let missing = preflight(probe, STAGE, &[config.render.helm.as_str(), "kubeconform"]);
+        if !missing.is_empty() {
+            for finding in missing {
+                result.report.add(finding);
+            }
+            result.report.sort_findings();
+            return result;
+        }
+    }
+    result.report.checks = plan.planned_checks;
+    if !plan.has_helm_targets && plan.planned_checks == 0 {
+        result.report.sort_findings();
+        return result;
+    }
+
     let home = match HelmHome::temporary() {
         Ok(home) => home,
         Err(error) => {
@@ -137,17 +230,46 @@ pub async fn run(
             return result;
         }
     };
-    let renderer = Arc::new(TemplateRenderer::new(Arc::clone(&runner)).with_home(home));
+    let renderer = Arc::new(
+        TemplateRenderer::new(Arc::clone(&runner))
+            .with_home(home)
+            .with_repositories(config.catalog.helm_repositories.clone())
+            .with_helm_program(config.render.helm.clone()),
+    );
     let prepared = prepare_all(root, &chart_dirs, &renderer, &mut result.report).await;
-    let mut jobs = default_jobs(&prepared, &mut result.report);
-    let (mut catalogue_jobs, skipped) =
-        catalogue_jobs(root, filters, &prepared, &mut result.report);
+    let chart_namespace = config
+        .render
+        .namespace
+        .as_deref()
+        .unwrap_or(LEGACY_CHART_NAMESPACE);
+    let mut jobs = default_jobs(&prepared, chart_namespace, &mut result.report);
+    let (mut catalogue_jobs, skipped) = catalogue_jobs(
+        root,
+        filters,
+        &plan.entries,
+        &prepared,
+        &plan.common_values,
+        plan.kind_available,
+        &mut result.report,
+    );
     result.skipped_kustomize = skipped;
     jobs.append(&mut catalogue_jobs);
     for (index, job) in jobs.iter_mut().enumerate() {
         job.index = index;
     }
+    if !jobs.is_empty() {
+        render_jobs(&renderer, runner.as_ref(), jobs, &mut result).await;
+    }
+    result.report.sort_findings();
+    result
+}
 
+async fn render_jobs(
+    renderer: &Arc<TemplateRenderer>,
+    runner: &dyn CommandRunner,
+    jobs: Vec<Job>,
+    result: &mut HelmStageResult,
+) {
     let temporary = match Builder::new().prefix("repo-check-helm-").tempdir() {
         Ok(temporary) => temporary,
         Err(error) => {
@@ -155,7 +277,7 @@ pub async fn run(
                 STAGE,
                 format!("failed to create temporary directory: {error}"),
             ));
-            return result;
+            return;
         }
     };
     let rendered_dir = temporary.path().join("rendered");
@@ -164,21 +286,11 @@ pub async fn run(
             STAGE,
             format!("failed to create {}: {error}", rendered_dir.display()),
         ));
-        return result;
+        return;
     }
-
-    result.report.checks += jobs.len();
-    let outcomes = execute_jobs(&renderer, jobs).await;
-    let mappings = record_outcomes(outcomes, &rendered_dir, &mut result);
-    run_kubeconform(
-        runner.as_ref(),
-        &rendered_dir,
-        &mappings,
-        &mut result.report,
-    )
-    .await;
-    result.report.sort_findings();
-    result
+    let outcomes = execute_jobs(renderer, jobs).await;
+    let mappings = record_outcomes(outcomes, &rendered_dir, result);
+    run_kubeconform(runner, &rendered_dir, &mappings, &mut result.report).await;
 }
 
 async fn execute_jobs(renderer: &Arc<TemplateRenderer>, jobs: Vec<Job>) -> Vec<JobOutcome> {
@@ -322,7 +434,11 @@ async fn prepare_all(
     prepared
 }
 
-fn default_jobs(prepared: &BTreeMap<PathBuf, PreparedChart>, report: &mut Report) -> Vec<Job> {
+fn default_jobs(
+    prepared: &BTreeMap<PathBuf, PreparedChart>,
+    namespace: &str,
+    report: &mut Report,
+) -> Vec<Job> {
     let mut jobs = Vec::new();
     for (chart_dir, chart) in prepared {
         let release_name = match release_name_for_chart(chart_dir) {
@@ -338,7 +454,7 @@ fn default_jobs(prepared: &BTreeMap<PathBuf, PreparedChart>, report: &mut Report
         };
         let request = TemplateRequest {
             release_name,
-            namespace: "default".to_owned(),
+            namespace: namespace.to_owned(),
             values_files: Vec::new(),
             inline_values: None,
             api_versions: api_versions(),
@@ -358,36 +474,76 @@ fn default_jobs(prepared: &BTreeMap<PathBuf, PreparedChart>, report: &mut Report
     jobs
 }
 
+fn entry_selected(root: &Path, entry: &CatalogEntry, filters: &StageFilters) -> bool {
+    (filters.apps.is_empty() || filters.apps.iter().any(|name| name == &entry.name))
+        && worktree::matches_path_filters(root, &entry.source, &filters.paths)
+}
+
+fn upgrade_configured(entry: &CatalogEntry) -> bool {
+    entry
+        .e2e
+        .as_ref()
+        .and_then(|e2e| e2e.upgrade.as_ref())
+        .is_some_and(|upgrade| upgrade.enabled && !upgrade.from_values.is_empty())
+}
+
+fn has_helm_targets(
+    root: &Path,
+    filters: &StageFilters,
+    chart_dirs: &[PathBuf],
+    entries: &[CatalogEntry],
+) -> bool {
+    !chart_dirs.is_empty()
+        || entries
+            .iter()
+            .filter(|entry| entry_selected(root, entry, filters))
+            .any(|entry| root.join(&entry.source).join("Chart.yaml").is_file())
+}
+
+fn planned_checks(
+    root: &Path,
+    filters: &StageFilters,
+    chart_dirs: &[PathBuf],
+    entries: &[CatalogEntry],
+    kind_available: bool,
+    catalogue_failed: bool,
+    common_missing_finding: bool,
+) -> usize {
+    let mut checks =
+        chart_dirs.len() + usize::from(catalogue_failed) + usize::from(common_missing_finding);
+    for entry in entries {
+        if !entry_selected(root, entry, filters) {
+            continue;
+        }
+        let source_root = root.join(&entry.source);
+        if source_root.join("Chart.yaml").is_file() {
+            checks += 1;
+            if kind_available {
+                checks += 1;
+                if upgrade_configured(entry) {
+                    checks += 1;
+                }
+            }
+        } else if !is_kustomization(&source_root) {
+            checks += 1;
+        }
+    }
+    checks
+}
+
 fn catalogue_jobs(
     root: &Path,
     filters: &StageFilters,
+    entries: &[CatalogEntry],
     prepared: &BTreeMap<PathBuf, PreparedChart>,
+    common_values: &Path,
+    kind_available: bool,
     report: &mut Report,
 ) -> (Vec<Job>, Vec<String>) {
-    let Some(entries) = load_catalogue_entries(root, report) else {
-        return (Vec::new(), Vec::new());
-    };
-    validate_app_filters(&entries, filters, report);
-    let common_values = root.join("e2e/values-common.yaml");
-    let kind_available = common_values.is_file();
-    if !entries.is_empty() && !kind_available {
-        report.add(
-            Finding::new(
-                STAGE,
-                "e2e/values-common.yaml is missing; kind and upgrade-from profiles were skipped",
-            )
-            .with_subject("e2e/values-common.yaml")
-            .with_path(PathBuf::from("e2e/values-common.yaml")),
-        );
-    }
-
     let mut jobs = Vec::new();
     let mut skipped = Vec::new();
-    for entry in &entries {
-        if !filters.apps.is_empty() && !filters.apps.iter().any(|name| name == &entry.name) {
-            continue;
-        }
-        if !worktree::matches_path_filters(root, &entry.source, &filters.paths) {
+    for entry in entries {
+        if !entry_selected(root, entry, filters) {
             continue;
         }
         let source_root = root.join(&entry.source);
@@ -415,13 +571,25 @@ fn catalogue_jobs(
             continue;
         }
         let Some(chart) = prepared.get(&entry.source) else {
+            report.add(
+                Finding::new(
+                    STAGE,
+                    format!(
+                        "Helm chart {} for app {} was not prepared",
+                        entry.source.display(),
+                        entry.name
+                    ),
+                )
+                .with_subject(format!("app {}", entry.name))
+                .with_path(chart_yaml_path(&entry.source)),
+            );
             continue;
         };
         entry_jobs(
             entry,
             chart,
             &source_root,
-            &common_values,
+            common_values,
             kind_available,
             &mut jobs,
             report,
@@ -430,28 +598,34 @@ fn catalogue_jobs(
     (jobs, skipped)
 }
 
-fn load_catalogue_entries(root: &Path, report: &mut Report) -> Option<Vec<CatalogEntry>> {
-    let catalogue_path = root.join("apps/values.yaml");
+fn load_catalogue_entries(
+    root: &Path,
+    config: &RepoConfig,
+    report: &mut Report,
+) -> Result<Vec<CatalogEntry>, ()> {
+    let relative = &config.catalog.apps;
+    let catalogue_path = root.join(relative);
+    let subject = relative.display().to_string();
     let catalog = match Catalog::load(&catalogue_path) {
         Ok(catalog) => catalog,
         Err(error) => {
             report.add(
                 Finding::new(STAGE, error.to_string())
-                    .with_subject("apps/values.yaml")
-                    .with_path(PathBuf::from("apps/values.yaml")),
+                    .with_subject(subject)
+                    .with_path(relative.clone()),
             );
-            return None;
+            return Err(());
         }
     };
     match catalog.expand() {
-        Ok(entries) => Some(entries),
+        Ok(entries) => Ok(entries),
         Err(error) => {
             report.add(
                 Finding::new(STAGE, error.to_string())
-                    .with_subject("apps/values.yaml")
-                    .with_path(PathBuf::from("apps/values.yaml")),
+                    .with_subject(relative.display().to_string())
+                    .with_path(relative.clone()),
             );
-            None
+            Err(())
         }
     }
 }
@@ -689,8 +863,9 @@ mod tests {
     use astrarium_test_support::FakeCommandRunner;
     use astrarium_toolchain::command::CommandError;
 
-    use super::{Profile, run};
+    use super::{LEGACY_CHART_NAMESPACE, Profile, run};
     use crate::check::StageFilters;
+    use crate::tools::{AvailableTools, MissingTools};
 
     fn write_chart(root: &Path, relative: &str, with_templates: bool) {
         let directory = root.join(relative);
@@ -737,8 +912,19 @@ mod tests {
             root,
             "apps/values.yaml",
             r"
+projects:
+  - name: proj
+    destinations:
+      - namespace: demo-ns
+  - name: custom-proj
+    destinations:
+      - namespace: custom-ns
+  - name: shared-proj
+    destinations:
+      - namespace: element
 applications:
   - name: demoapp
+    project: proj
     destination:
       namespace: demo-ns
     source:
@@ -751,15 +937,18 @@ applications:
         from_values:
           - values-upgrade-from.yaml
   - name: custom
+    project: custom-proj
     destination:
       namespace: custom-ns
     source:
       path: demo
   - name: kustomized
+    project: proj
     source:
       path: kustomized
 applicationSets:
   - name: shared
+    project: shared-proj
     source:
       path: demo
     elements:
@@ -799,7 +988,13 @@ applicationSets:
             },
         );
 
-        let result = run(root, &StageFilters::default(), runner.clone()).await;
+        let result = run(
+            root,
+            &StageFilters::default(),
+            runner.clone(),
+            &AvailableTools,
+        )
+        .await;
         assert_eq!(result.skipped_kustomize, vec!["kustomized".to_owned()]);
         assert_eq!(result.report.checks, 9);
         assert_eq!(result.rendered.len(), 9);
@@ -844,6 +1039,13 @@ applicationSets:
             .expect("element kind");
         assert_eq!(element.namespace, "element");
 
+        let default_chart = result
+            .rendered
+            .iter()
+            .find(|unit| unit.subject == "chart demo (default)")
+            .expect("chart default");
+        assert_eq!(default_chart.namespace, LEGACY_CHART_NAMESPACE);
+
         assert_template_calls(root, &runner);
     }
 
@@ -861,6 +1063,17 @@ applicationSets:
             .iter()
             .filter(|call| call.args.first().is_some_and(|arg| arg == "template"))
             .collect();
+        let default_calls: Vec<_> = template_calls
+            .iter()
+            .filter(|call| call.args.get(1).is_some_and(|arg| arg == "demo"))
+            .collect();
+        assert_eq!(default_calls.len(), 1);
+        let default_namespace = default_calls[0]
+            .args
+            .iter()
+            .position(|arg| arg == "--namespace")
+            .expect("default namespace flag");
+        assert_eq!(default_calls[0].args[default_namespace + 1], "monitoring");
         let demoapp_calls: Vec<_> = template_calls
             .iter()
             .filter(|call| call.args.get(1).is_some_and(|arg| arg == "demoapp"))
@@ -920,6 +1133,7 @@ applicationSets:
                 apps: vec!["demoapp".to_owned()],
             },
             runner.clone(),
+            &AvailableTools,
         )
         .await;
         assert!(!result.report.has_findings(), "{}", result.report);
@@ -954,8 +1168,10 @@ applicationSets:
                 apps: vec!["demoapp".to_owned(), "missing-app".to_owned()],
             },
             runner,
+            &AvailableTools,
         )
         .await;
+        assert_eq!(result.report.checks, 5);
         assert!(result.report.findings.iter().any(|finding| {
             finding
                 .subject
@@ -993,7 +1209,13 @@ applicationSets:
                 stderr: "Error: 1 chart(s) linted, 1 chart(s) failed\n".to_owned(),
             },
         );
-        let result = run(root, &StageFilters::default(), runner.clone()).await;
+        let result = run(
+            root,
+            &StageFilters::default(),
+            runner.clone(),
+            &AvailableTools,
+        )
+        .await;
         assert_eq!(result.report.checks, 1);
         assert_eq!(result.report.findings.len(), 1);
         let finding = &result.report.findings[0];
@@ -1007,5 +1229,301 @@ applicationSets:
                 .iter()
                 .any(|call| call.program == "kubeconform")
         );
+    }
+
+    #[tokio::test]
+    async fn normalizes_dot_prefixed_catalogue_sources_and_renders_them() {
+        let directory = fixture();
+        let root = directory.path();
+        write(
+            root,
+            "apps/values.yaml",
+            r"
+projects:
+  - name: proj
+    destinations:
+      - namespace: demo-ns
+applications:
+  - name: normalized
+    project: proj
+    destination:
+      namespace: demo-ns
+    source:
+      path: ./demo/
+",
+        );
+        let runner = Arc::new(FakeCommandRunner::new());
+        let result = run(root, &StageFilters::default(), runner, &AvailableTools).await;
+        assert!(!result.report.has_findings(), "{}", result.report);
+        assert_eq!(result.report.checks, 4);
+        let normalized = result
+            .rendered
+            .iter()
+            .find(|unit| unit.subject == "app normalized (prod)")
+            .expect("normalized app prod");
+        assert_eq!(normalized.source_dir, PathBuf::from("demo"));
+        assert!(
+            result
+                .rendered
+                .iter()
+                .any(|unit| unit.subject == "app normalized (kind)")
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_prepared_chart_emits_a_finding_and_counts_targets() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        write_chart(root, "ignored-chart", true);
+        write(root, ".gitignore", "ignored-chart/\n");
+        write(root, "e2e/values-common.yaml", "global:\n  e2e: {}\n");
+        write(
+            root,
+            "apps/values.yaml",
+            r"
+projects:
+  - name: proj
+    destinations:
+      - namespace: ns
+applications:
+  - name: ignoredapp
+    project: proj
+    destination:
+      namespace: ns
+    source:
+      path: ignored-chart
+",
+        );
+        let runner = Arc::new(FakeCommandRunner::new());
+        let result = run(
+            root,
+            &StageFilters::default(),
+            runner.clone(),
+            &AvailableTools,
+        )
+        .await;
+        assert_eq!(result.report.checks, 2);
+        assert_eq!(result.report.findings.len(), 1);
+        let finding = &result.report.findings[0];
+        assert_eq!(finding.subject.as_deref(), Some("app ignoredapp"));
+        assert!(finding.message.contains("ignored-chart"));
+        assert!(finding.message.contains("was not prepared"));
+        assert_eq!(result.rendered, Vec::new());
+        assert_eq!(runner.call_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn failed_chart_preparation_counts_its_target() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        write(
+            root,
+            "broken/Chart.yaml",
+            "apiVersion: v2\nversion: 0.1.0\n",
+        );
+        write(
+            root,
+            "apps/values.yaml",
+            "applications: []\napplicationSets: []\n",
+        );
+        let runner = Arc::new(FakeCommandRunner::new());
+        let result = run(
+            root,
+            &StageFilters::default(),
+            runner.clone(),
+            &AvailableTools,
+        )
+        .await;
+        assert_eq!(result.report.checks, 1);
+        assert_eq!(result.report.findings.len(), 1);
+        let finding = &result.report.findings[0];
+        assert_eq!(finding.subject.as_deref(), Some("chart broken"));
+        assert!(finding.message.contains("failed to prepare chart"));
+        assert_eq!(result.rendered, Vec::new());
+        assert_eq!(runner.call_count(), 0);
+    }
+
+    fn configured_fixture() -> tempfile::TempDir {
+        let directory = fixture();
+        let root = directory.path();
+        write(root, "custom/common.yaml", "global:\n  custom: true\n");
+        write(
+            root,
+            "custom/values.yaml",
+            r"
+projects:
+  - name: proj
+    destinations:
+      - namespace: app-ns
+applications:
+  - name: configured-app
+    project: proj
+    destination:
+      namespace: app-ns
+    source:
+      path: demo
+      helm:
+        valueFiles:
+          - values-prod.yaml
+applicationSets: []
+",
+        );
+        write(
+            root,
+            "astrarium.toml",
+            r#"
+[catalog]
+apps = "custom/values.yaml"
+common_values = "./custom/common.yaml"
+
+[[catalog.helm_repositories]]
+name = "configured-repo"
+url = "https://charts.example.test"
+
+[render]
+helm = "custom-helm"
+namespace = "custom-ns"
+
+[ignored]
+unknown = true
+"#,
+        );
+        directory
+    }
+
+    #[tokio::test]
+    async fn uses_configured_paths_repositories_helm_program_and_namespace() {
+        let directory = configured_fixture();
+        let root = directory.path();
+        let runner = Arc::new(FakeCommandRunner::new());
+        let result = run(
+            root,
+            &StageFilters::default(),
+            runner.clone(),
+            &AvailableTools,
+        )
+        .await;
+        assert!(!result.report.has_findings(), "{}", result.report);
+        assert_eq!(result.report.checks, 4);
+        assert_eq!(result.rendered.len(), 4);
+        assert_eq!(result.skipped_kustomize, Vec::<String>::new());
+        assert!(
+            result
+                .rendered
+                .iter()
+                .all(|unit| unit.subject != "app demoapp (prod)")
+        );
+        for unit in &result.rendered {
+            if unit.subject.starts_with("chart ") {
+                assert_eq!(unit.namespace, "custom-ns");
+            } else {
+                assert_eq!(unit.namespace, "app-ns");
+            }
+        }
+
+        let calls = runner.calls();
+        assert!(!calls.is_empty());
+        assert!(
+            calls
+                .iter()
+                .filter(|call| call.program != "kubeconform")
+                .all(|call| call.program == "custom-helm")
+        );
+        assert!(calls.iter().any(|call| call.program == "custom-helm"));
+        let repository = calls
+            .iter()
+            .find(|call| {
+                call.args.first().is_some_and(|arg| arg == "repo")
+                    && call.args.get(1).is_some_and(|arg| arg == "add")
+            })
+            .expect("repository registration");
+        assert!(repository.args.contains(&"configured-repo".to_owned()));
+        assert!(
+            repository
+                .args
+                .contains(&"https://charts.example.test".to_owned())
+        );
+
+        let template_calls: Vec<_> = calls
+            .iter()
+            .filter(|call| call.args.first().is_some_and(|arg| arg == "template"))
+            .collect();
+        let default_call = template_calls
+            .iter()
+            .find(|call| call.args.get(1).is_some_and(|arg| arg == "demo"))
+            .expect("default chart template call");
+        let namespace_index = default_call
+            .args
+            .iter()
+            .position(|arg| arg == "--namespace")
+            .expect("namespace flag");
+        assert_eq!(default_call.args[namespace_index + 1], "custom-ns");
+
+        let configured_calls: Vec<_> = template_calls
+            .iter()
+            .filter(|call| call.args.get(1).is_some_and(|arg| arg == "configured-app"))
+            .collect();
+        assert_eq!(configured_calls.len(), 2);
+        let common = root.join("custom/common.yaml").display().to_string();
+        let prod = root.join("demo/values-prod.yaml").display().to_string();
+        let kind = root.join("demo/values-kind.yaml").display().to_string();
+        let mut value_sets: Vec<Vec<String>> = configured_calls
+            .iter()
+            .map(|call| values_from_args(&call.args))
+            .collect();
+        value_sets.sort();
+        let mut expected = vec![vec![prod.clone()], vec![common, prod, kind]];
+        expected.sort();
+        assert_eq!(value_sets, expected);
+    }
+
+    #[tokio::test]
+    async fn missing_configured_common_values_is_reported_once() {
+        let directory = fixture();
+        let root = directory.path();
+        write(
+            root,
+            "astrarium.toml",
+            "[catalog]\ncommon_values = \"custom/missing.yaml\"\n",
+        );
+        let runner = Arc::new(FakeCommandRunner::new());
+        let result = run(root, &StageFilters::default(), runner, &AvailableTools).await;
+        assert_eq!(result.report.checks, 6);
+        assert_eq!(result.report.findings.len(), 1);
+        let finding = &result.report.findings[0];
+        assert_eq!(finding.subject.as_deref(), Some("custom/missing.yaml"));
+        assert!(finding.message.contains("custom/missing.yaml is missing"));
+        assert!(
+            result
+                .rendered
+                .iter()
+                .all(|unit| unit.profile == Profile::Prod || unit.profile == Profile::Default)
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_configured_helm_program_emits_one_finding() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        write_chart(root, "demo", true);
+        write(
+            root,
+            "apps/values.yaml",
+            "applications: []\napplicationSets: []\n",
+        );
+        write(
+            root,
+            "astrarium.toml",
+            "[render]\nhelm = \"repo-check-missing-helm\"\n",
+        );
+        let probe = MissingTools::missing(&["repo-check-missing-helm"]);
+        let runner = Arc::new(FakeCommandRunner::new());
+        let result = run(root, &StageFilters::default(), runner.clone(), &probe).await;
+        assert_eq!(result.report.checks, 0);
+        assert_eq!(result.report.findings.len(), 1);
+        let finding = &result.report.findings[0];
+        assert_eq!(finding.subject.as_deref(), Some("repo-check-missing-helm"));
+        assert!(finding.message.contains("not installed or not on PATH"));
+        assert_eq!(runner.call_count(), 0);
     }
 }

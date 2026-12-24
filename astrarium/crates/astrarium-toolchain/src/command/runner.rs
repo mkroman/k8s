@@ -99,8 +99,8 @@ async fn run_real(spec: CommandSpec) -> Result<CommandOutput, CommandError> {
         return Err(CommandError::Failed {
             command: command_line,
             status: output.status,
-            stdout: tail_lines(&stdout, 40),
-            stderr: tail_lines(&stderr, 40),
+            stdout: tail_lines(&stdout, ERROR_OUTPUT_TAIL_LINES),
+            stderr: tail_lines(&stderr, ERROR_OUTPUT_TAIL_LINES),
         });
     }
 
@@ -112,21 +112,81 @@ async fn run_real(spec: CommandSpec) -> Result<CommandOutput, CommandError> {
     })
 }
 
+const ERROR_OUTPUT_TAIL_LINES: usize = 40;
+const ERROR_OUTPUT_TAIL_BYTES: usize = 16 * 1024;
+
 fn tail_lines(value: &str, max_lines: usize) -> String {
     let lines: Vec<&str> = value.lines().collect();
     let start = lines.len().saturating_sub(max_lines);
-    lines[start..].join("\n")
+    let joined = lines[start..].join("\n");
+    truncate_tail_bytes(&joined, ERROR_OUTPUT_TAIL_BYTES)
+}
+
+fn truncate_tail_bytes(value: &str, max_bytes: usize) -> String {
+    if value.len() <= max_bytes {
+        return value.to_owned();
+    }
+    let mut start = value.len() - max_bytes;
+    while !value.is_char_boundary(start) {
+        start += 1;
+    }
+    value[start..].to_owned()
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use super::{ERROR_OUTPUT_TAIL_BYTES, RealCommandRunner, tail_lines};
+    use crate::command::{CommandError, CommandRunner, CommandSpec};
+
     #[test]
     fn tail_lines_bounds_output() {
         let text = (1..=100)
             .map(|n| n.to_string())
             .collect::<Vec<_>>()
             .join("\n");
-        let tail = super::tail_lines(&text, 3);
+        let tail = tail_lines(&text, 3);
         assert_eq!(tail, "98\n99\n100");
+    }
+
+    #[test]
+    fn tail_lines_bounds_single_long_line_bytes() {
+        let text = format!("{}tail", "x".repeat(ERROR_OUTPUT_TAIL_BYTES + 100));
+        let tail = tail_lines(&text, 40);
+        assert_eq!(tail.len(), ERROR_OUTPUT_TAIL_BYTES);
+        assert!(tail.ends_with("tail"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn failing_command_captures_stdout_and_stderr_tails() {
+        let mut spec = CommandSpec::default();
+        spec.program = "sh".to_owned();
+        spec.args = vec![
+            "-c".to_owned(),
+            "printf 'captured stdout\\n'; printf 'captured stderr\\n' >&2; exit 7".to_owned(),
+        ];
+        spec.timeout = Some(Duration::from_secs(10));
+        let error = RealCommandRunner
+            .run(spec)
+            .await
+            .expect_err("failing command");
+        let CommandError::Failed {
+            command,
+            status,
+            stdout,
+            stderr,
+        } = &error
+        else {
+            panic!("expected command failure, got {error:?}");
+        };
+        assert!(stdout.contains("captured stdout"));
+        assert!(stderr.contains("captured stderr"));
+        assert!(!status.success());
+        assert_eq!(
+            error.to_string(),
+            format!("command failed with {status}: {command}\n{stderr}")
+        );
     }
 }
