@@ -178,7 +178,7 @@ docker build -t ser2net:test images/ser2net
 helm lint ser2net
 helm template ser2net ser2net --namespace ser2net > /tmp/ser2net.yaml
 kubeconform -strict -summary /tmp/ser2net.yaml
-yamllint --no-warnings --config-file hack/ci/yamllint.yaml \
+yamllint --no-warnings \
   ser2net/Chart.yaml ser2net/values.yaml
 ./hack/ci/validate-helm.sh ser2net
 ```

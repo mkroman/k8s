@@ -146,6 +146,6 @@ restart the Deployment after updating the Secret.
 ```bash
 helm lint chadgpt
 ./hack/ci/validate-helm.sh chadgpt
-yamllint --no-warnings --config-file hack/ci/yamllint.yaml \
+yamllint --no-warnings \
   chadgpt/Chart.yaml chadgpt/values*.yaml
 ```

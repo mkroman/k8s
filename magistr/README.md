@@ -228,7 +228,7 @@ Run the repository checks:
 
 ```bash
 ./hack/ci/validate-helm.sh magistr
-yamllint --no-warnings --config-file hack/ci/yamllint.yaml \
+yamllint --no-warnings \
   magistr/Chart.yaml magistr/values*.yaml
 ```
 
