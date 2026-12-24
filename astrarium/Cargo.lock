@@ -154,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "astrarium"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "assert_cmd",
  "astrarium-kube",
@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "astrarium-kube"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "astrarium-suite",
  "astrarium-test-support",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "astrarium-observability"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "astrarium-kube",
  "astrarium-suite",
@@ -236,7 +236,7 @@ dependencies = [
 
 [[package]]
 name = "astrarium-render"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "astrarium-suite",
  "astrarium-test-support",
@@ -259,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "astrarium-runtime"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "astrarium-kube",
  "astrarium-observability",
@@ -280,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "astrarium-selection"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "astrarium-suite",
  "gix",
@@ -292,7 +292,7 @@ dependencies = [
 
 [[package]]
 name = "astrarium-suite"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "jiff 1.1.1",
@@ -310,7 +310,7 @@ dependencies = [
 
 [[package]]
 name = "astrarium-test-support"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "astrarium-kube",
  "astrarium-suite",
@@ -324,7 +324,7 @@ dependencies = [
 
 [[package]]
 name = "astrarium-toolchain"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "local-ip-address",
