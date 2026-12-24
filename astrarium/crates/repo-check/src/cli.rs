@@ -40,10 +40,12 @@ pub enum Command {
 pub enum OnlyStage {
     /// YAML syntax validation with `yamllint`.
     Yaml,
-    /// Kustomize builds validated with `kubeconform`.
+    /// Kustomize builds and catalogue profile rendering.
     Kustomize,
     /// Helm chart and catalogue profile rendering.
     Helm,
+    /// Typed cross-resource policies over rendered outputs.
+    Policies,
     /// Every implemented stage.
     All,
 }
@@ -60,10 +62,10 @@ pub struct CheckArgs {
         value_name = "STAGE"
     )]
     pub only: Vec<OnlyStage>,
-    /// Restrict Helm charts/catalogue sources and Kustomize builds to paths under PATH (does not apply to yaml).
+    /// Restrict Helm charts/catalogue sources, Kustomize builds and policies to paths under PATH (does not apply to yaml).
     #[arg(long = "path", value_name = "PATH", action = clap::ArgAction::Append)]
     pub paths: Vec<PathBuf>,
-    /// Restrict catalogue application renders to NAME.
+    /// Restrict catalogue application profiles and policies to NAME.
     #[arg(long = "app", value_name = "NAME", action = clap::ArgAction::Append)]
     pub apps: Vec<String>,
 }
@@ -95,10 +97,16 @@ pub fn selected_stages(only: &[OnlyStage]) -> Vec<Stage> {
             only.iter().any(|selected| match (stage, selected) {
                 (Stage::Yaml, OnlyStage::Yaml)
                 | (Stage::Kustomize, OnlyStage::Kustomize)
-                | (Stage::Helm, OnlyStage::Helm) => true,
-                (_, OnlyStage::All | OnlyStage::Yaml | OnlyStage::Kustomize | OnlyStage::Helm) => {
-                    false
-                }
+                | (Stage::Helm, OnlyStage::Helm)
+                | (Stage::Policies, OnlyStage::Policies) => true,
+                (
+                    _,
+                    OnlyStage::All
+                    | OnlyStage::Yaml
+                    | OnlyStage::Kustomize
+                    | OnlyStage::Helm
+                    | OnlyStage::Policies,
+                ) => false,
             })
         })
         .collect()
@@ -165,7 +173,7 @@ mod tests {
         let options = args.into_options(&cli.root);
         assert_eq!(
             options.stages,
-            vec![Stage::Yaml, Stage::Kustomize, Stage::Helm]
+            vec![Stage::Yaml, Stage::Kustomize, Stage::Helm, Stage::Policies]
         );
     }
 
@@ -199,6 +207,10 @@ mod tests {
         assert_eq!(
             selected_stages(&[OnlyStage::All, OnlyStage::Helm]),
             Stage::ALL.to_vec()
+        );
+        assert_eq!(
+            selected_stages(&[OnlyStage::Policies]),
+            vec![Stage::Policies]
         );
     }
 

@@ -1,4 +1,11 @@
 //! Kustomize build and `kubeconform` validation stage.
+//!
+//! Every discovered worktree Kustomization is built once (deduplicated by
+//! directory) and validated in bounded batches. The stage also renders the
+//! `prod` and `kind` profiles of catalogue applications whose source is a
+//! Kustomization (without Helm values layers), reusing builds for shared
+//! directories, and exposes both catalogue profile units and all worktree
+//! outputs to the policy stage.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -9,8 +16,11 @@ use astrarium_toolchain::command::{CommandError, CommandOutput, CommandRunner, C
 use futures::stream::{self, StreamExt};
 use tempfile::Builder;
 
+use crate::catalog::{Catalog, CatalogEntry};
 use crate::check::StageFilters;
 use crate::command::{describe_command_error, preflight, run_kubeconform_batches};
+use crate::config::RepoConfig;
+use crate::render::{Profile, RenderedUnit};
 use crate::report::{Finding, Report};
 use crate::tools::ToolProbe;
 use crate::worktree;
@@ -69,10 +79,63 @@ pub fn discover_kustomizations(
     Ok(kustomizations)
 }
 
-/// The Kustomize stage result, including which path filters matched targets.
+/// One successful `kustomize build` output for a worktree Kustomization.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KustomizationOutput {
+    /// The directory relative to the repository root.
+    pub directory: PathBuf,
+    /// The discovered `kustomization.yaml` or `kustomization.yml` path
+    /// relative to the repository root.
+    pub file: PathBuf,
+    /// The raw rendered YAML stream.
+    pub raw_yaml: String,
+}
+
+/// The Kustomize stage result, including which path filters matched targets
+/// and the rendered catalogue profiles and worktree outputs.
 pub(crate) struct KustomizeStageResult {
     pub(crate) report: Report,
     pub(crate) matched_path_filters: BTreeSet<usize>,
+    pub(crate) rendered: Vec<RenderedUnit>,
+    pub(crate) kustomizations: Vec<KustomizationOutput>,
+}
+
+impl KustomizeStageResult {
+    fn empty(matched_path_filters: BTreeSet<usize>) -> Self {
+        Self {
+            report: Report::default(),
+            matched_path_filters,
+            rendered: Vec::new(),
+            kustomizations: Vec::new(),
+        }
+    }
+}
+
+struct KustomizeProfilePlan {
+    entry: CatalogEntry,
+    prod_dir: PathBuf,
+    kind_dir: PathBuf,
+}
+
+impl KustomizeProfilePlan {
+    fn unit(&self, profile: Profile, raw_yaml: &str) -> RenderedUnit {
+        RenderedUnit {
+            subject: format!("app {} ({})", self.entry.name, profile.as_str()),
+            app: Some(self.entry.name.clone()),
+            profile,
+            source_dir: self.entry.source.clone(),
+            release_name: self.entry.name.clone(),
+            namespace: self.entry.namespace.clone(),
+            raw_yaml: raw_yaml.to_owned(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct RecordedBuilds {
+    mappings: BTreeMap<String, String>,
+    outputs: BTreeMap<PathBuf, String>,
+    kustomizations: Vec<KustomizationOutput>,
 }
 
 /// Runs the Kustomize build and `kubeconform` stage against `root`.
@@ -95,40 +158,50 @@ pub(crate) async fn run_stage(
     cache: Option<&Path>,
 ) -> KustomizeStageResult {
     let mut report = Report::default();
-    let kustomizations = match discover_kustomizations(root, filters) {
+    let discovered = match discover_kustomizations(root, filters) {
         Ok(kustomizations) => kustomizations,
         Err(error) => {
             report.checks = 1;
             report.add(Finding::new(STAGE, error.to_string()));
-            return KustomizeStageResult {
-                report,
-                matched_path_filters: BTreeSet::new(),
-            };
+            let mut result = KustomizeStageResult::empty(BTreeSet::new());
+            result.report = report;
+            return result;
         }
     };
     let matched_path_filters = worktree::matching_filter_indexes(
         root,
-        &kustomizations
+        &discovered
             .iter()
             .map(|kustomization| kustomization.directory.clone())
             .collect::<Vec<_>>(),
         &filters.paths,
     );
-    if kustomizations.is_empty() {
-        return KustomizeStageResult {
-            report,
-            matched_path_filters,
-        };
+    let profile_plans = plan_profiles(root, filters);
+    let mut targets: BTreeMap<PathBuf, Kustomization> = discovered
+        .into_iter()
+        .map(|kustomization| (kustomization.directory.clone(), kustomization))
+        .collect();
+    for plan in &profile_plans {
+        for directory in [&plan.prod_dir, &plan.kind_dir] {
+            targets
+                .entry(directory.clone())
+                .or_insert_with(|| Kustomization {
+                    directory: directory.clone(),
+                    file: kustomization_file(root, directory),
+                });
+        }
+    }
+    if targets.is_empty() {
+        return KustomizeStageResult::empty(matched_path_filters);
     }
     let missing = preflight(probe, STAGE, &["kustomize", "kubeconform"]);
     if !missing.is_empty() {
         for finding in missing {
             report.add(finding);
         }
-        return KustomizeStageResult {
-            report,
-            matched_path_filters,
-        };
+        let mut result = KustomizeStageResult::empty(matched_path_filters);
+        result.report = report;
+        return result;
     }
     let temporary = match Builder::new().prefix("repo-check-kustomize-").tempdir() {
         Ok(temporary) => temporary,
@@ -138,29 +211,120 @@ pub(crate) async fn run_stage(
                 STAGE,
                 format!("failed to create temporary directory: {error}"),
             ));
-            return KustomizeStageResult {
-                report,
-                matched_path_filters,
-            };
+            let mut result = KustomizeStageResult::empty(matched_path_filters);
+            result.report = report;
+            return result;
         }
     };
-    report.checks = kustomizations.len();
-    let outcomes = build_kustomizations(root, kustomizations, &runner).await;
-    let mappings = record_build_outcomes(outcomes, temporary.path(), &mut report);
+    let target_count = targets.len();
+    report.checks = target_count;
+    let outcomes = build_kustomizations(root, targets.into_values().collect(), &runner).await;
+    let recorded = record_build_outcomes(outcomes, temporary.path(), &mut report);
 
     validate_rendered_outputs(
         runner.as_ref(),
         temporary.path(),
-        &mappings,
+        &recorded.mappings,
         cache,
         &mut report,
     )
     .await;
     report.sort_findings();
+    let rendered = profile_units(&profile_plans, &recorded.outputs);
     KustomizeStageResult {
         report,
         matched_path_filters,
+        rendered,
+        kustomizations: recorded.kustomizations,
     }
+}
+
+fn plan_profiles(root: &Path, filters: &StageFilters) -> Vec<KustomizeProfilePlan> {
+    let Ok(config) = RepoConfig::load(root) else {
+        return Vec::new();
+    };
+    let Ok(catalog) = Catalog::load(&root.join(&config.catalog.apps)) else {
+        return Vec::new();
+    };
+    let Ok((entries, _)) = catalog.expand_collecting() else {
+        return Vec::new();
+    };
+    let mut plans = Vec::new();
+    for entry in entries {
+        let selected_by_app =
+            filters.apps.is_empty() || filters.apps.iter().any(|name| name == &entry.name);
+        if !selected_by_app || !worktree::matches_path_filters(root, &entry.source, &filters.paths)
+        {
+            continue;
+        }
+        let source_root = root.join(&entry.source);
+        if source_root.join("Chart.yaml").is_file() || !is_kustomization(&source_root) {
+            continue;
+        }
+        let kind_overlay = entry.source.join("overlays/kind");
+        let kind_dir = if is_kustomization(&root.join(&kind_overlay)) {
+            kind_overlay
+        } else {
+            entry.source.clone()
+        };
+        plans.push(KustomizeProfilePlan {
+            prod_dir: entry.source.clone(),
+            kind_dir,
+            entry,
+        });
+    }
+    plans
+}
+
+fn kustomization_file(root: &Path, directory: &Path) -> PathBuf {
+    let yaml = directory.join("kustomization.yaml");
+    if root.join(&yaml).is_file() {
+        yaml
+    } else {
+        directory.join("kustomization.yml")
+    }
+}
+
+fn is_kustomization(directory: &Path) -> bool {
+    directory.join("kustomization.yaml").is_file() || directory.join("kustomization.yml").is_file()
+}
+
+fn profile_units(
+    plans: &[KustomizeProfilePlan],
+    outputs: &BTreeMap<PathBuf, String>,
+) -> Vec<RenderedUnit> {
+    let mut units = Vec::new();
+    for plan in plans {
+        if let Some(raw_yaml) = outputs.get(&plan.prod_dir) {
+            units.push(plan.unit(Profile::Prod, raw_yaml));
+        }
+        if let Some(raw_yaml) = outputs.get(&plan.kind_dir) {
+            units.push(plan.unit(Profile::Kind, raw_yaml));
+        }
+    }
+    units
+}
+
+/// Builds one Kustomization directory on demand for a policy prerequisite.
+///
+/// # Errors
+///
+/// Returns a formatted command failure message when `kustomize build` fails.
+pub(crate) async fn build_directory(
+    root: &Path,
+    directory: &Path,
+    runner: &dyn CommandRunner,
+) -> Result<String, String> {
+    let spec = CommandSpec::new(Tool::Kustomize)
+        .arg("build")
+        .arg(display_directory(directory))
+        .cwd(root)
+        .timeout(BUILD_TIMEOUT);
+    runner
+        .run(spec)
+        .await
+        .map(|output| output.stdout)
+        .map_err(|error| describe_command_error(&error, "kustomize"))
 }
 
 async fn build_kustomizations(
@@ -198,8 +362,8 @@ fn record_build_outcomes(
     outcomes: Vec<BuildOutcome>,
     rendered_dir: &Path,
     report: &mut Report,
-) -> BTreeMap<String, String> {
-    let mut mappings = BTreeMap::new();
+) -> RecordedBuilds {
+    let mut recorded = RecordedBuilds::default();
     for outcome in outcomes {
         let display = display_directory(&outcome.kustomization.directory);
         match outcome.result {
@@ -213,11 +377,20 @@ fn record_build_outcomes(
                             format!("failed to write temporary render {filename}: {error}"),
                         )
                         .with_subject(format!("kustomization {display}"))
-                        .with_path(outcome.kustomization.file),
+                        .with_path(outcome.kustomization.file.clone()),
                     );
                 } else {
-                    mappings.insert(filename, display);
+                    recorded.mappings.insert(filename, display);
                 }
+                recorded.outputs.insert(
+                    outcome.kustomization.directory.clone(),
+                    output.stdout.clone(),
+                );
+                recorded.kustomizations.push(KustomizationOutput {
+                    directory: outcome.kustomization.directory,
+                    file: outcome.kustomization.file,
+                    raw_yaml: output.stdout,
+                });
             }
             Err(error) => {
                 let message = describe_command_error(&error, "kustomize");
@@ -229,7 +402,7 @@ fn record_build_outcomes(
             }
         }
     }
-    mappings
+    recorded
 }
 
 async fn validate_rendered_outputs(
@@ -290,8 +463,9 @@ mod tests {
     use astrarium_test_support::FakeCommandRunner;
     use astrarium_toolchain::command::CommandError;
 
-    use super::{Kustomization, discover_kustomizations, run};
+    use super::{Kustomization, discover_kustomizations, run, run_stage};
     use crate::check::StageFilters;
+    use crate::render::Profile;
     use crate::tools::{AvailableTools, MissingTools};
 
     fn write_kustomization(root: &Path, relative: &str) {
@@ -620,5 +794,118 @@ mod tests {
             );
             assert_eq!(runner.call_count(), 0);
         }
+    }
+    fn write_file(root: &Path, relative: &str, contents: &str) {
+        let path = root.join(relative);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("parent directory");
+        }
+        std::fs::write(path, contents).expect("fixture file");
+    }
+
+    #[tokio::test]
+    async fn renders_kustomize_catalogue_profiles_and_reuses_builds() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        write_kustomization(root, "mosquitto");
+        write_kustomization(root, "mosquitto/overlays/kind");
+        write_file(
+            root,
+            "apps/values.yaml",
+            r"
+projects:
+  - name: mosquitto
+    destinations:
+      - namespace: mosquitto
+applications:
+  - name: mosquitto
+    project: mosquitto
+    destination:
+      namespace: mosquitto
+    source:
+      path: mosquitto
+",
+        );
+        let runner = Arc::new(FakeCommandRunner::new());
+        let kind_yaml = "apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: mosquitto-e2e-probe\n";
+        let prod_yaml = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: mosquitto\n";
+        runner.push_output_for("mosquitto/overlays/kind", kind_yaml);
+        runner.push_output_for("mosquitto", prod_yaml);
+        let result = run_stage(
+            root,
+            &StageFilters::default(),
+            runner.clone(),
+            &AvailableTools,
+            None,
+        )
+        .await;
+        assert!(!result.report.has_findings(), "{:?}", result.report);
+        assert_eq!(result.report.checks, 2);
+        assert_eq!(result.kustomizations.len(), 2);
+        let units: Vec<&str> = result
+            .rendered
+            .iter()
+            .map(|unit| unit.subject.as_str())
+            .collect();
+        assert_eq!(units, vec!["app mosquitto (prod)", "app mosquitto (kind)"]);
+        assert_eq!(result.rendered[0].profile, Profile::Prod);
+        assert_eq!(result.rendered[0].app.as_deref(), Some("mosquitto"));
+        assert_eq!(result.rendered[0].raw_yaml, prod_yaml);
+        assert_eq!(result.rendered[1].profile, Profile::Kind);
+        assert_eq!(result.rendered[1].raw_yaml, kind_yaml);
+        let build_calls = runner
+            .calls()
+            .into_iter()
+            .filter(|call| call.program == "kustomize")
+            .count();
+        assert_eq!(build_calls, 2, "each kustomization directory built once");
+    }
+
+    #[tokio::test]
+    async fn reuses_the_source_build_for_kind_when_no_overlay_exists() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        write_kustomization(root, "postgres");
+        write_file(
+            root,
+            "apps/values.yaml",
+            r"
+projects:
+  - name: proj
+    destinations:
+      - namespace: postgres
+applications:
+  - name: postgres
+    project: proj
+    source:
+      path: postgres
+",
+        );
+        let runner = Arc::new(FakeCommandRunner::new());
+        let prod_yaml = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: demo\n";
+        runner.push_output_for("postgres", prod_yaml);
+        let result = run_stage(
+            root,
+            &StageFilters::default(),
+            runner.clone(),
+            &AvailableTools,
+            None,
+        )
+        .await;
+        assert!(!result.report.has_findings(), "{:?}", result.report);
+        assert_eq!(result.report.checks, 1);
+        assert_eq!(result.rendered.len(), 2);
+        assert_eq!(result.rendered[0].profile, Profile::Prod);
+        assert_eq!(result.rendered[1].profile, Profile::Kind);
+        assert_eq!(result.rendered[0].raw_yaml, prod_yaml);
+        assert_eq!(result.rendered[1].raw_yaml, prod_yaml);
+        assert_eq!(
+            runner
+                .calls()
+                .into_iter()
+                .filter(|call| call.program == "kustomize")
+                .count(),
+            1
+        );
     }
 }
