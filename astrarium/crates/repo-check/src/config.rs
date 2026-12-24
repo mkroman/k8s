@@ -216,6 +216,15 @@ impl RepoConfig {
                     message: format!("duplicate repository name {:?}", repository.name),
                 });
             }
+            if repository.url.chars().any(char::is_whitespace) {
+                return Err(ConfigError::InvalidSetting {
+                    field: "catalog.helm_repositories",
+                    message: format!(
+                        "repository {:?} url {:?} must not contain whitespace",
+                        repository.name, repository.url
+                    ),
+                });
+            }
             let url = Url::parse(&repository.url).map_err(|error| ConfigError::InvalidSetting {
                 field: "catalog.helm_repositories",
                 message: format!(
@@ -428,6 +437,10 @@ key = 'value'
             "https://",
             "ftp://example.test/charts",
             "oci:charts",
+            " https://example.test",
+            "https://example.test ",
+            " oci://registry.example.test/charts ",
+            "http://\tcharts.example.test",
         ] {
             let source = format!("[[catalog.helm_repositories]]\nname = 'bad'\nurl = '{url}'\n");
             let error = RepoConfig::from_toml_str(&source, Path::new("astrarium.toml"))

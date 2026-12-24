@@ -1,6 +1,6 @@
 //! Shared Helm repository registration and dependency builds.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -43,14 +43,17 @@ impl HelmDependencies<'_> {
     ///
     /// When `registered` is provided, repository names are shared across
     /// charts: the lock is held while registering so concurrent chart
-    /// preparations do not race duplicate `helm repo add` calls. Declared
+    /// preparations do not race duplicate `helm repo add` calls, and a name is
+    /// only cached after the command succeeds so failed or cancelled attempts
+    /// are retried by later chart preparations. Reusing a name with a
+    /// different URL returns [`RenderError::RepositoryConflict`]. Declared
     /// repository failures are fatal; inferred repository failures warn and
     /// continue so the dependency build can decide.
     pub(super) async fn register_repositories(
         &self,
         metadata: &ChartMetadata,
         declared: &[HelmRepository],
-        registered: Option<&Mutex<BTreeSet<String>>>,
+        registered: Option<&Mutex<BTreeMap<String, String>>>,
     ) -> Result<(), RenderError> {
         let repositories = chart::repositories_for_chart(metadata, declared);
         for repository in repositories {
@@ -59,18 +62,28 @@ impl HelmDependencies<'_> {
                 .any(|candidate| candidate.url == repository.url);
             if let Some(registered) = registered {
                 let mut guard = registered.lock().await;
-                if !guard.insert(repository.name.clone()) {
-                    debug!(
-                        repository = %repository.name,
-                        url = %repository.url,
-                        "skipping already registered Helm repository"
-                    );
-                    continue;
+                if let Some(existing_url) = guard.get(&repository.name) {
+                    if existing_url == &repository.url {
+                        debug!(
+                            repository = %repository.name,
+                            url = %repository.url,
+                            "skipping already registered Helm repository"
+                        );
+                        continue;
+                    }
+                    return Err(RenderError::RepositoryConflict {
+                        name: repository.name,
+                        registered_url: existing_url.clone(),
+                        url: repository.url,
+                    });
                 }
-                self.register_one(&repository, is_declared).await?;
+                let succeeded = self.register_one(&repository, is_declared).await?;
+                if succeeded {
+                    guard.insert(repository.name.clone(), repository.url.clone());
+                }
                 drop(guard);
             } else {
-                self.register_one(&repository, is_declared).await?;
+                let _ = self.register_one(&repository, is_declared).await?;
             }
         }
         Ok(())
@@ -80,7 +93,7 @@ impl HelmDependencies<'_> {
         &self,
         repository: &HelmRepository,
         is_declared: bool,
-    ) -> Result<(), RenderError> {
+    ) -> Result<bool, RenderError> {
         debug!(
             repository = %repository.name,
             url = %repository.url,
@@ -101,7 +114,7 @@ impl HelmDependencies<'_> {
             "--force-update",
         ]);
         match self.retry.run(self.runner, command).await {
-            Ok(_) => Ok(()),
+            Ok(_) => Ok(true),
             Err(error) if is_declared => Err(error),
             Err(error) => {
                 // Helm can still download a direct URL dependency when the
@@ -112,7 +125,7 @@ impl HelmDependencies<'_> {
                     %error,
                     "could not register inferred Helm repository"
                 );
-                Ok(())
+                Ok(false)
             }
         }
     }

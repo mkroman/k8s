@@ -5,7 +5,7 @@
 //! used by repository validation, which renders profiles without producing
 //! packaged charts.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -92,7 +92,7 @@ pub struct TemplateRenderer {
     timeout: Duration,
     helm_program: String,
     repositories: Vec<HelmRepository>,
-    registered_repositories: Arc<Mutex<BTreeSet<String>>>,
+    registered_repositories: Arc<Mutex<BTreeMap<String, String>>>,
 }
 
 impl fmt::Debug for TemplateRenderer {
@@ -119,7 +119,7 @@ impl TemplateRenderer {
             timeout: DEFAULT_TIMEOUT,
             helm_program: Tool::Helm.default_program().to_owned(),
             repositories: Vec::new(),
-            registered_repositories: Arc::new(Mutex::new(BTreeSet::new())),
+            registered_repositories: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -169,6 +169,7 @@ impl TemplateRenderer {
     /// `Chart.yaml` is invalid, and [`RenderError::Command`] when repository
     /// registration or the dependency build fails.
     pub async fn prepare_chart(&self, source: &Path) -> Result<PreparedChart, RenderError> {
+        validate_configured_repositories(&self.repositories)?;
         let work = Builder::new()
             .prefix("astrarium-template-")
             .tempdir()
@@ -317,6 +318,24 @@ impl TemplateRenderer {
     }
 }
 
+fn validate_configured_repositories(repositories: &[HelmRepository]) -> Result<(), RenderError> {
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
+    for repository in repositories {
+        if let Some(existing_url) = names.get(&repository.name) {
+            if existing_url != &repository.url {
+                return Err(RenderError::RepositoryConflict {
+                    name: repository.name.clone(),
+                    registered_url: existing_url.clone(),
+                    url: repository.url.clone(),
+                });
+            }
+        } else {
+            names.insert(repository.name.clone(), repository.url.clone());
+        }
+    }
+    Ok(())
+}
+
 fn resolve_values_files(prepared: &PreparedChart, values_files: &[PathBuf]) -> Vec<PathBuf> {
     values_files
         .iter()
@@ -356,12 +375,19 @@ mod tests {
     use std::collections::BTreeSet;
     use std::path::Path;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
+    use async_trait::async_trait;
+    use sha2::{Digest, Sha256};
+
     use astrarium_suite::manifest::HelmRepository;
-    use astrarium_test_support::FakeCommandRunner;
+    use astrarium_test_support::{FakeCommandRunner, transient_error};
+    use astrarium_toolchain::command::{CommandError, CommandOutput, CommandRunner, CommandSpec};
 
     use super::{TemplateRenderer, TemplateRequest, write_inline_values};
+    use crate::RetryPolicy;
+    use crate::error::RenderError;
     use crate::helm::HelmHome;
 
     fn chart(directory: &Path, with_templates: bool, dependency: bool) {
@@ -395,6 +421,216 @@ mod tests {
             ),
         )
         .expect("Chart.yaml");
+    }
+
+    fn generated_repository_name(url: &str) -> String {
+        use std::fmt::Write as _;
+
+        let digest = Sha256::digest(url.as_bytes());
+        let mut suffix = String::with_capacity(16);
+        for byte in &digest[..8] {
+            let _ = write!(suffix, "{byte:02x}");
+        }
+        format!("astrarium-{suffix}")
+    }
+
+    fn configured_repo(name: &str, url: &str) -> HelmRepository {
+        HelmRepository {
+            name: name.to_owned(),
+            url: url.to_owned(),
+        }
+    }
+
+    fn repo_add_calls(runner: &FakeCommandRunner) -> usize {
+        runner
+            .calls()
+            .iter()
+            .filter(|call| {
+                call.args.first().is_some_and(|argument| argument == "repo")
+                    && call.args.get(1).is_some_and(|argument| argument == "add")
+            })
+            .count()
+    }
+
+    #[tokio::test]
+    async fn failed_declared_registration_is_not_cached() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let source = directory.path().join("source");
+        chart(&source, false, false);
+        let runner = Arc::new(FakeCommandRunner::new());
+        runner.push_error_for("repo", transient_error());
+        let renderer = TemplateRenderer::new(runner.clone())
+            .with_retry_policy(RetryPolicy::new(1, Duration::ZERO, Duration::ZERO))
+            .with_repositories(vec![configured_repo(
+                "configured",
+                "https://configured.example.test",
+            )]);
+        let error = renderer
+            .prepare_chart(&source)
+            .await
+            .expect_err("declared repository failure is fatal");
+        assert!(matches!(error, RenderError::Command(_)), "{error:?}");
+        renderer
+            .prepare_chart(&source)
+            .await
+            .expect("second chart preparation retries repo add");
+        assert_eq!(repo_add_calls(&runner), 2);
+        renderer
+            .prepare_chart(&source)
+            .await
+            .expect("successful repository registration is cached");
+        assert_eq!(repo_add_calls(&runner), 2);
+    }
+
+    #[tokio::test]
+    async fn failed_inferred_registration_warns_continues_and_is_not_cached() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let source = directory.path().join("source");
+        chart_with_dependency(&source, "https://charts.example.test");
+        let runner = Arc::new(FakeCommandRunner::new());
+        runner.push_error_for("repo", transient_error());
+        let renderer = TemplateRenderer::new(runner.clone()).with_retry_policy(RetryPolicy::new(
+            1,
+            Duration::ZERO,
+            Duration::ZERO,
+        ));
+        renderer
+            .prepare_chart(&source)
+            .await
+            .expect("inferred repository failure warns and continues");
+        assert_eq!(repo_add_calls(&runner), 1);
+        renderer
+            .prepare_chart(&source)
+            .await
+            .expect("second chart preparation retries inferred repo add");
+        assert_eq!(repo_add_calls(&runner), 2);
+        renderer
+            .prepare_chart(&source)
+            .await
+            .expect("successful inferred registration is cached");
+        assert_eq!(repo_add_calls(&runner), 2);
+    }
+
+    struct CancellingRepoRunner {
+        repo_calls: AtomicUsize,
+        started: tokio::sync::Notify,
+    }
+
+    #[async_trait]
+    impl CommandRunner for CancellingRepoRunner {
+        async fn run(&self, spec: CommandSpec) -> Result<CommandOutput, CommandError> {
+            if spec.args.first().is_some_and(|argument| argument == "repo") {
+                let call = self.repo_calls.fetch_add(1, Ordering::SeqCst);
+                if call == 0 {
+                    self.started.notify_one();
+                    std::future::pending::<()>().await;
+                }
+            }
+            Ok(CommandOutput {
+                status: std::process::ExitStatus::default(),
+                stdout: String::new(),
+                stderr: String::new(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_registration_is_not_cached() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let source = directory.path().join("source");
+        chart(&source, false, false);
+        let runner = Arc::new(CancellingRepoRunner {
+            repo_calls: AtomicUsize::new(0),
+            started: tokio::sync::Notify::new(),
+        });
+        let renderer =
+            TemplateRenderer::new(runner.clone()).with_repositories(vec![configured_repo(
+                "configured",
+                "https://configured.example.test",
+            )]);
+        let mut first = Box::pin(renderer.prepare_chart(&source));
+        tokio::select! {
+            result = &mut first => panic!("unexpected preparation result: {result:?}"),
+            () = runner.started.notified() => {
+                drop(first);
+            }
+        }
+        renderer
+            .prepare_chart(&source)
+            .await
+            .expect("retry after cancellation succeeds");
+        assert_eq!(runner.repo_calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn duplicate_configured_repo_names_must_have_the_same_url() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let source = directory.path().join("source");
+        chart(&source, false, false);
+        let runner = Arc::new(FakeCommandRunner::new());
+        let renderer = TemplateRenderer::new(runner.clone()).with_repositories(vec![
+            configured_repo("same", "https://one.example.test"),
+            configured_repo("same", "https://two.example.test"),
+        ]);
+        let error = renderer
+            .prepare_chart(&source)
+            .await
+            .expect_err("conflicting configured repositories");
+        assert!(
+            matches!(
+                error,
+                RenderError::RepositoryConflict {
+                    ref name,
+                    ref registered_url,
+                    ref url,
+                } if name == "same"
+                    && registered_url == "https://one.example.test"
+                    && url == "https://two.example.test"
+            ),
+            "{error:?}"
+        );
+        assert_eq!(runner.call_count(), 0);
+
+        let identical = TemplateRenderer::new(runner.clone()).with_repositories(vec![
+            configured_repo("same", "https://one.example.test"),
+            configured_repo("same", "https://one.example.test"),
+        ]);
+        identical
+            .prepare_chart(&source)
+            .await
+            .expect("identical configured repositories are idempotent");
+        assert_eq!(repo_add_calls(&runner), 1);
+    }
+
+    #[tokio::test]
+    async fn inferred_repository_name_collision_with_configured_url_errors() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let source = directory.path().join("source");
+        let dependency_url = "https://charts.example.test";
+        let colliding_name = generated_repository_name(dependency_url);
+        chart_with_dependency(&source, dependency_url);
+        let runner = Arc::new(FakeCommandRunner::new());
+        let renderer = TemplateRenderer::new(runner).with_repositories(vec![configured_repo(
+            &colliding_name,
+            "https://other.example.test",
+        )]);
+        let error = renderer
+            .prepare_chart(&source)
+            .await
+            .expect_err("inferred name collision");
+        assert!(
+            matches!(
+                error,
+                RenderError::RepositoryConflict {
+                    ref name,
+                    ref registered_url,
+                    ref url,
+                } if name == &colliding_name
+                    && registered_url == "https://other.example.test"
+                    && url == dependency_url
+            ),
+            "{error:?}"
+        );
     }
 
     #[tokio::test]
