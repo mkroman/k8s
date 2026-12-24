@@ -10,7 +10,7 @@ use url::Url;
 
 use astrarium_suite::manifest::{HOST_PLACEHOLDER, RegistryMirror};
 
-use super::mirror::{resolve_endpoint, validate_upstream};
+use super::mirror::{normalize_upstream, resolve_endpoint};
 use crate::cluster::ClusterError;
 
 /// One validated registry mirror configuration.
@@ -47,7 +47,7 @@ pub fn validate_registry_mirrors(
     let mut validated = Vec::with_capacity(mirrors.len());
     for mirror in mirrors {
         let upstream = mirror.upstream.trim();
-        validate_upstream(upstream)?;
+        let normalized_upstream = normalize_upstream(upstream)?;
         if mirror.endpoint.contains(HOST_PLACEHOLDER)
             && host.is_none_or(|value| value.trim().is_empty())
         {
@@ -57,12 +57,6 @@ pub fn validate_registry_mirrors(
         }
         let (endpoint_text, endpoint) =
             resolve_endpoint(&mirror.endpoint, host.unwrap_or(""), upstream)?;
-        let normalized_upstream =
-            super::authority::validate_registry_authority(upstream).map_err(|_| {
-                ClusterError::Registry(format!(
-                    "registry mirror upstream {upstream:?} is not a registry host"
-                ))
-            })?;
 
         let names: Vec<String> = if normalized_upstream == "docker.io" {
             vec!["docker.io".to_owned(), "registry-1.docker.io".to_owned()]

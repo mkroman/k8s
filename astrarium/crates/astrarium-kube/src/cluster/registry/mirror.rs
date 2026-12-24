@@ -10,5 +10,5 @@
 mod hosts;
 mod prepare;
 
-pub(super) use hosts::{endpoint_host, normalize_upstream, resolve_endpoint, validate_upstream};
+pub(super) use hosts::{endpoint_host, normalize_upstream, resolve_endpoint};
 pub(crate) use prepare::{MirrorMount, prepare};

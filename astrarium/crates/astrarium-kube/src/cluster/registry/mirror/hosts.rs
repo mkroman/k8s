@@ -74,15 +74,18 @@ fn redact_endpoint_text(text: &str) -> String {
     if let Some(index) = value.find(['?', '#']) {
         value.truncate(index);
     }
-    if let Some(scheme_index) = value.find("://") {
-        let authority_start = scheme_index + 3;
-        if let Some(at_offset) = value[authority_start..].find('@') {
-            let path_offset = value[authority_start..]
-                .find('/')
-                .unwrap_or(value.len() - authority_start);
-            if at_offset < path_offset {
-                value.replace_range(authority_start..=authority_start + at_offset, "");
-            }
+    let authority_start = value.find("://").map_or_else(
+        || {
+            if value.starts_with("//") { 2 } else { 0 }
+        },
+        |index| index + 3,
+    );
+    if authority_start < value.len() {
+        let authority_end = value[authority_start..]
+            .find('/')
+            .map_or(value.len(), |offset| authority_start + offset);
+        if let Some(at_offset) = value[authority_start..authority_end].rfind('@') {
+            value.replace_range(authority_start..=authority_start + at_offset, "");
         }
     }
     value
@@ -113,10 +116,6 @@ fn validate_endpoint_host(
         ))
     })?;
     Ok(())
-}
-
-pub(crate) fn validate_upstream(upstream: &str) -> Result<(), ClusterError> {
-    normalize_upstream(upstream).map(|_| ())
 }
 
 pub(crate) fn normalize_upstream(upstream: &str) -> Result<String, ClusterError> {
@@ -235,7 +234,7 @@ mod tests {
     #[test]
     fn invalid_upstream_hosts_are_rejected() {
         for upstream in ["ghcr.io/path", "ghcr..io", "ghcr io", "ghcr\"io", "ghcr'io"] {
-            let error = validate_upstream(upstream).expect_err("invalid upstream");
+            let error = normalize_upstream(upstream).expect_err("invalid upstream");
             assert_eq!(
                 registry_message(error),
                 format!("registry mirror upstream {upstream:?} is not a registry host")
@@ -275,13 +274,15 @@ mod tests {
             "https://user:secret@registry.example.com/v2/docker.io",
             "https://registry.example.com/v2/docker.io?token=secret",
             "https://registry.example.com/v2/docker.io#secret",
+            "user:secret@registry.example.com/v2/docker.io",
+            "//user:secret@registry.example.com/v2/docker.io",
         ] {
             let error =
                 render(&mirror("docker.io", endpoint), "192.0.2.10").expect_err("unsafe endpoint");
             let message = registry_message(error);
-            assert!(!message.contains("user"), "{message}");
-            assert!(!message.contains("secret"), "{message}");
-            assert!(!message.contains("token"), "{message}");
+            assert!(!message.contains("user"), "{endpoint}: {message}");
+            assert!(!message.contains("secret"), "{endpoint}: {message}");
+            assert!(!message.contains("token"), "{endpoint}: {message}");
         }
     }
 

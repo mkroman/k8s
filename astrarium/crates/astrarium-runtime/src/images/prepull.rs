@@ -175,6 +175,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn single_label_endpoint_fails_without_calling_the_backend() {
+        let operations = FakeOperations::new();
+        let images = BTreeSet::from(["kindest/node:v1.37.0".to_owned()]);
+        let mirrors = reference::expand_mirrors(
+            &[RegistryMirror {
+                upstream: "docker.io".to_owned(),
+                endpoint: "http://registry".to_owned(),
+                override_path: true,
+                fallback: false,
+            }],
+            None,
+        )
+        .expect("mirrors");
+        let error = prepull_host_images(&images, &mirrors, &operations)
+            .await
+            .expect_err("single-label endpoint is not Docker-compatible");
+        let RunError::ImagePrepull { count, failures } = error else {
+            panic!("unexpected error: {error:?}");
+        };
+        assert_eq!(count, 1);
+        assert!(
+            failures.contains("cannot be used for host image pulls"),
+            "{failures}"
+        );
+        assert_eq!(operations.calls().len(), 0);
+    }
+
+    #[tokio::test]
     async fn refuses_unmirrored_images_and_aggregates_failures() {
         let operations = FakeOperations::new();
         let images = BTreeSet::from(["example.test/node:v1".to_owned()]);
