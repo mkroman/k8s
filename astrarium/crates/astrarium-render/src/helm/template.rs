@@ -1,0 +1,656 @@
+//! Raw Helm linting and templating without packaging.
+//!
+//! [`TemplateRenderer`] copies a chart once, builds its dependencies and then
+//! runs `helm lint` and `helm template` with different values profiles. It is
+//! used by repository validation, which renders profiles without producing
+//! packaged charts.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use tempfile::{Builder, NamedTempFile};
+
+use astrarium_suite::manifest::HelmRepository;
+use astrarium_toolchain::command::{CommandRunner, Tool};
+
+use super::dependencies::{HelmDependencies, helm_spec};
+use super::home::HelmHome;
+use super::retry::RetryPolicy;
+use super::tree;
+use crate::chart::ChartMetadata;
+use crate::error::RenderError;
+
+/// The default timeout for each Helm command.
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// A chart copied to a private temporary directory with dependencies built.
+#[derive(Clone, Debug)]
+pub struct PreparedChart {
+    _temporary: Arc<tempfile::TempDir>,
+    path: PathBuf,
+}
+
+impl PreparedChart {
+    /// Returns the path to the prepared chart copy.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// One raw Helm lint or template invocation.
+#[derive(Clone, Debug, Default)]
+pub struct TemplateRequest {
+    /// The Helm release name.
+    pub release_name: String,
+    /// The namespace passed to `helm template`.
+    pub namespace: String,
+    /// Values files passed in order with `-f`.
+    pub values_files: Vec<PathBuf>,
+    /// Inline values serialized to a temporary JSON file and passed last.
+    pub inline_values: Option<serde_json::Value>,
+    /// Additional API versions advertised to templates.
+    pub api_versions: Vec<String>,
+    /// Whether to pass `--include-crds` to `helm template`.
+    pub include_crds: bool,
+    /// Extra trailing arguments.
+    pub extra_args: Vec<String>,
+}
+
+/// Raw rendered YAML returned by `helm template`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenderedManifests {
+    /// The raw YAML stream.
+    pub raw_yaml: String,
+}
+
+/// Runs `helm lint` and `helm template` against prepared chart copies.
+pub struct TemplateRenderer {
+    runner: Arc<dyn CommandRunner>,
+    retry: RetryPolicy,
+    home: Option<HelmHome>,
+    timeout: Duration,
+    repositories: Vec<HelmRepository>,
+}
+
+impl fmt::Debug for TemplateRenderer {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("TemplateRenderer")
+            .field("retry", &self.retry)
+            .field("home", &self.home)
+            .field("timeout", &self.timeout)
+            .field("repositories", &self.repositories)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TemplateRenderer {
+    /// Creates a renderer that uses the ambient Helm repository configuration.
+    #[must_use]
+    pub fn new(runner: Arc<dyn CommandRunner>) -> Self {
+        Self {
+            runner,
+            retry: RetryPolicy::default(),
+            home: None,
+            timeout: DEFAULT_TIMEOUT,
+            repositories: Vec::new(),
+        }
+    }
+
+    /// Uses an isolated Helm repository configuration and cache.
+    #[must_use]
+    pub fn with_home(mut self, home: HelmHome) -> Self {
+        self.home = Some(home);
+        self
+    }
+
+    /// Replaces the retry policy used for repository registration and
+    /// `helm dependency build`.
+    #[must_use]
+    pub const fn with_retry_policy(mut self, retry: RetryPolicy) -> Self {
+        self.retry = retry;
+        self
+    }
+
+    /// Replaces the timeout for each Helm command.
+    #[must_use]
+    pub const fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// Declares Helm repositories registered before dependency builds.
+    #[must_use]
+    pub fn with_repositories(mut self, repositories: Vec<HelmRepository>) -> Self {
+        self.repositories = repositories;
+        self
+    }
+
+    /// Copies `source` into a private temporary directory, registers its
+    /// dependency repositories and builds its dependencies.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RenderError::Io`] when the chart cannot be copied or the
+    /// temporary directory cannot be created, [`RenderError::Chart`] when
+    /// `Chart.yaml` is invalid, and [`RenderError::Command`] when repository
+    /// registration or the dependency build fails.
+    pub async fn prepare_chart(&self, source: &Path) -> Result<PreparedChart, RenderError> {
+        let work = Builder::new()
+            .prefix("astrarium-template-")
+            .tempdir()
+            .map_err(|source| RenderError::io(std::env::temp_dir(), source))?;
+        let chart_directory = work.path().join("chart");
+        tree::copy_directory(source, &chart_directory)?;
+        let metadata = ChartMetadata::load(&chart_directory)?;
+        let environment = self.environment()?;
+        let dependencies = HelmDependencies {
+            runner: self.runner.as_ref(),
+            retry: &self.retry,
+            helm_program: Tool::Helm.default_program(),
+            timeout: self.timeout,
+            environment: &environment,
+        };
+        dependencies
+            .register_repositories(&metadata, &self.repositories)
+            .await?;
+        dependencies.dependency_build(&chart_directory).await?;
+        Ok(PreparedChart {
+            _temporary: Arc::new(work),
+            path: chart_directory,
+        })
+    }
+
+    /// Runs `helm lint --with-subcharts` with the request's values.
+    ///
+    /// `--strict` is added only for charts that ship a `templates/` directory,
+    /// because wrapper charts without templates fail strict linting even when
+    /// their dependency charts render cleanly. Charts with built dependencies
+    /// are additionally linted without profile values: Helm's
+    /// `--with-subcharts` lint applies parent `-f` values to subchart schemas,
+    /// which rejects wrapper-scoped keys.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RenderError::Io`] when the Helm home or a temporary values
+    /// file cannot be created, [`RenderError::Json`] when inline values cannot
+    /// be serialized, and [`RenderError::Command`] when `helm lint` fails.
+    pub async fn lint(
+        &self,
+        prepared: &PreparedChart,
+        request: &TemplateRequest,
+    ) -> Result<(), RenderError> {
+        let environment = self.environment()?;
+        let values_files = resolve_values_files(prepared, &request.values_files);
+        let inline = write_inline_values(request.inline_values.as_ref())?;
+        let has_dependencies = prepared.path.join("charts").is_dir();
+        if has_dependencies {
+            let command = helm_spec(Tool::Helm.default_program(), self.timeout, &environment)
+                .arg("lint")
+                .arg(prepared.path.display().to_string())
+                .arg("--with-subcharts");
+            self.runner.run(command).await?;
+        }
+        let mut command = helm_spec(Tool::Helm.default_program(), self.timeout, &environment)
+            .arg("lint")
+            .arg(prepared.path.display().to_string());
+        if !has_dependencies {
+            command = command.arg("--with-subcharts");
+        }
+        if prepared.path.join("templates").is_dir() {
+            command = command.arg("--strict");
+        }
+        for values in &values_files {
+            command = command.arg("-f").arg(values.display().to_string());
+        }
+        if let Some(file) = &inline {
+            command = command.arg("-f").arg(file.path().display().to_string());
+        }
+        self.runner.run(command).await?;
+        Ok(())
+    }
+
+    /// Runs `helm template` with the request's values and returns raw YAML.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RenderError::Io`] when the Helm home or a temporary values
+    /// file cannot be created, [`RenderError::Json`] when inline values cannot
+    /// be serialized, and [`RenderError::Command`] when `helm template` fails.
+    pub async fn render(
+        &self,
+        prepared: &PreparedChart,
+        request: &TemplateRequest,
+    ) -> Result<RenderedManifests, RenderError> {
+        let environment = self.environment()?;
+        let values_files = resolve_values_files(prepared, &request.values_files);
+        let inline = write_inline_values(request.inline_values.as_ref())?;
+        let mut command = helm_spec(Tool::Helm.default_program(), self.timeout, &environment)
+            .arg("template")
+            .arg(&request.release_name)
+            .arg(prepared.path.display().to_string())
+            .arg("--namespace")
+            .arg(&request.namespace);
+        if request.include_crds {
+            command = command.arg("--include-crds");
+        }
+        for values in &values_files {
+            command = command.arg("-f").arg(values.display().to_string());
+        }
+        if let Some(file) = &inline {
+            command = command.arg("-f").arg(file.path().display().to_string());
+        }
+        for api_version in &request.api_versions {
+            command = command.arg("--api-versions").arg(api_version);
+        }
+        command = command.args(request.extra_args.iter().cloned());
+        let output = self.runner.run(command).await?;
+        Ok(RenderedManifests {
+            raw_yaml: output.stdout,
+        })
+    }
+
+    fn environment(&self) -> Result<Vec<(String, String)>, RenderError> {
+        self.home
+            .as_ref()
+            .map_or_else(|| Ok(Vec::new()), HelmHome::environment)
+    }
+}
+
+fn resolve_values_files(prepared: &PreparedChart, values_files: &[PathBuf]) -> Vec<PathBuf> {
+    values_files
+        .iter()
+        .map(|path| {
+            if path.is_absolute() {
+                return path.clone();
+            }
+            let from_chart = prepared.path.join(path);
+            if from_chart.exists() {
+                from_chart
+            } else {
+                path.clone()
+            }
+        })
+        .collect()
+}
+
+fn write_inline_values(
+    inline_values: Option<&serde_json::Value>,
+) -> Result<Option<NamedTempFile>, RenderError> {
+    let Some(value) = inline_values else {
+        return Ok(None);
+    };
+    let file = Builder::new()
+        .prefix("astrarium-values-")
+        .suffix(".json")
+        .tempfile()
+        .map_err(|source| RenderError::io(std::env::temp_dir(), source))?;
+    let bytes = serde_json::to_vec_pretty(value)?;
+    std::fs::write(file.path(), bytes)
+        .map_err(|source| RenderError::io(file.path().to_path_buf(), source))?;
+    Ok(Some(file))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use astrarium_suite::manifest::HelmRepository;
+    use astrarium_test_support::FakeCommandRunner;
+
+    use super::{TemplateRenderer, TemplateRequest, write_inline_values};
+    use crate::helm::HelmHome;
+
+    fn chart(directory: &Path, with_templates: bool, dependency: bool) {
+        std::fs::create_dir_all(directory).expect("chart directory");
+        if with_templates {
+            std::fs::create_dir_all(directory.join("templates")).expect("templates");
+            std::fs::write(
+                directory.join("templates/configmap.yaml"),
+                "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: demo\n",
+            )
+            .expect("template");
+        }
+        let dependencies = if dependency {
+            "dependencies:\n  - name: dep\n    version: 1.0.0\n    repository: https://charts.example.test\n"
+        } else {
+            ""
+        };
+        std::fs::write(
+            directory.join("Chart.yaml"),
+            format!("apiVersion: v2\nname: demo\nversion: 0.1.0\n{dependencies}"),
+        )
+        .expect("Chart.yaml");
+    }
+
+    #[tokio::test]
+    async fn prepares_a_private_chart_copy_with_isolated_helm_environment() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let source = directory.path().join("source");
+        chart(&source, true, true);
+        let runner = Arc::new(FakeCommandRunner::new());
+        let home = HelmHome::temporary().expect("helm home");
+        let home_root = home.root().to_path_buf();
+        let renderer = TemplateRenderer::new(runner.clone())
+            .with_home(home)
+            .with_timeout(Duration::from_secs(42))
+            .with_repositories(vec![HelmRepository {
+                name: "declared".to_owned(),
+                url: "https://declared.example.test".to_owned(),
+            }]);
+
+        let prepared = renderer.prepare_chart(&source).await.expect("prepared");
+        assert_ne!(prepared.path(), source);
+        assert!(prepared.path().join("Chart.yaml").is_file());
+        assert!(prepared.path().join("templates/configmap.yaml").is_file());
+
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(
+            &calls[0].args[..4],
+            ["repo", "add", "declared", "https://declared.example.test"]
+        );
+        assert_eq!(calls[0].args[4], "--force-update");
+        assert_eq!(&calls[1].args[..2], ["repo", "add"]);
+        assert!(calls[1].args[2].starts_with("astrarium-"));
+        assert_eq!(calls[1].args[3], "https://charts.example.test");
+        assert_eq!(calls[1].args[4], "--force-update");
+        assert_eq!(calls[2].args[0], "dependency");
+        assert_eq!(calls[2].args[1], "build");
+        let expected_config = home_root.join("repositories.yaml").display().to_string();
+        let expected_cache = home_root.join("repository").display().to_string();
+        let expected_helm_cache = home_root.join("cache").display().to_string();
+        for call in &calls[..2] {
+            assert_eq!(
+                call.env.get("HELM_REPOSITORY_CONFIG"),
+                Some(&expected_config)
+            );
+            assert_eq!(call.env.get("HELM_REPOSITORY_CACHE"), Some(&expected_cache));
+            assert_eq!(call.env.get("HELM_CACHE_HOME"), Some(&expected_helm_cache));
+            assert_eq!(call.timeout, Some(Duration::from_secs(30)));
+        }
+        assert_eq!(
+            calls[2].env.get("HELM_REPOSITORY_CONFIG"),
+            Some(&expected_config)
+        );
+        assert_eq!(
+            calls[2].env.get("HELM_REPOSITORY_CACHE"),
+            Some(&expected_cache)
+        );
+        assert_eq!(
+            calls[2].env.get("HELM_CACHE_HOME"),
+            Some(&expected_helm_cache)
+        );
+        assert_eq!(calls[2].timeout, Some(Duration::from_secs(42)));
+
+        let prepared_path = prepared.path().to_path_buf();
+        drop(prepared);
+        assert!(
+            !prepared_path.exists(),
+            "the prepared chart copy is removed on drop"
+        );
+    }
+
+    #[tokio::test]
+    async fn lint_enables_strict_only_when_templates_directory_exists() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let source = directory.path().join("source");
+        chart(&source, true, false);
+        let absolute_values = directory.path().join("absolute.yaml");
+        std::fs::write(&absolute_values, "replicas: 2\n").expect("values");
+        let runner = Arc::new(FakeCommandRunner::new());
+        let renderer = TemplateRenderer::new(runner.clone());
+        let prepared = renderer.prepare_chart(&source).await.expect("prepared");
+        std::fs::write(prepared.path().join("relative.yaml"), "enabled: true\n")
+            .expect("relative values");
+        runner.clear();
+
+        let request = TemplateRequest {
+            release_name: "demo".to_owned(),
+            namespace: "default".to_owned(),
+            values_files: vec![
+                absolute_values.clone(),
+                Path::new("relative.yaml").to_path_buf(),
+                Path::new("missing-relative.yaml").to_path_buf(),
+            ],
+            inline_values: Some(serde_json::json!({"inline": true, "count": 3})),
+            api_versions: Vec::new(),
+            include_crds: false,
+            extra_args: Vec::new(),
+        };
+        renderer
+            .lint(&prepared, &request)
+            .await
+            .expect("lint succeeds");
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 1);
+        let call = &calls[0];
+        assert_eq!(call.args[0], "lint");
+        assert_eq!(call.args[1], prepared.path().display().to_string());
+        assert_eq!(call.args[2], "--with-subcharts");
+        assert_eq!(call.args[3], "--strict");
+        assert_eq!(call.args[4], "-f");
+        assert_eq!(call.args[5], absolute_values.display().to_string());
+        assert_eq!(call.args[6], "-f");
+        assert_eq!(
+            call.args[7],
+            prepared.path().join("relative.yaml").display().to_string()
+        );
+        assert_eq!(call.args[8], "-f");
+        assert_eq!(call.args[9], "missing-relative.yaml");
+        assert_eq!(call.args[10], "-f");
+        assert!(
+            Path::new(&call.args[11])
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+        );
+        assert!(call.env.is_empty());
+        assert_eq!(call.timeout, Some(Duration::from_secs(600)));
+
+        let wrapper = directory.path().join("wrapper");
+        chart(&wrapper, false, false);
+        let prepared = renderer.prepare_chart(&wrapper).await.expect("prepared");
+        runner.clear();
+        renderer
+            .lint(&prepared, &request)
+            .await
+            .expect("wrapper lint succeeds");
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].args.iter().any(|arg| arg == "--with-subcharts"));
+        assert!(!calls[0].args.iter().any(|arg| arg == "--strict"));
+    }
+
+    #[tokio::test]
+    async fn lint_splits_subchart_and_profile_checks_for_charts_with_dependencies() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let source = directory.path().join("source");
+        chart(&source, true, false);
+        std::fs::create_dir_all(source.join("charts")).expect("charts directory");
+        std::fs::write(source.join("charts/dep-1.0.0.tgz"), "placeholder").expect("tgz");
+        let runner = Arc::new(FakeCommandRunner::new());
+        let renderer = TemplateRenderer::new(runner.clone());
+        let prepared = renderer.prepare_chart(&source).await.expect("prepared");
+        runner.clear();
+        let request = TemplateRequest {
+            release_name: "demo".to_owned(),
+            namespace: "default".to_owned(),
+            include_crds: false,
+            ..TemplateRequest::default()
+        };
+        renderer
+            .lint(&prepared, &request)
+            .await
+            .expect("lint succeeds");
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            calls[0].args,
+            vec![
+                "lint".to_owned(),
+                prepared.path().display().to_string(),
+                "--with-subcharts".to_owned(),
+            ]
+        );
+        assert_eq!(
+            calls[1].args,
+            vec![
+                "lint".to_owned(),
+                prepared.path().display().to_string(),
+                "--strict".to_owned(),
+            ]
+        );
+
+        let wrapper = directory.path().join("wrapper");
+        chart(&wrapper, false, false);
+        std::fs::create_dir_all(wrapper.join("charts")).expect("charts directory");
+        let prepared = renderer.prepare_chart(&wrapper).await.expect("prepared");
+        runner.clear();
+        renderer
+            .lint(&prepared, &request)
+            .await
+            .expect("wrapper lint succeeds");
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 2);
+        assert!(calls[0].args.iter().any(|arg| arg == "--with-subcharts"));
+        assert_eq!(calls[1].args.len(), 2);
+        assert!(!calls[1].args.iter().any(|arg| arg == "--strict"));
+    }
+
+    #[tokio::test]
+    async fn render_forwards_values_profiles_api_versions_and_extra_args() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let source = directory.path().join("source");
+        chart(&source, true, false);
+        let absolute_values = directory.path().join("base.yaml");
+        std::fs::write(&absolute_values, "replicas: 2\n").expect("values");
+        let runner = Arc::new(FakeCommandRunner::new());
+        let renderer = TemplateRenderer::new(runner.clone());
+        let prepared = renderer.prepare_chart(&source).await.expect("prepared");
+        std::fs::write(prepared.path().join("overlay.yaml"), "replicas: 3\n")
+            .expect("relative values");
+        runner.clear();
+        runner.push_output_for("template", "apiVersion: v1\nkind: ConfigMap\n");
+
+        let request = TemplateRequest {
+            release_name: "demo".to_owned(),
+            namespace: "monitoring".to_owned(),
+            values_files: vec![
+                absolute_values.clone(),
+                Path::new("overlay.yaml").to_path_buf(),
+            ],
+            inline_values: Some(serde_json::json!({"extra": "value"})),
+            api_versions: vec![
+                "monitoring.coreos.com/v1".to_owned(),
+                "example.test/v1".to_owned(),
+            ],
+            include_crds: true,
+            extra_args: vec!["--skip-tests".to_owned(), "--debug".to_owned()],
+        };
+        let tool_output = renderer
+            .render(&prepared, &request)
+            .await
+            .expect("rendered");
+        assert_eq!(tool_output.raw_yaml, "apiVersion: v1\nkind: ConfigMap\n");
+
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 1);
+        let args = &calls[0].args;
+        let chart_path = prepared.path().display().to_string();
+        assert_eq!(args[0], "template");
+        assert_eq!(args[1], "demo");
+        assert_eq!(args[2], chart_path);
+        assert_eq!(args[3], "--namespace");
+        assert_eq!(args[4], "monitoring");
+        assert_eq!(args[5], "--include-crds");
+        assert_eq!(args[6], "-f");
+        assert_eq!(args[7], absolute_values.display().to_string());
+        assert_eq!(args[8], "-f");
+        assert_eq!(
+            args[9],
+            prepared.path().join("overlay.yaml").display().to_string()
+        );
+        assert_eq!(args[10], "-f");
+        assert!(
+            Path::new(&args[11])
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+        );
+        assert_eq!(args[12], "--api-versions");
+        assert_eq!(args[13], "monitoring.coreos.com/v1");
+        assert_eq!(args[14], "--api-versions");
+        assert_eq!(args[15], "example.test/v1");
+        assert_eq!(args[16], "--skip-tests");
+        assert_eq!(args[17], "--debug");
+        assert_eq!(args.len(), 18);
+        assert!(calls[0].env.is_empty());
+
+        runner.clear();
+        let minimal = TemplateRequest {
+            release_name: "demo".to_owned(),
+            namespace: "default".to_owned(),
+            include_crds: false,
+            ..TemplateRequest::default()
+        };
+        renderer
+            .render(&prepared, &minimal)
+            .await
+            .expect("minimal render");
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0].args,
+            vec![
+                "template".to_owned(),
+                "demo".to_owned(),
+                chart_path,
+                "--namespace".to_owned(),
+                "default".to_owned(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn prepares_without_home_uses_ambient_helm_environment() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let source = directory.path().join("source");
+        chart(&source, true, false);
+        let runner = Arc::new(FakeCommandRunner::new());
+        let renderer = TemplateRenderer::new(runner.clone());
+        let prepared = renderer.prepare_chart(&source).await.expect("prepared");
+        runner.clear();
+        let request = TemplateRequest {
+            release_name: "demo".to_owned(),
+            namespace: "default".to_owned(),
+            include_crds: true,
+            ..TemplateRequest::default()
+        };
+        renderer
+            .render(&prepared, &request)
+            .await
+            .expect("render with ambient environment");
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].env.is_empty());
+    }
+
+    #[test]
+    fn inline_values_are_written_as_pretty_json() {
+        let value = serde_json::json!({"enabled": true, "nested": {"count": 2}});
+        let file = write_inline_values(Some(&value))
+            .expect("inline values")
+            .expect("temp file");
+        assert!(file.path().is_file());
+        let contents = std::fs::read_to_string(file.path()).expect("inline contents");
+        assert_eq!(
+            contents,
+            serde_json::to_string_pretty(&value).expect("pretty json")
+        );
+        assert!(write_inline_values(None).expect("no inline").is_none());
+    }
+}

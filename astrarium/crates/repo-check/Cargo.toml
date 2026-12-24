@@ -1,0 +1,35 @@
+[package]
+name = "repo-check"
+description = "Offline validation for the home-lab Kubernetes GitOps repository"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+astrarium-render.workspace = true
+astrarium-suite.workspace = true
+astrarium-toolchain.workspace = true
+clap.workspace = true
+futures.workspace = true
+ignore.workspace = true
+miette.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+yaml_serde.workspace = true
+
+[dev-dependencies]
+assert_cmd.workspace = true
+astrarium-test-support.workspace = true
+predicates.workspace = true
+
+[lints]
+workspace = true

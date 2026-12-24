@@ -99,6 +99,7 @@ async fn run_real(spec: CommandSpec) -> Result<CommandOutput, CommandError> {
         return Err(CommandError::Failed {
             command: command_line,
             status: output.status,
+            stdout: tail_lines(&stdout, 40),
             stderr: tail_lines(&stderr, 40),
         });
     }

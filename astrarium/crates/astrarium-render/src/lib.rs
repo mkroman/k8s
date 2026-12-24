@@ -39,7 +39,10 @@ pub(crate) mod testing;
 
 pub use chart::{ChartDependency, ChartMetadata};
 pub use error::RenderError;
-pub use helm::{HelmHome, HelmRenderer, RetryPolicy};
+pub use helm::{
+    HelmHome, HelmRenderer, PreparedChart, RenderedManifests, RetryPolicy, TemplateRenderer,
+    TemplateRequest,
+};
 pub use kustomize::{
     KustomizeRenderer, WRAPPER_CHART_TEMPLATE, WrapperChart, wrapper_chart_name,
     write_wrapper_chart,

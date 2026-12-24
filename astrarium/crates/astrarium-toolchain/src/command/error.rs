@@ -34,6 +34,8 @@ pub enum CommandError {
         command: String,
         /// The exit status.
         status: ExitStatus,
+        /// A bounded stdout tail.
+        stdout: String,
         /// A bounded stderr tail.
         stderr: String,
     },
