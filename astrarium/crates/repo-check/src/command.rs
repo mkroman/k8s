@@ -273,14 +273,15 @@ fn append_output(message: &mut String, label: &str, output: &str) {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::future::Future;
     use std::io;
     use std::path::Path;
-
-    use astrarium_toolchain::command::CommandError;
-
+    use std::pin::Pin;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use astrarium_test_support::FakeCommandRunner;
+    use astrarium_toolchain::command::{CommandError, CommandOutput, CommandRunner, CommandSpec};
 
     use super::{
         KubeconformCache, is_missing_program, kubeconform_batches, kubeconform_failure,
@@ -491,5 +492,68 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names.len(), 10);
+    }
+
+    #[derive(Debug, Default)]
+    struct SerializationProbe {
+        active: AtomicUsize,
+        max_active: AtomicUsize,
+    }
+
+    impl CommandRunner for SerializationProbe {
+        fn run<'life0, 'async_trait>(
+            &'life0 self,
+            _spec: CommandSpec,
+        ) -> Pin<Box<dyn Future<Output = Result<CommandOutput, CommandError>> + Send + 'async_trait>>
+        where
+            'life0: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async move {
+                let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+                self.max_active.fetch_max(active, Ordering::SeqCst);
+                tokio::task::yield_now().await;
+                self.active.fetch_sub(1, Ordering::SeqCst);
+                Ok(CommandOutput {
+                    status: std::process::ExitStatus::default(),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn kubeconform_cache_serializes_concurrent_batches() {
+        let directory = tempfile::tempdir().expect("directory");
+        std::fs::write(directory.path().join("000.yaml"), "apiVersion: v1\n")
+            .expect("rendered file");
+        let mappings = BTreeMap::from([("000.yaml".to_owned(), "app demo".to_owned())]);
+        let cache = Arc::new(KubeconformCache::new("cache"));
+        let probe = Arc::new(SerializationProbe::default());
+        let mut first = Report::new();
+        let mut second = Report::new();
+        tokio::join!(
+            run_kubeconform_batches(
+                probe.as_ref(),
+                "helm",
+                directory.path(),
+                &mappings,
+                &cache,
+                &mut first,
+            ),
+            run_kubeconform_batches(
+                probe.as_ref(),
+                "helm",
+                directory.path(),
+                &mappings,
+                &cache,
+                &mut second,
+            ),
+        );
+        assert_eq!(probe.max_active.load(Ordering::SeqCst), 1);
+        assert_eq!(probe.active.load(Ordering::SeqCst), 0);
+        assert!(first.findings.is_empty(), "{first}");
+        assert!(second.findings.is_empty(), "{second}");
     }
 }

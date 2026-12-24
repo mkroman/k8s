@@ -183,7 +183,7 @@ fn policy_root_docs(argo_cd_sync_options: &[&str]) -> String {
             "metadata": {"name": "proj"},
             "spec": {
                 "sourceRepos": [repo],
-                "destinations": [{"namespace": "app-ns"}],
+                "destinations": [{"namespace": "app-ns", "name": "in-cluster"}],
                 "clusterResourceWhitelist": [],
                 "namespaceResourceBlacklist": []
             }
@@ -194,7 +194,7 @@ fn policy_root_docs(argo_cd_sync_options: &[&str]) -> String {
             "metadata": {"name": "demo"},
             "spec": {
                 "project": "proj",
-                "destination": {"namespace": "app-ns"},
+                "destination": {"namespace": "app-ns", "name": "in-cluster"},
                 "source": {"repoURL": repo, "path": "demo"}
             }
         }),
@@ -204,7 +204,7 @@ fn policy_root_docs(argo_cd_sync_options: &[&str]) -> String {
             "metadata": {"name": "argo-cd"},
             "spec": {
                 "project": "proj",
-                "destination": {"namespace": "app-ns"},
+                "destination": {"namespace": "app-ns", "name": "in-cluster"},
                 "source": {"repoURL": repo, "path": "argo-cd/overlays/production"},
                 "syncPolicy": {
                     "automated": {"prune": false, "selfHeal": true},
@@ -228,7 +228,7 @@ fn policy_argo_docs(root_sync_options: &[&str]) -> String {
             "metadata": {"name": "production"},
             "spec": {
                 "sourceRepos": ["*"],
-                "destinations": [{"namespace": "*"}],
+                "destinations": [{"namespace": "*", "name": "in-cluster"}],
                 "clusterResourceWhitelist": [{"group": "*", "kind": "*"}]
             }
         }),
@@ -238,7 +238,7 @@ fn policy_argo_docs(root_sync_options: &[&str]) -> String {
             "metadata": {"name": "apps"},
             "spec": {
                 "project": "production",
-                "destination": {"namespace": "app-ns"},
+                "destination": {"namespace": "app-ns", "name": "in-cluster"},
                 "source": {"repoURL": repo, "path": "apps"},
                 "syncPolicy": {
                     "automated": {},

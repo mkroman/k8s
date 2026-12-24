@@ -31,6 +31,17 @@ fn namespace(name: &str) -> Value {
 }
 
 fn project(name: &str, spec: &Value) -> Value {
+    let mut spec = spec.clone();
+    if let Some(destinations) = spec.get_mut("destinations").and_then(Value::as_array_mut) {
+        for destination in destinations {
+            if let Some(object) = destination.as_object_mut()
+                && !object.contains_key("server")
+                && !object.contains_key("name")
+            {
+                object.insert("name".to_owned(), json!("in-cluster"));
+            }
+        }
+    }
     json!({
         "apiVersion": "argoproj.io/v1alpha1",
         "kind": "AppProject",
@@ -48,7 +59,7 @@ fn application(
 ) -> Value {
     let mut spec = json!({
         "project": project_name,
-        "destination": {"namespace": namespace_name},
+        "destination": {"namespace": namespace_name, "name": "in-cluster"},
         "source": {"repoURL": repo, "path": name}
     });
     if let Some(sync_policy) = sync_policy {
@@ -884,6 +895,43 @@ async fn catalog_and_e2e_errors_are_surfaced_by_the_policy_stage() {
         report.findings.iter().any(|finding| {
             finding.message.contains("[e2e-metadata]")
                 && finding.path.as_deref() == Some(Path::new("demo/tests/e2e.yaml"))
+        }),
+        "{report}"
+    );
+}
+
+#[tokio::test]
+async fn malformed_project_matcher_fields_are_reported_and_fail_closed() {
+    let mut fixture = Fixture::baseline();
+    fixture.root_apps[1] = project(
+        "proj",
+        &json!({
+            "sourceRepos": [REPO],
+            "destinations": [{"namespace": "app-ns"}],
+            "clusterResourceWhitelist": "apps",
+            "namespaceResourceWhitelist": [
+                {"group": "", "kind": "ConfigMap"},
+                "not-an-object"
+            ]
+        }),
+    );
+    let report = fixture.run().await;
+    assert_eq!(
+        report
+            .findings
+            .iter()
+            .filter(|finding| {
+                finding.message.contains("[project-config]")
+                    && finding.subject.as_deref() == Some("project proj")
+            })
+            .count(),
+        2,
+        "{report}"
+    );
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.message.contains("[project-resource]")
+                && finding.message.contains("namespaceResourceWhitelist")
         }),
         "{report}"
     );

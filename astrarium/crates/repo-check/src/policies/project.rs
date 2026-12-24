@@ -7,13 +7,15 @@
 //! rendered `apps` chart, including list generators of rendered
 //! `ApplicationSet` templates expanded using their element values.
 //!
-//! Matchers follow Argo CD's app-project contract: patterns use Go
-//! `filepath.Match`-style globbing (no `/` crossing), a leading `!` negates a
-//! pattern, Git source URLs are normalized (scheme/host case, trailing `/` and
-//! `.git`), namespaced resource lists match only group/kind (the optional
-//! `name` field is ignored), and cluster resource whitelists must be present
-//! and non-empty. Destination matching covers namespace plus cluster
-//! server/name fields with the same pattern semantics.
+//! Matchers follow Argo CD's app-project contract: resource lists use Go
+//! `filepath.Match` semantics without leading-`!` negation, sourceRepos and
+//! destinations use Argo glob matching with leading `!` denial patterns,
+//! sourceRepos normalizes Git URLs like `git.NormalizeGitURL`, and destinations
+//! mirror Argo `isDestinationMatched` (always-compared namespace, server-or-
+//! name cluster match, deny-entry veto across entries). Namespaced resource
+//! lists match only group/kind (the optional `name` field is ignored), and
+//! cluster resource whitelists must be present and non-empty. Malformed matcher
+//! fields are reported and fail closed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,14 +46,14 @@ pub(crate) struct ResourceMatcher {
 
 impl ResourceMatcher {
     fn matches(&self, scope: ResourceScope, group: &str, kind: &str, name: &str) -> bool {
-        let group_matches = glob_pattern_matches(&self.group, group);
-        let kind_matches = glob_pattern_matches(&self.kind, kind);
+        let group_matches = glob_filepath_matches(&self.group, group);
+        let kind_matches = glob_filepath_matches(&self.kind, kind);
         let name_matches = match scope {
             ResourceScope::Namespaced => true,
             ResourceScope::Cluster => self
                 .name
                 .as_deref()
-                .is_none_or(|pattern| glob_pattern_matches(pattern, name)),
+                .is_none_or(|pattern| glob_filepath_matches(pattern, name)),
         };
         group_matches && kind_matches && name_matches
     }
@@ -121,40 +123,107 @@ pub(crate) struct Project {
     cluster_blacklist: Option<Vec<ResourceMatcher>>,
     namespace_whitelist: Option<Vec<ResourceMatcher>>,
     namespace_blacklist: Option<Vec<ResourceMatcher>>,
+    malformed_matchers: Vec<(&'static str, &'static str)>,
+}
+
+const fn resource_matcher_fields(scope: ResourceScope) -> (&'static str, &'static str) {
+    match scope {
+        ResourceScope::Cluster => ("clusterResourceWhitelist", "clusterResourceBlacklist"),
+        ResourceScope::Namespaced => ("namespaceResourceWhitelist", "namespaceResourceBlacklist"),
+    }
 }
 
 impl Project {
     pub(crate) fn allows_destination(&self, destination: &Destination) -> bool {
-        self.destinations
-            .iter()
-            .any(|allowed| destination_matches(allowed, destination))
+        let requested_name = destination.name.as_deref().unwrap_or_default();
+        let requested_server = destination.server.as_deref().unwrap_or_default();
+        let requested_namespace = destination.namespace.as_deref().unwrap_or_default();
+        let mut any_matched = false;
+        for item in &self.destinations {
+            let item_name = item.name.as_deref().unwrap_or_default();
+            let item_server = item.server.as_deref().unwrap_or_default();
+            let item_namespace = item.namespace.as_deref().unwrap_or_default();
+            let name_matched =
+                !requested_name.is_empty() && glob_match_argo(item_name, requested_name, true, &[]);
+            let server_matched = !requested_server.is_empty()
+                && glob_match_argo(item_server, requested_server, true, &[]);
+            let namespace_matched = glob_match_argo(item_namespace, requested_namespace, true, &[]);
+            let matched = (server_matched || name_matched) && namespace_matched;
+            if matched {
+                any_matched = true;
+            } else if (!name_matched && is_deny_pattern(item_name))
+                || ((!server_matched && is_deny_pattern(item_server)) && namespace_matched)
+                || (!namespace_matched && is_deny_pattern(item_namespace) && server_matched)
+            {
+                return false;
+            }
+        }
+        any_matched
     }
 
     pub(crate) fn allows_repo(&self, repo_url: &str) -> bool {
-        if self.source_repos.is_empty() {
-            return false;
-        }
-        let target = normalize_git_url(repo_url);
-        let mut has_positive = false;
-        let mut matched_positive = false;
+        let normalized_source = normalize_git_url(repo_url);
+        let mut any_matched = false;
         for pattern in &self.source_repos {
-            let (negated, raw_pattern) = split_negation(pattern);
-            if !negated {
-                has_positive = true;
-            }
-            let normalized_pattern = if raw_pattern == "*" {
-                "*".to_owned()
-            } else {
-                normalize_git_url(raw_pattern)
-            };
-            if glob_pattern_matches(&normalized_pattern, &target) {
-                if negated {
-                    return false;
-                }
-                matched_positive = true;
+            let normalized = pattern.strip_prefix('!').map_or_else(
+                || normalize_git_url(pattern),
+                |rest| format!("!{}", normalize_git_url(rest)),
+            );
+            let matched = glob_match_argo(&normalized, &normalized_source, true, &['/']);
+            if matched {
+                any_matched = true;
+            } else if is_deny_pattern(&normalized) {
+                return false;
             }
         }
-        if has_positive { matched_positive } else { true }
+        any_matched
+    }
+
+    fn malformed_for(&self, scope: ResourceScope) -> Option<&'static str> {
+        let (whitelist_field, blacklist_field) = resource_matcher_fields(scope);
+        self.malformed_matchers
+            .iter()
+            .find(|(field, _reason)| *field == whitelist_field || *field == blacklist_field)
+            .map(|(field, _reason)| *field)
+    }
+
+    fn resource_decision(
+        &self,
+        scope: ResourceScope,
+        group: &str,
+        kind: &str,
+        name: &str,
+    ) -> Result<(), &'static str> {
+        if let Some(field) = self.malformed_for(scope) {
+            return Err(field);
+        }
+        let (whitelist_field, blacklist_field) = resource_matcher_fields(scope);
+        let (whitelist, blacklist) = match scope {
+            ResourceScope::Cluster => (&self.cluster_whitelist, &self.cluster_blacklist),
+            ResourceScope::Namespaced => (&self.namespace_whitelist, &self.namespace_blacklist),
+        };
+        let whitelisted = match (scope, whitelist) {
+            (ResourceScope::Namespaced, None) => true,
+            (_, Some(entries)) => {
+                !entries.is_empty()
+                    && entries
+                        .iter()
+                        .any(|entry| entry.matches(scope, group, kind, name))
+            }
+            (ResourceScope::Cluster, None) => false,
+        };
+        if !whitelisted {
+            return Err(whitelist_field);
+        }
+        let blacklisted = blacklist.as_ref().is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|entry| entry.matches(scope, group, kind, name))
+        });
+        if blacklisted {
+            return Err(blacklist_field);
+        }
+        Ok(())
     }
 
     pub(crate) fn allows_resource(
@@ -164,55 +233,27 @@ impl Project {
         kind: &str,
         name: &str,
     ) -> bool {
-        let (whitelist, blacklist) = match scope {
-            ResourceScope::Cluster => (&self.cluster_whitelist, &self.cluster_blacklist),
-            ResourceScope::Namespaced => (&self.namespace_whitelist, &self.namespace_blacklist),
-        };
-        let whitelisted = match (scope, whitelist) {
-            (ResourceScope::Cluster, Some(entries)) => {
-                !entries.is_empty()
-                    && entries
-                        .iter()
-                        .any(|entry| entry.matches(scope, group, kind, name))
-            }
-            (ResourceScope::Cluster, None) => false,
-            (ResourceScope::Namespaced, Some(entries)) => {
-                !entries.is_empty()
-                    && entries
-                        .iter()
-                        .any(|entry| entry.matches(scope, group, kind, name))
-            }
-            (ResourceScope::Namespaced, None) => true,
-        };
-        let blacklisted = blacklist.as_ref().is_some_and(|entries| {
-            entries
-                .iter()
-                .any(|entry| entry.matches(scope, group, kind, name))
-        });
-        whitelisted && !blacklisted
+        self.resource_decision(scope, group, kind, name).is_ok()
     }
 
-    const fn rules_name(&self, scope: ResourceScope) -> &'static str {
-        match scope {
-            ResourceScope::Cluster => {
-                if self.cluster_whitelist.is_some() {
-                    "clusterResourceWhitelist"
-                } else if self.cluster_blacklist.is_some() {
-                    "clusterResourceBlacklist"
-                } else {
-                    "cluster resource rules"
-                }
-            }
-            ResourceScope::Namespaced => {
-                if self.namespace_whitelist.is_some() {
-                    "namespaceResourceWhitelist"
-                } else if self.namespace_blacklist.is_some() {
-                    "namespaceResourceBlacklist"
-                } else {
-                    "namespace resource rules"
-                }
-            }
+    fn denial_reason(
+        &self,
+        scope: ResourceScope,
+        group: &str,
+        kind: &str,
+        name: &str,
+    ) -> &'static str {
+        match self.resource_decision(scope, group, kind, name) {
+            Ok(()) => match scope {
+                ResourceScope::Cluster => "cluster resource rules",
+                ResourceScope::Namespaced => "namespace resource rules",
+            },
+            Err(field) => field,
         }
+    }
+
+    pub(crate) fn malformed_matchers(&self) -> &[(&'static str, &'static str)] {
+        &self.malformed_matchers
     }
 }
 
@@ -286,42 +327,89 @@ fn parse_project(doc: &Value) -> Option<Project> {
         .map_or_else(Vec::new, |entries| {
             entries.iter().filter_map(parse_destination).collect()
         });
+    let mut malformed_matchers = Vec::new();
+    let cluster_whitelist =
+        parse_matcher_field(spec, "clusterResourceWhitelist", &mut malformed_matchers);
+    let cluster_blacklist =
+        parse_matcher_field(spec, "clusterResourceBlacklist", &mut malformed_matchers);
+    let namespace_whitelist =
+        parse_matcher_field(spec, "namespaceResourceWhitelist", &mut malformed_matchers);
+    let namespace_blacklist =
+        parse_matcher_field(spec, "namespaceResourceBlacklist", &mut malformed_matchers);
     Some(Project {
         name,
         source_repos,
         destinations,
-        cluster_whitelist: parse_matchers(spec, "clusterResourceWhitelist"),
-        cluster_blacklist: parse_matchers(spec, "clusterResourceBlacklist"),
-        namespace_whitelist: parse_matchers(spec, "namespaceResourceWhitelist"),
-        namespace_blacklist: parse_matchers(spec, "namespaceResourceBlacklist"),
+        cluster_whitelist,
+        cluster_blacklist,
+        namespace_whitelist,
+        namespace_blacklist,
+        malformed_matchers,
     })
 }
 
-fn parse_matchers(spec: Option<&Map<String, Value>>, field: &str) -> Option<Vec<ResourceMatcher>> {
-    let value = spec?.get(field)?;
-    if value.is_null() {
-        return None;
+fn parse_matcher_field(
+    spec: Option<&Map<String, Value>>,
+    field: &'static str,
+    malformed: &mut Vec<(&'static str, &'static str)>,
+) -> Option<Vec<ResourceMatcher>> {
+    match parse_matchers(spec, field) {
+        Ok(matchers) => matchers,
+        Err(reason) => {
+            malformed.push((field, reason));
+            None
+        }
     }
-    let entries = value.as_array()?;
-    Some(
-        entries
-            .iter()
-            .filter_map(Value::as_object)
-            .map(|entry| ResourceMatcher {
-                group: entry
-                    .get("group")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                kind: entry
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                name: entry.get("name").and_then(Value::as_str).map(str::to_owned),
-            })
-            .collect(),
-    )
+}
+
+fn parse_matchers(
+    spec: Option<&Map<String, Value>>,
+    field: &str,
+) -> Result<Option<Vec<ResourceMatcher>>, &'static str> {
+    let Some(spec) = spec else {
+        return Ok(None);
+    };
+    let Some(value) = spec.get(field) else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let Some(entries) = value.as_array() else {
+        return Err("must be an array of resource matcher objects or null");
+    };
+    let mut matchers = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let Some(entry) = entry.as_object() else {
+            return Err("entries must be resource matcher objects");
+        };
+        matchers.push(ResourceMatcher {
+            group: matcher_string(entry, "group")?,
+            kind: matcher_string(entry, "kind")?,
+            name: matcher_optional_string(entry, "name")?,
+        });
+    }
+    Ok(Some(matchers))
+}
+
+fn matcher_string(entry: &Map<String, Value>, field: &str) -> Result<String, &'static str> {
+    match entry.get(field) {
+        None | Some(Value::Null) => Ok(String::new()),
+        Some(Value::String(value)) => Ok(value.clone()),
+        Some(_) => Err("matcher group/kind fields must be strings"),
+    }
+}
+
+fn matcher_optional_string(
+    entry: &Map<String, Value>,
+    field: &str,
+) -> Result<Option<String>, &'static str> {
+    match entry.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) if value.is_empty() => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value.clone())),
+        Some(_) => Err("matcher name field must be a string"),
+    }
 }
 
 /// Extracts direct Applications and expands rendered `ApplicationSet` list
@@ -635,12 +723,6 @@ fn parse_application(doc: &Value, origin: ApplicationOrigin) -> Option<Applicati
     })
 }
 
-fn split_negation(pattern: &str) -> (bool, &str) {
-    pattern
-        .strip_prefix('!')
-        .map_or((false, pattern), |rest| (true, rest))
-}
-
 fn concrete_namespace(namespace: &str) -> bool {
     !namespace.is_empty()
         && namespace != "*"
@@ -650,200 +732,171 @@ fn concrete_namespace(namespace: &str) -> bool {
             .any(|character| matches!(character, '*' | '?' | '[' | ']' | '\\'))
 }
 
-fn destination_matches(allowed: &Destination, requested: &Destination) -> bool {
-    if let Some(namespace) = requested.namespace.as_deref() {
-        let Some(pattern) = allowed.namespace.as_deref() else {
-            return false;
-        };
-        if !glob_pattern_matches(pattern, namespace) {
-            return false;
-        }
-    }
-    if let Some(server) = requested.server.as_deref() {
-        let Some(pattern) = allowed.server.as_deref() else {
-            return false;
-        };
-        if !glob_pattern_matches(pattern, server) {
-            return false;
-        }
-    }
-    if let Some(name) = requested.name.as_deref() {
-        let Some(pattern) = allowed.name.as_deref() else {
-            return false;
-        };
-        if !glob_pattern_matches(pattern, name) {
-            return false;
-        }
-    }
-    true
+fn is_deny_pattern(pattern: &str) -> bool {
+    pattern.starts_with('!')
 }
 
 fn normalize_git_url(raw: &str) -> String {
     let trimmed = raw.trim();
-    if trimmed == "*" {
-        return "*".to_owned();
+    if trimmed.is_empty() {
+        return String::new();
     }
-    if let Some((scheme, rest)) = trimmed.split_once("://") {
-        let scheme = scheme.to_ascii_lowercase();
-        let (authority, path) = rest
-            .split_once('/')
-            .map_or((rest, None), |(authority, path)| (authority, Some(path)));
-        let authority = normalize_authority(authority);
-        let path = path.map_or_else(String::new, trim_git_path);
-        if path.is_empty() {
-            format!("{scheme}://{authority}")
-        } else {
-            format!("{scheme}://{authority}/{path}")
+    let mut repo = trimmed.to_lowercase();
+    if is_ssh_url(&repo) && !repo.starts_with("ssh://") {
+        if let Some(index) = repo.find(':') {
+            repo.replace_range(index..=index, "/");
         }
-    } else if let Some((authority, path)) = split_scp_like(trimmed) {
-        let authority = normalize_authority(authority);
-        let path = trim_git_path(path);
-        if path.is_empty() {
-            format!("ssh://{authority}")
-        } else {
-            format!("ssh://{authority}/{path}")
-        }
-    } else {
-        trim_git_path(trimmed)
+        repo = format!("ssh://{repo}");
     }
+    if let Some(stripped) = repo.strip_suffix(".git") {
+        repo = stripped.to_owned();
+    }
+    repo.strip_prefix("ssh://").unwrap_or(&repo).to_owned()
 }
 
-fn normalize_authority(authority: &str) -> String {
-    authority.rsplit_once('@').map_or_else(
-        || authority.to_ascii_lowercase(),
-        |(userinfo, host)| format!("{userinfo}@{}", host.to_ascii_lowercase()),
-    )
-}
-
-fn split_scp_like(raw: &str) -> Option<(&str, &str)> {
-    if raw.contains("://") {
-        return None;
-    }
-    let colon = raw.find(':')?;
-    let (authority, rest) = raw.split_at(colon);
-    let path = &rest[1..];
-    if authority.is_empty() || authority.contains('/') || path.starts_with('/') {
-        return None;
-    }
-    Some((authority, path))
-}
-
-fn trim_git_path(path: &str) -> String {
-    let mut value = path.to_owned();
-    while value.ends_with('/') {
-        value.pop();
-    }
-    if value.to_ascii_lowercase().ends_with(".git") {
-        value.truncate(value.len() - 4);
-        while value.ends_with('/') {
-            value.pop();
-        }
-    }
-    value
-}
-
-fn glob_pattern_matches(pattern: &str, text: &str) -> bool {
-    glob_match_pattern(pattern, text).unwrap_or(false)
-}
-
-fn glob_match_pattern(pattern: &str, text: &str) -> Option<bool> {
-    let (negated, raw_pattern) = split_negation(pattern);
-    let matched = if raw_pattern == "*" {
-        true
-    } else {
-        glob_match_raw(raw_pattern, text)?
+fn is_ssh_url(repo: &str) -> bool {
+    let candidate = repo.strip_prefix("ssh://").unwrap_or(repo);
+    let Some((user, host)) = candidate.rsplit_once('@') else {
+        return false;
     };
-    Some(if negated { !matched } else { matched })
+    !host.is_empty() && !user.contains('/') && !user.contains(':')
 }
 
-fn glob_match_raw(pattern: &str, text: &str) -> Option<bool> {
+fn glob_filepath_matches(pattern: &str, text: &str) -> bool {
+    glob_match_raw(pattern, text, &['/'], false).unwrap_or(false)
+}
+
+fn glob_match_argo(pattern: &str, text: &str, allow_negation: bool, separators: &[char]) -> bool {
+    if allow_negation && is_deny_pattern(pattern) {
+        return glob_match_raw(&pattern[1..], text, separators, true)
+            .is_none_or(|matched| !matched);
+    }
+    if pattern == "*" {
+        return true;
+    }
+    glob_match_raw(pattern, text, separators, true).unwrap_or(false)
+}
+
+fn glob_match_raw(
+    pattern: &str,
+    text: &str,
+    separators: &[char],
+    bang_class_negation: bool,
+) -> Option<bool> {
     let pattern: Vec<char> = pattern.chars().collect();
     let text: Vec<char> = text.chars().collect();
-    let mut memo = BTreeMap::new();
-    glob_match_at(&pattern, &text, 0, 0, &mut memo)
+    GlobMatcher {
+        pattern: &pattern,
+        text: &text,
+        separators,
+        bang_class_negation,
+        memo: BTreeMap::new(),
+    }
+    .matches()
 }
 
-fn glob_match_at(
-    pattern: &[char],
-    text: &[char],
-    pattern_index: usize,
-    text_index: usize,
-    memo: &mut BTreeMap<(usize, usize), Option<bool>>,
-) -> Option<bool> {
-    if let Some(cached) = memo.get(&(pattern_index, text_index)) {
-        return *cached;
+#[derive(Debug)]
+struct GlobMatcher<'a> {
+    pattern: &'a [char],
+    text: &'a [char],
+    separators: &'a [char],
+    bang_class_negation: bool,
+    memo: BTreeMap<(usize, usize), Option<bool>>,
+}
+
+impl GlobMatcher<'_> {
+    fn matches(mut self) -> Option<bool> {
+        self.match_at(0, 0)
     }
-    let result = if pattern_index == pattern.len() {
-        Some(text_index == text.len())
-    } else {
-        match pattern[pattern_index] {
-            '*' => {
-                let mut next_pattern_index = pattern_index + 1;
-                while pattern.get(next_pattern_index) == Some(&'*') {
-                    next_pattern_index += 1;
-                }
-                let mut matched = Some(false);
-                let mut next_text_index = text_index;
-                loop {
-                    if glob_match_at(pattern, text, next_pattern_index, next_text_index, memo)? {
-                        matched = Some(true);
-                        break;
+
+    fn match_star(&mut self, pattern_index: usize, text_index: usize) -> Option<bool> {
+        let mut next_pattern_index = pattern_index + 1;
+        while self.pattern.get(next_pattern_index) == Some(&'*') {
+            next_pattern_index += 1;
+        }
+        let mut next_text_index = text_index;
+        loop {
+            if self.match_at(next_pattern_index, next_text_index)? {
+                return Some(true);
+            }
+            if next_text_index >= self.text.len()
+                || self.separators.contains(&self.text[next_text_index])
+            {
+                return Some(false);
+            }
+            next_text_index += 1;
+        }
+    }
+
+    fn match_at(&mut self, pattern_index: usize, text_index: usize) -> Option<bool> {
+        if let Some(cached) = self.memo.get(&(pattern_index, text_index)) {
+            return *cached;
+        }
+        let result = if pattern_index == self.pattern.len() {
+            Some(text_index == self.text.len())
+        } else {
+            match self.pattern[pattern_index] {
+                '*' => self.match_star(pattern_index, text_index),
+                '?' => {
+                    if text_index < self.text.len()
+                        && !self.separators.contains(&self.text[text_index])
+                    {
+                        self.match_at(pattern_index + 1, text_index + 1)
+                    } else {
+                        Some(false)
                     }
-                    if next_text_index >= text.len() || text[next_text_index] == '/' {
-                        break;
+                }
+                '\\' => {
+                    let literal = *self.pattern.get(pattern_index + 1)?;
+                    if text_index < self.text.len() && self.text[text_index] == literal {
+                        self.match_at(pattern_index + 2, text_index + 1)
+                    } else {
+                        Some(false)
                     }
-                    next_text_index += 1;
                 }
-                matched
-            }
-            '?' => {
-                if text_index < text.len() && text[text_index] != '/' {
-                    glob_match_at(pattern, text, pattern_index + 1, text_index + 1, memo)
-                } else {
-                    Some(false)
+                '[' => {
+                    if text_index >= self.text.len()
+                        || self.separators.contains(&self.text[text_index])
+                    {
+                        Some(false)
+                    } else {
+                        let (class_matches, next_pattern_index) = parse_character_class(
+                            self.pattern,
+                            pattern_index,
+                            self.text[text_index],
+                            self.bang_class_negation,
+                        )?;
+                        if class_matches {
+                            self.match_at(next_pattern_index, text_index + 1)
+                        } else {
+                            Some(false)
+                        }
+                    }
                 }
-            }
-            '\\' => {
-                let literal = *pattern.get(pattern_index + 1)?;
-                if text_index < text.len() && text[text_index] == literal {
-                    glob_match_at(pattern, text, pattern_index + 2, text_index + 1, memo)
-                } else {
-                    Some(false)
-                }
-            }
-            '[' => {
-                if text_index >= text.len() || text[text_index] == '/' {
-                    Some(false)
-                } else {
-                    let (class_matches, next_pattern_index) =
-                        parse_character_class(pattern, pattern_index, text[text_index])?;
-                    if class_matches {
-                        glob_match_at(pattern, text, next_pattern_index, text_index + 1, memo)
+                literal => {
+                    if text_index < self.text.len() && self.text[text_index] == literal {
+                        self.match_at(pattern_index + 1, text_index + 1)
                     } else {
                         Some(false)
                     }
                 }
             }
-            literal => {
-                if text_index < text.len() && text[text_index] == literal {
-                    glob_match_at(pattern, text, pattern_index + 1, text_index + 1, memo)
-                } else {
-                    Some(false)
-                }
-            }
-        }
-    };
-    memo.insert((pattern_index, text_index), result);
-    result
+        };
+        self.memo.insert((pattern_index, text_index), result);
+        result
+    }
 }
 
-fn parse_character_class(pattern: &[char], start: usize, character: char) -> Option<(bool, usize)> {
+fn parse_character_class(
+    pattern: &[char],
+    start: usize,
+    character: char,
+    bang_class_negation: bool,
+) -> Option<(bool, usize)> {
     let mut index = start + 1;
     let mut negated = false;
-    if pattern
-        .get(index)
-        .is_some_and(|current| matches!(current, '^' | '!'))
-    {
+    let negated_prefix = pattern.get(index).copied();
+    if negated_prefix == Some('^') || (bang_class_negation && negated_prefix == Some('!')) {
         negated = true;
         index += 1;
     }
@@ -1163,7 +1216,7 @@ fn evaluate_resource_against_project(
             format!(
                 "{context} {api_version} {location} is not allowed by AppProject/{} ({})",
                 project.name,
-                project.rules_name(resource_scope)
+                project.denial_reason(resource_scope, group, kind, name)
             ),
         ));
     }
@@ -1300,11 +1353,25 @@ mod tests {
         evaluate_project_admission, evaluate_root_admission, evaluate_root_and_sync_policies,
         extract_applications, find_direct_application, parse_projects,
     };
-    use crate::policies::scope::ScopeResolver;
+    use crate::policies::scope::{ResourceScope, ScopeResolver};
     use crate::render::Profile;
     use crate::report::Finding;
 
     fn project(name: &str, spec: &serde_json::Value) -> serde_json::Value {
+        let mut spec = spec.clone();
+        if let Some(destinations) = spec
+            .get_mut("destinations")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for destination in destinations {
+                if let Some(object) = destination.as_object_mut()
+                    && !object.contains_key("server")
+                    && !object.contains_key("name")
+                {
+                    object.insert("name".to_owned(), json!("in-cluster"));
+                }
+            }
+        }
         json!({
             "apiVersion": "argoproj.io/v1alpha1",
             "kind": "AppProject",
@@ -1320,7 +1387,7 @@ mod tests {
             "metadata": {"name": name, "namespace": "argocd"},
             "spec": {
                 "project": project,
-                "destination": {"namespace": namespace},
+                "destination": {"namespace": namespace, "name": "in-cluster"},
                 "source": {"repoURL": repo, "path": name}
             }
         })
@@ -1329,6 +1396,7 @@ mod tests {
     fn destination(namespace: &str) -> Destination {
         Destination {
             namespace: Some(namespace.to_owned()),
+            name: Some("in-cluster".to_owned()),
             ..Destination::default()
         }
     }
@@ -1671,6 +1739,11 @@ mod tests {
                 {"group": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "demo"}
             ]
         })));
+        assert!(cluster_resource_allowed(&json!({
+            "clusterResourceWhitelist": [
+                {"group": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": ""}
+            ]
+        })));
         assert!(!cluster_resource_allowed(&json!({
             "clusterResourceWhitelist": [
                 {"group": "rbac.authorization.k8s.io", "kind": "ClusterRole"}
@@ -1725,15 +1798,17 @@ mod tests {
     }
 
     #[test]
-    fn matches_globs_character_classes_and_negated_fields() {
+    fn matches_globs_character_classes_and_negated_source_repos() {
         let projects = parse_projects(&[project(
             "proj",
             &json!({
                 "sourceRepos": ["*", "!https://github.com/mkroman/private.git"],
-                "destinations": [{"namespace": "team-*", "server": "https://*.example.test"}],
+                "destinations": [
+                    {"namespace": "team-*", "server": "https://*.example.test", "name": "in-cluster"}
+                ],
                 "namespaceResourceWhitelist": [
                     {"group": "apps", "kind": "Deploy*"},
-                    {"group": "!kustomize.config.k8s.io", "kind": "Config?ap"}
+                    {"group": "", "kind": "Config?ap"}
                 ]
             }),
         )]);
@@ -1788,7 +1863,7 @@ mod tests {
         let projects = parse_projects(&[project(
             "proj",
             &json!({
-                "sourceRepos": ["HTTPS://GitHub.COM/mkroman/k8s.git/"],
+                "sourceRepos": ["HTTPS://GitHub.COM/MKROMAN/K8S.git"],
                 "destinations": [{"namespace": "app-ns"}]
             }),
         )]);
@@ -1796,6 +1871,34 @@ mod tests {
         let (checks, findings) = evaluate_admission_docs(&projects, &demo, &[]);
         assert_eq!(checks, 1);
         assert!(findings.is_empty(), "{findings:?}");
+
+        let projects = parse_projects(&[project(
+            "proj",
+            &json!({
+                "sourceRepos": ["git@github.com:mkroman/k8s.git"],
+                "destinations": [{"namespace": "app-ns"}]
+            }),
+        )]);
+        let ssh = app("ssh", "proj", "app-ns", "ssh://Git@GitHub.com/MkRoman/K8S");
+        let (_, findings) = evaluate_admission_docs(&projects, &ssh, &[]);
+        assert!(findings.is_empty(), "{findings:?}");
+
+        let projects = parse_projects(&[project(
+            "proj",
+            &json!({
+                "sourceRepos": ["https://github.com/mkroman/k8s/"],
+                "destinations": [{"namespace": "app-ns"}]
+            }),
+        )]);
+        let trailing = app(
+            "trailing",
+            "proj",
+            "app-ns",
+            "https://github.com/mkroman/k8s",
+        );
+        let (_, findings) = evaluate_admission_docs(&projects, &trailing, &[]);
+        assert_eq!(findings.len(), 1, "Argo preserves trailing slashes");
+
         let projects = parse_projects(&[project(
             "proj",
             &json!({
@@ -1811,6 +1914,30 @@ mod tests {
         );
         let (_, findings) = evaluate_admission_docs(&projects, &nested, &[]);
         assert_eq!(findings.len(), 1, "glob must not cross '/'");
+    }
+
+    #[test]
+    fn normalizes_git_urls_like_argo() {
+        assert_eq!(
+            super::normalize_git_url(" HTTPS://GitHub.COM/MkRoman/K8S.git "),
+            "https://github.com/mkroman/k8s"
+        );
+        assert_eq!(
+            super::normalize_git_url("git@GitHub.com:MkRoman/K8S.git"),
+            "git@github.com/mkroman/k8s"
+        );
+        assert_eq!(
+            super::normalize_git_url("ssh://Git@GitHub.com/MkRoman/K8S.git"),
+            "git@github.com/mkroman/k8s"
+        );
+        assert_eq!(
+            super::normalize_git_url("git@github.com:mkroman/k8s"),
+            "git@github.com/mkroman/k8s"
+        );
+        assert_eq!(
+            super::normalize_git_url("https://github.com/mkroman/k8s/"),
+            "https://github.com/mkroman/k8s/"
+        );
     }
 
     #[test]
@@ -1885,12 +2012,178 @@ mod tests {
     }
 
     #[test]
+    fn destination_matching_follows_argo_cluster_rules() {
+        let projects = parse_projects(&[project(
+            "proj",
+            &json!({
+                "sourceRepos": ["*"],
+                "destinations": [
+                    {
+                        "namespace": "app-ns",
+                        "server": "https://good.example.test",
+                        "name": "cluster-good"
+                    }
+                ]
+            }),
+        )]);
+        let project_entry = &projects["proj"];
+        let make_destination =
+            |namespace: Option<&str>, server: Option<&str>, name: Option<&str>| Destination {
+                namespace: namespace.map(str::to_owned),
+                server: server.map(str::to_owned),
+                name: name.map(str::to_owned),
+            };
+        assert!(project_entry.allows_destination(&make_destination(
+            Some("app-ns"),
+            Some("https://good.example.test"),
+            Some("other-name")
+        )));
+        assert!(project_entry.allows_destination(&make_destination(
+            Some("app-ns"),
+            Some("https://other.example.test"),
+            Some("cluster-good")
+        )));
+        assert!(!project_entry.allows_destination(&make_destination(
+            Some("app-ns"),
+            Some("https://other.example.test"),
+            Some("other-name")
+        )));
+        assert!(!project_entry.allows_destination(&make_destination(
+            None,
+            Some("https://good.example.test"),
+            None
+        )));
+        assert!(!project_entry.allows_destination(&make_destination(
+            None,
+            None,
+            Some("cluster-good")
+        )));
+
+        let wildcard_namespace = parse_projects(&[project(
+            "proj",
+            &json!({
+                "sourceRepos": ["*"],
+                "destinations": [{"namespace": "*", "server": "https://good.example.test"}]
+            }),
+        )]);
+        assert!(
+            wildcard_namespace["proj"].allows_destination(&make_destination(
+                None,
+                Some("https://good.example.test"),
+                None
+            ))
+        );
+
+        let wildcard_fields = parse_projects(&[project(
+            "proj",
+            &json!({
+                "sourceRepos": ["*"],
+                "destinations": [
+                    {"namespace": "*", "server": "https://*.example.test", "name": "cluster-*"}
+                ]
+            }),
+        )]);
+        assert!(
+            wildcard_fields["proj"].allows_destination(&make_destination(
+                Some("any"),
+                Some("https://good.example.test"),
+                None
+            ))
+        );
+        assert!(
+            wildcard_fields["proj"].allows_destination(&make_destination(
+                Some("any"),
+                None,
+                Some("cluster-a")
+            ))
+        );
+        assert!(
+            !wildcard_fields["proj"].allows_destination(&make_destination(
+                Some("any"),
+                Some("https://other.test"),
+                Some("other-cluster")
+            ))
+        );
+    }
+
+    #[test]
+    fn destination_denial_patterns_veto_globally() {
+        let make_destination =
+            |namespace: Option<&str>, server: Option<&str>, name: Option<&str>| Destination {
+                namespace: namespace.map(str::to_owned),
+                server: server.map(str::to_owned),
+                name: name.map(str::to_owned),
+            };
+        let deny_projects = parse_projects(&[project(
+            "proj",
+            &json!({
+                "sourceRepos": ["*"],
+                "destinations": [
+                    {"namespace": "team-*", "server": "https://*"},
+                    {"namespace": "team-*", "server": "!https://blocked.example.test"}
+                ]
+            }),
+        )]);
+        let blocked = make_destination(Some("team-a"), Some("https://blocked.example.test"), None);
+        let allowed = make_destination(Some("team-a"), Some("https://allowed.example.test"), None);
+        assert!(!deny_projects["proj"].allows_destination(&blocked));
+        assert!(deny_projects["proj"].allows_destination(&allowed));
+        let reversed = parse_projects(&[project(
+            "proj",
+            &json!({
+                "sourceRepos": ["*"],
+                "destinations": [
+                    {"namespace": "team-*", "server": "!https://blocked.example.test"},
+                    {"namespace": "team-*", "server": "https://*"}
+                ]
+            }),
+        )]);
+        assert!(!reversed["proj"].allows_destination(&blocked));
+        assert!(reversed["proj"].allows_destination(&allowed));
+        let namespace_deny = parse_projects(&[project(
+            "proj",
+            &json!({
+                "sourceRepos": ["*"],
+                "destinations": [
+                    {"namespace": "*", "server": "https://good.example.test"},
+                    {"namespace": "!forbidden", "server": "https://*"}
+                ]
+            }),
+        )]);
+        assert!(
+            !namespace_deny["proj"].allows_destination(&make_destination(
+                Some("forbidden"),
+                Some("https://good.example.test"),
+                None
+            ))
+        );
+
+        // Go binds && tighter than ||, so a deny name vetoes even when the
+        // entry's namespace does not match the requested namespace.
+        let name_deny = parse_projects(&[project(
+            "proj",
+            &json!({
+                "sourceRepos": ["*"],
+                "destinations": [
+                    {"namespace": "team-*", "server": "https://*"},
+                    {"namespace": "other", "name": "!blocked"}
+                ]
+            }),
+        )]);
+        assert!(!name_deny["proj"].allows_destination(&make_destination(
+            Some("team-a"),
+            Some("https://good.example.test"),
+            Some("blocked")
+        )));
+    }
+
+    #[test]
     fn wildcard_destination_must_be_explicitly_allowed() {
         let projects = parse_projects(&[project(
             "proj",
             &json!({
                 "sourceRepos": ["*"],
-                "destinations": [{"namespace": "team-*"}]
+                "destinations": [{"namespace": "team-*", "name": "in-cluster"}]
             }),
         )]);
         let wildcard = app("wild", "proj", "*", "https://github.com/mkroman/k8s");
@@ -1902,7 +2195,7 @@ mod tests {
             "proj",
             &json!({
                 "sourceRepos": ["*"],
-                "destinations": [{"namespace": "*"}]
+                "destinations": [{"namespace": "*", "name": "in-cluster"}]
             }),
         )]);
         let (_, findings) = evaluate_admission_docs(&projects, &wildcard, &[]);
@@ -2229,12 +2522,104 @@ mod tests {
 
     #[test]
     fn supports_character_classes_in_patterns() {
-        assert!(super::glob_pattern_matches("app-[ab]", "app-a"));
-        assert!(super::glob_pattern_matches("app-[a-c]", "app-b"));
-        assert!(!super::glob_pattern_matches("app-[ab]", "app-c"));
-        assert!(super::glob_pattern_matches("app-[^a]", "app-b"));
-        assert!(!super::glob_pattern_matches("app-[^a]", "app-a"));
-        assert!(!super::glob_pattern_matches("app-*", "app-a/b"));
+        assert!(super::glob_filepath_matches("app-[ab]", "app-a"));
+        assert!(super::glob_filepath_matches("app-[a-c]", "app-b"));
+        assert!(!super::glob_filepath_matches("app-[ab]", "app-c"));
+        assert!(super::glob_filepath_matches("app-[^a]", "app-b"));
+        assert!(!super::glob_filepath_matches("app-[^a]", "app-a"));
+        assert!(!super::glob_filepath_matches("app-*", "app-a/b"));
+        assert!(!super::glob_filepath_matches("!app", "app"));
+        assert!(!super::glob_match_argo("app-*", "app-a/b", false, &['/']));
+        assert!(super::glob_match_argo("app-*", "app-a/b", false, &[]));
+    }
+
+    #[test]
+    fn resource_matchers_treat_bang_literally_and_reject_malformed_values() {
+        let projects = parse_projects(&[project(
+            "proj",
+            &json!({
+                "sourceRepos": ["*"],
+                "destinations": [{"namespace": "app-ns"}],
+                "namespaceResourceWhitelist": [
+                    {"group": "!apps", "kind": "ConfigMap"}
+                ]
+            }),
+        )]);
+        let project_entry = &projects["proj"];
+        assert!(!project_entry.allows_resource(ResourceScope::Namespaced, "", "ConfigMap", "demo"));
+        assert!(project_entry.allows_resource(
+            ResourceScope::Namespaced,
+            "!apps",
+            "ConfigMap",
+            "demo"
+        ));
+
+        let malformed = parse_projects(&[project(
+            "proj",
+            &json!({
+                "sourceRepos": ["*"],
+                "destinations": [{"namespace": "app-ns"}],
+                "namespaceResourceWhitelist": "apps",
+                "clusterResourceBlacklist": {"group": "", "kind": "Namespace"}
+            }),
+        )]);
+        let project_entry = &malformed["proj"];
+        assert_eq!(project_entry.malformed_matchers().len(), 2);
+        assert!(!project_entry.allows_resource(ResourceScope::Namespaced, "", "ConfigMap", "demo"));
+        let demo = app("demo", "proj", "app-ns", "https://github.com/mkroman/k8s");
+        let config = document("v1", "ConfigMap", "app-ns", "demo");
+        let (_, findings) = evaluate_admission_docs(&malformed, &demo, &[(Profile::Prod, config)]);
+        assert!(findings.iter().any(|finding| {
+            finding.message.contains("[project-resource]")
+                && finding.message.contains("namespaceResourceWhitelist")
+        }));
+
+        for malformed_field in [
+            json!([{"group": "", "kind": "ConfigMap"}, "not-an-object"]),
+            json!([{"group": 7, "kind": "ConfigMap"}]),
+            json!([{"group": "", "kind": "ConfigMap", "name": 7}]),
+        ] {
+            let parsed = parse_projects(&[project(
+                "proj",
+                &json!({
+                    "sourceRepos": ["*"],
+                    "destinations": [{"namespace": "app-ns"}],
+                    "namespaceResourceWhitelist": malformed_field
+                }),
+            )]);
+            let project_entry = &parsed["proj"];
+            assert_eq!(
+                project_entry.malformed_matchers().len(),
+                1,
+                "{malformed_field}"
+            );
+            assert!(!project_entry.allows_resource(
+                ResourceScope::Namespaced,
+                "",
+                "ConfigMap",
+                "demo"
+            ));
+        }
+    }
+
+    #[test]
+    fn denial_reason_reports_cluster_whitelist_for_blacklist_only_project() {
+        let projects = parse_projects(&[project(
+            "proj",
+            &json!({
+                "sourceRepos": ["*"],
+                "destinations": [{"namespace": "app-ns"}],
+                "clusterResourceBlacklist": [
+                    {"group": "rbac.authorization.k8s.io", "kind": "ClusterRole"}
+                ]
+            }),
+        )]);
+        let demo = app("demo", "proj", "app-ns", "https://github.com/mkroman/k8s");
+        let role = document("rbac.authorization.k8s.io/v1", "ClusterRole", "", "demo");
+        let (_, findings) = evaluate_admission_docs(&projects, &demo, &[(Profile::Prod, role)]);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].message.contains("clusterResourceWhitelist"));
+        assert!(!findings[0].message.contains("clusterResourceBlacklist"));
     }
 
     #[test]

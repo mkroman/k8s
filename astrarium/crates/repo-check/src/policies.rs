@@ -106,6 +106,7 @@ pub async fn run(
 
     let mut projects = project::parse_projects(root_apps_docs);
     projects.extend(project::parse_projects(argo_docs));
+    report_malformed_projects(&projects, &mut checks, &mut findings);
     let (workload_apps, expansion_issues) = project::extract_applications(root_apps_docs);
     for issue in expansion_issues {
         checks += 1;
@@ -377,6 +378,26 @@ fn build_report(checks: usize, mut findings: Vec<Finding>) -> Report {
 
 fn policy_finding(rule: &str, subject: impl Into<String>, message: impl Into<String>) -> Finding {
     Finding::new(STAGE, format!("[{rule}] {}", message.into())).with_subject(subject)
+}
+
+fn report_malformed_projects(
+    projects: &BTreeMap<String, project::Project>,
+    checks: &mut usize,
+    findings: &mut Vec<Finding>,
+) {
+    for project_entry in projects.values() {
+        for (field, reason) in project_entry.malformed_matchers() {
+            *checks += 1;
+            findings.push(policy_finding(
+                "project-config",
+                format!("project {}", project_entry.name),
+                format!(
+                    "AppProject/{} matcher field {field} {reason}; malformed matcher fields fail closed and deny matching resources",
+                    project_entry.name
+                ),
+            ));
+        }
+    }
 }
 
 fn load_entries(
@@ -689,25 +710,11 @@ fn display_directory(directory: &Path) -> String {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{
-        ARGO_CD_OVERLAY_DIR, STAGE, application_selected, filters_are_unfiltered, load_entries,
-    };
+    use super::{application_selected, filters_are_unfiltered, load_entries};
     use crate::catalog::Catalog;
     use crate::check::StageFilters;
     use crate::config::RepoConfig;
     use crate::policies::project::{Application, ApplicationOrigin, Destination};
-    use crate::report::Report;
-
-    #[test]
-    fn policy_report_keeps_checks_findings_and_stage() {
-        let report = Report {
-            findings: Vec::new(),
-            checks: 4,
-        };
-        assert_eq!(report.checks, 4);
-        assert_eq!(STAGE, "policies");
-        assert_eq!(ARGO_CD_OVERLAY_DIR, "argo-cd/overlays/production");
-    }
 
     #[test]
     fn real_repository_probe_opt_in_set_is_exactly_six_entries() {

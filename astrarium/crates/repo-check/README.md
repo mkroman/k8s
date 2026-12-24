@@ -14,7 +14,6 @@ repo-check check --only helm --app stalwart
 repo-check check --only policies --app stalwart
 repo-check check --only helm --path monitoring
 repo-check check --only helm --path monitoring/../grafana
-repo-check check --only policies --path nonexistent
 repo-check schema apps-values
 repo-check schema apps-values --check
 repo-check schema apps-values --write
@@ -137,7 +136,8 @@ all rendered projects otherwise.
 Per-stage `checks` count planned/attempted targets, including profiles whose
 inputs failed early (for example a missing values file still counts all of its
 planned profiles), catalogue/validation findings, e2e metadata findings,
-unknown `--app`, invalid `--path` and unmatched `--path` filter findings.
+malformed project matcher findings, unknown `--app`, invalid `--path` and
+unmatched `--path` filter findings.
 Missing-tool preflight is the intentional exception: it reports `checks = 0`
 because the stage skipped its target loop without attempting any targets.
 
@@ -146,12 +146,12 @@ because the stage skipped its target loop without attempting any targets.
   plus catalogue/expansion findings produced while planning profiles.
 - `policies` checks count attempted policy targets: root/sync applications,
   the root application admission check and each rendered root output document,
-  each selected Application admission check, each rendered profile object
-  (including `prod`, `kind` and `upgrade-from`) checked against AppProject
-  resource rules, each destination namespace declaration check, fallback root
-  render attempts, each selected `probe: true` kind non-vacuity check, each
-  probe Job contract check, and each associated probe RBAC/ServiceAccount
-  normality check.
+  each malformed project matcher field, each selected Application admission
+  check, each rendered profile object (including `prod`, `kind` and
+  `upgrade-from`) checked against AppProject resource rules, each destination
+  namespace declaration check, fallback root render attempts, each selected
+  `probe: true` kind non-vacuity check, each probe Job contract check, and each
+  associated probe RBAC/ServiceAccount normality check.
 - Prerequisite render stages selected implicitly by `policies` contribute their
   normal checks; `Found ... across ... check(s)` is the sum of all reporting
   stages.
@@ -181,6 +181,20 @@ identify the application/profile or project in the subject, and include the
 Kubernetes kind/name (and namespace when present) for rendered workload
 objects. Findings are sorted deterministically and all failures are collected.
 
+### Rule IDs
+
+- Configuration, render and planning: `repo-config`, `catalog`, `e2e-metadata`,
+  `render-parse`, `root-render`, `crd-scan`, `project-config`,
+  `applicationset-generator`.
+- AppProject admission and namespaces: `project-exists`, `project-destination`,
+  `project-source-repo`, `project-resource`, `custom-resource-scope`,
+  `namespace-declared`.
+- Root and sync: `root-apps-sync-options`, `root-argocd-sync-policy`,
+  `sync-policy-automated`.
+- Probe contract: `probe-scope`, `probe-job-label`, `probe-job-deadline`,
+  `probe-job-selector`, `probe-job-hooks`, `probe-automount-token`,
+  `probe-security-context`, `probe-rbac-hook`.
+
 ### AppProject admission
 
 The policy builds the project model from rendered `AppProject` objects (`apps`
@@ -195,23 +209,40 @@ permitted, project resource rules for its rendered output).
 
 Project matcher semantics mirror Argo CD's app-project contract:
 
-- Patterns use Go `filepath.Match`-style globs (`*`, `?`, character classes)
-  without crossing `/`; a leading `!` negates a pattern. SourceRepos supports
-  positive/negative pattern lists.
-- Git source URLs are normalized for matching (scheme/host case, trailing `/`
-  and `.git` suffix; SCP-like `user@host:path` normalizes to `ssh://`).
-- Destinations match all requested fields `namespace`, cluster `server` and
-  cluster `name` against project destination patterns; an Application
-  destination `*` is checked like any other value and must be explicitly
-  allowed by a project destination pattern.
+- Resource whitelist/blacklist entries use Go `filepath.Match` semantics for
+  `group` and `kind` (`*`, `?`, character classes, `\` escapes, `/`
+  separator) with **no leading `!` negation**: `!` in a resource matcher pattern
+  is a literal character. Namespaced resource lists use group/kind matching
+  only and ignore optional `name` fields; cluster lists honor `name` (an absent
+  or empty `name` matches any resource name).
+- SourceRepos use Argo glob matching with `/` separator and leading `!` denial
+  patterns. Git URLs are normalized like Argo's `git.NormalizeGitURL`: the full
+  URL is lowercased, SCP-like `user@host:path` and `ssh://` forms normalize to
+  `user@host/path`, trailing `.git` is trimmed, and trailing slashes are
+  preserved. Supported glob syntax is a subset of Argo's (`*`, `?`, character
+  classes, `\` escapes); `**` is treated as `*` and brace alternation is not
+  supported.
+- Destinations mirror Argo's `isDestinationMatched`: requested namespace is
+  always compared (missing/empty namespace does not match a concrete project
+  destination namespace pattern; `*` does), cluster matching requires a
+  non-empty requested `server` or `name` to match the corresponding project
+  field, and `(server_matched || name_matched) && namespace_matched` is
+  required. Leading `!` destination patterns (namespace/server/name) veto
+  across all entries according to Argo's `isDestinationMatched` switch,
+  including its `!` name/server veto ordering, even when another entry allows
+  the destination. Destination glob patterns have no `/` separator restriction
+  (wildcards may match `/`).
 - Cluster-scoped resource lists require a present, non-empty
   `clusterResourceWhitelist` whose entry matches (group/kind/name), and then
   reject blacklist matches. Namespaced resource lists allow when
   `namespaceResourceWhitelist` is absent (or JSON `null`), deny when it is an
   explicit empty list, reject a non-match when non-empty, and then reject
   blacklist matches. JSON/Rust `null` is treated as absent; `[]` is an
-  explicit empty list. Namespaced lists use group/kind matching only and ignore
-  optional `name` fields; cluster lists honor `name`.
+  explicit empty list.
+- Malformed matcher field shapes (non-array/non-null list values, non-object
+  entries, or non-string `group`/`kind`/`name` values) are reported as
+  `project-config` findings and fail closed: the affected resource scope is
+  denied.
 - Scope comes from a built-in cluster-scoped kind table, CRD `spec.scope`
   collected from rendered outputs and worktree YAML CRD manifests, and a
   curated fallback map for external CRDs (Argo CD, cert-manager, Sealed
@@ -224,9 +255,9 @@ Project matcher semantics mirror Argo CD's app-project contract:
   `project-exists`).
 
 Rules: `project-exists`, `project-destination`, `project-source-repo`,
-`project-resource`, `custom-resource-scope`, `applicationset-generator`
-(unsupported/malformed ApplicationSet generators or list/template rendering
-fail closed instead of silently dropping Applications).
+`project-resource`, `project-config`, `custom-resource-scope`,
+`applicationset-generator` (unsupported/malformed ApplicationSet generators or
+list/template rendering fail closed instead of silently dropping Applications).
 
 ### Namespace declarations
 
