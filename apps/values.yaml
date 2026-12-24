@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=./values.schema.json
 repository: https://github.com/mkroman/k8s.git
 
 argocdNamespace: argocd

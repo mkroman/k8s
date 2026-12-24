@@ -1,7 +1,5 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "additionalProperties": false,
-  "definitions": {
+  "$defs": {
     "CatalogPrometheusTargets": {
       "additionalProperties": false,
       "description": "Prometheus targets that must be up after the Application is healthy.",
@@ -181,7 +179,7 @@
         "prometheus_targets": {
           "anyOf": [
             {
-              "$ref": "#/definitions/CatalogPrometheusTargets"
+              "$ref": "#/$defs/CatalogPrometheusTargets"
             },
             {
               "type": "null"
@@ -210,7 +208,7 @@
         "resources": {
           "description": "Kubernetes objects that must exist after the Application is healthy.",
           "items": {
-            "$ref": "#/definitions/CatalogResourceRef"
+            "$ref": "#/$defs/CatalogResourceRef"
           },
           "type": "array"
         },
@@ -227,7 +225,7 @@
         "stale_probe_resources": {
           "anyOf": [
             {
-              "$ref": "#/definitions/CatalogStaleProbeResources"
+              "$ref": "#/$defs/CatalogStaleProbeResources"
             },
             {
               "type": "null"
@@ -248,7 +246,7 @@
         "upgrade": {
           "anyOf": [
             {
-              "$ref": "#/definitions/CatalogUpgrade"
+              "$ref": "#/$defs/CatalogUpgrade"
             },
             {
               "type": "null"
@@ -260,11 +258,13 @@
       "type": "object"
     }
   },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
   "description": "A chart-local e2e metadata file keyed by Application name.\n\nUnknown top-level and entry fields are rejected.",
   "properties": {
     "applications": {
       "additionalProperties": {
-        "$ref": "#/definitions/E2eApp"
+        "$ref": "#/$defs/E2eApp"
       },
       "description": "Application names mapped to their e2e opt-in metadata.",
       "type": "object"

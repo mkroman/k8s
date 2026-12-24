@@ -129,13 +129,16 @@ plus the standard probe labels; Helm probes use Helm hook annotations. The
 generic `upgrade` test is Helm-only, and the catalog adapter rejects a
 Kustomize Application that declares an `upgrade` block.
 
-`e2e/schema.json` is generated from the Rust catalog model and validates these
-per-application files strictly: `E2eFile`, `E2eApp` and nested metadata types
-reject unknown fields and emit `additionalProperties: false` in Draft 7.
-Retained `extra_manifests` paths are validated at catalog load as clean
+`e2e/schema.json` is generated from the Rust catalog model with
+`SchemaSettings::draft2020_12()` and validates these per-application files
+strictly: `E2eFile`, `E2eApp` and nested metadata types reject unknown fields
+and emit `additionalProperties: false` in JSON Schema 2020-12. Retained
+`extra_manifests` paths are validated at catalog load as clean
 repository-relative paths (for example
 `argo-cd/overlays/production/manifests/repository.cr-agentgateway-dev.yaml`);
-runtime consumption remains unchanged.
+runtime consumption remains unchanged. `apps/values.yaml` and each
+`<source.path>/tests/e2e.yaml` start with a YAML Language Server magic comment
+pointing at the relative `values.schema.json` / `e2e/schema.json` path.
 `apps/values.schema.json` describes `apps/values.yaml` alone. Integration
 tests keep both schemas fresh and parse every repository `tests/e2e.yaml`
 file, including dormant directories. Because the metadata files live inside
@@ -154,7 +157,7 @@ separate harness:
   application controller and repo server while keeping the API server, UI,
   DEX, notifications and ApplicationSet controllers disabled (scaled to zero)
   until an ApplicationSet-based app/test joins e2e.
-- `e2e/schema.json` is the generated Draft 7 schema for `tests/e2e.yaml`.
+- `e2e/schema.json` is the generated JSON Schema 2020-12 schema for `tests/e2e.yaml`.
 
 Astrarium writes containerd `hosts.toml` mirror entries for every configured
 registry and generates the node Docker config from the registry credentials;

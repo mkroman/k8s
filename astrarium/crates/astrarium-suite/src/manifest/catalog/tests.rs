@@ -708,12 +708,10 @@ fn values_schema_omits_e2e_metadata() {
         assert!(properties.contains_key(name), "missing {name} property");
     }
     assert_eq!(
-        schema["$schema"], "http://json-schema.org/draft-07/schema#",
-        "Helm validates draft 7 schemas"
+        schema["$schema"], "https://json-schema.org/draft/2020-12/schema",
+        "schemas use JSON Schema 2020-12"
     );
-    let definitions = schema["definitions"]
-        .as_object()
-        .expect("schema definitions");
+    let definitions = schema["$defs"].as_object().expect("schema $defs");
     let application = definitions["CatalogApplication"]
         .get("properties")
         .and_then(serde_json::Value::as_object)
@@ -755,17 +753,15 @@ fn e2e_file_rejects_unknown_nested_fields() {
 fn e2e_file_schema_describes_applications() {
     let schema = super::e2e_file_schema();
     assert_eq!(
-        schema["$schema"], "http://json-schema.org/draft-07/schema#",
-        "Helm validates draft 7 schemas"
+        schema["$schema"], "https://json-schema.org/draft/2020-12/schema",
+        "schemas use JSON Schema 2020-12"
     );
     assert_eq!(schema["additionalProperties"], false);
     let properties = schema["properties"]
         .as_object()
         .expect("root schema properties");
     assert!(properties.contains_key("applications"));
-    let definitions = schema["definitions"]
-        .as_object()
-        .expect("schema definitions");
+    let definitions = schema["$defs"].as_object().expect("schema $defs");
     for name in [
         "E2eApp",
         "CatalogUpgrade",

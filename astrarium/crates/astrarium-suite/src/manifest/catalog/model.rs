@@ -4,8 +4,8 @@
 //! `tests/e2e.yaml` files and optional legacy central e2e metadata files.
 //! Catalogue models are private to the adapter; the e2e metadata model is
 //! public so the suite can generate and validate its schema. All e2e metadata
-//! structs deny unknown fields, and the generated Draft 7 schema marks every
-//! structural object with `additionalProperties: false`.
+//! structs deny unknown fields, and the generated JSON Schema 2020-12 marks
+//! every structural object with `additionalProperties: false`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
