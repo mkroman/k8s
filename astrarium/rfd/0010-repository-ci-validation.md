@@ -20,10 +20,10 @@ offline; Layer 2 (`repo-check dry-run`) is a required kind-backed server-side
 dry-run using `ApplyOptions::dry_run()`; Layer 3 is Astrarium's pod-booting e2e.
 
 Astrarium's 17-entry e2e suite is selected from the 34 catalogue entries by
-explicit inline `e2e:` metadata. Shared e2e inputs move from `hack/` to `e2e/`,
-only the heavy pod matrix is change-gated, and Layers 1/2 cover all catalogue
-entries and repository charts/Kustomizations on every PR without `paths:`
-filters.
+per-application `<source.path>/tests/e2e.yaml` files; `apps/values.yaml` remains
+production-only. Shared e2e inputs move from `hack/` to `e2e/`, only the heavy
+pod matrix is change-gated, and Layers 1/2 cover all catalogue entries and
+repository charts/Kustomizations on every PR without `paths:` filters.
 
 ## Motivation
 
@@ -105,12 +105,17 @@ dry-run cluster.
   and paths, so `repo-check` is top-level. G8 restricts Astrarium, not the
   validation binary. N6 keeps e2e in Astrarium.
 - **RFD 0003 (manifest, catalog, selection).** Amends its repository catalog
-  contract: `[catalog].e2e = "hack/e2e/apps.yaml"` is replaced by inline
-  per-entry `e2e:` metadata in `apps/values.yaml`; `[catalog]` gains
-  `[[catalog.helm_repositories]]` and `[catalog.defaults.upgrade]`; kind/Argo
-  CD/values inputs move to `e2e/`; the full-catalogue model is separated from
-  Astrarium suite filtering. RFD 0003 gets a focused amendment or forward link,
-  never a silent rewrite.
+  contract: this repository uses `[catalog].e2e_file = "tests/e2e.yaml"`
+  relative to each application's `source.path` instead of the central
+  `[catalog].e2e = "hack/e2e/apps.yaml"`; the legacy central `e2e` file remains
+  supported for other repositories and is mutually exclusive with `e2e_file`.
+  `[catalog]` gains `[[catalog.helm_repositories]]` and
+  `[catalog.defaults.upgrade]`; kind/Argo CD/values inputs move to `e2e/` while
+  shared defaults remain central; the full-catalogue chart-values model is
+  separated from e2e suite filtering by per-app files. Selection is updated so
+  edits to `<app>/tests/e2e.yaml` inside `source.path` select the owning app(s)
+  by path without treating `apps/values.yaml` as changed. RFD 0003 gets a
+  focused amendment or forward link, never a silent rewrite.
 - **RFD 0004 (rendering and Argo CD).** RFD 0004 planned an in-run
   pre-Application server-side dry-run gate; it is still not wired into
   `astrarium-runtime` (runtime applies Namespaces/AppProjects/Applications with
@@ -169,14 +174,35 @@ namespaces, and server-side dry-runs every rendered output including `apps` and
 PR checks can run it.
 
 The shared full-catalogue model drives Astrarium, `repo-check` and schema
-generation. Layers 1/2 validate all 34 entries, all 26 charts (including
-undeployed charts) and all 24 Kustomizations. Layer 3 membership is narrower:
-only entries carrying an explicit `e2e:` block are selected. ApplicationSet
-elements opt in individually with their own `e2e:` block; an ApplicationSet-level
-`e2e` key is rejected. Element `project` resolves element-over-ApplicationSet,
-`namespace` defaults to the element name (not inherited from the
-ApplicationSet), and `valueFile` is required per element. The 17 current e2e
-entries are all direct applications.
+generation; `apps/values.yaml` stays production-only (no `e2e` fields) and
+`apps/values.schema.json` contains only chart values fields. Layers 1/2
+validate all 34 entries, all 26 charts (including undeployed charts) and all 24
+Kustomizations. E2e metadata is chart-local at `<source.path>/tests/e2e.yaml`,
+a top-level `applications:` map keyed by Application name (uniform for
+single-app and multi-instance charts: `vector-agent` and `vector-aggregator`
+share `vector/tests/e2e.yaml`; ApplicationSet elements are keyed by
+element/Application name, with no ApplicationSet-level inheritance). Presence of
+a key opts the app into the 17-entry Layer 3 suite; a missing file or key opts
+out; `probe: true` remains explicit. Dormant/disabled apps such as
+`zigbee2mqtt` keep a valid dormant file ignored until re-enabled. The 17 current
+e2e entries are all direct applications.
+
+```toml
+[catalog]
+apps = "apps/values.yaml"
+e2e_file = "tests/e2e.yaml" # relative to each application's source.path
+common_values = "e2e/values-common.yaml"
+```
+
+```yaml
+# vector/tests/e2e.yaml
+applications:
+  vector-agent:
+    probe: true
+    requires: [prometheus-operator, vector-aggregator]
+  vector-aggregator:
+    requires: [prometheus-operator]
+```
 
 Chart cases move beside their chart; structured `values` mappings serialize to
 JSON and pass with `-f`, not `--set`:
@@ -194,14 +220,20 @@ Vector/Prometheus contracts become colocated fixtures: `vector/tests/*.yaml` for
 `vector test`/VRL cases and `promtool test rules` beside the rules; dashboards
 are checked against the Grafana chart's rendered datasource ConfigMap.
 
-Shared e2e inputs move to `e2e/`: `kind.yaml` (explicit Renovate-annotated
+Suite-wide inputs move to `e2e/`: `kind.yaml` (explicit Renovate-annotated
 `kindest/node` image), `argocd/` (headless overlay; ApplicationSet controller
-stays scaled to zero), `values-common.yaml` (`global.e2e` defaults).
-`hack/e2e/apps.yaml` disappears into inline `e2e:` blocks in `apps/values.yaml`.
-`astrarium.toml` keeps `[catalog]` with `apps`/`common_values` (dropping
-`e2e`), adds `[[catalog.helm_repositories]]` and `[catalog.defaults.upgrade]`,
-and uses `e2e/` paths. `rwx` moves from `apps/templates/namespaces.yaml` into
-`namespaces:` after a semantic golden diff, not a byte diff.
+stays scaled to zero), `values-common.yaml` (`global.e2e` defaults), and
+generated `schema.json`. Shared defaults (`[catalog.defaults.upgrade]`,
+`[[catalog.helm_repositories]]`) stay central in `astrarium.toml` alongside
+`[catalog]` with `apps`/`common_values`/`e2e_file`; the legacy central
+`[catalog].e2e` file remains supported for other repositories and mutually
+exclusive with `e2e_file`. `hack/e2e/apps.yaml` disappears and its metadata
+moves to per-app `<source.path>/tests/e2e.yaml` files. Editing
+`<app>/tests/e2e.yaml` is inside the app source path, so `astrarium plan`
+selects the affected app(s) without treating `apps/values.yaml` as changed
+(editing `vector/tests/e2e.yaml` selects both vector apps, as expected). `rwx`
+moves from `apps/templates/namespaces.yaml` into `namespaces:` after a semantic
+golden diff, not a byte diff.
 
 ## Reference-level explanation
 
@@ -218,12 +250,15 @@ generic mechanics go in lower crates:
 - `astrarium-toolchain`: reuse command execution/timeouts/redaction; add a
   constructor for tool-less `CommandSpec { tool: None, .. }`. `Tool` stays
   `Helm | Kustomize | Kind`, keeping Astrarium's host surface.
-- `astrarium-suite`: expose a public full-catalogue values model and reader for
-  all 34 entries and every chart-supported field, with inline `e2e` metadata,
-  `[[catalog.helm_repositories]]` and `[catalog.defaults.upgrade]`. Astrarium's
-  adapter filters to e2e-selected entries; `repo-check` uses the full model for
-  enumeration, rendering, policies and `schemars` generation. No repository
-  policy lives here.
+- `astrarium-suite`: expose a public full-catalogue chart-values model and
+  reader for all 34 entries and every chart-supported field (no test metadata),
+  plus a separate `E2eFile` type/reader for `<source.path>/tests/e2e.yaml`,
+  `[catalog].e2e_file` (legacy `[catalog].e2e` remains supported and mutually
+  exclusive), `[[catalog.helm_repositories]]` and
+  `[catalog.defaults.upgrade]`. Astrarium's adapter filters to opted-in e2e
+  entries; `repo-check` uses both models for enumeration, rendering, policies
+  and `schemars` generation of `apps/values.schema.json` and
+  `e2e/schema.json`. No repository policy lives here.
 - `rust-release.yaml`: build with
   `cargo build --locked --release --target "${TARGET}" --package "${PROJECT}"`
   so `repo-check` never enters release archives; workspace CI tests and builds
@@ -242,6 +277,7 @@ catalogue entry and repository target into profiles:
 | repository charts | Every tracked `Chart.yaml` directory (26 today, including undeployed `kanidm`, `ser2net`, `zigbee2mqtt`, `apps` and wrapper charts) with defaults, referenced values and available kind values. |
 | repository Kustomizations | Every tracked `kustomization.yaml` (24 today, including `argo-cd/base`, `argo-cd/overlays/production`, `e2e/argocd` formerly `hack/e2e/argocd`, and `monitoring/prometheus/rules`). |
 | chart cases | `<chart>/tests/cases.yaml` `render` entries and `mustFail` cases. |
+| e2e metadata | All `*/tests/e2e.yaml` files including dormant ones; per-app metadata, not a Helm values profile. |
 
 All 34 entries are validated regardless of e2e membership; all 26 charts
 (including undeployed and `apps`) and 24 Kustomizations are
@@ -274,17 +310,17 @@ charts and workflows excluded as today), `vector validate --no-environment
   `permitOnlyProjectScopedClusters`, `sourceNamespaces`); application
   `finalizers`, `useDefaultFinalizers`, `useDefaultSyncPolicy`,
   `source`/`sources` fields, Helm values, `syncPolicy` (automated, syncOptions,
-  retry limit/backoff), annotations and inline `e2e`; ApplicationSet metadata,
-  annotations, `preserveResourcesOnDeletion`, source (`repoURL`, `path`,
-  `targetRevision` and non-`helm` pass-through fields; `helm.valueFiles` is
-  generated solely from each element's required `valueFile`, and
-  ApplicationSet-level `source.helm` is unsupported and rejected rather than
-  passed through), elements (element `project` overrides the ApplicationSet
-  `project`, `namespace` defaults to the element name, `valueFile` is required)
-  and syncPolicy; and namespace labels. `apps/values.schema.json` uses
-  **Draft-07**
-  (`http://json-schema.org/draft-07/schema#`) because Helm validates chart
-  schemas with Draft 7. Structural catalogue objects set
+  retry limit/backoff) and annotations; ApplicationSet metadata, annotations,
+  `preserveResourcesOnDeletion`, source (`repoURL`, `path`, `targetRevision`
+  and non-`helm` pass-through fields; `helm.valueFiles` is generated solely from
+  each element's required `valueFile`, and ApplicationSet-level `source.helm`
+  is unsupported and rejected rather than passed through), elements (element
+  `project` overrides the ApplicationSet `project`, `namespace` defaults to the
+  element name, `valueFile` is required) and syncPolicy; and namespace labels.
+  `apps/values.yaml` stays production-only with no `e2e` fields;
+  `apps/values.schema.json` contains only chart values fields and uses
+  **Draft-07** (`http://json-schema.org/draft-07/schema#`) because Helm
+  validates chart schemas with Draft 7. Structural catalogue objects set
   `additionalProperties: false` (`deny_unknown_fields`); explicitly free-form
   Argo CD pass-through maps/subtrees and label/annotation maps allow extra
   properties. Ignored keys found while auditing `apps/values.yaml` are modeled
@@ -292,6 +328,27 @@ charts and workflows excluded as today), `vector validate --no-environment
   `apps/values.yaml`, include negative mutations (missing required key, bad
   type, unknown structural key), and verify regeneration freshness
   (`repo-check schema --check` plus Rust integration tests).
+- **Chart-local e2e metadata.** `<source.path>/tests/e2e.yaml` is a top-level
+  `applications:` map keyed by Application name, uniform for single-app and
+  multi-instance charts: `vector-agent` and `vector-aggregator` share
+  `vector/tests/e2e.yaml`, and ApplicationSet elements are keyed by
+  element/Application name with no ApplicationSet-level inheritance. Presence of
+  a key opts the app into the 17-entry Layer 3 suite; missing file/key means
+  opt-out; `probe: true` remains explicit; dormant/disabled apps such as
+  `zigbee2mqtt` keep a valid dormant file ignored until re-enabled. `[catalog]`
+  uses `e2e_file = "tests/e2e.yaml"` relative to each application's
+  `source.path`; the legacy central `[catalog].e2e` file remains supported for
+  other repositories and is mutually exclusive with `e2e_file`. Validation:
+  file keys must match Applications whose `source.path` is that directory
+  (orphan/typo keys fail); for unreferenced dormant directories, validate the
+  schema only and ignore keys until re-enabled; `requires` targets must be
+  opted-in; `from_values` resolve relative to the chart directory; `repo-check`
+  validates all `*/tests/e2e.yaml` including dormant files (schema/keys for
+  referenced dirs, schema-only for unreferenced dirs). `e2e/schema.json` is
+  generated from the `E2eFile` Rust type and checked for freshness. Editing
+  `<app>/tests/e2e.yaml` is inside the app source path, so `astrarium plan`
+  selects the affected app(s) by path without treating `apps/values.yaml` as
+  changed (editing `vector/tests/e2e.yaml` selects both vector apps, expected).
 - **AppProject/namespace/exemption policy.** Every rendered object's group,
   kind and namespace is allowed by its AppProject whitelist/blacklist
   (including chart defaults). Every application/project destination namespace is
@@ -308,11 +365,12 @@ charts and workflows excluded as today), `vector validate --no-environment
   `Application/argo-cd` has `ApplyOutOfSyncOnly=true`, `ServerSideApply=true`,
   `ClientSideApplyMigration=false` and `automated` `prune: false`,
   `selfHeal: true`.
-- **Probe contract.** Every probe Job, including Kustomize and all
-  containers/init containers, has standard labels, hook annotations, delete
-  policy, bounded `activeDeadlineSeconds`, restricted security context, mounted
-  service-account-token rule, no `spec.selector` and non-hook probe RBAC; e2e
-  opt-in cannot pass vacuously with no probe Job.
+- **Probe contract.** For entries with explicit `probe: true`, every probe Job
+  (including Kustomize and all containers/init containers) has standard labels,
+  hook annotations, delete policy, bounded `activeDeadlineSeconds`, restricted
+  security context, mounted service-account-token rule, no `spec.selector` and
+  non-hook probe RBAC; a `probe: true` entry cannot pass vacuously with no
+  probe Job.
 - **PSS/dashboards and Vector/rules.** Pod templates in restricted namespaces
   satisfy the restricted profile (privileged exceptions explicit in
   `namespaces:`); dashboards have stable `uid`, no `id`/`version`, use
@@ -364,19 +422,39 @@ each Layer 3 run after namespaces and prerequisite CRDs exist.
 
 Move shared inputs, not a runner, out of `hack/`: `hack/e2e/kind.yaml`,
 `hack/e2e/argocd/` and `hack/e2e/values-common.yaml` move to `e2e/`;
-`hack/e2e/apps.yaml` becomes inline per-entry `e2e:` blocks in
-`apps/values.yaml`. ApplicationSet elements opt in per element; an
-ApplicationSet-level `e2e` is rejected, and elements without their own block
-stay outside the 17-entry suite. `rwx` moves into `namespaces:` and leaves
-`apps/templates/namespaces.yaml` only after a semantic golden-diff check proves
-parsed, normalized Kubernetes objects are identical (ignoring `# Source:`
-comments, document order and scalar quoting such as `rwx` vs `"rwx"`; object
-fields must match). `argocd-applicationset-controller` stays scaled to zero in
-`e2e/argocd`: no active ApplicationSet entry is in the 17-entry suite and
-Layer 2 runs no controllers; enabling it is deferred until an ApplicationSet app
-joins Layer 3. Each `e2e/kind.yaml` node declares an explicit `image:` with a
-preceding `# renovate: datasource=docker depName=kindest/node` annotation,
-replacing `hack/ci/kind-node-image.txt`.
+`hack/e2e/apps.yaml` is removed and its per-application metadata moves to
+`<source.path>/tests/e2e.yaml` files next to `values-kind.yaml` and future
+`tests/cases.yaml`/test fixtures. Each file has a top-level `applications:` map
+keyed by Application name (uniform single/multi-instance; `vector-agent` and
+`vector-aggregator` share `vector/tests/e2e.yaml`; ApplicationSet elements are
+keyed by element/Application name with no ApplicationSet-level inheritance).
+Presence of a key opts in, missing file/key opts out, `probe: true` remains
+explicit, and dormant/disabled apps such as `zigbee2mqtt` keep a valid dormant
+file ignored until re-enabled. `apps/values.yaml` stays production-only (no e2e
+fields) and `apps/values.schema.json` contains only chart values fields, not
+test metadata. `astrarium.toml` keeps `[catalog]` with `apps` and
+`common_values`, adds `e2e_file = "tests/e2e.yaml"` relative to each
+application's `source.path` (legacy central `[catalog].e2e` remains supported
+for other repositories and mutually exclusive), adds
+`[[catalog.helm_repositories]]` and `[catalog.defaults.upgrade]` centrally, and
+uses `e2e/` paths; `e2e/schema.json` derives from `E2eFile`. Validation
+requires e2e-file keys to match Applications whose `source.path` is that
+directory (orphan/typo keys fail), `requires` targets to be opted-in,
+`from_values` to resolve relative to the chart directory, and checks all
+`*/tests/e2e.yaml` (schema/keys for referenced dirs, schema-only for dormant
+unreferenced dirs). Editing `<app>/tests/e2e.yaml` selects the affected app(s)
+by source path without treating `apps/values.yaml` as changed; editing the
+shared vector file selects both vector apps, as expected. `rwx` moves into
+`namespaces:` and leaves `apps/templates/namespaces.yaml` only after a semantic
+golden-diff check proves parsed, normalized Kubernetes objects are identical
+(ignoring `# Source:` comments, document order and scalar quoting such as `rwx`
+vs `"rwx"`; object fields must match). `argocd-applicationset-controller` stays
+scaled to zero in `e2e/argocd`: no active ApplicationSet entry is in the
+17-entry suite and Layer 2 runs no controllers; enabling it is deferred until an
+ApplicationSet app joins Layer 3. Each `e2e/kind.yaml` node declares an explicit
+`image:` with a preceding
+`# renovate: datasource=docker depName=kindest/node` annotation, replacing
+`hack/ci/kind-node-image.txt`.
 
 Astrarium keeps its three host CLIs (`helm`, `kustomize`, `kind`). Image
 preflight (registry checks via `reqwest` with existing mirror/auth) and host
@@ -401,15 +479,22 @@ because its contracts run in Layer 1; job names follow RFD 0009.
    and `lint:yaml`) must build/run `repo-check` (or a documented scoped
    invocation for updated components) and drop its `kubectl`/`pipx` setup
    before the old scripts/tasks are deleted.
-3. **Catalogue model/schema/relocation:** expose full-catalogue model and
-   Draft-07 schema tests, implement per-entry `e2e` semantics and catalog config
-   fields, update `astrarium.toml`, move inputs to `e2e/`, move `rwx` after the
-   semantic golden diff, add Renovate-annotated node images, and update RFD
-   0003/0005 via forward links or focused amendments.
+3. **Catalogue model/schema/relocation:** expose the full-catalogue chart-values
+   model and Draft-07 schema tests; add the `E2eFile` type, generated
+   `e2e/schema.json`, per-app `tests/e2e.yaml` reader/validation
+   (`applications:` map, key/orphan/requires/`from_values` rules, dormant
+   schema-only validation), `[catalog].e2e_file` with legacy `[catalog].e2e`
+   mutually exclusive, and central `[catalog.defaults.upgrade]`/
+   `[[catalog.helm_repositories]]`; update `astrarium.toml`; migrate
+   `hack/e2e/apps.yaml` metadata to `<source.path>/tests/e2e.yaml`; move shared
+   inputs to `e2e/`; move `rwx` after the semantic golden diff; add
+   Renovate-annotated node images; and update RFD 0003/0005 via forward links or
+   focused amendments.
 4. **Layer 1:** add crate, tool-less constructor, `TemplateRenderer`, catalogue
    and repository chart/Kustomization profiles, native tools, typed policies
-   (root app-of-apps, namespace exemptions), schema validation and fixtures; run
-   non-required until green.
+   (root app-of-apps, namespace exemptions), schema validation of
+   `apps/values.yaml` and all `*/tests/e2e.yaml` including dormant files, and
+   fixtures; run non-required until green.
 5. **Layer 2:** implement `dry-run` over every Layer 1 render with
    `astrarium-check`; keep non-required until green on a PR head.
 6. **Required-check cutover:** add new check names to the `PR before merge`
@@ -438,9 +523,10 @@ because its contracts run in Layer 1; job names follow RFD 0009.
   time and kind/API-server flakiness to a required check. It validates schemas
   and admission without running operators or pods, so it complements rather
   than replaces pod-booting Layer 3 e2e.
-- Inlining e2e metadata couples the production catalogue to test metadata and
-  requires schema/model upkeep; relocation also leaves a transition period and
-  needs an Astrarium release before old image scripts can be deleted.
+- Chart-local e2e metadata spreads test declarations across chart directories
+  and requires upkeep of per-app files, dormant files and `e2e/schema.json`;
+  relocation also leaves a transition period and needs an Astrarium release
+  before old image scripts can be deleted.
 - Translating Python assertions and Vector checks into typed policies and
   fixtures can lose coverage unless each migrated contract is reviewed with
   golden fixtures; broadening coverage to every chart/Kustomization expands the
@@ -454,7 +540,7 @@ because its contracts run in Layer 1; job names follow RFD 0009.
   problems and adds another runtime. Rejected.
 - **Off-the-shelf `ct` or `kube-score`.** `ct` is changed-chart oriented and
   unaware of the catalogue, profiles, AppProject permissions, probe contract or
-  inline e2e metadata; `kube-score` is a generic workload linter, not a
+  chart-local e2e metadata; `kube-score` is a generic workload linter, not a
   cross-resource policy tool, and neither performs API-server dry-run. Rejected.
 - **Extend Astrarium directly.** Repository-specific validation would violate RFD
   0002 G1 (manifest-driven, not repository paths) and G8 (only `helm`,
