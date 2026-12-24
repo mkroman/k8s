@@ -68,6 +68,12 @@ fn schema_cli_writes_checks_and_prints_the_schema() {
         .stdout(contains("\"$schema\""));
     let parsed: serde_json::Value = serde_json::from_str(&written).expect("valid schema JSON");
     assert_eq!(parsed, astrarium_suite::values_catalog_schema());
+    assert_eq!(
+        parsed["$schema"],
+        "https://json-schema.org/draft/2020-12/schema"
+    );
+    assert!(parsed["$defs"].is_object());
+    assert!(parsed.get("definitions").is_none());
 }
 
 #[test]
@@ -104,6 +110,12 @@ fn schema_e2e_cli_writes_checks_and_prints_the_e2e_schema() {
         .stdout(contains("\"E2eApp\""));
     let parsed: serde_json::Value = serde_json::from_str(&written).expect("valid e2e schema JSON");
     assert_eq!(parsed, astrarium_suite::e2e_file_schema());
+    assert_eq!(
+        parsed["$schema"],
+        "https://json-schema.org/draft/2020-12/schema"
+    );
+    assert!(parsed["$defs"].is_object());
+    assert!(parsed.get("definitions").is_none());
 }
 
 #[test]

@@ -10,6 +10,10 @@
 //! directory, and missing files or missing Application keys simply opt an app
 //! out.
 //!
+//! Leading `# yaml-language-server: $schema=...` editor magic comments are
+//! ordinary YAML comments and are ignored by strict parsing; `extra_manifests`
+//! and other field validation is unaffected.
+//!
 //! Active metadata is also checked with the base adapter's rules:
 //! `extra_manifests` must be clean non-empty repository-relative paths,
 //! `upgrade.from_values` must be relative to the chart and is normalized,

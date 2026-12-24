@@ -59,7 +59,11 @@ The minimal `astrarium.toml` reader honours `[catalog].apps`,
 and `[render].namespace`; unknown fields and tables are ignored. Required
 binaries are preflighted once per stage before target work starts.
 `schema apps-values` checks `apps/values.schema.json`; `schema e2e` checks
-`e2e/schema.json` against the suite's public `e2e_file_schema()`.
+`e2e/schema.json` against the suite's public `e2e_file_schema()`. Both schemas
+are JSON Schema 2020-12 (`https://json-schema.org/draft/2020-12/schema`, using
+`$defs`); `apps/values.yaml` and all `tests/e2e.yaml` files carry
+`# yaml-language-server: $schema=...` magic comments, which are ordinary YAML
+comments ignored by strict parsing and validation.
 
 ## Deferred
 

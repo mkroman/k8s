@@ -1,5 +1,5 @@
-//! JSON schema generation and freshness checks for the production catalogue
-//! and chart-local e2e metadata.
+//! JSON Schema 2020-12 generation and freshness checks for the production
+//! catalogue and chart-local e2e metadata.
 
 use std::fmt::Write as _;
 use std::io;
@@ -220,11 +220,23 @@ mod tests {
         assert!(rendered.ends_with('\n'));
         let parsed: serde_json::Value = serde_json::from_str(&rendered).expect("valid JSON");
         assert_eq!(parsed, astrarium_suite::values_catalog_schema());
+        assert_eq!(
+            parsed["$schema"],
+            "https://json-schema.org/draft/2020-12/schema"
+        );
+        assert!(parsed["$defs"].is_object());
+        assert!(parsed.get("definitions").is_none());
 
         let e2e = rendered_e2e_schema().expect("rendered e2e schema");
         assert!(e2e.ends_with('\n'));
         let parsed_e2e: serde_json::Value = serde_json::from_str(&e2e).expect("valid e2e JSON");
         assert_eq!(parsed_e2e, astrarium_suite::e2e_file_schema());
+        assert_eq!(
+            parsed_e2e["$schema"],
+            "https://json-schema.org/draft/2020-12/schema"
+        );
+        assert!(parsed_e2e["$defs"].is_object());
+        assert!(parsed_e2e.get("definitions").is_none());
     }
 
     #[test]
