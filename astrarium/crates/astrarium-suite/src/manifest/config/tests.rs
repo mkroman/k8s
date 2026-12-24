@@ -34,3 +34,24 @@ fn an_invalid_cluster_name_is_rejected_at_parse_time() {
     assert!(message.contains("invalid cluster name"), "{message}");
     assert!(message.contains("Bad_Name"), "{message}");
 }
+
+#[test]
+fn image_operations_default_to_off() {
+    let dir = tempfile::tempdir().expect("create temporary directory");
+    let manifest = Manifest::from_toml_str(&test_support::base_manifest(""), dir.path())
+        .expect("parse manifest");
+    assert!(!manifest.cluster.preflight_images);
+    assert!(!manifest.cluster.prepull_host_images);
+}
+
+#[test]
+fn image_operations_can_be_enabled() {
+    let dir = tempfile::tempdir().expect("create temporary directory");
+    let source = format!(
+        "{}\n[cluster]\npreflight_images = true\nprepull_host_images = true\n",
+        test_support::base_manifest("")
+    );
+    let manifest = Manifest::from_toml_str(&source, dir.path()).expect("parse manifest");
+    assert!(manifest.cluster.preflight_images);
+    assert!(manifest.cluster.prepull_host_images);
+}

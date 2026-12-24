@@ -267,14 +267,18 @@ dependencies = [
  "astrarium-suite",
  "astrarium-test-support",
  "astrarium-toolchain",
+ "async-trait",
+ "axum",
  "futures",
  "kube",
+ "reqwest",
  "serde_json",
  "sha2",
  "tempfile",
  "thiserror",
  "tokio",
  "tracing",
+ "url",
  "yaml_serde",
 ]
 

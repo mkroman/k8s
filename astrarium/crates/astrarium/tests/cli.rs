@@ -142,6 +142,15 @@ fn schema_is_valid_json() {
     let schema: Value = serde_json::from_slice(&output).expect("schema JSON");
     assert_eq!(schema["title"], "Manifest");
     assert!(schema["properties"]["apps"].is_object());
+    let rendered = schema.to_string();
+    assert!(
+        rendered.contains("\"preflight_images\""),
+        "schema lacks preflight_images"
+    );
+    assert!(
+        rendered.contains("\"prepull_host_images\""),
+        "schema lacks prepull_host_images"
+    );
 }
 
 #[test]

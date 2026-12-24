@@ -42,7 +42,7 @@ pub(super) fn marker_path(data_path: &str) -> String {
 
 /// Turns the `e2e` probe off in the given values without touching the rest.
 #[must_use]
-pub(super) fn disable_e2e(mut values: Value) -> Value {
+pub(crate) fn disable_e2e(mut values: Value) -> Value {
     let Some(object) = values.as_object_mut() else {
         return serde_json::json!({"e2e": {"enabled": false}});
     };

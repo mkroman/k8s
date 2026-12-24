@@ -67,6 +67,8 @@ pub enum ErrorType {
     Diagnostics,
     /// The kind cluster could not be created or deleted.
     Cluster,
+    /// A container image could not be verified or pulled.
+    Image,
     /// Astrarium configuration is invalid.
     Config,
     /// An unexpected internal error occurred.
@@ -87,6 +89,7 @@ impl ErrorType {
             Self::Probe => "astrarium.probe",
             Self::Diagnostics => "astrarium.diagnostics",
             Self::Cluster => "astrarium.cluster",
+            Self::Image => "astrarium.image",
             Self::Config => "astrarium.config",
             Self::Internal => "astrarium.internal",
         }
@@ -103,5 +106,6 @@ mod tests {
         assert_eq!(RunResult::Cancellation.as_str(), "cancellation");
         assert_eq!(ErrorType::Kubernetes.as_str(), "astrarium.kubernetes");
         assert_eq!(ErrorType::Command.as_str(), "astrarium.command");
+        assert_eq!(ErrorType::Image.as_str(), "astrarium.image");
     }
 }

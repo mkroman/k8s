@@ -53,7 +53,8 @@ export ASTRARIUM_REGISTRY_PASSWORD=...
 instead. The e2e workflow supplies the `REGISTRY_USER` and `REGISTRY_PASSWORD`
 repository secrets. Host-side pulls (`kindest/node` and the optional Jaeger
 image) are pre-pulled through the proxy and retagged by
-`hack/ci/prepare-ci-images.sh`.
+`hack/ci/prepare-ci-images.sh` while the internal image operations below are
+disabled by default.
 
 `astrarium doctor` checks `helm`, `kustomize`, `kind` and the manifest paths.
 `plan` selects apps from a Git diff (M3) or explicitly with `--all`/`--app`.
@@ -65,6 +66,48 @@ upgrades to the current chart values, waits for the StatefulSet to replace the
 pod, and verifies the data marker and PVC retention. With `--reuse-cluster --no-deploy` it tests an app that is already
 running, which is how the e2e workflow exercises it after `run` has kept the
 cluster.
+
+### Image preflight and host image pre-pull
+
+Astrarium has generic, default-off image operations intended to replace
+repository-specific CI image scripts in a later release:
+
+- `[cluster] preflight_images = true` checks that every image rendered for the
+  selected apps (plus configured upgrade baselines) and every explicit kind
+  node image exists in the configured registry mirrors before any kind cluster
+  is created. It renders Helm apps through the isolated `TemplateRenderer`
+  with the same values order as `run` (common values, app values including
+  `values-kind.yaml`, then inline values), and for an enabled
+  `upgrade.from_values` baseline appends `from_values` and disables `e2e`
+  last. Kustomize apps run `kustomize build` against the same
+  `overlays/kind` source selection as `run`. Container images are extracted
+  recursively from string `image` fields in the rendered manifests. Checks use
+  the registry v2 manifest API through the mirror endpoints (`reqwest` with
+  TLS, a 30s request timeout and three attempts with 1s/2s backoff for 5xx,
+  408, 429 and transport failures; 404 fails immediately). A 401
+  `WWW-Authenticate` Bearer challenge requests a token using the configured
+  registry credentials (`ASTRARIUM_REGISTRY_AUTH_FILE`, or
+  `ASTRARIUM_REGISTRY_USER`/`ASTRARIUM_REGISTRY_PASSWORD`); Basic challenges
+  are also supported. All missing or unreachable images are reported in one
+  aggregated error before cluster creation. Images whose upstream host has no
+  configured mirror are skipped and counted in the summary log.
+- `[cluster] prepull_host_images = true` pre-pulls explicit kind node images
+  through the configured mirrors with the Docker API (via `bollard`, never the
+  `docker` CLI), retags them to their original references and inspects the
+  result before kind starts. A node image is taken from
+  `[cluster] node_image` when set, otherwise from explicit `nodes[].image`
+  entries in `[cluster] kind_config`; configurations with neither are skipped.
+  Pulls are bounded to three attempts with backoff and never fall back to the
+  upstream registry: an image with no configured mirror fails with a clear
+  error. Digest-only host images cannot be retagged by the Docker daemon and
+  are rejected before pulling.
+- `astrarium run --skip-image-preflight` skips both operations for that run.
+  The flags are not present in the repository's `astrarium.toml` yet: they
+  stay off until a new Astrarium release contains this feature and the e2e
+  workflow can switch over from the legacy scripts. `run` still runs the
+  operations with `--reuse-cluster`; a disabled `[registry]` (`enabled =
+  false`) skips both operations. `upgrade`'s prerequisite run honors the
+  manifest flags but has no skip flag of its own.
 
 ### Trace files
 
@@ -98,9 +141,9 @@ only for an optional local Jaeger UI. The workflow uploads the file as an
   objects directly; it does not bootstrap the production `apps` chart.
 - **Only three external CLI programs.** The Rust binary invokes `helm`,
   `kustomize` and `kind`. Git access uses `gix`, Kubernetes access uses `kube`,
-  HTTP uses `reqwest`, and dates/times use `jiff`. Cold-image removal and node
-  containerd checks use the Docker API through `bollard`, never the `docker`
-  CLI.
+  HTTP uses `reqwest`, and dates/times use `jiff`. Cold-image removal, node
+  containerd checks and host image pre-pull use the Docker API through
+  `bollard`, never the `docker` CLI.
 - **A real chart repository.** Helm apps are packaged as-is and rendered by
   Argo CD with a typed `valuesObject`. Kustomize apps are rendered locally and
   wrapped in a tiny Helm chart so hooks and sync waves behave like Helm.

@@ -27,8 +27,10 @@
 
 mod fake_clock;
 mod fake_command;
+mod fake_host_images;
 mod fake_kube;
 
 pub use fake_clock::FakeClock;
 pub use fake_command::{FakeCommandRunner, transient_error};
+pub use fake_host_images::{FakeHostImageBackend, HostImageCall};
 pub use fake_kube::{ApplyCall, DeleteCall, DynamicApplyCall, FakeKubeApi};

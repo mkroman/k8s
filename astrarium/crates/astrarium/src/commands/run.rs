@@ -35,6 +35,7 @@ pub(crate) async fn run(manifest: Option<&Manifest>, args: &RunArgs) -> Result<(
     let options = RunOptions {
         cluster: suite::cluster_mode(manifest, &args.cluster),
         fast_fail: args.fast_fail,
+        skip_image_preflight: args.skip_image_preflight,
         run_id: session.run_id().to_owned(),
     };
 
