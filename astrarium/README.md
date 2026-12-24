@@ -32,6 +32,7 @@ cargo build --release
 export REGISTRY=registry.rwx.im
 docker login "${REGISTRY}"
 ./hack/ci/prepare-ci-images.sh
+# Optional local Jaeger UI for live OTLP traces.
 docker compose -f astrarium/compose.yaml up -d
 astrarium/target/release/astrarium plan --all
 astrarium/target/release/astrarium run --app mosquitto
@@ -50,8 +51,9 @@ export ASTRARIUM_REGISTRY_PASSWORD=...
 
 `ASTRARIUM_REGISTRY_AUTH_FILE` can point at an existing plain Docker config
 instead. The e2e workflow supplies the `REGISTRY_USER` and `REGISTRY_PASSWORD`
-repository secrets. Host-side pulls (`kindest/node`, Jaeger) are pre-pulled
-through the proxy and retagged by `hack/ci/prepare-ci-images.sh`.
+repository secrets. Host-side pulls (`kindest/node` and the optional Jaeger
+image) are pre-pulled through the proxy and retagged by
+`hack/ci/prepare-ci-images.sh`.
 
 `astrarium doctor` checks `helm`, `kustomize`, `kind` and the manifest paths.
 `plan` selects apps from a Git diff (M3) or explicitly with `--all`/`--app`.
@@ -75,8 +77,11 @@ astrarium run --app mosquitto --trace-file diagnostics/astrarium-trace.json
 The file is valid OTLP JSON (`resourceSpans`/`scopeSpans`/`spans`) and can be
 loaded into Jaeger UI with **Search → Upload** (the file upload control is
 enabled by default). Jaeger 2.23 accepts OTLP JSON directly; no collector or
-storage backend is needed to inspect an uploaded file. The e2e workflow uploads
-the file as an `astrarium-<app>-trace` artifact on every run.
+storage backend is needed to inspect an uploaded file. The e2e workflow runs
+Astrarium with `--no-telemetry --trace-file`, so it writes the trace file
+without sending OTLP to Jaeger or starting `compose.yaml`; `compose.yaml` is
+only for an optional local Jaeger UI. The workflow uploads the file as an
+`astrarium-<app>-trace` artifact on every run.
 
 ## Design
 
@@ -101,7 +106,8 @@ the file as an `astrarium-<app>-trace` artifact on every run.
   wrapped in a tiny Helm chart so hooks and sync waves behave like Helm.
 - **One trace per run.** OpenTelemetry spans follow the CI/CD semantic
   conventions (`cicd.pipeline.*`) with `astrarium.*` custom attributes and
-  low-cardinality span names. Jaeger lives in `compose.yaml`; kind nodes pull
+  low-cardinality span names. An optional local Jaeger UI lives in
+  `compose.yaml`; CI uses `--no-telemetry --trace-file`. Kind nodes pull
   workload images through the registry proxy configured in `astrarium.toml`.
 - **Boring, explicit Rust.** Rust 2024, `foo.rs` + `foo/` module layout (never
   `foo/mod.rs`), domain modules, newtypes for semantic strings, `thiserror` in
@@ -237,14 +243,24 @@ app-only changes. The legacy shell harness has been removed.
   `astrarium-<version>-<target>.tar.gz` for the `x86_64` and `aarch64`
   `linux-gnu` and static `linux-musl` targets, with bash/zsh/fish completions
   and `SHA256SUMS`.
-- `.github/workflows/astrarium-e2e.yaml` runs on app and harness changes. It
-  builds the tool once when `astrarium/**` or `astrarium.toml` changes,
-  otherwise uses the latest attested release. The plan job selects apps from
-  the diff and fans out one job per selected app. Each job logs in with
-  `docker/login-action`, runs `hack/ci/validate-ci-images.sh` before creating a
-  cluster, pre-pulls the host-side images through the registry proxy, and
-  uploads the trace and diagnostics. A manual dispatch runs the whole suite or
-  one named app.
+- `.github/workflows/astrarium-e2e.yaml` has `plan`, `app` and `required`
+  jobs. The plan job resolves the diff base, emits the app matrix, and builds
+  Astrarium once in the same job when Astrarium source/build inputs
+  (`astrarium.toml`, crate sources, Cargo/toolchain/build configuration) or
+  the e2e workflow file changed (sharing the binary as an artifact); Astrarium
+  README, RFD, examples and compose changes are excluded from source
+  selection. A change limited to `.github/actions/setup-release-binary/` sets
+  `smoke` instead of `source` and uses the released-binary path so the changed
+  action is exercised; other non-source changes use the latest attested release
+  through the unchanged action. A source, workflow, or setup-action change
+  that selects no apps from the diff falls back to the `mosquitto` smoke app
+  on same-repository pull requests and pushes; fork pull requests skip the
+  fallback because the authenticated `app` job cannot run there. Each `app`
+  job logs in with `docker/login-action`, runs `hack/ci/validate-ci-images.sh`
+  before creating a cluster, pre-pulls the host-side images through the
+  registry proxy, runs Astrarium with `--no-telemetry --trace-file` (no Jaeger
+  or compose stack), and uploads the trace and diagnostics. A manual dispatch
+  runs the whole suite or one named app.
 - `.github/actions/setup-release-binary/action.yml` with `binary: astrarium`
   resolves the latest attested release, downloads and verifies its binary, and
   caches `~/.local/bin/astrarium` by version, OS and architecture. There is no

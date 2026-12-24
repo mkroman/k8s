@@ -374,7 +374,7 @@ stable e2e check suitable for a required-status list.
 | File | Workflow name | Job IDs | Job display names |
 | --- | --- | --- | --- |
 | `astrarium-ci.yaml` | Astrarium CI | `check` | Rust checks |
-| `astrarium-e2e.yaml` | Astrarium E2E | `changes`, `build`, `plan`, `app`, `required` | Detect Astrarium changes; Build Astrarium; Plan app matrix; Test `<app>`; E2E required |
+| `astrarium-e2e.yaml` | Astrarium E2E | `plan`, `app`, `required` | Plan app matrix; Test `<app>`; E2E required |
 | `astrarium-release.yaml` | Astrarium Release | `verify`, `build`, `release` | Verify tag; Build `<target>`; Publish GitHub release |
 | `container-images.yaml` | Container Images | `build`, `pin-digest` | Build ser2net; Pin ser2net image digest |
 | `container-images-release.yaml` | Container Images Release | `ser2net` | Publish ser2net |

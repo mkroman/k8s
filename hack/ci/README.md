@@ -72,8 +72,16 @@ The Argo CD application tests are driven by Astrarium from chart-local
 [`e2e/README.md`](../../e2e/README.md). The workflow runs only the applications
 changed in a pull request, creates a throwaway kind cluster, and deploys them
 through Argo CD using the normal `apps` chart and kind-specific values or
-overlays. `E2E required` aggregates the plan, build and matrix jobs; it always
-reports and is the check to require in the ruleset.
+overlays. The `plan` job selects the app matrix and builds Astrarium itself when
+Astrarium source/build inputs or the e2e workflow file changed. A change
+limited to `.github/actions/setup-release-binary/` sets `smoke` instead of
+`source` and uses the released binary so the changed action is exercised. A
+source, workflow, or setup-action change with no selected apps falls back to
+the `mosquitto` smoke app on same-repository pull requests and pushes; fork
+pull requests skip the fallback. Each `app` job runs with
+`--no-telemetry --trace-file` instead of starting Jaeger via compose. `E2E
+required` aggregates the plan and matrix jobs; it always reports and is the
+check to require in the ruleset.
 
 `Astrarium Rust required` and `Revendor Rust required` do the same for the two
 Rust workspaces. The Rust CI workflow is unconditional; each required job runs
@@ -148,8 +156,9 @@ every configured tool. If a task needs a new tool, add it to that job's
   `.github/actions/rust-workspace-ci/action.yml` (`project` input); unrelated
   changes skip the expensive steps.
 - `.github/workflows/astrarium-e2e.yaml` runs the changed-application e2e
-  tests on kind through Astrarium; see [`astrarium/README.md`](../../astrarium/README.md)
-  and [`e2e/`](../../e2e/). The authenticated `app` job is
+  tests on kind through Astrarium in `plan`, `app` and `required` jobs; see
+  [`astrarium/README.md`](../../astrarium/README.md) and
+  [`e2e/`](../../e2e/). The authenticated `app` job is
   skipped for fork pull requests because repository secrets are not exposed
   there; the Renovate validator falls back to a direct public pull.
 - `.github/workflows/rust-release.yaml` publishes the `astrarium` and `revendor`
