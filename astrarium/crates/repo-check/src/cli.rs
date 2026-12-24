@@ -31,7 +31,7 @@ pub struct Cli {
 pub enum Command {
     /// Run offline repository validation stages.
     Check(CheckArgs),
-    /// Work with the schema for apps/values.yaml.
+    /// Work with generated repository schemas.
     Schema(SchemaArgs),
 }
 
