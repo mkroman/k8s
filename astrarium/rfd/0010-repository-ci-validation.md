@@ -334,35 +334,46 @@ charts and workflows excluded as today), `vector validate --no-environment
   `vector/tests/e2e.yaml`, and ApplicationSet elements are keyed by
   element/Application name with no ApplicationSet-level inheritance. Presence of
   a key opts the app into the 17-entry Layer 3 suite; missing file/key means
-  opt-out; `probe: true` remains explicit; dormant/disabled apps such as
-  `zigbee2mqtt` keep a valid dormant file ignored until re-enabled. `[catalog]`
-  uses `e2e_file = "tests/e2e.yaml"` relative to each application's
-  `source.path`; the legacy central `[catalog].e2e` file remains supported for
-  other repositories and is mutually exclusive with `e2e_file`. Validation:
-  file keys must match Applications whose `source.path` is that directory
-  (orphan/typo keys fail); for unreferenced dormant directories, validate the
-  schema only and ignore keys until re-enabled; `requires` targets must be
-  opted-in; `from_values` resolve relative to the chart directory; `repo-check`
-  validates all `*/tests/e2e.yaml` including dormant files (schema/keys for
-  referenced dirs, schema-only for unreferenced dirs). `upgrade`/
-  `upgrade.from_values` is Helm-only (Astrarium runtime rejects non-Helm
-  upgrades and RFD 0004 packages Helm charts); Layer 1/e2e metadata validation
-  rejects a Kustomize app containing an `upgrade` block until a Kustomize
-  upgrade mechanism exists, with a negative test. `e2e/schema.json` is
-  generated from the `E2eFile` Rust type in **Draft-07**
-  (`http://json-schema.org/draft-07/schema#`) like `apps/values.schema.json`,
-  with strict `additionalProperties: false` (`deny_unknown_fields`) on
-  structural objects (`E2eFile`, `applications` entries, `E2eApp` fields;
-  explicit map/pass-through fields such as labels, annotations, resources and
-  extra paths may allow additional properties where intentionally open) so
-  unknown metadata fields/typos fail, including schema-only validation of
-  dormant unreferenced files. Freshness and negative-mutation tests cover
-  unknown fields in active and dormant e2e files, missing required keys, bad
-  types, orphan keys, `requires` targets outside the suite, and Kustomize
-  `upgrade` blocks. Editing `<app>/tests/e2e.yaml` is inside the app source
-  path, so `astrarium plan` selects the affected app(s) by path without treating
-  `apps/values.yaml` as changed (editing `vector/tests/e2e.yaml` selects both
-  vector apps, expected).
+  opt-out; `probe: true` remains explicit (probe policy is opt-in, so migration
+  must add it to every probe-bearing entry: Helm `grafana`, `magistr`, `spegel`,
+  `stalwart`, `vector-agent` and `vector-aggregator` — both keys in
+  `vector/tests/e2e.yaml` — plus Kustomize `mosquitto`, seven entries total);
+  dormant/disabled apps such as `zigbee2mqtt` keep a valid dormant file ignored
+  until re-enabled. `E2eFile`/`E2eApp` also models retained compatible
+  `extra_manifests` metadata in the strict schema, validated as
+  repository-relative non-escaping paths; `agentgateway.extra_manifests`
+  (`argo-cd/overlays/production/manifests/repository.cr-agentgateway-dev.yaml`)
+  migrates to `agentgateway/tests/e2e.yaml`. Astrarium runtime currently
+  retains/ignores `extra_manifests` with no behavior change; runtime
+  consumption is deferred. `[catalog]` uses
+  `e2e_file = "tests/e2e.yaml"` relative to each application's `source.path`;
+  the legacy central `[catalog].e2e` file remains supported for other
+  repositories and is mutually exclusive with `e2e_file`. Validation: file keys
+  must match Applications whose `source.path` is that directory (orphan/typo
+  keys fail); for unreferenced dormant directories, validate the schema only
+  and ignore keys until re-enabled; `requires` targets must be opted-in;
+  `from_values` resolve relative to the chart directory; `repo-check` validates
+  all `*/tests/e2e.yaml` including dormant files (schema/keys for referenced
+  dirs, schema-only for unreferenced dirs), and a test asserts the expected
+  seven-entry probe-bearing set above is opted in so no probe-bearing chart is
+  silently left unchecked. `upgrade`/`upgrade.from_values` is Helm-only
+  (Astrarium runtime rejects non-Helm upgrades and RFD 0004 packages Helm
+  charts); Layer 1/e2e metadata validation rejects a Kustomize app containing
+  an `upgrade` block until a Kustomize upgrade mechanism exists, with a negative
+  test. `e2e/schema.json` is generated from the `E2eFile` Rust type in
+  **Draft-07** (`http://json-schema.org/draft-07/schema#`) like
+  `apps/values.schema.json`, with strict `additionalProperties: false`
+  (`deny_unknown_fields`) on structural objects (`E2eFile`, `applications`
+  entries, `E2eApp` fields; explicit map/pass-through fields such as labels,
+  annotations, resources and extra paths may allow additional properties where
+  intentionally open) so unknown metadata fields/typos fail, including
+  schema-only validation of dormant unreferenced files. Freshness and
+  negative-mutation tests cover unknown fields in active and dormant e2e files,
+  missing required keys, bad types, orphan keys, `requires` targets outside the
+  suite, and Kustomize `upgrade` blocks. Editing `<app>/tests/e2e.yaml` is
+  inside the app source path, so `astrarium plan` selects the affected app(s) by
+  path without treating `apps/values.yaml` as changed (editing
+  `vector/tests/e2e.yaml` selects both vector apps, expected).
 - **AppProject/namespace/exemption policy.** Every rendered object's group,
   kind and namespace is allowed by its AppProject whitelist/blacklist
   (including chart defaults). Every application/project destination namespace is
@@ -452,14 +463,18 @@ Move shared inputs, not a runner, out of `hack/`: `hack/e2e/kind.yaml`,
 `hack/e2e/argocd/` and `hack/e2e/values-common.yaml` move to `e2e/`;
 `hack/e2e/apps.yaml` is removed and its per-application metadata moves to
 `<source.path>/tests/e2e.yaml` files next to chart values files or the app kind
-overlay as applicable, and future `tests/cases.yaml`/test fixtures. Each file
-has a top-level `applications:` map keyed by Application name (uniform
-single/multi-instance; `vector-agent` and `vector-aggregator` share
-`vector/tests/e2e.yaml`; ApplicationSet elements are keyed by
-element/Application name with no ApplicationSet-level inheritance). Presence of
-a key opts in, missing file/key opts out, `probe: true` remains explicit, and
-dormant/disabled apps such as `zigbee2mqtt` keep a valid dormant file ignored
-until re-enabled. `apps/values.yaml` stays production-only (no e2e fields) and
+overlay as applicable, and future `tests/cases.yaml`/test fixtures, including
+retained `agentgateway.extra_manifests` migrated to `agentgateway/tests/e2e.yaml`
+(relative path validated; runtime consumption deferred). Each file has a
+top-level `applications:` map keyed by Application name (uniform single/multi-
+instance; `vector-agent` and `vector-aggregator` share `vector/tests/e2e.yaml`;
+ApplicationSet elements are keyed by element/Application name with no
+ApplicationSet-level inheritance). Presence of a key opts in, missing file/key
+opts out, probe policy is opt-in with explicit `probe: true` for all seven
+probe-bearing entries (`grafana`, `magistr`, `spegel`, `stalwart`,
+`vector-agent`, `vector-aggregator`, `mosquitto`), and dormant/disabled apps
+such as `zigbee2mqtt` keep a valid dormant file ignored until re-enabled.
+`apps/values.yaml` stays production-only (no e2e fields) and
 `apps/values.schema.json` contains only chart values fields, not test metadata.
 `astrarium.toml` keeps `[catalog]` with `apps` and `common_values`, adds
 `e2e_file = "tests/e2e.yaml"` relative to each application's `source.path`
@@ -522,12 +537,21 @@ because its contracts run in Layer 1; job names follow RFD 0009.
    validation), `[catalog].e2e_file` with legacy `[catalog].e2e` mutually
    exclusive, and central `[catalog.defaults.upgrade]`/
    `[[catalog.helm_repositories]]`; update `astrarium.toml`; migrate
-   `hack/e2e/apps.yaml` metadata to `<source.path>/tests/e2e.yaml`. Add missing
+   `hack/e2e/apps.yaml` metadata to `<source.path>/tests/e2e.yaml`, including
+   retained `extra_manifests`:
+   `agentgateway.extra_manifests` (`argo-cd/overlays/production/manifests/repository.cr-agentgateway-dev.yaml`)
+   moves to `agentgateway/tests/e2e.yaml`, is modeled in strict
+   `E2eFile`/`E2eApp` schema, and validates relative path form; Astrarium
+   runtime retains/ignores it with no behavior change and any runtime
+   consumption is deferred. Probe policy is opt-in and current `hack/e2e/apps.yaml`
+   has no `probe` fields: add `probe: true` to every probe-bearing entry's e2e
+   file, naming Helm `grafana`, `magistr`, `spegel`, `stalwart`, `vector-agent`
+   and `vector-aggregator` (both keys in `vector/tests/e2e.yaml`), plus Kustomize
+   `mosquitto` (`mosquitto/tests/e2e.yaml`) — seven entries total. Add missing
    Job-level `metadata.labels` (`e2e.uplink.io/app: mosquitto`,
    `app.kubernetes.io/component: e2e-probe`) to
-   `mosquitto/overlays/kind/job.yaml`, set `probe: true` in
-   `mosquitto/tests/e2e.yaml`, and apply the same Job-level labels/probe flag
-   to any other Kustomize overlay probe-bearing app. Move shared inputs to
+   `mosquitto/overlays/kind/job.yaml`, and apply the same Job-level labels/probe
+   flag to any other Kustomize overlay probe-bearing app. Move shared inputs to
    `e2e/`; move `rwx` after the semantic golden diff; add Renovate-annotated
    node images; and update RFD 0003/0005 via forward links or focused
    amendments.
@@ -537,7 +561,10 @@ because its contracts run in Layer 1; job names follow RFD 0009.
    with Helm-only values layers excluded), native tools, typed policies (root
    app-of-apps, namespace exemptions, probe contract accepting both Helm and
    Argo CD hook forms, kind-profile non-vacuity), schema validation of
-   `apps/values.yaml` and all `*/tests/e2e.yaml` including dormant files, and
+   `apps/values.yaml` and all `*/tests/e2e.yaml` including dormant files, a
+   test asserting the expected seven-entry probe-bearing set (`grafana`,
+   `magistr`, `spegel`, `stalwart`, `vector-agent`, `vector-aggregator`,
+   `mosquitto`) is opted in so no probe-bearing chart is silently unchecked, and
    negative fixtures (unknown dormant field, orphan keys, Kustomize upgrade
    block); run non-required until green.
 5. **Layer 2:** implement `dry-run` over every Layer 1 render with
