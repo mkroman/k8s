@@ -1,6 +1,6 @@
 ---
 authors: ["mkroman <173308+mkroman@users.noreply.github.com>"]
-state: discussion
+state: published
 discussion: "https://github.com/mkroman/k8s/pull/763"
 labels: [software, ci, testing]
 ---

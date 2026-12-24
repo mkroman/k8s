@@ -140,7 +140,7 @@ the decision rather than the document.
 | [0007](0007-testing-and-structure.md) | Testing and structure | published | Fixes the workspace, module, error, async, and testing rules and the migration away from `hack/e2e`. |
 | [0008](0008-chaos-testing.md) | Chaos testing for stateful upgrades | ideation | Plans a repeatable outage, failure-recovery, and Secret-rotation suite for stateful upgrade paths. |
 | [0009](0009-github-actions-naming.md) | GitHub Actions naming | published | Defines workflow file, display, job, matrix, reusable-workflow, and status-check naming rules for a readable Actions UI. |
-| [0010](0010-repository-ci-validation.md) | Repository CI validation | discussion | Replaces the bespoke `hack/ci` scripts with a repository-specific Rust `repo-check` crate that renders each profile once, runs native validators and typed policies, and adds a required kind-backed server-side dry-run. |
+| [0010](0010-repository-ci-validation.md) | Repository CI validation | published | Replaces the bespoke `hack/ci` scripts with a repository-specific Rust `repo-check` crate that renders each profile once, runs native validators and typed policies, and adds a required kind-backed server-side dry-run. |
 
 ## Conventions
 
