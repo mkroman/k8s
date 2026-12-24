@@ -44,7 +44,10 @@ impl Stage {
 /// Optional local-inner-loop filters applied to discovery.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StageFilters {
-    /// Restrict discovered charts and Kustomizations to paths under these.
+    /// Restrict Helm charts/catalogue sources and Kustomize targets to paths
+    /// under these. Filters are lexically normalized relative to the repository
+    /// root; invalid filters are rejected and unmatched valid filters are
+    /// reported as findings. Does not apply to the `yaml` stage.
     pub paths: Vec<PathBuf>,
     /// Restrict catalogue application renders to these application names.
     pub apps: Vec<String>,
