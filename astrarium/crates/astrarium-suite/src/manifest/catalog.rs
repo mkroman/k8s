@@ -32,11 +32,11 @@ pub use self::model::{
 
 /// Generates the JSON schema for the production `apps/values.yaml` catalogue.
 ///
-/// The schema is emitted as JSON Schema Draft 7 because Helm's values
-/// validation uses that dialect.
+/// The schema is emitted as JSON Schema 2020-12 via
+/// [`schemars::generate::SchemaSettings::draft2020_12`].
 #[must_use]
 pub fn values_catalog_schema() -> serde_json::Value {
-    let mut generator = schemars::generate::SchemaSettings::draft07().into_generator();
+    let mut generator = schemars::generate::SchemaSettings::draft2020_12().into_generator();
     generator
         .root_schema_for::<model::ValuesCatalog>()
         .to_value()
@@ -44,9 +44,9 @@ pub fn values_catalog_schema() -> serde_json::Value {
 
 /// Generates the JSON schema for chart-local e2e metadata files.
 ///
-/// The schema is emitted as JSON Schema Draft 7, matching the values schema.
+/// The schema is emitted as JSON Schema 2020-12, matching the values schema.
 #[must_use]
 pub fn e2e_file_schema() -> serde_json::Value {
-    let mut generator = schemars::generate::SchemaSettings::draft07().into_generator();
+    let mut generator = schemars::generate::SchemaSettings::draft2020_12().into_generator();
     generator.root_schema_for::<E2eFile>().to_value()
 }

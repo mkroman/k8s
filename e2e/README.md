@@ -9,8 +9,16 @@ source path share one file: `vector/tests/e2e.yaml` contains both
 active Application in `apps/values.yaml` (such as the dormant
 `zigbee2mqtt/tests/e2e.yaml`) are ignored until the Application is restored.
 `[catalog].e2e_file = "tests/e2e.yaml"` sets this lookup path in
-`astrarium.toml`, and `e2e/schema.json` is the generated Draft 7 schema for
-these files. The schema is strict: every structural object sets
+`astrarium.toml`, and `e2e/schema.json` is the generated JSON Schema 2020-12
+schema for these files (via `SchemaSettings::draft2020_12()`). Each
+`tests/e2e.yaml` begins with a relative
+`# yaml-language-server: $schema=.../e2e/schema.json` editor magic comment whose
+relative path escapes one directory per nesting level to the repository-root
+schema (`../../e2e/schema.json` for top-level charts,
+`../../../e2e/schema.json` under `monitoring/cluster-exporters`).
+`apps/values.yaml` starts with
+`# yaml-language-server: $schema=./values.schema.json`. The schema is strict:
+every structural object sets
 `additionalProperties: false`, and the Rust loader rejects unknown top-level,
 app or nested fields (including in dormant files when parsed). Every
 `extra_manifests` entry is retained metadata (not consumed at runtime) and is

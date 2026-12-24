@@ -1,6 +1,5 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "definitions": {
+  "$defs": {
     "CatalogApplication": {
       "properties": {
         "annotations": {
@@ -13,7 +12,7 @@
         "destination": {
           "anyOf": [
             {
-              "$ref": "#/definitions/CatalogDestination"
+              "$ref": "#/$defs/CatalogDestination"
             },
             {
               "type": "null"
@@ -27,12 +26,12 @@
           "type": "string"
         },
         "source": {
-          "$ref": "#/definitions/CatalogSource"
+          "$ref": "#/$defs/CatalogSource"
         },
         "syncPolicy": {
           "anyOf": [
             {
-              "$ref": "#/definitions/CatalogSyncPolicy"
+              "$ref": "#/$defs/CatalogSyncPolicy"
             },
             {
               "type": "null"
@@ -51,7 +50,7 @@
       "properties": {
         "elements": {
           "items": {
-            "$ref": "#/definitions/CatalogApplicationSetElement"
+            "$ref": "#/$defs/CatalogApplicationSetElement"
           },
           "type": "array"
         },
@@ -66,12 +65,12 @@
           ]
         },
         "source": {
-          "$ref": "#/definitions/CatalogApplicationSetSource"
+          "$ref": "#/$defs/CatalogApplicationSetSource"
         },
         "syncPolicy": {
           "anyOf": [
             {
-              "$ref": "#/definitions/CatalogSyncPolicy"
+              "$ref": "#/$defs/CatalogSyncPolicy"
             },
             {
               "type": "null"
@@ -205,7 +204,7 @@
       "properties": {
         "clusterResourceBlacklist": {
           "items": {
-            "$ref": "#/definitions/CatalogResourceKind"
+            "$ref": "#/$defs/CatalogResourceKind"
           },
           "type": [
             "array",
@@ -214,7 +213,7 @@
         },
         "clusterResourceWhitelist": {
           "items": {
-            "$ref": "#/definitions/CatalogResourceKind"
+            "$ref": "#/$defs/CatalogResourceKind"
           },
           "type": [
             "array",
@@ -230,7 +229,7 @@
         },
         "destinations": {
           "items": {
-            "$ref": "#/definitions/CatalogDestination"
+            "$ref": "#/$defs/CatalogDestination"
           },
           "type": "array"
         },
@@ -239,7 +238,7 @@
         },
         "namespaceResourceBlacklist": {
           "items": {
-            "$ref": "#/definitions/CatalogResourceKind"
+            "$ref": "#/$defs/CatalogResourceKind"
           },
           "type": [
             "array",
@@ -248,7 +247,7 @@
         },
         "namespaceResourceWhitelist": {
           "items": {
-            "$ref": "#/definitions/CatalogResourceKind"
+            "$ref": "#/$defs/CatalogResourceKind"
           },
           "type": [
             "array",
@@ -288,7 +287,7 @@
         "helm": {
           "anyOf": [
             {
-              "$ref": "#/definitions/CatalogHelm"
+              "$ref": "#/$defs/CatalogHelm"
             },
             {
               "type": "null"
@@ -309,7 +308,7 @@
         "automated": {
           "anyOf": [
             {
-              "$ref": "#/definitions/CatalogAutomated"
+              "$ref": "#/$defs/CatalogAutomated"
             },
             {
               "type": "null"
@@ -327,29 +326,30 @@
       "type": "object"
     }
   },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "The production catalogue. Chart-wide keys such as `repository` and\n`argocdNamespace` are intentionally ignored; only the project, namespace,\napplication and applicationSet lists are imported.",
   "properties": {
     "applicationSets": {
       "items": {
-        "$ref": "#/definitions/CatalogApplicationSet"
+        "$ref": "#/$defs/CatalogApplicationSet"
       },
       "type": "array"
     },
     "applications": {
       "items": {
-        "$ref": "#/definitions/CatalogApplication"
+        "$ref": "#/$defs/CatalogApplication"
       },
       "type": "array"
     },
     "namespaces": {
       "items": {
-        "$ref": "#/definitions/CatalogNamespace"
+        "$ref": "#/$defs/CatalogNamespace"
       },
       "type": "array"
     },
     "projects": {
       "items": {
-        "$ref": "#/definitions/CatalogProject"
+        "$ref": "#/$defs/CatalogProject"
       },
       "type": "array"
     }
