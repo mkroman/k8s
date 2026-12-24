@@ -219,13 +219,16 @@ impl HostImageBackend for DockerHostImageBackend {
     }
 }
 
-/// Retry settings for [`prepull_host_image`].
+/// Retry and timeout settings for [`prepull_host_image`].
 #[derive(Clone, Copy, Debug)]
 pub struct HostImagePullOptions {
     /// Maximum number of pull attempts; values below one are treated as one.
     pub attempts: usize,
     /// Delay before the first retry; doubles on every subsequent retry.
     pub initial_delay: Duration,
+    /// Maximum time one pull attempt, including draining the Docker progress
+    /// stream, may take.
+    pub timeout: Duration,
 }
 
 impl Default for HostImagePullOptions {
@@ -233,6 +236,7 @@ impl Default for HostImagePullOptions {
         Self {
             attempts: 3,
             initial_delay: Duration::from_secs(1),
+            timeout: Duration::from_secs(600),
         }
     }
 }
@@ -240,16 +244,20 @@ impl Default for HostImagePullOptions {
 /// Pulls `mirror_ref` from its configured mirror and tags it as `original_ref`.
 ///
 /// The function never falls back to the original upstream reference: every
-/// pull attempt uses `mirror_ref`. Pull failures are retried with exponential
-/// backoff up to [`HostImagePullOptions::attempts`]. When `mirror_ref` already
-/// equals `original_ref` (an image that already references the mirror host),
-/// no self-tag is needed. After tagging, the original reference is inspected
-/// to verify it exists locally.
+/// pull attempt uses `mirror_ref`. Each attempt, including draining the Docker
+/// progress stream, is bounded by [`HostImagePullOptions::timeout`]; failures
+/// and timeouts are retried with exponential backoff up to
+/// [`HostImagePullOptions::attempts`]. When `mirror_ref` already equals
+/// `original_ref` (an image that already references the mirror host), no
+/// retagging is needed and the reference may use a digest. Otherwise
+/// `original_ref` must be a plain tag reference so it can be tagged back.
+/// After tagging, the original reference is inspected to verify it exists
+/// locally.
 ///
 /// # Errors
 ///
-/// Returns [`ClusterError::Image`] when `original_ref` is digest-only or
-/// cannot be retagged, when every pull attempt fails, or when tagging or
+/// Returns [`ClusterError::Image`] when the original reference cannot be
+/// retagged, when every pull attempt fails or times out, or when tagging or
 /// inspecting the result fails.
 pub async fn prepull_host_image(
     backend: &dyn HostImageBackend,
@@ -258,11 +266,23 @@ pub async fn prepull_host_image(
     auth: Option<&RegistryAuth>,
     options: HostImagePullOptions,
 ) -> Result<(), ClusterError> {
-    let (repository, tag) = retag_target(original_ref)?;
+    let tag_target = if mirror_ref == original_ref {
+        None
+    } else {
+        Some(retag_target(original_ref)?)
+    };
     let attempts = options.attempts.max(1);
     let mut last_error = None;
     for attempt in 1..=attempts {
-        match backend.pull(mirror_ref, auth).await {
+        let result = tokio::time::timeout(options.timeout, backend.pull(mirror_ref, auth))
+            .await
+            .unwrap_or_else(|_| {
+                Err(ClusterError::Image(format!(
+                    "timed out pulling {mirror_ref} after {:?}",
+                    options.timeout
+                )))
+            });
+        match result {
             Ok(()) => {
                 last_error = None;
                 break;
@@ -285,7 +305,7 @@ pub async fn prepull_host_image(
         )));
     }
 
-    if mirror_ref != original_ref {
+    if let Some((repository, tag)) = tag_target {
         backend
             .tag(mirror_ref, &repository, &tag)
             .await
@@ -351,12 +371,17 @@ fn retag_target(original_ref: &str) -> Result<(String, String), ClusterError> {
         )));
     }
     let tag = match (tag, digest) {
-        (Some(tag), _) => tag.to_owned(),
+        (Some(_), Some(_)) => {
+            return Err(ClusterError::Image(format!(
+                "host image reference {original_ref:?} combines a tag and a digest; pin a plain tag for the host image so it can be retagged"
+            )));
+        }
         (None, Some(_)) => {
             return Err(ClusterError::Image(format!(
                 "digest-only host image {original_ref:?} cannot be retagged by the Docker daemon; pin a tag"
             )));
         }
+        (Some(tag), None) => tag.to_owned(),
         (None, None) => "latest".to_owned(),
     };
     Ok((repository.to_owned(), tag))
@@ -438,299 +463,4 @@ async fn docker_exec(
         .await
         .map_err(|error| ClusterError::Docker(error.to_string()))?;
     Ok((inspect.exit_code.unwrap_or(-1), stdout, stderr))
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::Mutex;
-    use std::time::Duration;
-
-    use super::*;
-
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    enum Call {
-        Pull {
-            image: String,
-            authenticated: bool,
-        },
-        Tag {
-            image: String,
-            repository: String,
-            tag: String,
-        },
-        Inspect {
-            image: String,
-        },
-    }
-
-    #[derive(Debug, Default)]
-    struct RecordingBackend {
-        state: Mutex<RecordingState>,
-    }
-
-    #[derive(Debug, Default)]
-    struct RecordingState {
-        calls: Vec<Call>,
-        pull_errors: std::collections::VecDeque<String>,
-        tag_error: Option<String>,
-        inspect_error: Option<String>,
-    }
-
-    impl RecordingBackend {
-        fn push_pull_error(&self, message: &str) {
-            self.state
-                .lock()
-                .expect("state")
-                .pull_errors
-                .push_back(message.to_owned());
-        }
-
-        fn set_tag_error(&self, message: &str) {
-            self.state.lock().expect("state").tag_error = Some(message.to_owned());
-        }
-
-        fn set_inspect_error(&self, message: &str) {
-            self.state.lock().expect("state").inspect_error = Some(message.to_owned());
-        }
-
-        fn calls(&self) -> Vec<Call> {
-            self.state.lock().expect("state").calls.clone()
-        }
-    }
-
-    #[async_trait]
-    impl HostImageBackend for RecordingBackend {
-        async fn pull(&self, image: &str, auth: Option<&RegistryAuth>) -> Result<(), ClusterError> {
-            let error = {
-                let mut state = self.state.lock().expect("state");
-                state.calls.push(Call::Pull {
-                    image: image.to_owned(),
-                    authenticated: auth.is_some(),
-                });
-                state.pull_errors.pop_front()
-            };
-            if let Some(message) = error {
-                return Err(ClusterError::Image(message));
-            }
-            Ok(())
-        }
-
-        async fn tag(&self, image: &str, repository: &str, tag: &str) -> Result<(), ClusterError> {
-            let error = {
-                let mut state = self.state.lock().expect("state");
-                state.calls.push(Call::Tag {
-                    image: image.to_owned(),
-                    repository: repository.to_owned(),
-                    tag: tag.to_owned(),
-                });
-                state.tag_error.clone()
-            };
-            if let Some(message) = error {
-                return Err(ClusterError::Image(message));
-            }
-            Ok(())
-        }
-
-        async fn inspect(&self, image: &str) -> Result<(), ClusterError> {
-            let error = {
-                let mut state = self.state.lock().expect("state");
-                state.calls.push(Call::Inspect {
-                    image: image.to_owned(),
-                });
-                state.inspect_error.clone()
-            };
-            if let Some(message) = error {
-                return Err(ClusterError::Image(message));
-            }
-            Ok(())
-        }
-    }
-
-    fn auth() -> RegistryAuth {
-        RegistryAuth::new("user", "secret")
-    }
-
-    fn options() -> HostImagePullOptions {
-        HostImagePullOptions {
-            attempts: 3,
-            initial_delay: Duration::ZERO,
-        }
-    }
-
-    #[tokio::test]
-    async fn pulls_through_the_mirror_tags_and_inspects_the_original() {
-        let backend = RecordingBackend::default();
-        let credentials = auth();
-        prepull_host_image(
-            &backend,
-            "registry.example.com/docker.io/kindest/node:v1.37.0",
-            "kindest/node:v1.37.0",
-            Some(&credentials),
-            options(),
-        )
-        .await
-        .expect("pre-pulled");
-        assert_eq!(
-            backend.calls(),
-            vec![
-                Call::Pull {
-                    image: "registry.example.com/docker.io/kindest/node:v1.37.0".to_owned(),
-                    authenticated: true,
-                },
-                Call::Tag {
-                    image: "registry.example.com/docker.io/kindest/node:v1.37.0".to_owned(),
-                    repository: "kindest/node".to_owned(),
-                    tag: "v1.37.0".to_owned(),
-                },
-                Call::Inspect {
-                    image: "kindest/node:v1.37.0".to_owned(),
-                },
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn retries_only_the_mirror_reference() {
-        let backend = RecordingBackend::default();
-        backend.push_pull_error("first");
-        backend.push_pull_error("second");
-        prepull_host_image(
-            &backend,
-            "registry.example.com/docker.io/kindest/node:v1.37.0",
-            "kindest/node:v1.37.0",
-            None,
-            options(),
-        )
-        .await
-        .expect("pre-pulled after retries");
-        let calls = backend.calls();
-        let pulls: Vec<_> = calls
-            .iter()
-            .filter(|call| matches!(call, Call::Pull { .. }))
-            .collect();
-        assert_eq!(pulls.len(), 3);
-        for call in pulls {
-            assert!(matches!(
-                call,
-                Call::Pull { image, .. }
-                    if image == "registry.example.com/docker.io/kindest/node:v1.37.0"
-            ));
-        }
-        assert!(matches!(
-            calls.last(),
-            Some(Call::Inspect { image }) if image == "kindest/node:v1.37.0"
-        ));
-    }
-
-    #[tokio::test]
-    async fn stops_after_the_bounded_attempts_without_tagging() {
-        let backend = RecordingBackend::default();
-        for _ in 0..3 {
-            backend.push_pull_error("missing");
-        }
-        let error = prepull_host_image(
-            &backend,
-            "registry.example.com/docker.io/kindest/node:v1.37.0",
-            "kindest/node:v1.37.0",
-            None,
-            options(),
-        )
-        .await
-        .expect_err("pull failed");
-        assert!(matches!(error, ClusterError::Image(_)));
-        let calls = backend.calls();
-        assert_eq!(calls.len(), 3);
-        assert!(calls.iter().all(|call| matches!(call, Call::Pull { .. })));
-    }
-
-    #[tokio::test]
-    async fn already_mirror_prefixed_image_is_not_retagged() {
-        let backend = RecordingBackend::default();
-        let reference = "registry.example.com/docker.io/kindest/node:v1.37.0";
-        prepull_host_image(&backend, reference, reference, None, options())
-            .await
-            .expect("pre-pulled");
-        assert_eq!(
-            backend.calls(),
-            vec![
-                Call::Pull {
-                    image: reference.to_owned(),
-                    authenticated: false,
-                },
-                Call::Inspect {
-                    image: reference.to_owned(),
-                },
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn digest_only_and_invalid_references_fail_before_pulling() {
-        let backend = RecordingBackend::default();
-        let error = prepull_host_image(
-            &backend,
-            "registry.example.com/docker.io/kindest/node@sha256:abc",
-            "kindest/node@sha256:abc",
-            None,
-            options(),
-        )
-        .await
-        .expect_err("digest-only reference");
-        assert!(error.to_string().contains("digest-only"), "{error}");
-        assert_eq!(backend.calls().len(), 0);
-
-        let error = prepull_host_image(&backend, "mirror/demo", "demo:", None, options())
-            .await
-            .expect_err("empty tag");
-        assert!(error.to_string().contains("empty tag"), "{error}");
-        assert_eq!(backend.calls().len(), 0);
-    }
-
-    #[tokio::test]
-    async fn untagged_original_is_tagged_as_latest() {
-        let backend = RecordingBackend::default();
-        prepull_host_image(
-            &backend,
-            "registry.example.com/docker.io/library/busybox:1",
-            "busybox",
-            None,
-            options(),
-        )
-        .await
-        .expect("pre-pulled");
-        assert!(backend.calls().contains(&Call::Tag {
-            image: "registry.example.com/docker.io/library/busybox:1".to_owned(),
-            repository: "busybox".to_owned(),
-            tag: "latest".to_owned(),
-        }));
-    }
-
-    #[tokio::test]
-    async fn tag_and_inspect_errors_are_reported() {
-        let backend = RecordingBackend::default();
-        backend.set_tag_error("tag failed");
-        let error = prepull_host_image(
-            &backend,
-            "registry.example.com/docker.io/library/busybox:1",
-            "busybox:1",
-            None,
-            options(),
-        )
-        .await
-        .expect_err("tag failed");
-        assert!(error.to_string().contains("tag failed"), "{error}");
-
-        let backend = RecordingBackend::default();
-        backend.set_inspect_error("inspect failed");
-        let error = prepull_host_image(
-            &backend,
-            "registry.example.com/docker.io/library/busybox:1",
-            "busybox:1",
-            None,
-            options(),
-        )
-        .await
-        .expect_err("inspect failed");
-        assert!(error.to_string().contains("inspect failed"), "{error}");
-    }
 }

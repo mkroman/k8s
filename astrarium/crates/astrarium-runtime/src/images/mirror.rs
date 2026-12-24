@@ -252,32 +252,46 @@ impl HttpManifestClient {
         target: &ResolvedImage,
         response: &reqwest::Response,
     ) -> Result<String, MirrorError> {
-        let header = response.headers().get(WWW_AUTHENTICATE).ok_or_else(|| {
-            MirrorError::Auth(
-                "registry returned HTTP 401 without a WWW-Authenticate challenge".to_owned(),
-            )
-        })?;
-        let value = header.to_str().map_err(|_| {
-            MirrorError::Auth("registry returned a non-UTF-8 WWW-Authenticate challenge".to_owned())
-        })?;
-        match challenge::parse(value).map_err(MirrorError::Auth)? {
-            challenge::Challenge::Basic => {
-                let credential = self.credentials_for(target).ok_or_else(|| {
-                    MirrorError::Auth(format!(
-                        "registry {} requires Basic authentication but no credentials are configured",
-                        target
-                            .endpoint
-                            .host_str()
-                            .map_or_else(|| "mirror".to_owned(), str::to_owned)
-                    ))
-                })?;
-                Ok(credential.basic_authorization())
-            }
-            challenge::Challenge::Bearer(challenge) => {
-                let token = self.bearer_token(target, &challenge).await?;
-                Ok(format!("Bearer {token}"))
-            }
+        let mut values = Vec::new();
+        for header in response.headers().get_all(WWW_AUTHENTICATE) {
+            let value = header.to_str().map_err(|_| {
+                MirrorError::Auth(
+                    "registry returned a non-UTF-8 WWW-Authenticate challenge".to_owned(),
+                )
+            })?;
+            values.push(value);
         }
+        if values.is_empty() {
+            return Err(MirrorError::Auth(
+                "registry returned HTTP 401 without a WWW-Authenticate challenge".to_owned(),
+            ));
+        }
+        let challenges = challenge::parse_all(values).map_err(MirrorError::Auth)?;
+        if let Some(challenge) = challenges.iter().find_map(|challenge| match challenge {
+            challenge::Challenge::Bearer(challenge) => Some(challenge),
+            challenge::Challenge::Basic | challenge::Challenge::Other(_) => None,
+        }) {
+            let token = self.bearer_token(target, challenge).await?;
+            return Ok(format!("Bearer {token}"));
+        }
+        if challenges
+            .iter()
+            .any(|challenge| matches!(challenge, challenge::Challenge::Basic))
+        {
+            let credential = self.credentials_for(target).ok_or_else(|| {
+                MirrorError::Auth(format!(
+                    "registry {} requires Basic authentication but no credentials are configured",
+                    target
+                        .endpoint
+                        .host_str()
+                        .map_or_else(|| "mirror".to_owned(), str::to_owned)
+                ))
+            })?;
+            return Ok(credential.basic_authorization());
+        }
+        Err(MirrorError::Auth(
+            "registry offered no supported authentication scheme".to_owned(),
+        ))
     }
 
     fn credentials_for(&self, target: &ResolvedImage) -> Option<&RegistryAuth> {
@@ -297,6 +311,19 @@ impl HttpManifestClient {
         if !matches!(realm.scheme(), "http" | "https") || realm.host_str().is_none() {
             return Err(MirrorError::Auth(
                 "token realm must be an http(s) URL with a host".to_owned(),
+            ));
+        }
+        if !realm.username().is_empty() || realm.password().is_some() {
+            return Err(MirrorError::Auth(
+                "token realm must not contain user information".to_owned(),
+            ));
+        }
+        if target.endpoint.scheme().eq_ignore_ascii_case("https")
+            && realm.scheme().eq_ignore_ascii_case("http")
+        {
+            return Err(MirrorError::Auth(
+                "refusing to downgrade token authentication from HTTPS mirror endpoint to HTTP realm"
+                    .to_owned(),
             ));
         }
         {
@@ -329,11 +356,14 @@ impl HttpManifestClient {
                 error.without_url()
             ))
         })?;
-        document
-            .get("token")
-            .or_else(|| document.get("access_token"))
-            .and_then(serde_json::Value::as_str)
-            .filter(|token| !token.is_empty())
+        ["token", "access_token"]
+            .iter()
+            .find_map(|key| {
+                document
+                    .get(*key)
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|token| !token.is_empty())
+            })
             .map(ToOwned::to_owned)
             .ok_or_else(|| {
                 MirrorError::InvalidResponse(
@@ -360,6 +390,7 @@ pub(crate) async fn check_images(
 ) -> Result<(), RunError> {
     let mut checked = 0_usize;
     let mut skipped = 0_usize;
+    let mut skipped_images = Vec::new();
     let mut failures = Vec::new();
     for image in images {
         match reference::resolve_image(image, mirrors) {
@@ -380,7 +411,12 @@ pub(crate) async fn check_images(
             },
             Ok(None) => {
                 skipped += 1;
-                debug!(
+                skipped_images.push(Failure {
+                    image: image.clone(),
+                    mirror_url: None,
+                    reason: "no registry mirror is configured for the image upstream".to_owned(),
+                });
+                warn!(
                     image = %image,
                     "no registry mirror is configured for the image upstream; skipping preflight check"
                 );
@@ -391,6 +427,22 @@ pub(crate) async fn check_images(
                 reason,
             }),
         }
+    }
+    if failures.is_empty() && checked == 0 && skipped > 0 {
+        skipped_images.sort_by(|left, right| left.image.cmp(&right.image));
+        let lines = skipped_images
+            .iter()
+            .map(Failure::format_line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        warn!(
+            skipped,
+            "image preflight refused to succeed because no image has a configured registry mirror"
+        );
+        return Err(RunError::ImagePreflight {
+            count: skipped,
+            failures: lines,
+        });
     }
     if failures.is_empty() {
         info!(
@@ -437,7 +489,7 @@ mod tests {
 
     use axum::Router;
     use axum::extract::State as AxumState;
-    use axum::http::{HeaderMap, Method, StatusCode, Uri};
+    use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
     use axum::response::IntoResponse;
     use axum::routing::any;
     use serde_json::json;
@@ -445,6 +497,29 @@ mod tests {
     use astrarium_suite::manifest::RegistryMirror;
 
     use super::*;
+
+    #[tokio::test]
+    async fn enabled_registry_with_empty_mirrors_does_not_claim_success() {
+        #[derive(Debug, Default)]
+        struct NoCalls;
+        #[async_trait::async_trait]
+        impl ImageOperations for NoCalls {
+            async fn check_manifest(&self, _target: &ResolvedImage) -> Result<(), MirrorError> {
+                panic!("no mirror must not issue a manifest request");
+            }
+            async fn prepull(
+                &self,
+                _target: &ResolvedImage,
+            ) -> Result<(), astrarium_kube::cluster::ClusterError> {
+                Ok(())
+            }
+        }
+        let images = BTreeSet::from(["busybox:1".to_owned()]);
+        let error = check_images(&images, &[], &NoCalls)
+            .await
+            .expect_err("misconfigured mirrors must fail");
+        assert!(matches!(error, RunError::ImagePreflight { count: 1, .. }));
+    }
 
     #[test]
     fn retry_policy_backs_off_exponentially() {
@@ -499,7 +574,11 @@ mod tests {
                 .get("authorization")
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_owned);
-            (StatusCode::OK, axum::Json(json!({"token": "secret-token"}))).into_response()
+            (
+                StatusCode::OK,
+                axum::Json(json!({"token": "", "access_token": "secret-token"})),
+            )
+                .into_response()
         }
 
         async fn manifest(
@@ -520,16 +599,19 @@ mod tests {
                 .map(str::to_owned);
             state.manifest_auth.lock().expect("state").push(auth);
             let base = state.base.lock().expect("state").clone();
-            (
-                StatusCode::UNAUTHORIZED,
-                [(
-                    WWW_AUTHENTICATE,
-                    format!(
-                        "Bearer realm=\"{base}/token\",service=\"registry.example\",scope=\"repository:library/demo:pull\""
-                    ),
-                )],
-            )
-                .into_response()
+            let mut challenge = HeaderMap::new();
+            challenge.append(
+                WWW_AUTHENTICATE,
+                HeaderValue::from_static("Basic realm=\"registry\""),
+            );
+            challenge.append(
+                WWW_AUTHENTICATE,
+                HeaderValue::from_str(&format!(
+                    "Bearer realm = \"{base}/token\", service=\"registry.example\", scope=\"repository:library/demo:pull\", scope=\"repository:library/other:pull\""
+                ))
+                .expect("header"),
+            );
+            (StatusCode::UNAUTHORIZED, challenge).into_response()
         }
 
         let state = Arc::new(State::default());
@@ -550,9 +632,15 @@ mod tests {
 
         assert_eq!(*state.manifest_requests.lock().expect("state"), 2);
         assert_eq!(*state.token_requests.lock().expect("state"), 1);
-        assert_eq!(
-            state.query.lock().expect("state").as_deref(),
-            Some("service=registry.example&scope=repository%3Alibrary%2Fdemo%3Apull")
+        let query = state.query.lock().expect("state").clone().expect("query");
+        assert!(query.contains("service=registry.example"), "{query}");
+        assert!(
+            query.contains("repository%3Alibrary%2Fdemo%3Apull"),
+            "{query}"
+        );
+        assert!(
+            query.contains("repository%3Alibrary%2Fother%3Apull"),
+            "{query}"
         );
         assert_eq!(
             state.token_auth.lock().expect("state").as_deref(),
@@ -726,6 +814,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rejects_insecure_or_userinfo_token_realms() {
+        #[derive(Default)]
+        struct State {
+            realm: Mutex<String>,
+            token_requests: Mutex<usize>,
+        }
+        async fn token(AxumState(state): AxumState<Arc<State>>) -> impl IntoResponse {
+            *state.token_requests.lock().expect("state") += 1;
+            (StatusCode::OK, axum::Json(json!({"token": "secret-token"})))
+        }
+        async fn manifest(AxumState(state): AxumState<Arc<State>>) -> axum::response::Response {
+            let realm = state.realm.lock().expect("state").clone();
+            (
+                StatusCode::UNAUTHORIZED,
+                [(
+                    WWW_AUTHENTICATE,
+                    format!("Bearer realm=\"{realm}\",service=\"registry\""),
+                )],
+            )
+                .into_response()
+        }
+        let state = Arc::new(State::default());
+        let router = Router::new()
+            .route("/token", axum::routing::get(token))
+            .route("/v2/docker.io/library/demo/manifests/1", any(manifest))
+            .with_state(Arc::clone(&state));
+        let (base, server) = serve(router).await;
+        let client = HttpManifestClient::new(
+            RegistryCredentials::from_user_password("user", "topsecret"),
+            MirrorRetryPolicy::new(3, Duration::ZERO),
+        )
+        .expect("client");
+
+        *state.realm.lock().expect("state") = format!("{base}/token");
+        let mut target = resolved_for(&format!("{base}/v2/docker.io"));
+        target.endpoint = Url::parse("https://registry.example.com/v2/docker.io").expect("url");
+        let error = client
+            .check_manifest(&target)
+            .await
+            .expect_err("https endpoint refuses http realm");
+        assert!(error.to_string().contains("downgrade"), "{error}");
+        assert_eq!(*state.token_requests.lock().expect("state"), 0);
+
+        *state.realm.lock().expect("state") = format!(
+            "http://user:secret@{}/token",
+            base.trim_start_matches("http://")
+        );
+        let error = client
+            .check_manifest(&resolved_for(&format!("{base}/v2/docker.io")))
+            .await
+            .expect_err("userinfo realm rejected");
+        assert!(error.to_string().contains("user information"), "{error}");
+        assert!(!error.to_string().contains("secret"));
+        assert_eq!(*state.token_requests.lock().expect("state"), 0);
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn auth_errors_are_immediate_and_clear() {
         let requests = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&requests);
@@ -823,7 +969,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn check_images_succeeds_when_all_images_are_unmirrored() {
+    async fn check_images_rejects_all_unmirrored_images() {
         #[derive(Debug, Default)]
         struct NoCalls;
         #[async_trait::async_trait]
@@ -846,9 +992,55 @@ mod tests {
         }];
         let mirrors = reference::expand_mirrors(&mirror_config, None).expect("mirrors");
         let images = BTreeSet::from(["quay.io/team/app:1".to_owned()]);
-        check_images(&images, &mirrors, &NoCalls)
+        let error = check_images(&images, &mirrors, &NoCalls)
             .await
-            .expect("all skipped");
+            .expect_err("all unmirrored images are rejected");
+        let RunError::ImagePreflight { count, failures } = error else {
+            panic!("unexpected error: {error:?}");
+        };
+        assert_eq!(count, 1);
+        assert!(failures.contains("quay.io/team/app:1"), "{failures}");
+        assert!(failures.contains("no registry mirror"), "{failures}");
+    }
+
+    #[tokio::test]
+    async fn check_images_skips_unmirrored_images_when_others_are_checked() {
+        #[derive(Debug, Default)]
+        struct CountingOperations {
+            checked: Mutex<Vec<String>>,
+        }
+        #[async_trait::async_trait]
+        impl ImageOperations for CountingOperations {
+            async fn check_manifest(&self, target: &ResolvedImage) -> Result<(), MirrorError> {
+                self.checked
+                    .lock()
+                    .expect("state")
+                    .push(target.image.clone());
+                Ok(())
+            }
+            async fn prepull(
+                &self,
+                _target: &ResolvedImage,
+            ) -> Result<(), astrarium_kube::cluster::ClusterError> {
+                Ok(())
+            }
+        }
+        let mirror_config = [RegistryMirror {
+            upstream: "docker.io".to_owned(),
+            endpoint: "https://registry.example.com/v2/docker.io".to_owned(),
+            override_path: true,
+            fallback: false,
+        }];
+        let mirrors = reference::expand_mirrors(&mirror_config, None).expect("mirrors");
+        let images = BTreeSet::from(["busybox:1".to_owned(), "quay.io/team/app:1".to_owned()]);
+        let operations = CountingOperations::default();
+        check_images(&images, &mirrors, &operations)
+            .await
+            .expect("mirrored image checked, unmirrored skipped");
+        assert_eq!(
+            *operations.checked.lock().expect("state"),
+            vec!["busybox:1".to_owned()]
+        );
     }
 
     #[tokio::test]

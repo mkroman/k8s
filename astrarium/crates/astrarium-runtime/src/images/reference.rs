@@ -1,8 +1,11 @@
 //! Container image references and registry mirror URL mapping.
 
-use url::Url;
+use url::{Host, Url};
 
-use astrarium_suite::manifest::{HOST_PLACEHOLDER, RegistryMirror};
+use astrarium_kube::cluster::{
+    ClusterError, validate_registry_authority, validate_registry_mirrors,
+};
+use astrarium_suite::manifest::RegistryMirror;
 
 /// An image resolved to its configured registry mirror.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,15 +28,16 @@ pub(crate) struct Mirror {
     upstream: String,
     endpoint: Url,
     override_path: bool,
-    api_base: String,
+    api_base: Url,
     endpoint_registry: String,
     docker_namespace: Option<String>,
 }
 
 impl Mirror {
     fn manifest_url(&self, repository: &str, reference: &str) -> Result<Url, String> {
-        let raw = format!("{}/{repository}/manifests/{reference}", self.api_base);
-        Url::parse(&raw).map_err(|error| format!("could not build manifest URL {raw:?}: {error}"))
+        let mut url = self.api_base.clone();
+        push_manifest_path(&mut url, repository, reference)?;
+        Ok(url)
     }
 
     fn mirror_reference(&self, repository: &str, suffix: &str) -> Result<String, String> {
@@ -57,41 +61,21 @@ impl Mirror {
     }
 }
 
-/// Expands `{host}` placeholders and parses the configured registry mirrors.
+/// Expands `{host}` placeholders and validates the configured registry
+/// mirrors using the shared cluster registry validation.
 ///
 /// # Errors
 ///
-/// Returns a human-readable configuration error when an upstream is empty or
-/// an endpoint is not a valid http(s) URL.
+/// Returns a human-readable configuration error when an upstream or endpoint
+/// is invalid, a placeholder cannot be resolved, or mirrors collide.
 pub(crate) fn expand_mirrors(
     mirrors: &[RegistryMirror],
     host: Option<&str>,
 ) -> Result<Vec<Mirror>, String> {
-    let mut expanded = Vec::with_capacity(mirrors.len());
-    for mirror in mirrors {
-        let upstream = mirror.upstream.trim().to_ascii_lowercase();
-        if upstream.is_empty() {
-            return Err("registry mirror upstream must not be empty".to_owned());
-        }
-        let endpoint_text = if mirror.endpoint.contains(HOST_PLACEHOLDER) {
-            let resolved = host.filter(|value| !value.trim().is_empty()).ok_or_else(|| {
-                format!(
-                    "a registry mirror endpoint for {upstream} uses {HOST_PLACEHOLDER} but no host address was resolved"
-                )
-            })?;
-            mirror.endpoint.replace(HOST_PLACEHOLDER, resolved)
-        } else {
-            mirror.endpoint.clone()
-        };
-        let endpoint = Url::parse(&endpoint_text)
-            .map_err(|error| format!("mirror endpoint for {upstream} is not a URL: {error}"))?;
-        if !matches!(endpoint.scheme(), "http" | "https") || endpoint.host_str().is_none() {
-            return Err(format!(
-                "mirror endpoint {} for {upstream} must be an http(s) URL with a host",
-                redacted_url(&endpoint)
-            ));
-        }
-
+    let validated = validate_registry_mirrors(mirrors, host).map_err(registry_error_message)?;
+    let mut expanded = Vec::with_capacity(validated.len());
+    for mirror in validated {
+        let endpoint = mirror.endpoint;
         let path = endpoint.path().trim_end_matches('/').to_owned();
         let api_path = if mirror.override_path {
             if path.is_empty() {
@@ -104,15 +88,14 @@ pub(crate) fn expand_mirrors(
         } else {
             format!("{path}/v2")
         };
-        let mut base = endpoint.clone();
-        base.set_path(&api_path);
-        base.set_query(None);
-        base.set_fragment(None);
-        let api_base = base.as_str().trim_end_matches('/').to_owned();
+        let mut api_base = endpoint.clone();
+        api_base.set_path(&api_path);
+        api_base.set_query(None);
+        api_base.set_fragment(None);
         let endpoint_registry = registry_from_url(&endpoint)?;
         let docker_namespace = docker_namespace(&path, mirror.override_path);
         expanded.push(Mirror {
-            upstream,
+            upstream: mirror.upstream,
             endpoint,
             override_path: mirror.override_path,
             api_base,
@@ -123,13 +106,25 @@ pub(crate) fn expand_mirrors(
     Ok(expanded)
 }
 
+fn registry_error_message(error: ClusterError) -> String {
+    match error {
+        ClusterError::Registry(message) => message,
+        other => other.to_string(),
+    }
+}
+
 fn registry_from_url(url: &Url) -> Result<String, String> {
-    let host = url
-        .host_str()
-        .ok_or_else(|| format!("mirror endpoint {} has no host", redacted_url(url)))?;
+    let host = match url.host() {
+        Some(Host::Ipv4(address)) => address.to_string(),
+        Some(Host::Ipv6(address)) => format!("[{address}]"),
+        Some(Host::Domain(domain)) => domain.to_owned(),
+        None => {
+            return Err(format!("mirror endpoint {} has no host", redacted_url(url)));
+        }
+    };
     Ok(url
         .port()
-        .map_or_else(|| host.to_owned(), |port| format!("{host}:{port}")))
+        .map_or_else(|| host.clone(), |port| format!("{host}:{port}")))
 }
 
 fn docker_namespace(path: &str, override_path: bool) -> Option<String> {
@@ -143,6 +138,20 @@ fn docker_namespace(path: &str, override_path: bool) -> Option<String> {
     trimmed
         .strip_prefix("v2/")
         .map(|rest| rest.trim_matches('/').to_owned())
+}
+
+fn push_manifest_path(url: &mut Url, repository: &str, reference: &str) -> Result<(), String> {
+    let mut segments = url
+        .path_segments_mut()
+        .map_err(|()| "mirror endpoint cannot be used as a URL base".to_owned())?;
+    segments.pop_if_empty();
+    for component in repository.split('/') {
+        segments.push(component);
+    }
+    segments.push("manifests");
+    segments.push(reference);
+    drop(segments);
+    Ok(())
 }
 
 /// A parsed image reference with Docker Hub normalization applied.
@@ -172,21 +181,21 @@ impl ParsedReference {
 }
 
 fn parse_reference(image: &str) -> Result<ParsedReference, String> {
-    let trimmed = image.trim();
-    if trimmed.is_empty() {
+    if image.is_empty() {
         return Err("empty image reference".to_owned());
     }
-    if trimmed.chars().any(char::is_whitespace) {
+    if image.chars().any(char::is_whitespace) {
         return Err(format!("image reference {image:?} contains whitespace"));
     }
-    let (name_part, digest) = match trimmed.rsplit_once('@') {
+    let (name_part, digest) = match image.split_once('@') {
         Some((left, right)) => {
-            if left.is_empty() || right.is_empty() || left.contains('@') {
+            if left.is_empty() || right.is_empty() || right.contains('@') {
                 return Err(format!("image reference {image:?} has a malformed digest"));
             }
+            validate_digest(right, image)?;
             (left, Some(right.to_owned()))
         }
-        None => (trimmed, None),
+        None => (image, None),
     };
     let (raw_registry, name) = match name_part.split_once('/') {
         Some((first, rest))
@@ -197,7 +206,13 @@ fn parse_reference(image: &str) -> Result<ParsedReference, String> {
             if rest.is_empty() {
                 return Err(format!("image reference {image:?} has no repository"));
             }
-            (Some(first.to_owned()), rest)
+            let registry = validate_registry_authority(first).map_err(|error| {
+                format!(
+                    "image reference {image:?} has an invalid registry: {}",
+                    registry_error_message(error)
+                )
+            })?;
+            (Some(registry), rest)
         }
         _ => (None, name_part),
     };
@@ -208,9 +223,7 @@ fn parse_reference(image: &str) -> Result<ParsedReference, String> {
     let (raw_repository, tag) = match tag_separator {
         Some(separator) => {
             let tag = &name[separator + 1..];
-            if tag.is_empty() {
-                return Err(format!("image reference {image:?} has an empty tag"));
-            }
+            validate_tag(tag, image)?;
             (&name[..separator], Some(tag.to_owned()))
         }
         None => (name, None),
@@ -218,16 +231,10 @@ fn parse_reference(image: &str) -> Result<ParsedReference, String> {
     validate_repository(raw_repository, image)?;
 
     let upstream = match raw_registry.as_deref() {
-        None => "docker.io".to_owned(),
-        Some(host)
-            if matches!(
-                host.to_ascii_lowercase().as_str(),
-                "docker.io" | "index.docker.io" | "registry-1.docker.io"
-            ) =>
-        {
+        None | Some("docker.io" | "index.docker.io" | "registry-1.docker.io") => {
             "docker.io".to_owned()
         }
-        Some(host) => host.to_ascii_lowercase(),
+        Some(host) => host.to_owned(),
     };
     let mut parsed = ParsedReference {
         raw_registry,
@@ -242,23 +249,89 @@ fn parse_reference(image: &str) -> Result<ParsedReference, String> {
     Ok(parsed)
 }
 
-fn validate_repository(repository: &str, original: &str) -> Result<(), String> {
-    if repository.is_empty()
-        || repository.starts_with('/')
-        || repository.ends_with('/')
-        || repository.contains("//")
-        || repository.chars().any(|character| {
-            character.is_whitespace() || matches!(character, ':' | '@' | '?' | '#')
-        })
-        || repository
-            .split('/')
-            .any(|component| component.is_empty() || component == "." || component == "..")
-    {
+fn validate_repository(repository: &str, image: &str) -> Result<(), String> {
+    if repository.is_empty() {
+        return Err(format!("image reference {image:?} has an empty repository"));
+    }
+    for component in repository.split('/') {
+        if !valid_repository_component(component) {
+            return Err(format!(
+                "image reference {image:?} has an invalid repository {repository:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn valid_repository_component(component: &str) -> bool {
+    let bytes = component.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    let mut previous_separator = false;
+    for (index, byte) in bytes.iter().enumerate() {
+        if byte.is_ascii_lowercase() || byte.is_ascii_digit() {
+            previous_separator = false;
+        } else if matches!(*byte, b'.' | b'_' | b'-') {
+            if index == 0 || index + 1 == bytes.len() || previous_separator {
+                return false;
+            }
+            previous_separator = true;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+fn validate_tag(tag: &str, image: &str) -> Result<(), String> {
+    let bytes = tag.as_bytes();
+    if bytes.is_empty() || bytes.len() > 128 {
         return Err(format!(
-            "image reference {original:?} has an invalid repository {repository:?}"
+            "image reference {image:?} has an invalid tag {tag:?}"
+        ));
+    }
+    let first_ok = bytes[0].is_ascii_alphanumeric() || bytes[0] == b'_';
+    let rest_ok = bytes[1..]
+        .iter()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'_' | b'.' | b'-'));
+    if !first_ok || !rest_ok {
+        return Err(format!(
+            "image reference {image:?} has an invalid tag {tag:?}"
         ));
     }
     Ok(())
+}
+
+fn validate_digest(digest: &str, image: &str) -> Result<(), String> {
+    let (algorithm, encoded) = digest
+        .split_once(':')
+        .ok_or_else(|| format!("image reference {image:?} has a malformed digest"))?;
+    let algorithm_ok = !algorithm.is_empty()
+        && !algorithm.starts_with(|character: char| {
+            !character.is_ascii_lowercase() && !character.is_ascii_digit()
+        })
+        && !algorithm.ends_with(['+', '.', '_', '-'])
+        && algorithm.bytes().all(|byte| {
+            byte.is_ascii_lowercase()
+                || byte.is_ascii_digit()
+                || matches!(byte, b'+' | b'.' | b'_' | b'-')
+        })
+        && !algorithm
+            .as_bytes()
+            .windows(2)
+            .any(|pair| is_digest_separator(pair[0]) && is_digest_separator(pair[1]));
+    let encoded_ok = !encoded.is_empty() && encoded.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if !algorithm_ok || !encoded_ok {
+        return Err(format!(
+            "image reference {image:?} has a malformed digest {digest:?}"
+        ));
+    }
+    Ok(())
+}
+
+const fn is_digest_separator(byte: u8) -> bool {
+    matches!(byte, b'+' | b'.' | b'_' | b'-')
 }
 
 /// Resolves `image` to its configured registry mirror.
@@ -384,15 +457,12 @@ fn build_passthrough(
     base.set_path("/v2");
     base.set_query(None);
     base.set_fragment(None);
-    let api_base = base.as_str().trim_end_matches('/').to_owned();
-    let raw = format!("{api_base}/{}/manifests/{reference}", parsed.repository);
-    let manifest_url = Url::parse(&raw)
-        .map_err(|error| format!("could not build manifest URL {raw:?}: {error}"))?;
+    push_manifest_path(&mut base, &parsed.repository, reference)?;
     Ok(ResolvedImage {
         image: image.to_owned(),
         upstream: mirror.upstream.clone(),
         endpoint: mirror.endpoint.clone(),
-        manifest_url,
+        manifest_url: base,
         mirror_reference: format!(
             "{}/{}{}",
             mirror.endpoint_registry, parsed.repository, suffix
@@ -400,12 +470,14 @@ fn build_passthrough(
     })
 }
 
-/// Formats a URL without user information or fragments for logs and errors.
+/// Formats a URL without user information, query or fragment for logs and
+/// errors.
 #[must_use]
 pub(crate) fn redacted_url(url: &Url) -> String {
     let mut redacted = url.clone();
     let _ = redacted.set_username("");
     let _ = redacted.set_password(None);
+    redacted.set_query(None);
     redacted.set_fragment(None);
     redacted.to_string()
 }
@@ -496,15 +568,17 @@ mod tests {
 
     #[test]
     fn digest_and_other_upstreams_preserve_paths() {
-        let digest = resolved("nginx@sha256:abcdef");
+        let digest = resolved("nginx@sha256:abcdef0123456789");
         assert_eq!(
             digest.manifest_url.as_str(),
-            "https://registry.example.com/v2/docker.io/library/nginx/manifests/sha256:abcdef"
+            "https://registry.example.com/v2/docker.io/library/nginx/manifests/sha256:abcdef0123456789"
         );
         assert_eq!(
             digest.mirror_reference,
-            "registry.example.com/docker.io/library/nginx@sha256:abcdef"
+            "registry.example.com/docker.io/library/nginx@sha256:abcdef0123456789"
         );
+        assert!(digest.manifest_url.query().is_none());
+        assert!(digest.manifest_url.fragment().is_none());
 
         let ghcr = resolved("ghcr.io/owner/app:1.2.3");
         assert_eq!(ghcr.upstream, "ghcr.io");
@@ -541,8 +615,8 @@ mod tests {
             "registry.example.com/docker.io/library/busybox:1.37.0"
         );
 
-        let mut configs = test_mirrors();
-        let docker = &mut configs[0];
+        let configs = test_mirrors();
+        let docker = &configs[0];
         let already = resolve_image(
             &format!(
                 "{}/docker.io/library/busybox:1.37.0",
@@ -569,7 +643,7 @@ mod tests {
     }
 
     #[test]
-    fn port_registry_without_mirror_namespace_uses_transparent_mirror_path() {
+    fn port_and_ipv6_registries_are_supported() {
         let image = resolved("localhost:5000/team/app:v1");
         assert_eq!(image.upstream, "localhost:5000");
         assert_eq!(
@@ -577,6 +651,36 @@ mod tests {
             "http://mirror.example:6000/v2/team/app/manifests/v1"
         );
         assert_eq!(image.mirror_reference, "mirror.example:6000/team/app:v1");
+
+        let ipv6 = expand_mirrors(
+            &[mirror(
+                "[2001:db8::1]:5000",
+                "https://registry.example.com/v2/ipv6",
+                true,
+            )],
+            None,
+        )
+        .expect("mirrors");
+        let image = resolve_image("[2001:db8::1]:5000/team/app:1", &ipv6)
+            .expect("resolution")
+            .expect("matched");
+        assert_eq!(
+            image.manifest_url.as_str(),
+            "https://registry.example.com/v2/ipv6/team/app/manifests/1"
+        );
+        assert_eq!(
+            image.mirror_reference,
+            "registry.example.com/ipv6/team/app:1"
+        );
+
+        let long_tag = format!("a{}", "b".repeat(127));
+        let image = resolved(&format!("busybox:{long_tag}"));
+        assert!(
+            image
+                .manifest_url
+                .as_str()
+                .ends_with(&format!("/manifests/{long_tag}"))
+        );
     }
 
     #[test]
@@ -605,9 +709,31 @@ mod tests {
             ":",
             "registry.example.com//repo:1",
             "repo@@sha256:1",
+            "busybox:1?x",
+            "busybox:1#x",
+            "busybox@notadigest",
+            "busybox@sha256:../../x",
+            "busybox@sha256:xyz",
+            "foo:bar/baz:1",
+            "Busybox:1",
+            "ghcr.io/Owner/App:1",
+            "ghcr.io/foo%2fbar:1",
+            "ghcr.io/foo\\bar:1",
+            "ghcr.io/foo/bar:ü",
+            "ghcr.io/foo_bar/../baz:1",
+            "ghcr.io/foo..bar:1",
+            "busybox:.",
+            "busybox:-bad",
+            &format!("busybox:{}", "a".repeat(129)),
+            "registry.example.com:0/repo:1",
+            "registry.example.com:65536/repo:1",
+            "registry.example.com:abc/repo:1",
         ] {
             assert!(resolve_image(image, &mirrors).is_err(), "{image:?}");
         }
+
+        let error = resolve_image("foo:bar/baz:1", &mirrors).expect_err("invalid registry");
+        assert!(error.contains("invalid registry"), "{error}");
 
         let error = expand_mirrors(
             &[mirror("docker.io", "{host}:5000", false)],
@@ -619,15 +745,57 @@ mod tests {
         let error = expand_mirrors(&[mirror("docker.io", "http://{host}:5000", false)], None)
             .expect_err("missing host");
         assert!(error.contains("no host address"), "{error}");
+
+        for config in [
+            vec![mirror(
+                "ghcr.io/path",
+                "https://registry.example.com",
+                false,
+            )],
+            vec![mirror("ghcr..io", "https://registry.example.com", false)],
+            vec![mirror("mirror", "https://registry.example.com", false)],
+            vec![mirror("docker.io", "https://mirror", false)],
+            vec![mirror("docker.io", "https://-bad.example.com", false)],
+            vec![
+                mirror(
+                    "docker.io",
+                    "https://registry.example.com/v2/docker.io",
+                    true,
+                ),
+                mirror(
+                    "docker.io",
+                    "https://registry.example.com/v2/docker.io",
+                    true,
+                ),
+            ],
+            vec![
+                mirror(
+                    "docker.io",
+                    "https://registry.example.com/v2/docker.io",
+                    true,
+                ),
+                mirror(
+                    "registry-1.docker.io",
+                    "https://registry.example.com/v2/registry-1.docker.io",
+                    true,
+                ),
+            ],
+        ] {
+            assert!(expand_mirrors(&config, None).is_err(), "{config:?}");
+        }
     }
 
     #[test]
-    fn redacted_urls_hide_user_information() {
+    fn redacted_urls_hide_user_information_query_and_fragment() {
         let url =
-            Url::parse("https://user:secret@registry.example.com/v2/docker.io?x=1").expect("url");
+            Url::parse("https://user:secret@registry.example.com/v2/docker.io?token=abc#frag")
+                .expect("url");
         let redacted = redacted_url(&url);
         assert!(!redacted.contains("user"));
         assert!(!redacted.contains("secret"));
-        assert!(redacted.contains("registry.example.com/v2/docker.io"));
+        assert!(!redacted.contains("token"));
+        assert!(!redacted.contains("abc"));
+        assert!(!redacted.contains("frag"));
+        assert_eq!(redacted, "https://registry.example.com/v2/docker.io");
     }
 }

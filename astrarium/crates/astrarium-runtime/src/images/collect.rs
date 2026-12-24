@@ -213,17 +213,30 @@ fn extract_images(value: &Value, images: &mut BTreeSet<String>) {
     }
 }
 
+/// Explicit kind node images and whether every effective node is covered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NodeImages {
+    /// Distinct explicit node image references.
+    pub(crate) images: BTreeSet<String>,
+    /// True when an override or every explicit node entry supplies an image.
+    pub(crate) complete: bool,
+    /// Number of effective nodes without an explicit image when incomplete.
+    pub(crate) missing_nodes: usize,
+}
+
 /// Collects the explicit kind node images for the effective kind config.
 ///
-/// `cluster.node_image` overrides every per-node `image` in the kind config;
-/// otherwise distinct `nodes[].image` strings from `cluster.kind_config` are
-/// returned. A config without explicit node images returns an empty set.
+/// `cluster.node_image` overrides every per-node `image` in the kind config and
+/// is always complete. Otherwise distinct `nodes[].image` strings from
+/// `cluster.kind_config` are returned together with whether every node has an
+/// explicit image. A config without explicit node images returns an empty set
+/// with `complete = false`.
 ///
 /// # Errors
 ///
 /// Returns [`RunError`] when the kind config path cannot be resolved or read,
 /// the document is invalid YAML, or a node image is not a string.
-pub(crate) fn collect_node_images(manifest: &Manifest) -> Result<BTreeSet<String>, RunError> {
+pub(crate) fn collect_node_images(manifest: &Manifest) -> Result<NodeImages, RunError> {
     if let Some(image) = manifest.cluster.node_image.as_deref() {
         let image = image.trim();
         if image.is_empty() {
@@ -231,10 +244,18 @@ pub(crate) fn collect_node_images(manifest: &Manifest) -> Result<BTreeSet<String
                 "cluster.node_image must not be empty".to_owned(),
             ));
         }
-        return Ok(BTreeSet::from([image.to_owned()]));
+        return Ok(NodeImages {
+            images: BTreeSet::from([image.to_owned()]),
+            complete: true,
+            missing_nodes: 0,
+        });
     }
     let Some(kind_config) = &manifest.cluster.kind_config else {
-        return Ok(BTreeSet::new());
+        return Ok(NodeImages {
+            images: BTreeSet::new(),
+            complete: false,
+            missing_nodes: 0,
+        });
     };
     let path = manifest.resolve_path(kind_config)?;
     let source = std::fs::read_to_string(&path).map_err(|source| RunError::io(&path, source))?;
@@ -247,7 +268,11 @@ pub(crate) fn collect_node_images(manifest: &Manifest) -> Result<BTreeSet<String
         ))
     })?;
     let Some(nodes) = root.get("nodes") else {
-        return Ok(BTreeSet::new());
+        return Ok(NodeImages {
+            images: BTreeSet::new(),
+            complete: false,
+            missing_nodes: 1,
+        });
     };
     let nodes = nodes.as_sequence().ok_or_else(|| {
         RunError::Config(format!(
@@ -255,7 +280,15 @@ pub(crate) fn collect_node_images(manifest: &Manifest) -> Result<BTreeSet<String
             path.display()
         ))
     })?;
+    if nodes.is_empty() {
+        return Ok(NodeImages {
+            images: BTreeSet::new(),
+            complete: false,
+            missing_nodes: 1,
+        });
+    }
     let mut images = BTreeSet::new();
+    let mut missing_nodes = 0_usize;
     for (index, node) in nodes.iter().enumerate() {
         let node = node.as_mapping().ok_or_else(|| {
             RunError::Config(format!(
@@ -264,10 +297,12 @@ pub(crate) fn collect_node_images(manifest: &Manifest) -> Result<BTreeSet<String
             ))
         })?;
         match node.get("image") {
-            None | Some(yaml_serde::Value::Null) => {}
+            None | Some(yaml_serde::Value::Null) => missing_nodes += 1,
             Some(yaml_serde::Value::String(image)) => {
                 let image = image.trim();
-                if !image.is_empty() {
+                if image.is_empty() {
+                    missing_nodes += 1;
+                } else {
                     images.insert(image.to_owned());
                 }
             }
@@ -279,7 +314,11 @@ pub(crate) fn collect_node_images(manifest: &Manifest) -> Result<BTreeSet<String
             }
         }
     }
-    Ok(images)
+    Ok(NodeImages {
+        complete: missing_nodes == 0 && !images.is_empty(),
+        images,
+        missing_nodes,
+    })
 }
 
 #[cfg(test)]
@@ -442,6 +481,7 @@ nodes:
   - role: worker
     image: kindest/node:v1.37.0
   - role: worker
+    image: kindest/node:v1.37.0
 ",
         )
         .expect("kind config");
@@ -450,10 +490,13 @@ nodes:
             directory.path(),
         )
         .expect("manifest");
+        let collected = collect_node_images(&manifest).expect("node images");
         assert_eq!(
-            collect_node_images(&manifest).expect("node images"),
+            collected.images,
             BTreeSet::from(["kindest/node:v1.37.0".to_owned()])
         );
+        assert!(collected.complete);
+        assert_eq!(collected.missing_nodes, 0);
 
         let override_manifest = Manifest::from_toml_str(
             &manifest_source(
@@ -463,10 +506,34 @@ nodes:
             directory.path(),
         )
         .expect("manifest");
+        let collected = collect_node_images(&override_manifest).expect("node images");
         assert_eq!(
-            collect_node_images(&override_manifest).expect("node images"),
+            collected.images,
             BTreeSet::from(["kindest/node:v9.9.9".to_owned()])
         );
+        assert!(collected.complete);
+    }
+
+    #[test]
+    fn node_images_report_partial_explicit_configuration() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        fs::write(
+            directory.path().join("kind.yaml"),
+            "kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes:\n  - role: control-plane\n    image: kindest/node:v1\n  - role: worker\n",
+        )
+        .expect("kind config");
+        let manifest = Manifest::from_toml_str(
+            &manifest_source("kind_config = \"kind.yaml\"", ""),
+            directory.path(),
+        )
+        .expect("manifest");
+        let collected = collect_node_images(&manifest).expect("node images");
+        assert_eq!(
+            collected.images,
+            BTreeSet::from(["kindest/node:v1".to_owned()])
+        );
+        assert!(!collected.complete);
+        assert_eq!(collected.missing_nodes, 1);
     }
 
     #[test]
@@ -482,19 +549,17 @@ nodes:
             directory.path(),
         )
         .expect("manifest");
-        assert!(
-            collect_node_images(&manifest)
-                .expect("node images")
-                .is_empty()
-        );
+        let collected = collect_node_images(&manifest).expect("node images");
+        assert!(collected.images.is_empty());
+        assert!(!collected.complete);
+        assert_eq!(collected.missing_nodes, 1);
 
         let manifest =
             Manifest::from_toml_str(&manifest_source("", ""), directory.path()).expect("manifest");
-        assert!(
-            collect_node_images(&manifest)
-                .expect("node images")
-                .is_empty()
-        );
+        let collected = collect_node_images(&manifest).expect("node images");
+        assert!(collected.images.is_empty());
+        assert!(!collected.complete);
+        assert_eq!(collected.missing_nodes, 0);
     }
 
     #[test]

@@ -388,6 +388,35 @@ host = "192.0.2.10"
     }
 
     #[tokio::test]
+    async fn prepull_without_explicit_node_images_fails_before_cluster_creation() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let manifest =
+            Manifest::from_toml_str(&manifest_source(false, true, None, false), directory.path())
+                .expect("manifest");
+        let runner = Arc::new(FakeCommandRunner::new());
+        let operations = FakeImageOperations::default();
+        let clock: Arc<dyn astrarium_suite::clock::Clock> = Arc::new(FakeClock::default());
+        let error = run_suite_with_operations(
+            &manifest,
+            &empty_plan(),
+            options(false),
+            runner.clone(),
+            clock,
+            Some(&operations),
+        )
+        .await
+        .expect_err("prepull needs explicit node images");
+        assert!(matches!(error, RunError::Config(_)), "{error:?}");
+        assert!(
+            error
+                .to_string()
+                .contains("complete explicit kind node images")
+        );
+        assert_eq!(runner.call_count(), 0);
+        assert!(operations.events.lock().expect("state").is_empty());
+    }
+
+    #[tokio::test]
     async fn disabled_and_skipped_image_phases_reach_cluster_creation() {
         for (preflight, prepull, skip) in [(false, false, false), (true, true, true)] {
             let directory = tempfile::tempdir().expect("tempdir");

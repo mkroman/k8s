@@ -13,7 +13,7 @@ mod reference;
 use std::fmt;
 
 use async_trait::async_trait;
-use tracing::{debug, info};
+use tracing::{info, warn};
 
 use astrarium_kube::cluster::{
     ClusterError, DockerHostImageBackend, HostImagePullOptions, RegistryCredentials,
@@ -175,19 +175,27 @@ pub(crate) async fn run_phase(
     }
     let mirrors = expanded_mirrors(manifest)?;
     let node_images = collect::collect_node_images(manifest)?;
+    if prepull && !node_images.complete {
+        return Err(RunError::Config(
+            "cluster.prepull_host_images requires complete explicit kind node images: set cluster.node_image or an image on every node in cluster.kind_config"
+                .to_owned(),
+        ));
+    }
+    if preflight && !node_images.complete {
+        warn!(
+            missing_nodes = node_images.missing_nodes,
+            "image preflight is enabled without complete explicit kind node images; kind's default node image will not be checked"
+        );
+    }
 
     if preflight {
         let app_images = collect::collect_app_images(manifest, plan, runner).await?;
-        let mut images = node_images.clone();
+        let mut images = node_images.images.clone();
         images.extend(app_images);
         mirror::check_images(&images, &mirrors, operations).await?;
     }
     if prepull {
-        if node_images.is_empty() {
-            debug!("host image pre-pull skipped: no explicit kind node images");
-        } else {
-            prepull::prepull_host_images(&node_images, &mirrors, operations).await?;
-        }
+        prepull::prepull_host_images(&node_images.images, &mirrors, operations).await?;
     }
     Ok(())
 }
@@ -347,6 +355,136 @@ mirrors = [{{ upstream = "docker.io", endpoint = "https://registry.example.com/v
         assert!(
             failures.contains("https://registry.example.com/v2/docker.io"),
             "{failures}"
+        );
+    }
+
+    #[tokio::test]
+    async fn prepull_requires_complete_explicit_node_images() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let source = r#"
+[project]
+name = "test"
+root = "."
+
+[cluster]
+preflight_images = false
+prepull_host_images = true
+
+[telemetry]
+enabled = false
+
+[registry]
+enabled = true
+mirrors = [{ upstream = "docker.io", endpoint = "https://registry.example.com/v2/docker.io", override_path = true, fallback = false }]
+"#;
+        let manifest = Manifest::from_toml_str(source, directory.path()).expect("manifest");
+        let operations = FakeOperations::default();
+        let runner: Arc<dyn CommandRunner> = Arc::new(FakeCommandRunner::new());
+        let error = run_phase(
+            &manifest,
+            &empty_plan(),
+            Arc::clone(&runner),
+            false,
+            true,
+            &operations,
+        )
+        .await
+        .expect_err("prepull requires explicit node images");
+        assert!(matches!(error, RunError::Config(_)));
+        assert!(
+            error
+                .to_string()
+                .contains("complete explicit kind node images")
+        );
+        assert!(operations.events.lock().expect("state").is_empty());
+
+        std::fs::write(
+            directory.path().join("kind.yaml"),
+            "kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes:\n  - role: control-plane\n    image: kindest/node:v1\n  - role: worker\n",
+        )
+        .expect("kind config");
+        let source = source.replace(
+            "prepull_host_images = true\n",
+            "prepull_host_images = true\nkind_config = \"kind.yaml\"\n",
+        );
+        let manifest = Manifest::from_toml_str(&source, directory.path()).expect("manifest");
+        let error = run_phase(
+            &manifest,
+            &empty_plan(),
+            Arc::clone(&runner),
+            false,
+            true,
+            &operations,
+        )
+        .await
+        .expect_err("partial node images are incomplete");
+        assert!(matches!(error, RunError::Config(_)));
+        assert!(
+            error
+                .to_string()
+                .contains("complete explicit kind node images")
+        );
+        assert!(operations.events.lock().expect("state").is_empty());
+    }
+
+    #[tokio::test]
+    async fn preflight_without_explicit_node_images_still_checks_app_images() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(directory.path().join("demo")).expect("app dir");
+        let source = r#"
+[project]
+name = "test"
+root = "."
+
+[cluster]
+preflight_images = true
+prepull_host_images = false
+
+[telemetry]
+enabled = false
+
+[registry]
+enabled = true
+mirrors = [{ upstream = "docker.io", endpoint = "https://registry.example.com/v2/docker.io", override_path = true, fallback = false }]
+
+[[projects]]
+name = "demo"
+destinations = [{ namespace = "demo" }]
+
+[[namespaces]]
+name = "demo"
+
+[[apps]]
+name = "demo"
+namespace = "demo"
+project = "demo"
+source = "demo"
+renderer = "kustomize"
+"#;
+        let manifest = Manifest::from_toml_str(source, directory.path()).expect("manifest");
+        let plan = Plan {
+            base: None,
+            head: Revision::new("head").expect("revision"),
+            apps: vec![astrarium_suite::plan::PlannedApp {
+                name: astrarium_suite::AppName::new("demo").expect("app name"),
+                reason: astrarium_suite::plan::SelectionReason::Explicit,
+                wave: 0,
+                requires: Vec::new(),
+            }],
+        };
+        let runner = Arc::new(FakeCommandRunner::new());
+        runner.push_output_for(
+            "build",
+            "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: demo\nspec:\n  template:\n    spec:\n      containers:\n        - name: app\n          image: docker.io/library/busybox:1\n",
+        );
+        let command_runner: Arc<dyn CommandRunner> = runner;
+        let operations = FakeOperations::default();
+        run_phase(&manifest, &plan, command_runner, true, false, &operations)
+            .await
+            .expect("app image preflight succeeds with a warning");
+        assert_eq!(
+            *operations.events.lock().expect("state"),
+            vec!["check:docker.io/library/busybox:1".to_owned()]
         );
     }
 

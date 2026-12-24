@@ -22,4 +22,7 @@ pub use docker::{
 pub use error::ClusterError;
 pub use kind::{ClusterHandle, KindCluster, is_owned_cluster_name};
 pub use options::{ClusterOptions, ClusterOverrides};
-pub use registry::{RegistryAuth, RegistryCredentials, resolve_registry_host};
+pub use registry::{
+    RegistryAuth, RegistryCredentials, ValidatedRegistryMirror, resolve_registry_host,
+    validate_registry_authority, validate_registry_mirrors,
+};

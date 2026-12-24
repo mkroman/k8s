@@ -4,11 +4,12 @@
 //! directory names it occupies and the rendered `hosts.toml` contents shared by
 //! those directories. The parent module only orchestrates files and mounts.
 
-use url::Url;
+use url::{Host, Url};
 
 use astrarium_suite::manifest::{HOST_PLACEHOLDER, RegistryMirror};
 
 use crate::cluster::ClusterError;
+use crate::cluster::registry::authority::validate_registry_authority;
 
 /// Resolves one mirror into its directory names and rendered `hosts.toml`.
 pub(super) fn render(
@@ -16,18 +17,18 @@ pub(super) fn render(
     host: &str,
 ) -> Result<(Vec<String>, String), ClusterError> {
     let upstream = mirror.upstream.trim();
-    validate_upstream(upstream)?;
-    let endpoint = resolve_endpoint(&mirror.endpoint, host, upstream)?;
+    let normalized = normalize_upstream(upstream)?;
+    let (endpoint, _) = resolve_endpoint(&mirror.endpoint, host, upstream)?;
     let contents = hosts_toml(
-        &upstream_server(upstream),
+        &upstream_server(&normalized),
         &endpoint,
         mirror.override_path,
         mirror.fallback,
     );
-    let directories = if upstream == "docker.io" {
+    let directories = if normalized == "docker.io" {
         vec!["docker.io".to_owned(), "registry-1.docker.io".to_owned()]
     } else {
-        vec![upstream.to_owned()]
+        vec![normalized]
     };
     Ok((directories, contents))
 }
@@ -37,7 +38,11 @@ pub(in super::super) fn endpoint_host(endpoint: &str) -> Option<String> {
     endpoint.host_str().map(str::to_owned)
 }
 
-fn resolve_endpoint(endpoint: &str, host: &str, upstream: &str) -> Result<String, ClusterError> {
+pub(crate) fn resolve_endpoint(
+    endpoint: &str,
+    host: &str,
+    upstream: &str,
+) -> Result<(String, Url), ClusterError> {
     let endpoint = endpoint.replace(HOST_PLACEHOLDER, host);
     let endpoint_url = Url::parse(&endpoint).map_err(|error| {
         ClusterError::Registry(format!(
@@ -49,26 +54,52 @@ fn resolve_endpoint(endpoint: &str, host: &str, upstream: &str) -> Result<String
             "mirror endpoint {endpoint:?} for {upstream} must be an http(s) URL with a host"
         )));
     }
-    Ok(endpoint)
+    validate_endpoint_host(&endpoint_url, &endpoint, upstream)?;
+    Ok((endpoint, endpoint_url))
 }
 
-fn validate_upstream(upstream: &str) -> Result<(), ClusterError> {
+fn validate_endpoint_host(
+    endpoint: &Url,
+    endpoint_text: &str,
+    upstream: &str,
+) -> Result<(), ClusterError> {
+    let host = match endpoint.host() {
+        Some(Host::Domain(domain)) => domain.to_owned(),
+        Some(Host::Ipv4(address)) => address.to_string(),
+        Some(Host::Ipv6(address)) => format!("[{address}]"),
+        None => {
+            return Err(ClusterError::Registry(format!(
+                "mirror endpoint {endpoint_text:?} for {upstream} must be an http(s) URL with a host"
+            )));
+        }
+    };
+    let authority = match endpoint.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host,
+    };
+    validate_registry_authority(&authority).map_err(|error| {
+        ClusterError::Registry(format!(
+            "mirror endpoint {endpoint_text:?} for {upstream} has an invalid host: {error}"
+        ))
+    })?;
+    Ok(())
+}
+
+pub(crate) fn validate_upstream(upstream: &str) -> Result<(), ClusterError> {
+    normalize_upstream(upstream).map(|_| ())
+}
+
+fn normalize_upstream(upstream: &str) -> Result<String, ClusterError> {
     if upstream.is_empty() {
         return Err(ClusterError::Registry(
             "registry mirror upstream must not be empty".to_owned(),
         ));
     }
-    if upstream.contains('/')
-        || upstream.contains("..")
-        || upstream
-            .chars()
-            .any(|character| character.is_whitespace() || character == '"' || character == '\'')
-    {
-        return Err(ClusterError::Registry(format!(
+    validate_registry_authority(upstream).map_err(|_| {
+        ClusterError::Registry(format!(
             "registry mirror upstream {upstream:?} is not a registry host"
-        )));
-    }
-    Ok(())
+        ))
+    })
 }
 
 fn upstream_server(upstream: &str) -> String {

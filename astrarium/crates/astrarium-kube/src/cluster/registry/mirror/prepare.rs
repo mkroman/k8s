@@ -30,6 +30,7 @@ pub(crate) fn prepare(
     host: &str,
     mirrors: &[RegistryMirror],
 ) -> Result<Vec<MirrorMount>, ClusterError> {
+    super::super::validate::validate_registry_mirrors(mirrors, Some(host))?;
     let directory = work_dir.join("registry");
     fs::create_dir_all(&directory).map_err(|source| ClusterError::io(&directory, source))?;
 

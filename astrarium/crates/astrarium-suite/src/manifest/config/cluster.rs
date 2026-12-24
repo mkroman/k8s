@@ -47,6 +47,10 @@ pub struct ClusterConfig {
     /// Check that every selected app image and explicit kind node image
     /// exists in the configured registry mirrors before creating a cluster.
     ///
+    /// Kind node images come from `cluster.node_image` or explicit
+    /// `nodes[].image` entries in `cluster.kind_config`. If node images are
+    /// missing or partial, Astrarium warns that kind's default node image was
+    /// not checked and still checks the explicit images and selected apps.
     /// This internal operation is disabled by default; it is intended for a
     /// later release to replace repository-specific CI preflight scripts.
     #[serde(default)]
@@ -55,9 +59,11 @@ pub struct ClusterConfig {
     /// mirrors on the host and retag them to their original references before
     /// creating a cluster.
     ///
-    /// This internal operation is disabled by default; it is intended for a
-    /// later release to replace repository-specific CI image preparation
-    /// scripts.
+    /// Requires `cluster.node_image` or an explicit `nodes[].image` on every
+    /// node in `cluster.kind_config`; missing or partial node images fail
+    /// before cluster creation. This internal operation is disabled by default
+    /// and is intended for a later release to replace repository-specific CI
+    /// image preparation scripts.
     #[serde(default)]
     pub prepull_host_images: bool,
 }

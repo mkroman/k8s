@@ -79,28 +79,55 @@ repository-specific CI image scripts in a later release:
   with the same values order as `run` (common values, app values including
   `values-kind.yaml`, then inline values), and for an enabled
   `upgrade.from_values` baseline appends `from_values` and disables `e2e`
-  last. Kustomize apps run `kustomize build` against the same
-  `overlays/kind` source selection as `run`. Container images are extracted
-  recursively from string `image` fields in the rendered manifests. Checks use
-  the registry v2 manifest API through the mirror endpoints (`reqwest` with
-  TLS, a 30s request timeout and three attempts with 1s/2s backoff for 5xx,
-  408, 429 and transport failures; 404 fails immediately). A 401
-  `WWW-Authenticate` Bearer challenge requests a token using the configured
-  registry credentials (`ASTRARIUM_REGISTRY_AUTH_FILE`, or
-  `ASTRARIUM_REGISTRY_USER`/`ASTRARIUM_REGISTRY_PASSWORD`); Basic challenges
-  are also supported. All missing or unreachable images are reported in one
-  aggregated error before cluster creation. Images whose upstream host has no
-  configured mirror are skipped and counted in the summary log.
+  last. Baseline renders reuse the app's release name and namespace for image
+  discovery rather than the derived `-rollout-<run>` namespace/release used by
+  the in-cluster upgrade rollout. Kustomize apps run `kustomize build` against
+  the same `overlays/kind` source selection as `run`. Container images are
+  extracted recursively from rendered manifests using only string values for
+  the exact key `image`; this is a deliberately narrow heuristic, so keys such
+  as `imageName` or references assembled only by templates/operators outside
+  that field are not extracted. Digest and tag references, ports and IPv6
+  registries are validated against the Docker/OCI reference grammar before
+  mirror lookup.
+- Mirror configuration is validated with the same shared rules as kind
+  cluster creation: upstreams and endpoint hosts must be valid Docker registry
+  authorities (proper DNS labels, IPv4, bracketed IPv6 or `localhost`, with
+  numeric ports `1..=65535`; single-label non-`localhost` hosts without a port
+  are rejected), duplicate mirror directories (including Docker Hub's
+  `registry-1.docker.io` alias) and duplicate endpoints are rejected, and
+  manifest URLs are built with URL path-segment APIs.
+- Checks use the registry v2 manifest API through the mirror endpoints
+  (`reqwest` with TLS, a 30s request timeout and three attempts with 1s/2s
+  backoff for 5xx, 408, 429 and transport failures; 404 fails immediately). A
+  401 response inspects all `WWW-Authenticate` header values and all
+  comma-separated challenges, joins duplicate `scope` parameters with spaces,
+  and prefers Bearer over Basic. A Bearer challenge requests a token using the
+  configured registry credentials (`ASTRARIUM_REGISTRY_AUTH_FILE`, or
+  `ASTRARIUM_REGISTRY_USER`/`ASTRARIUM_REGISTRY_PASSWORD`); HTTP token realms
+  are refused for HTTPS mirror endpoints and realms with user information are
+  always rejected. All missing or unreachable images are reported in one
+  aggregated error before cluster creation. An image whose upstream host has no
+  configured mirror is skipped with a warning and counted in the summary; if
+  no image at all could be checked because no configured mirror matched (for
+  example an empty `[registry].mirrors` with `enabled = true`), preflight fails
+  and lists those images instead of reporting success. Kind node images come
+  from `[cluster] node_image`, otherwise from explicit `nodes[].image` entries
+  in `[cluster] kind_config`; if the node image list is missing or partial,
+  preflight warns that kind's default node image was not checked and still
+  checks the explicit images and selected apps.
 - `[cluster] prepull_host_images = true` pre-pulls explicit kind node images
   through the configured mirrors with the Docker API (via `bollard`, never the
   `docker` CLI), retags them to their original references and inspects the
-  result before kind starts. A node image is taken from
-  `[cluster] node_image` when set, otherwise from explicit `nodes[].image`
-  entries in `[cluster] kind_config`; configurations with neither are skipped.
-  Pulls are bounded to three attempts with backoff and never fall back to the
-  upstream registry: an image with no configured mirror fails with a clear
-  error. Digest-only host images cannot be retagged by the Docker daemon and
-  are rejected before pulling.
+  result before kind starts. `[cluster] node_image` or an explicit
+  `nodes[].image` on every node in `[cluster] kind_config` is required; missing
+  or partial explicit node images fail before cluster creation. Pulls are
+  bounded to three attempts with backoff, each attempt (including draining the
+  Docker progress stream) times out after 600 seconds, and they never fall
+  back to the upstream registry: an image with no configured mirror fails with
+  a clear error. When the original reference is not already mirror-prefixed it
+  must use a plain tag; digest-only and `tag@digest` host images are rejected
+  before pulling because the Docker daemon cannot retag them. Already
+  mirror-prefixed digest references need no retagging and are pulled directly.
 - `astrarium run --skip-image-preflight` skips both operations for that run.
   The flags are not present in the repository's `astrarium.toml` yet: they
   stay off until a new Astrarium release contains this feature and the e2e
