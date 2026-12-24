@@ -133,34 +133,53 @@ async fn already_mirror_prefixed_image_is_not_retagged() {
     );
 }
 
+const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 #[tokio::test]
 async fn already_mirror_prefixed_digest_only_image_is_pulled_and_inspected() {
     let backend = FakeHostImageBackend::new();
-    let reference = "registry.example.com/docker.io/kindest/node@sha256:abcdef0123456789";
-    prepull_host_image(&backend, reference, reference, None, options())
+    let reference = format!("registry.example.com/docker.io/kindest/node@{DIGEST}");
+    prepull_host_image(&backend, &reference, &reference, None, options())
         .await
         .expect("pre-pulled");
     assert_eq!(
         backend.calls(),
         vec![
             HostImageCall::Pull {
-                image: reference.to_owned(),
+                image: reference.clone(),
                 authenticated: false,
             },
-            HostImageCall::Inspect {
-                image: reference.to_owned(),
-            },
+            HostImageCall::Inspect { image: reference },
         ]
     );
 }
 
 #[tokio::test]
+async fn already_mirror_prefixed_tag_at_digest_is_rejected() {
+    let backend = FakeHostImageBackend::new();
+    let mirror = format!("registry.example.com/docker.io/kindest/node@{DIGEST}");
+    let original = format!("registry.example.com/docker.io/kindest/node:v1@{DIGEST}");
+    let error = prepull_host_image(&backend, &mirror, &original, None, options())
+        .await
+        .expect_err("tag and digest cannot be retagged");
+    assert!(error.to_string().contains("tag and a digest"), "{error}");
+    assert_eq!(backend.calls().len(), 0);
+
+    let error = prepull_host_image(&backend, &original, &original, None, options())
+        .await
+        .expect_err("tag and digest cannot be pulled directly");
+    assert!(error.to_string().contains("tag and a digest"), "{error}");
+    assert_eq!(backend.calls().len(), 0);
+}
+
+#[tokio::test]
 async fn digest_only_tag_digest_and_invalid_references_fail_before_pulling() {
     let backend = FakeHostImageBackend::new();
+    let mirror = format!("registry.example.com/docker.io/kindest/node@{DIGEST}");
     let error = prepull_host_image(
         &backend,
-        "registry.example.com/docker.io/kindest/node@sha256:abcdef",
-        "kindest/node@sha256:abcdef",
+        &mirror,
+        &format!("kindest/node@{DIGEST}"),
         None,
         options(),
     )
@@ -170,8 +189,8 @@ async fn digest_only_tag_digest_and_invalid_references_fail_before_pulling() {
 
     let error = prepull_host_image(
         &backend,
-        "registry.example.com/docker.io/kindest/node@sha256:abcdef",
-        "kindest/node:v1@sha256:abcdef",
+        &mirror,
+        &format!("kindest/node:v1@{DIGEST}"),
         None,
         options(),
     )

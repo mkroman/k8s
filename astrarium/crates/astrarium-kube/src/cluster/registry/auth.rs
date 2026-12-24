@@ -15,7 +15,7 @@ use serde_json::Value;
 use astrarium_suite::manifest::RegistryMirror;
 
 use super::mirror as mirror_config;
-use super::mirror::MirrorMount;
+use super::mirror::{MirrorMount, normalize_upstream};
 use crate::cluster::ClusterError;
 
 /// Environment variable pointing at a plain Docker config.json whose
@@ -33,22 +33,23 @@ pub(super) const AUTH_PASSWORD_ENV: &str = "ASTRARIUM_REGISTRY_PASSWORD";
 /// The path kubelet reads registry credentials from in a kind node.
 const KUBELET_AUTH_FILE: &str = "/var/lib/kubelet/config.json";
 
-fn auth_hosts(mirrors: &[RegistryMirror]) -> BTreeSet<String> {
+fn auth_hosts(mirrors: &[RegistryMirror]) -> Result<BTreeSet<String>, ClusterError> {
     let mut hosts = BTreeSet::new();
     for mirror in mirrors {
         let upstream = mirror.upstream.trim();
         if !upstream.is_empty() {
-            hosts.insert(upstream.to_owned());
-        }
-        if upstream == "docker.io" {
-            hosts.insert("registry-1.docker.io".to_owned());
-            hosts.insert("index.docker.io".to_owned());
+            let normalized = normalize_upstream(upstream)?;
+            hosts.insert(normalized.clone());
+            if normalized == "docker.io" {
+                hosts.insert("registry-1.docker.io".to_owned());
+                hosts.insert("index.docker.io".to_owned());
+            }
         }
         if let Some(host) = mirror_config::endpoint_host(&mirror.endpoint) {
             hosts.insert(host);
         }
     }
-    hosts
+    Ok(hosts)
 }
 
 pub(super) fn write_auth_file(
@@ -60,7 +61,7 @@ pub(super) fn write_auth_file(
     use base64::Engine as _;
 
     let encoded = STANDARD.encode(format!("{user}:{password}"));
-    let auths: BTreeMap<String, Value> = auth_hosts(mirrors)
+    let auths: BTreeMap<String, Value> = auth_hosts(mirrors)?
         .into_iter()
         .map(|host| (host, serde_json::json!({ "auth": encoded.clone() })))
         .collect();
@@ -134,6 +135,31 @@ mod tests {
             let mode = fs::metadata(&path).expect("metadata").permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn uppercase_upstreams_are_normalized_in_generated_auth_file() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("auth.json");
+        let mirrors = [RegistryMirror {
+            upstream: "DOCKER.IO".to_owned(),
+            endpoint: "http://registry".to_owned(),
+            override_path: false,
+            fallback: false,
+        }];
+        write_auth_file(&path, &mirrors, "user", "password").expect("auth file");
+        let contents: Value =
+            serde_json::from_slice(&fs::read(&path).expect("read")).expect("json");
+        let auths = contents["auths"].as_object().expect("auths");
+        for host in [
+            "docker.io",
+            "registry-1.docker.io",
+            "index.docker.io",
+            "registry",
+        ] {
+            assert!(auths.contains_key(host), "missing {host}");
+        }
+        assert!(!auths.contains_key("DOCKER.IO"));
     }
 
     #[test]

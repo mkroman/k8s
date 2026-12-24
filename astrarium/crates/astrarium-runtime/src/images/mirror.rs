@@ -116,6 +116,28 @@ impl MirrorRetryPolicy {
     }
 }
 
+fn redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        match redirect_decision(attempt.previous(), attempt.url()) {
+            Ok(()) => attempt.follow(),
+            Err(message) => attempt.error(message),
+        }
+    })
+}
+
+fn redirect_decision(previous: &[Url], next: &Url) -> Result<(), &'static str> {
+    if let Some(current) = previous.last()
+        && current.scheme().eq_ignore_ascii_case("https")
+        && next.scheme().eq_ignore_ascii_case("http")
+    {
+        return Err("refusing to follow an HTTPS-to-HTTP redirect");
+    }
+    if previous.len() > 5 {
+        return Err("too many redirects");
+    }
+    Ok(())
+}
+
 /// HTTP client for registry v2 manifest existence checks.
 pub(crate) struct HttpManifestClient {
     http: reqwest::Client,
@@ -147,7 +169,7 @@ impl HttpManifestClient {
             .user_agent(concat!("astrarium/", env!("CARGO_PKG_VERSION")))
             .timeout(REQUEST_TIMEOUT)
             .connect_timeout(REQUEST_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::limited(5))
+            .redirect(redirect_policy())
             .build()
             .map_err(|error| {
                 MirrorError::Config(format!(
@@ -522,6 +544,75 @@ mod tests {
     }
 
     #[test]
+    fn redirect_policy_rejects_https_downgrade_and_allows_same_scheme_or_upgrade() {
+        let http = |value: &str| Url::parse(value).expect("url");
+        assert!(
+            redirect_decision(
+                &[http("https://registry.example.com/v2/demo")],
+                &http("http://registry.example.com/v2/demo")
+            )
+            .is_err()
+        );
+        assert!(
+            redirect_decision(
+                &[http("http://registry.example.com/v2/demo")],
+                &http("https://registry.example.com/v2/demo")
+            )
+            .is_ok()
+        );
+        assert!(
+            redirect_decision(
+                &[http("https://registry.example.com/v2/demo")],
+                &http("https://other.example.com/v2/demo")
+            )
+            .is_ok()
+        );
+        let chain: Vec<Url> = (0..=6)
+            .map(|index| http(&format!("https://registry.example.com/{index}")))
+            .collect();
+        assert!(redirect_decision(&chain, &http("https://registry.example.com/next")).is_err());
+    }
+
+    #[tokio::test]
+    async fn follows_same_scheme_redirects() {
+        #[derive(Default)]
+        struct State {
+            redirected: AtomicUsize,
+            base: Mutex<String>,
+        }
+        async fn redirect(AxumState(state): AxumState<Arc<State>>) -> axum::response::Response {
+            let location = format!("{}/redirected", state.base.lock().expect("state"));
+            (
+                StatusCode::TEMPORARY_REDIRECT,
+                [(reqwest::header::LOCATION, location)],
+            )
+                .into_response()
+        }
+        async fn redirected(AxumState(state): AxumState<Arc<State>>) -> StatusCode {
+            state.redirected.fetch_add(1, Ordering::SeqCst);
+            StatusCode::OK
+        }
+        let state = Arc::new(State::default());
+        let router = Router::new()
+            .route("/v2/docker.io/library/demo/manifests/1", any(redirect))
+            .route("/redirected", any(redirected))
+            .with_state(Arc::clone(&state));
+        let (base, server) = serve(router).await;
+        *state.base.lock().expect("state") = base.clone();
+        let client = HttpManifestClient::new(
+            RegistryCredentials::default(),
+            MirrorRetryPolicy::new(1, Duration::ZERO),
+        )
+        .expect("client");
+        client
+            .check_manifest(&resolved_for(&format!("{base}/v2/docker.io")))
+            .await
+            .expect("same-scheme redirect followed");
+        assert_eq!(state.redirected.load(Ordering::SeqCst), 1);
+        server.abort();
+    }
+
+    #[test]
     fn retry_policy_backs_off_exponentially() {
         let policy = MirrorRetryPolicy::new(3, Duration::from_secs(1));
         assert_eq!(policy.delay_after(1), Duration::from_secs(1));
@@ -535,7 +626,7 @@ mod tests {
             upstream: "docker.io".to_owned(),
             endpoint: Url::parse(url).expect("endpoint"),
             manifest_url: Url::parse(&format!("{url}/library/demo/manifests/1")).expect("url"),
-            mirror_reference: "registry.example/docker.io/library/demo:1".to_owned(),
+            mirror_reference: Ok("registry.example/docker.io/library/demo:1".to_owned()),
         }
     }
 

@@ -22,6 +22,30 @@ use crate::cluster::ClusterError;
 /// unsafe characters, has an invalid host label, IP address or port, or would
 /// be treated as a Docker Hub namespace rather than a registry.
 pub fn validate_registry_authority(authority: &str) -> Result<String, ClusterError> {
+    validate_authority(authority, true)
+}
+
+/// Validates and normalizes a URL host authority for containerd mirror
+/// endpoints.
+///
+/// Unlike [`validate_registry_authority`], valid single-label DNS/service
+/// names are accepted without a port because containerd endpoint URLs may use
+/// them even though Docker image references treat such names as Docker Hub
+/// namespaces. Docker-compatible checks remain the caller's responsibility
+/// before constructing host-side image references.
+///
+/// # Errors
+///
+/// Returns [`ClusterError::Registry`] when the authority is empty, contains
+/// unsafe characters, has an invalid host label, IP address or port.
+pub(crate) fn validate_url_authority(authority: &str) -> Result<String, ClusterError> {
+    validate_authority(authority, false)
+}
+
+fn validate_authority(
+    authority: &str,
+    require_registry_marker: bool,
+) -> Result<String, ClusterError> {
     if authority.is_empty() {
         return Err(ClusterError::Registry(
             "registry authority must not be empty".to_owned(),
@@ -78,7 +102,7 @@ pub fn validate_registry_authority(authority: &str) -> Result<String, ClusterErr
 
     let has_port = port.is_some();
     let single_label = !host.starts_with('[') && !host.contains('.');
-    if single_label && host != "localhost" && !has_port {
+    if require_registry_marker && single_label && host != "localhost" && !has_port {
         return Err(ClusterError::Registry(format!(
             "registry authority {authority:?} is a single-label host and would be treated as Docker Hub; use a dotted host, IP address, localhost or an explicit port"
         )));
@@ -188,6 +212,21 @@ mod tests {
             validate_registry_authority("a-b.example.com:65535").expect("max port"),
             "a-b.example.com:65535"
         );
+    }
+
+    #[test]
+    fn url_authority_allows_single_label_service_names() {
+        assert_eq!(
+            validate_url_authority("registry").expect("service name"),
+            "registry"
+        );
+        assert_eq!(
+            validate_url_authority("mirror:5000").expect("service port"),
+            "mirror:5000"
+        );
+        assert!(validate_url_authority("mirror:0").is_err());
+        assert!(validate_url_authority("-bad").is_err());
+        assert!(validate_registry_authority("registry").is_err());
     }
 
     #[test]

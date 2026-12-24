@@ -122,13 +122,17 @@ impl ImageOperations for ProductionImages {
         let backend = self.host_images.as_ref().ok_or_else(|| {
             ClusterError::Image("host image Docker backend is not configured".to_owned())
         })?;
+        let mirror_reference = target
+            .mirror_reference
+            .as_ref()
+            .map_err(|error| ClusterError::Image(error.clone()))?;
         let auth = self
             .credentials
             .for_url(&target.endpoint)
             .or_else(|| self.credentials.for_host(&target.upstream));
         prepull_host_image(
             backend,
-            &target.mirror_reference,
+            mirror_reference,
             &target.image,
             auth,
             self.prepull_options,
@@ -251,10 +255,19 @@ mod tests {
         }
 
         async fn prepull(&self, target: &ResolvedImage) -> Result<(), ClusterError> {
-            self.events.lock().expect("state").push(format!(
-                "prepull:{}:{}",
-                target.image, target.mirror_reference
-            ));
+            let mirror_reference = target
+                .mirror_reference
+                .as_ref()
+                .map_err(|error| ClusterError::Image(error.clone()));
+            match mirror_reference {
+                Ok(mirror_reference) => {
+                    self.events
+                        .lock()
+                        .expect("state")
+                        .push(format!("prepull:{}:{mirror_reference}", target.image));
+                }
+                Err(error) => return Err(error),
+            }
             if self.fail_prepull.as_deref() == Some(target.image.as_str()) {
                 Err(ClusterError::Image("pull failed".to_owned()))
             } else {

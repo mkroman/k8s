@@ -27,20 +27,29 @@ pub(crate) async fn prepull_host_images(
     let mut failures = Vec::new();
     for image in images {
         match reference::resolve_image(image, mirrors) {
-            Ok(Some(target)) => match operations.prepull(&target).await {
-                Ok(()) => {
-                    pulled += 1;
-                    info!(
-                        image = %image,
-                        mirror = %target.mirror_reference,
-                        "host image pre-pulled through the registry mirror"
-                    );
+            Ok(Some(target)) => {
+                let mirror_reference = match &target.mirror_reference {
+                    Ok(reference) => reference,
+                    Err(reason) => {
+                        failures.push(format!("  - {image}: {reason}"));
+                        continue;
+                    }
+                };
+                match operations.prepull(&target).await {
+                    Ok(()) => {
+                        pulled += 1;
+                        info!(
+                            image = %image,
+                            mirror = %mirror_reference,
+                            "host image pre-pulled through the registry mirror"
+                        );
+                    }
+                    Err(error) => failures.push(format!(
+                        "  - {image} ({}): {error}",
+                        redacted_url(&target.endpoint)
+                    )),
                 }
-                Err(error) => failures.push(format!(
-                    "  - {image} ({}): {error}",
-                    redacted_url(&target.endpoint)
-                )),
-            },
+            }
             Ok(None) => failures.push(format!(
                 "  - {image}: no registry mirror is configured for its upstream host; refusing a direct upstream pull"
             )),
@@ -106,10 +115,14 @@ mod tests {
         }
 
         async fn prepull(&self, target: &ResolvedImage) -> Result<(), ClusterError> {
+            let mirror_reference = target
+                .mirror_reference
+                .clone()
+                .map_err(ClusterError::Image)?;
             self.calls
                 .lock()
                 .expect("state")
-                .push((target.image.clone(), target.mirror_reference.clone()));
+                .push((target.image.clone(), mirror_reference));
             if self.fail_images.contains(&target.image) {
                 Err(ClusterError::Image("pull failed".to_owned()))
             } else {

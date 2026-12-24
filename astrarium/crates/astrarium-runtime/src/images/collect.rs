@@ -254,7 +254,7 @@ pub(crate) fn collect_node_images(manifest: &Manifest) -> Result<NodeImages, Run
         return Ok(NodeImages {
             images: BTreeSet::new(),
             complete: false,
-            missing_nodes: 0,
+            missing_nodes: 1,
         });
     };
     let path = manifest.resolve_path(kind_config)?;
@@ -559,7 +559,7 @@ nodes:
         let collected = collect_node_images(&manifest).expect("node images");
         assert!(collected.images.is_empty());
         assert!(!collected.complete);
-        assert_eq!(collected.missing_nodes, 0);
+        assert_eq!(collected.missing_nodes, 1);
     }
 
     #[test]

@@ -249,10 +249,11 @@ impl Default for HostImagePullOptions {
 /// and timeouts are retried with exponential backoff up to
 /// [`HostImagePullOptions::attempts`]. When `mirror_ref` already equals
 /// `original_ref` (an image that already references the mirror host), no
-/// retagging is needed and the reference may use a digest. Otherwise
-/// `original_ref` must be a plain tag reference so it can be tagged back.
-/// After tagging, the original reference is inspected to verify it exists
-/// locally.
+/// retagging is needed and the reference may use a digest. A mirror-prefixed
+/// `tag@digest` original is not equal to the canonical digest mirror reference
+/// and is therefore rejected by the retag check. Otherwise `original_ref`
+/// must be a plain tag reference so it can be tagged back. After tagging, the
+/// original reference is inspected to verify it exists locally.
 ///
 /// # Errors
 ///
@@ -266,6 +267,7 @@ pub async fn prepull_host_image(
     auth: Option<&RegistryAuth>,
     options: HostImagePullOptions,
 ) -> Result<(), ClusterError> {
+    check_no_tag_and_digest(original_ref)?;
     let tag_target = if mirror_ref == original_ref {
         None
     } else {
@@ -332,6 +334,22 @@ fn registry_host_from_reference(reference: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+fn check_no_tag_and_digest(original_ref: &str) -> Result<(), ClusterError> {
+    let Some((left, _digest)) = original_ref.rsplit_once('@') else {
+        return Ok(());
+    };
+    let last_slash = left.rfind('/');
+    let has_tag = left
+        .rfind(':')
+        .is_some_and(|separator| last_slash.is_none_or(|slash| separator > slash));
+    if has_tag {
+        return Err(ClusterError::Image(format!(
+            "host image reference {original_ref:?} combines a tag and a digest; pin a plain tag for the host image so it can be retagged"
+        )));
+    }
+    Ok(())
 }
 
 fn retag_target(original_ref: &str) -> Result<(String, String), ClusterError> {

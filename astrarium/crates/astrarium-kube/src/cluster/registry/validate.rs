@@ -28,8 +28,10 @@ pub struct ValidatedRegistryMirror {
 
 /// Validates configured registry mirrors and expands `{host}` placeholders.
 ///
-/// Upstreams and endpoint hosts must be valid Docker registry authorities.
-/// Duplicate upstream directories (including Docker Hub's
+/// Upstreams must be valid Docker registry authorities. Endpoint URLs must be
+/// valid http(s) URLs with a valid host authority (single-label service names
+/// are allowed for containerd endpoints), without credentials, query or
+/// fragment. Duplicate upstream directories (including Docker Hub's
 /// `registry-1.docker.io` alias) and duplicate endpoints are rejected.
 ///
 /// # Errors
@@ -53,7 +55,8 @@ pub fn validate_registry_mirrors(
                 "a registry mirror endpoint for {upstream} uses {HOST_PLACEHOLDER} but no host address was resolved"
             )));
         }
-        let (_, endpoint) = resolve_endpoint(&mirror.endpoint, host.unwrap_or(""), upstream)?;
+        let (endpoint_text, endpoint) =
+            resolve_endpoint(&mirror.endpoint, host.unwrap_or(""), upstream)?;
         let normalized_upstream =
             super::authority::validate_registry_authority(upstream).map_err(|_| {
                 ClusterError::Registry(format!(
@@ -76,7 +79,7 @@ pub fn validate_registry_mirrors(
         let endpoint_key = endpoint.as_str().to_owned();
         if !endpoints.insert(endpoint_key) {
             return Err(ClusterError::Registry(format!(
-                "duplicate registry mirror endpoint {endpoint}"
+                "duplicate registry mirror endpoint {endpoint_text}"
             )));
         }
 
@@ -130,15 +133,28 @@ mod tests {
             );
         }
         for endpoint in [
-            "https://mirror",
             "https://-bad.example.com",
             "https://mirror.example.com:0",
+            "https://user:secret@mirror.example.com",
+            "https://mirror.example.com/?token=secret",
         ] {
             assert!(
                 validate_registry_mirrors(&[mirror("docker.io", endpoint)], None).is_err(),
                 "{endpoint:?}"
             );
         }
+        assert!(validate_registry_mirrors(&[mirror("docker.io", "http://registry")], None).is_ok());
+        let error = validate_registry_mirrors(
+            &[mirror(
+                "docker.io",
+                "https://user:secret@mirror.example.com/v2/docker.io",
+            )],
+            None,
+        )
+        .expect_err("credentials rejected");
+        let message = error.to_string();
+        assert!(!message.contains("user"), "{message}");
+        assert!(!message.contains("secret"), "{message}");
         assert!(
             validate_registry_mirrors(
                 &[

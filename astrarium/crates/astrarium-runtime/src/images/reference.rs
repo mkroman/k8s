@@ -18,8 +18,10 @@ pub(crate) struct ResolvedImage {
     pub(crate) endpoint: Url,
     /// The registry v2 manifest URL used for the preflight check.
     pub(crate) manifest_url: Url,
-    /// The image reference used to pull through the mirror on the host.
-    pub(crate) mirror_reference: String,
+    /// The image reference used to pull through the mirror on the host, or a
+    /// clear error when the mirror endpoint host is valid for containerd but
+    /// not for host-side Docker image references.
+    pub(crate) mirror_reference: Result<String, String>,
 }
 
 /// One configured mirror with its endpoint expanded and parsed.
@@ -40,7 +42,22 @@ impl Mirror {
         Ok(url)
     }
 
+    fn docker_registry_error(&self) -> Option<String> {
+        validate_registry_authority(&self.endpoint_registry)
+            .err()
+            .map(|error| {
+                format!(
+                    "mirror endpoint {} cannot be used for host image pulls with Docker: {}",
+                    redacted_url(&self.endpoint),
+                    registry_error_message(error)
+                )
+            })
+    }
+
     fn mirror_reference(&self, repository: &str, suffix: &str) -> Result<String, String> {
+        if let Some(error) = self.docker_registry_error() {
+            return Err(error);
+        }
         let namespace = self.docker_namespace.as_deref().ok_or_else(|| {
             format!(
                 "mirror endpoint {} with override_path={} cannot be mapped to a Docker image reference",
@@ -265,23 +282,43 @@ fn validate_repository(repository: &str, image: &str) -> Result<(), String> {
 
 fn valid_repository_component(component: &str) -> bool {
     let bytes = component.as_bytes();
-    if bytes.is_empty() {
+    let mut index = 0;
+    while index < bytes.len() && is_repository_alphanumeric(bytes[index]) {
+        index += 1;
+    }
+    if index == 0 {
         return false;
     }
-    let mut previous_separator = false;
-    for (index, byte) in bytes.iter().enumerate() {
-        if byte.is_ascii_lowercase() || byte.is_ascii_digit() {
-            previous_separator = false;
-        } else if matches!(*byte, b'.' | b'_' | b'-') {
-            if index == 0 || index + 1 == bytes.len() || previous_separator {
-                return false;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'.' => index += 1,
+            b'_' => {
+                if bytes.get(index + 1) == Some(&b'_') {
+                    index += 2;
+                } else {
+                    index += 1;
+                }
             }
-            previous_separator = true;
-        } else {
+            b'-' => {
+                while bytes.get(index) == Some(&b'-') {
+                    index += 1;
+                }
+            }
+            _ => return false,
+        }
+        let alphanumeric_start = index;
+        while index < bytes.len() && is_repository_alphanumeric(bytes[index]) {
+            index += 1;
+        }
+        if index == alphanumeric_start {
             return false;
         }
     }
     true
+}
+
+const fn is_repository_alphanumeric(byte: u8) -> bool {
+    byte.is_ascii_lowercase() || byte.is_ascii_digit()
 }
 
 fn validate_tag(tag: &str, image: &str) -> Result<(), String> {
@@ -307,22 +344,10 @@ fn validate_digest(digest: &str, image: &str) -> Result<(), String> {
     let (algorithm, encoded) = digest
         .split_once(':')
         .ok_or_else(|| format!("image reference {image:?} has a malformed digest"))?;
-    let algorithm_ok = !algorithm.is_empty()
-        && !algorithm.starts_with(|character: char| {
-            !character.is_ascii_lowercase() && !character.is_ascii_digit()
-        })
-        && !algorithm.ends_with(['+', '.', '_', '-'])
-        && algorithm.bytes().all(|byte| {
-            byte.is_ascii_lowercase()
-                || byte.is_ascii_digit()
-                || matches!(byte, b'+' | b'.' | b'_' | b'-')
-        })
-        && !algorithm
-            .as_bytes()
-            .windows(2)
-            .any(|pair| is_digest_separator(pair[0]) && is_digest_separator(pair[1]));
-    let encoded_ok = !encoded.is_empty() && encoded.bytes().all(|byte| byte.is_ascii_hexdigit());
-    if !algorithm_ok || !encoded_ok {
+    if !valid_digest_algorithm(algorithm)
+        || encoded.len() < 32
+        || !encoded.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
         return Err(format!(
             "image reference {image:?} has a malformed digest {digest:?}"
         ));
@@ -330,8 +355,32 @@ fn validate_digest(digest: &str, image: &str) -> Result<(), String> {
     Ok(())
 }
 
-const fn is_digest_separator(byte: u8) -> bool {
-    matches!(byte, b'+' | b'.' | b'_' | b'-')
+fn valid_digest_algorithm(algorithm: &str) -> bool {
+    let bytes = algorithm.as_bytes();
+    if bytes.first().is_none_or(|byte| !byte.is_ascii_alphabetic()) {
+        return false;
+    }
+    let mut index = 1;
+    while index < bytes.len() && bytes[index].is_ascii_alphanumeric() {
+        index += 1;
+    }
+    while index < bytes.len() {
+        if !matches!(bytes[index], b'-' | b'_' | b'+' | b'.') {
+            return false;
+        }
+        index += 1;
+        if bytes
+            .get(index)
+            .is_none_or(|byte| !byte.is_ascii_alphabetic())
+        {
+            return false;
+        }
+        index += 1;
+        while index < bytes.len() && bytes[index].is_ascii_alphanumeric() {
+            index += 1;
+        }
+    }
+    true
 }
 
 /// Resolves `image` to its configured registry mirror.
@@ -435,7 +484,7 @@ fn build_resolved(
 ) -> Result<ResolvedImage, String> {
     validate_repository(repository, image)?;
     let manifest_url = mirror.manifest_url(repository, reference)?;
-    let mirror_reference = mirror.mirror_reference(repository, suffix)?;
+    let mirror_reference = mirror.mirror_reference(repository, suffix);
     Ok(ResolvedImage {
         image: image.to_owned(),
         upstream,
@@ -458,15 +507,21 @@ fn build_passthrough(
     base.set_query(None);
     base.set_fragment(None);
     push_manifest_path(&mut base, &parsed.repository, reference)?;
+    let mirror_reference = mirror.docker_registry_error().map_or_else(
+        || {
+            Ok(format!(
+                "{}/{}{}",
+                mirror.endpoint_registry, parsed.repository, suffix
+            ))
+        },
+        Err,
+    );
     Ok(ResolvedImage {
         image: image.to_owned(),
         upstream: mirror.upstream.clone(),
         endpoint: mirror.endpoint.clone(),
         manifest_url: base,
-        mirror_reference: format!(
-            "{}/{}{}",
-            mirror.endpoint_registry, parsed.repository, suffix
-        ),
+        mirror_reference,
     })
 }
 
@@ -519,6 +574,14 @@ mod tests {
             .expect("mirror matched")
     }
 
+    fn mirror_ref(image: &ResolvedImage) -> &str {
+        image
+            .mirror_reference
+            .as_ref()
+            .expect("mirror reference")
+            .as_str()
+    }
+
     #[test]
     fn docker_hub_shorthand_gets_library_and_latest_tag() {
         let image = resolved("busybox");
@@ -528,7 +591,7 @@ mod tests {
             "https://registry.example.com/v2/docker.io/library/busybox/manifests/latest"
         );
         assert_eq!(
-            image.mirror_reference,
+            mirror_ref(&image),
             "registry.example.com/docker.io/library/busybox:latest"
         );
 
@@ -538,7 +601,7 @@ mod tests {
             "https://registry.example.com/v2/docker.io/library/busybox/manifests/1.37.0"
         );
         assert_eq!(
-            tagged.mirror_reference,
+            mirror_ref(&tagged),
             "registry.example.com/docker.io/library/busybox:1.37.0"
         );
     }
@@ -568,15 +631,20 @@ mod tests {
 
     #[test]
     fn digest_and_other_upstreams_preserve_paths() {
-        let digest = resolved("nginx@sha256:abcdef0123456789");
+        let digest_hex = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+        let digest = resolved(&format!("nginx@sha256:{digest_hex}"));
         assert_eq!(
             digest.manifest_url.as_str(),
-            "https://registry.example.com/v2/docker.io/library/nginx/manifests/sha256:abcdef0123456789"
+            format!(
+                "https://registry.example.com/v2/docker.io/library/nginx/manifests/sha256:{digest_hex}"
+            )
         );
         assert_eq!(
-            digest.mirror_reference,
-            "registry.example.com/docker.io/library/nginx@sha256:abcdef0123456789"
+            mirror_ref(&digest),
+            format!("registry.example.com/docker.io/library/nginx@sha256:{digest_hex}")
         );
+        let uppercase = resolved(&format!("nginx@SHA256:{digest_hex}"));
+        assert!(mirror_ref(&uppercase).contains("@SHA256:"));
         assert!(digest.manifest_url.query().is_none());
         assert!(digest.manifest_url.fragment().is_none());
 
@@ -587,7 +655,7 @@ mod tests {
             "https://registry.example.com/v2/ghcr.io/owner/app/manifests/1.2.3"
         );
         assert_eq!(
-            ghcr.mirror_reference,
+            mirror_ref(&ghcr),
             "registry.example.com/ghcr.io/owner/app:1.2.3"
         );
 
@@ -597,7 +665,7 @@ mod tests {
             "https://registry.example.com/v2/registry.k8s.io/pause/manifests/3.10"
         );
         assert_eq!(
-            k8s.mirror_reference,
+            mirror_ref(&k8s),
             "registry.example.com/registry.k8s.io/pause:3.10"
         );
     }
@@ -611,7 +679,7 @@ mod tests {
             "https://registry.example.com/v2/docker.io/library/busybox/manifests/1.37.0"
         );
         assert_eq!(
-            image.mirror_reference,
+            mirror_ref(&image),
             "registry.example.com/docker.io/library/busybox:1.37.0"
         );
 
@@ -626,7 +694,7 @@ mod tests {
         )
         .expect("resolution")
         .expect("mirror matched");
-        assert_eq!(already.mirror_reference, image.mirror_reference);
+        assert_eq!(mirror_ref(&already), mirror_ref(&image));
     }
 
     #[test]
@@ -637,7 +705,7 @@ mod tests {
             "https://registry.example.com/v2/other/library/demo/manifests/1"
         );
         assert_eq!(
-            image.mirror_reference,
+            mirror_ref(&image),
             "registry.example.com/other/library/demo:1"
         );
     }
@@ -650,7 +718,7 @@ mod tests {
             image.manifest_url.as_str(),
             "http://mirror.example:6000/v2/team/app/manifests/v1"
         );
-        assert_eq!(image.mirror_reference, "mirror.example:6000/team/app:v1");
+        assert_eq!(mirror_ref(&image), "mirror.example:6000/team/app:v1");
 
         let ipv6 = expand_mirrors(
             &[mirror(
@@ -668,10 +736,7 @@ mod tests {
             image.manifest_url.as_str(),
             "https://registry.example.com/v2/ipv6/team/app/manifests/1"
         );
-        assert_eq!(
-            image.mirror_reference,
-            "registry.example.com/ipv6/team/app:1"
-        );
+        assert_eq!(mirror_ref(&image), "registry.example.com/ipv6/team/app:1");
 
         let long_tag = format!("a{}", "b".repeat(127));
         let image = resolved(&format!("busybox:{long_tag}"));
@@ -694,10 +759,92 @@ mod tests {
             image.manifest_url.as_str(),
             "http://192.0.2.10:5000/v2/library/busybox/manifests/1"
         );
-        assert_eq!(image.mirror_reference, "192.0.2.10:5000/library/busybox:1");
+        assert_eq!(mirror_ref(&image), "192.0.2.10:5000/library/busybox:1");
 
         let missing = resolve_image("quay.io/team/app:1", &expanded).expect("resolution");
         assert!(missing.is_none());
+    }
+
+    #[test]
+    fn repository_separator_grammar_matches_docker_reference() {
+        for image in [
+            "my__app:1",
+            "my--app:1",
+            "my---app:1",
+            "my.app:1",
+            "my_app:1",
+            "a----b:1",
+            "a__b:1",
+        ] {
+            let resolved_image = resolved(image);
+            assert_eq!(resolved_image.image, image);
+        }
+        for image in [
+            "a___b:1", "a..b:1", "a._b:1", "a-_b:1", "-app:1", "_app:1", ".app:1", "app-:1",
+            "app_:1", "app.:1",
+        ] {
+            assert!(resolve_image(image, &test_mirrors()).is_err(), "{image:?}");
+        }
+    }
+
+    #[test]
+    fn digest_grammar_requires_letter_algorithm_and_32_hex_chars() {
+        let valid_hex = "a".repeat(32);
+        let valid = format!("busybox@sha256:{valid_hex}");
+        assert!(
+            resolve_image(&valid, &test_mirrors())
+                .expect("resolution")
+                .is_some()
+        );
+        let uppercase = format!("busybox@SHA256:{valid_hex}");
+        assert!(
+            resolve_image(&uppercase, &test_mirrors())
+                .expect("resolution")
+                .is_some()
+        );
+        let separator_letter = format!("busybox@sha-abc:{valid_hex}");
+        assert!(
+            resolve_image(&separator_letter, &test_mirrors())
+                .expect("resolution")
+                .is_some()
+        );
+        for digest in [
+            format!("busybox@sha256:{}", "a".repeat(31)),
+            "busybox@sha256:a".to_owned(),
+            "busybox@sha256:abcdef0123456789".to_owned(),
+            format!("busybox@1sha256:{valid_hex}"),
+            format!("busybox@sha-256:{valid_hex}"),
+            format!("busybox@sha__abc:{valid_hex}"),
+            format!("busybox@sha256:{}", "z".repeat(32)),
+        ] {
+            assert!(
+                resolve_image(&digest, &test_mirrors()).is_err(),
+                "{digest:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn single_label_endpoint_supports_preflight_but_not_docker_mirror_refs() {
+        let config = vec![mirror("docker.io", "http://registry", true)];
+        let expanded = expand_mirrors(&config, None).expect("expanded");
+        let image = resolve_image("busybox:1", &expanded)
+            .expect("resolution")
+            .expect("matched");
+        assert_eq!(
+            image.manifest_url.as_str(),
+            "http://registry/library/busybox/manifests/1"
+        );
+        assert!(image.mirror_reference.is_err());
+        assert!(
+            image
+                .mirror_reference
+                .as_ref()
+                .expect_err("docker mirror ref")
+                .contains("cannot be used for host image pulls"),
+            "{:?}",
+            image.mirror_reference
+        );
     }
 
     #[test]
@@ -754,7 +901,6 @@ mod tests {
             )],
             vec![mirror("ghcr..io", "https://registry.example.com", false)],
             vec![mirror("mirror", "https://registry.example.com", false)],
-            vec![mirror("docker.io", "https://mirror", false)],
             vec![mirror("docker.io", "https://-bad.example.com", false)],
             vec![
                 mirror(
@@ -782,6 +928,18 @@ mod tests {
             ],
         ] {
             assert!(expand_mirrors(&config, None).is_err(), "{config:?}");
+        }
+
+        for endpoint in [
+            "https://user:secret@registry.example.com/v2/docker.io",
+            "https://registry.example.com/v2/docker.io?token=secret",
+            "https://registry.example.com/v2/docker.io#frag",
+        ] {
+            let error = expand_mirrors(&[mirror("docker.io", endpoint, true)], None)
+                .expect_err("unsafe endpoint");
+            assert!(!error.contains("user"), "{error}");
+            assert!(!error.contains("secret"), "{error}");
+            assert!(!error.contains("token"), "{error}");
         }
     }
 

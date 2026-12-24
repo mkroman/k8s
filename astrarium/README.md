@@ -86,16 +86,26 @@ repository-specific CI image scripts in a later release:
   extracted recursively from rendered manifests using only string values for
   the exact key `image`; this is a deliberately narrow heuristic, so keys such
   as `imageName` or references assembled only by templates/operators outside
-  that field are not extracted. Digest and tag references, ports and IPv6
-  registries are validated against the Docker/OCI reference grammar before
-  mirror lookup.
+  that field are not extracted. References are validated against the Docker
+  distribution reference grammar before mirror lookup: lowercase repository
+  components with Docker separators (`[._]`, `__` or one or more `-`), tags
+  `[A-Za-z0-9_][A-Za-z0-9._-]{0,127}`, digests with a letter-first algorithm
+  (`[A-Za-z][A-Za-z0-9]*(?:[-_+.][A-Za-z][A-Za-z0-9]*)*`) and at least 32
+  hexadecimal characters, valid registry authorities and ports `1..=65535`,
+  and bracketed IPv6 registries.
 - Mirror configuration is validated with the same shared rules as kind
-  cluster creation: upstreams and endpoint hosts must be valid Docker registry
-  authorities (proper DNS labels, IPv4, bracketed IPv6 or `localhost`, with
-  numeric ports `1..=65535`; single-label non-`localhost` hosts without a port
-  are rejected), duplicate mirror directories (including Docker Hub's
-  `registry-1.docker.io` alias) and duplicate endpoints are rejected, and
-  manifest URLs are built with URL path-segment APIs.
+  cluster creation. Upstreams must be valid Docker registry authorities
+  (proper DNS labels, IPv4, bracketed IPv6 or `localhost`, with numeric ports
+  `1..=65535`; single-label non-`localhost` upstreams without a port are
+  rejected because Docker would treat them as Docker Hub namespaces). Mirror
+  endpoint URLs must be valid http(s) URLs with valid host labels and ports
+  and may use single-label service names such as `http://registry` for
+  containerd; endpoint credentials, queries and fragments are rejected, and
+  all endpoint errors are redacted. Duplicate mirror directories (including
+  Docker Hub's `registry-1.docker.io` alias) and duplicate endpoints are
+  rejected, and manifest URLs are built with URL path-segment APIs. Host-side
+  Docker pre-pull rejects single-label mirror endpoints without a port even
+  though containerd accepts them.
 - Checks use the registry v2 manifest API through the mirror endpoints
   (`reqwest` with TLS, a 30s request timeout and three attempts with 1s/2s
   backoff for 5xx, 408, 429 and transport failures; 404 fails immediately). A
@@ -124,10 +134,16 @@ repository-specific CI image scripts in a later release:
   bounded to three attempts with backoff, each attempt (including draining the
   Docker progress stream) times out after 600 seconds, and they never fall
   back to the upstream registry: an image with no configured mirror fails with
-  a clear error. When the original reference is not already mirror-prefixed it
-  must use a plain tag; digest-only and `tag@digest` host images are rejected
-  before pulling because the Docker daemon cannot retag them. Already
-  mirror-prefixed digest references need no retagging and are pulled directly.
+  a clear error. Host images that need retagging must use a plain tag because
+  the Docker daemon cannot retag digest references: digest-only and
+  `tag@digest` originals are rejected before pulling unless the original is
+  already the exact canonical mirror-prefixed digest reference (for example
+  `mirror/docker.io/repo@sha256:...`), which needs no retagging and is pulled
+  and inspected directly. An already mirror-prefixed `tag@digest` reference is
+  still rejected because canonicalization drops the tag. Mirror endpoint URLs
+  with single-label hosts are accepted for containerd configuration, but
+  host-side Docker pulls reject them because Docker treats a single-label host
+  without a port as a Docker Hub namespace.
 - `astrarium run --skip-image-preflight` skips both operations for that run.
   The flags are not present in the repository's `astrarium.toml` yet: they
   stay off until a new Astrarium release contains this feature and the e2e
