@@ -153,6 +153,12 @@ impl TemplateRenderer {
     }
 
     /// Declares Helm repositories registered before dependency builds.
+    ///
+    /// Duplicate configured repository names with identical URLs are
+    /// idempotent and registered once. The same name with a different URL is
+    /// rejected during [`Self::prepare_chart`] with
+    /// [`RenderError::RepositoryConflict`], which is also returned when a
+    /// chart-inferred repository name conflicts with an already registered URL.
     #[must_use]
     pub fn with_repositories(mut self, repositories: Vec<HelmRepository>) -> Self {
         self.repositories = repositories;
@@ -166,8 +172,11 @@ impl TemplateRenderer {
     ///
     /// Returns [`RenderError::Io`] when the chart cannot be copied or the
     /// temporary directory cannot be created, [`RenderError::Chart`] when
-    /// `Chart.yaml` is invalid, and [`RenderError::Command`] when repository
-    /// registration or the dependency build fails.
+    /// `Chart.yaml` is invalid, [`RenderError::RepositoryConflict`] when
+    /// configured repositories repeat a name with different URLs or a
+    /// repository name conflicts with a different URL in the shared cache, and
+    /// [`RenderError::Command`] when repository registration or the dependency
+    /// build fails.
     pub async fn prepare_chart(&self, source: &Path) -> Result<PreparedChart, RenderError> {
         validate_configured_repositories(&self.repositories)?;
         let work = Builder::new()
