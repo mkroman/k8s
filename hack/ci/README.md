@@ -46,7 +46,7 @@ select a group:
 | Task | Runs |
 | --- | --- |
 | `mise run lint` | every `lint:*` task |
-| `mise run lint:workflows` | `jactionlint` over the workflows and composite actions |
+| `mise run lint:workflows` | `arbitre` over the workflows and composite actions |
 | `mise run lint:zizmor` | `zizmor .github` workflow security audit |
 | `mise run lint:shell` | `shellcheck hack/ci/*.sh` |
 | `mise run lint:yaml` | `lint-yaml.sh` |
@@ -178,7 +178,7 @@ every configured tool. If a task needs a new tool, add it to that job's
 - `.github/workflows/revendor-updates.yaml` runs the scheduled vendored-manifest
   updater. It publishes pull requests with `REVENDOR_TOKEN`; without the secret,
   updates are validated but not published.
-- `.github/workflows/validate-automation.yaml` runs `jactionlint` (the
+- `.github/workflows/validate-automation.yaml` runs `arbitre` (the
   `correctness` profile), shellcheck, the Renovate config validator, and zizmor.
   Trusted runs pull the public `ghcr.io/renovatebot/renovate` digest through the
   prefixed `registry.rwx.im` cache; fork pull requests have no registry secrets
@@ -221,7 +221,7 @@ explicit timeouts.
 
 - [Google Shell Style Guide](https://google.github.io/styleguide/shellguide.html)
 - [ShellCheck](https://www.shellcheck.net/)
-- [jactionlint](https://github.com/jdx/jactionlint)
+- [arbitre](https://github.com/jdx/arbitre)
 - [zizmor](https://docs.zizmor.sh/)
 - [mise](https://mise.jdx.dev/)
 - [kubeconform](https://github.com/yannh/kubeconform)

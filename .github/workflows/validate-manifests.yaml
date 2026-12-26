@@ -38,7 +38,7 @@ jobs:
       - name: Set up mise
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          version: "2026.12.9"
+          version: "2026.12.18"
           install_args: "python uv yamllint"
           cache_save: ${{ github.ref == 'refs/heads/main' }}
       - name: Lint YAML
@@ -56,7 +56,7 @@ jobs:
       - name: Set up mise
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          version: "2026.12.9"
+          version: "2026.12.18"
           install_args: "kustomize kubeconform yq"
           cache_save: ${{ github.ref == 'refs/heads/main' }}
       - name: Build and validate
@@ -76,7 +76,7 @@ jobs:
       - name: Set up mise
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          version: "2026.12.9"
+          version: "2026.12.18"
           install_args: "helm kubeconform yq"
           cache_save: ${{ github.ref == 'refs/heads/main' }}
       - name: Render and validate every chart

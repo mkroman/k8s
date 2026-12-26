@@ -394,7 +394,7 @@ display names: `lint-ci` did not say what it validated, and
 
 ### Enforcement
 
-`jactionlint` and `actionlint` validate syntax and expressions, not naming.
+`arbitre` and `actionlint` validate syntax and expressions, not naming.
 Naming is enforced in review for now. If drift becomes a problem, a small
 repository check can parse the workflow YAML and assert:
 

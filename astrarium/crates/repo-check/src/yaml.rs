@@ -29,7 +29,7 @@ const YAMLLINT_CONCURRENCY: usize = 4;
 ///
 /// Helm templates and chart contents are excluded because they are validated by
 /// Helm, and GitHub Actions workflows because they are validated by
-/// `jactionlint`.
+/// `arbitre`.
 #[must_use]
 pub fn filter_yaml_files(files: Vec<PathBuf>) -> Vec<PathBuf> {
     files

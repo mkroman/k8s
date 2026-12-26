@@ -89,7 +89,7 @@ never `--set`; chart cases serialize structured `values` to JSON. Render namespa
 | --- | --- |
 | Validators | `helm lint`/render; `kustomize build`; `yamllint`; `vector validate --no-environment --deny-warnings` + `vector test`/VRL; `promtool check/test rules`. |
 | Kubeconform | `kubeconform -strict` validates available schemas only (built-in kinds strictly; unknown CR schemas skipped); Layer 2 validates missing CR schemas against the API server. |
-| YAML scope | Root `.yamllint.yaml` has no ignore patterns; discovery excludes `templates/`, `charts/`, `.github/workflows/`; Helm templates use `helm lint`, workflows `jactionlint`. |
+| YAML scope | Root `.yamllint.yaml` has no ignore patterns; discovery excludes `templates/`, `charts/`, `.github/workflows/`; Helm templates use `helm lint`, workflows `arbitre`. |
 | Coverage | All 34 entries (27 applications + 7 ApplicationSet elements), 26 charts, 24 Kustomizations validated; undeployed targets skip only destination/project and Layer 3 policies. |
 | Root app: apps | Replaces `validate-app-of-apps.sh`: `Application/apps` has `ServerSideApply=true`, `ServerSideDiff=true`. |
 | Root app: argo-cd | `apps` renders `Application/argo-cd` with `ApplyOutOfSyncOnly=true`, `ServerSideApply=true`, `ClientSideApplyMigration=false`, `automated.prune=false`, `automated.selfHeal=true`. |
