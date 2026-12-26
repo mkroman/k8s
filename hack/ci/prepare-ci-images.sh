@@ -47,9 +47,14 @@ prefix_image() {
 
 pull_and_tag() {
   local image="$1"
-  local prefixed attempt
+  local prefixed target attempt
 
   prefixed="$(prefix_image "${image}")"
+  # Docker rejects digest-qualified references as `docker tag` targets.
+  # Pulling the digest-qualified reference still verifies the manifest;
+  # tagging the digest-free name records the matching repo digest locally so
+  # Compose can resolve the original tag@digest or repo@digest reference.
+  target="${image%@*}"
   printf 'Pulling %s as %s\n' "${prefixed}" "${image}"
 
   # The e2e matrix starts several app jobs at once, so a registry burst can
@@ -57,7 +62,7 @@ pull_and_tag() {
   # of failing the whole app job.
   for ((attempt = 1; attempt <= PULL_ATTEMPTS; attempt++)); do
     if docker pull "${prefixed}"; then
-      docker tag "${prefixed}" "${image}"
+      docker tag "${prefixed}" "${target}"
       return 0
     fi
     if ((attempt < PULL_ATTEMPTS)); then
