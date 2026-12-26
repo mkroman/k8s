@@ -447,7 +447,7 @@ build_args = ["--load-restrictor", "none"]
         assert_eq!(request.toolchain.repositories.len(), 1);
         assert_eq!(request.toolchain.repositories[0].name, "internal");
         assert_eq!(
-            request.toolchain.repositories[0].url,
+            request.toolchain.repositories[0].url.as_str(),
             "https://charts.example.test"
         );
         assert_eq!(request.toolchain.timeout, Duration::from_secs(90));

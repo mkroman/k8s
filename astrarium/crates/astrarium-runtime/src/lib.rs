@@ -18,5 +18,6 @@
 //! Module files follow the `foo.rs` + `foo/` layout. A `foo/mod.rs` file is
 //! never used in this workspace.
 
+mod images;
 pub mod run;
 pub mod upgrade;

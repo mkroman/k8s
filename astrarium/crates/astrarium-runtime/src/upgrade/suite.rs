@@ -66,6 +66,7 @@ pub async fn upgrade_suite(
             RunOptions {
                 cluster: run_mode,
                 fast_fail: false,
+                skip_image_preflight: false,
                 run_id: options.run_id,
             },
             Arc::clone(&runner),

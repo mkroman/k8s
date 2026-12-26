@@ -253,7 +253,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
- "url",
  "yaml_serde",
 ]
 
@@ -267,14 +266,18 @@ dependencies = [
  "astrarium-suite",
  "astrarium-test-support",
  "astrarium-toolchain",
+ "async-trait",
+ "axum",
  "futures",
  "kube",
+ "reqwest",
  "serde_json",
  "sha2",
  "tempfile",
  "thiserror",
  "tokio",
  "tracing",
+ "url",
  "yaml_serde",
 ]
 
@@ -3797,7 +3800,6 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
- "url",
  "which",
  "yaml_serde",
 ]

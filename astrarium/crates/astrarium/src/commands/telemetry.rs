@@ -9,6 +9,7 @@ use astrarium_runtime::upgrade::UpgradeError;
 pub(super) const fn run_error_type(error: &RunError) -> ErrorType {
     match error {
         RunError::Cluster(_) => ErrorType::Cluster,
+        RunError::ImagePreflight { .. } | RunError::ImagePrepull { .. } => ErrorType::Image,
         RunError::Render(_) => ErrorType::Render,
         RunError::Install(_) | RunError::Argo(_) | RunError::AppFailed { .. } => ErrorType::Argocd,
         RunError::Kube(_) => ErrorType::Kubernetes,

@@ -142,6 +142,9 @@ pub(crate) struct RunArgs {
     /// Fail as soon as a container is in a fatal crash loop.
     #[arg(long)]
     pub fast_fail: bool,
+    /// Skip the configured image preflight and host image pre-pull.
+    #[arg(long)]
+    pub skip_image_preflight: bool,
 }
 
 /// Arguments for `astrarium upgrade`.
@@ -262,6 +265,22 @@ mod tests {
         };
         assert!(!args.cluster.keep_cluster);
         assert!(!args.cluster.reuse_cluster);
+        assert!(!args.skip_image_preflight);
+    }
+
+    #[test]
+    fn run_parses_skip_image_preflight() {
+        let cli = parse(&[
+            "astrarium",
+            "run",
+            "--app",
+            "demo",
+            "--skip-image-preflight",
+        ]);
+        let Command::Run(args) = cli.command else {
+            panic!("expected run command");
+        };
+        assert!(args.skip_image_preflight);
     }
 
     #[test]

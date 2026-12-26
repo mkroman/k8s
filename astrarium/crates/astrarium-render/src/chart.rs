@@ -4,10 +4,9 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use serde::Deserialize;
-use url::Url;
 
-use astrarium_suite::ChartVersion;
 use astrarium_suite::manifest::HelmRepository;
+use astrarium_suite::{ChartVersion, HelmRepositoryUrl};
 
 use crate::error::RenderError;
 
@@ -93,20 +92,17 @@ impl ChartMetadata {
             })
     }
 
-    /// Returns repository URLs declared by the chart dependencies.
+    /// Returns validated HTTP(S) repository URLs declared by the chart
+    /// dependencies.
     #[must_use]
-    pub fn dependency_repositories(&self) -> Vec<String> {
+    pub fn dependency_repositories(&self) -> Vec<HelmRepositoryUrl> {
         let mut seen = HashSet::new();
         self.dependencies
             .iter()
             .filter_map(|dependency| dependency.repository.as_deref())
-            .filter(|repository| {
-                Url::parse(repository).is_ok_and(|url| {
-                    matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
-                })
-            })
-            .filter(|repository| seen.insert((*repository).to_owned()))
-            .map(ToOwned::to_owned)
+            .filter_map(|repository| HelmRepositoryUrl::new(repository).ok())
+            .filter(|url| matches!(url.as_url().scheme(), "http" | "https"))
+            .filter(|url| seen.insert(url.clone()))
             .collect()
     }
 }
@@ -127,16 +123,16 @@ pub(crate) fn repositories_for_chart(
 ) -> Vec<HelmRepository> {
     let declared_urls = declared
         .iter()
-        .map(|repository| repository.url.as_str())
+        .map(|repository| repository.url.clone())
         .collect::<HashSet<_>>();
 
     let mut repositories = declared.to_vec();
     for url in metadata.dependency_repositories() {
-        if declared_urls.contains(url.as_str()) {
+        if declared_urls.contains(&url) {
             continue;
         }
         repositories.push(HelmRepository {
-            name: generated_repository_name(&url),
+            name: generated_repository_name(url.as_str()),
             url,
         });
     }
@@ -209,7 +205,7 @@ dependencies:
         );
         assert_eq!(
             metadata.dependency_repositories(),
-            vec!["https://charts.example.test".to_owned()]
+            vec![HelmRepositoryUrl::new("https://charts.example.test").expect("url")]
         );
     }
 
@@ -246,7 +242,7 @@ dependencies:
         };
         let declared = vec![HelmRepository {
             name: "example".to_owned(),
-            url: "https://charts.example.test".to_owned(),
+            url: HelmRepositoryUrl::new("https://charts.example.test").expect("url"),
         }];
         let repositories = repositories_for_chart(&metadata, &declared);
         assert_eq!(repositories.len(), 1);
@@ -255,6 +251,6 @@ dependencies:
         let generated = repositories_for_chart(&metadata, &[]);
         assert_eq!(generated.len(), 1);
         assert!(generated[0].name.starts_with("astrarium-"));
-        assert_eq!(generated[0].url, "https://charts.example.test");
+        assert_eq!(generated[0].url.as_str(), "https://charts.example.test");
     }
 }

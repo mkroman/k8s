@@ -26,6 +26,7 @@ mod suite;
 mod test_support;
 
 pub use error::UpgradeError;
+pub(crate) use names::disable_e2e;
 pub use options::UpgradeOptions;
 pub use report::UpgradeReport;
 pub use suite::upgrade_suite;

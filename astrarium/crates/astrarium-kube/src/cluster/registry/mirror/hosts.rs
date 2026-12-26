@@ -1,74 +1,110 @@
 //! Mirror endpoint validation and `hosts.toml` rendering.
 //!
-//! Each configured `RegistryMirror` resolves to the containerd certificate
-//! directory names it occupies and the rendered `hosts.toml` contents shared by
-//! those directories. The parent module only orchestrates files and mounts.
+//! Each validated mirror resolves to the containerd certificate directory
+//! names it occupies and the rendered `hosts.toml` contents shared by those
+//! directories. The parent module only orchestrates files and mounts.
 
-use url::Url;
+use url::{Host, Url};
 
-use astrarium_suite::manifest::{HOST_PLACEHOLDER, RegistryMirror};
+use astrarium_suite::manifest::HOST_PLACEHOLDER;
 
 use crate::cluster::ClusterError;
+use crate::cluster::registry::authority::{validate_registry_authority, validate_url_authority};
+use crate::cluster::registry::validate::ValidatedRegistryMirror;
 
-/// Resolves one mirror into its directory names and rendered `hosts.toml`.
-pub(super) fn render(
-    mirror: &RegistryMirror,
-    host: &str,
-) -> Result<(Vec<String>, String), ClusterError> {
-    let upstream = mirror.upstream.trim();
-    validate_upstream(upstream)?;
-    let endpoint = resolve_endpoint(&mirror.endpoint, host, upstream)?;
+/// Renders one validated mirror into its containerd directories and
+/// `hosts.toml` contents.
+pub(super) fn render(mirror: &ValidatedRegistryMirror) -> (Vec<String>, String) {
+    let endpoint = hosts_endpoint(&mirror.endpoint);
     let contents = hosts_toml(
-        &upstream_server(upstream),
+        &upstream_server(&mirror.upstream),
         &endpoint,
         mirror.override_path,
         mirror.fallback,
     );
-    let directories = if upstream == "docker.io" {
+    (directories(&mirror.upstream), contents)
+}
+
+pub(crate) fn directories(upstream: &str) -> Vec<String> {
+    if upstream == "docker.io" {
         vec!["docker.io".to_owned(), "registry-1.docker.io".to_owned()]
     } else {
         vec![upstream.to_owned()]
-    };
-    Ok((directories, contents))
+    }
 }
 
-pub(in super::super) fn endpoint_host(endpoint: &str) -> Option<String> {
-    let endpoint = Url::parse(endpoint).ok()?;
-    endpoint.host_str().map(str::to_owned)
+fn hosts_endpoint(endpoint: &Url) -> String {
+    endpoint.as_str().trim_end_matches('/').to_owned()
 }
 
-fn resolve_endpoint(endpoint: &str, host: &str, upstream: &str) -> Result<String, ClusterError> {
+pub(crate) fn resolve_endpoint(
+    endpoint: &str,
+    host: &str,
+    upstream: &str,
+) -> Result<Url, ClusterError> {
     let endpoint = endpoint.replace(HOST_PLACEHOLDER, host);
     let endpoint_url = Url::parse(&endpoint).map_err(|error| {
         ClusterError::Registry(format!(
-            "mirror endpoint {endpoint:?} for {upstream} is not a URL: {error}"
+            "mirror endpoint for {upstream} is not a URL: {error}"
         ))
     })?;
     if !matches!(endpoint_url.scheme(), "http" | "https") || endpoint_url.host_str().is_none() {
         return Err(ClusterError::Registry(format!(
-            "mirror endpoint {endpoint:?} for {upstream} must be an http(s) URL with a host"
+            "mirror endpoint for {upstream} must be an http(s) URL with a host"
         )));
     }
-    Ok(endpoint)
+    if !endpoint_url.username().is_empty() || endpoint_url.password().is_some() {
+        return Err(ClusterError::Registry(format!(
+            "mirror endpoint for {upstream} must not include credentials"
+        )));
+    }
+    if endpoint_url.query().is_some() || endpoint_url.fragment().is_some() {
+        return Err(ClusterError::Registry(format!(
+            "mirror endpoint for {upstream} must not include a query or fragment"
+        )));
+    }
+    validate_endpoint_host(&endpoint_url, upstream)?;
+    Ok(endpoint_url)
 }
 
-fn validate_upstream(upstream: &str) -> Result<(), ClusterError> {
+fn validate_endpoint_host(endpoint: &Url, upstream: &str) -> Result<(), ClusterError> {
+    let host = match endpoint.host() {
+        Some(Host::Domain(domain)) => domain.to_owned(),
+        Some(Host::Ipv4(address)) => address.to_string(),
+        Some(Host::Ipv6(address)) => format!("[{address}]"),
+        None => {
+            return Err(ClusterError::Registry(format!(
+                "mirror endpoint for {upstream} must be an http(s) URL with a host"
+            )));
+        }
+    };
+    let authority = match endpoint.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host,
+    };
+    validate_url_authority(&authority).map_err(|error| {
+        ClusterError::Registry(format!(
+            "mirror endpoint for {upstream} has an invalid host: {error}"
+        ))
+    })?;
+    Ok(())
+}
+
+pub(crate) fn normalize_upstream(upstream: &str) -> Result<String, ClusterError> {
     if upstream.is_empty() {
         return Err(ClusterError::Registry(
             "registry mirror upstream must not be empty".to_owned(),
         ));
     }
-    if upstream.contains('/')
-        || upstream.contains("..")
-        || upstream
-            .chars()
-            .any(|character| character.is_whitespace() || character == '"' || character == '\'')
-    {
-        return Err(ClusterError::Registry(format!(
+    let normalized = validate_registry_authority(upstream).map_err(|_| {
+        ClusterError::Registry(format!(
             "registry mirror upstream {upstream:?} is not a registry host"
-        )));
-    }
-    Ok(())
+        ))
+    })?;
+    Ok(match normalized.as_str() {
+        "registry-1.docker.io" | "index.docker.io" => "docker.io".to_owned(),
+        _ => normalized,
+    })
 }
 
 fn upstream_server(upstream: &str) -> String {
@@ -99,12 +135,17 @@ fn hosts_toml(server: &str, endpoint: &str, override_path: bool, fallback: bool)
 mod tests {
     use super::*;
 
-    fn mirror(upstream: &str, endpoint: &str) -> RegistryMirror {
-        RegistryMirror {
-            upstream: upstream.to_owned(),
-            endpoint: endpoint.to_owned(),
-            override_path: false,
-            fallback: true,
+    fn validated(
+        upstream: &str,
+        endpoint: &str,
+        override_path: bool,
+        fallback: bool,
+    ) -> ValidatedRegistryMirror {
+        ValidatedRegistryMirror {
+            upstream: normalize_upstream(upstream.trim()).expect("valid upstream"),
+            endpoint: Url::parse(endpoint).expect("valid endpoint"),
+            override_path,
+            fallback,
         }
     }
 
@@ -117,9 +158,8 @@ mod tests {
 
     #[test]
     fn docker_hub_renders_aliases_and_upstream_server() {
-        let (directories, contents) =
-            render(&mirror(" docker.io ", "http://{host}:5000"), "192.0.2.10")
-                .expect("rendered mirror");
+        let mirror = validated(" docker.io ", "http://192.0.2.10:5000", false, true);
+        let (directories, contents) = render(&mirror);
         assert_eq!(directories, ["docker.io", "registry-1.docker.io"]);
         assert_eq!(
             contents,
@@ -129,16 +169,8 @@ mod tests {
 
     #[test]
     fn plain_upstream_without_fallback_or_override_renders_only_the_host() {
-        let (directories, contents) = render(
-            &RegistryMirror {
-                upstream: "ghcr.io".to_owned(),
-                endpoint: "https://mirror.example.com".to_owned(),
-                override_path: false,
-                fallback: false,
-            },
-            "192.0.2.10",
-        )
-        .expect("rendered mirror");
+        let mirror = validated("ghcr.io", "https://mirror.example.com", false, false);
+        let (directories, contents) = render(&mirror);
         assert_eq!(directories, ["ghcr.io"]);
         assert_eq!(
             contents,
@@ -156,25 +188,43 @@ mod tests {
     }
 
     #[test]
-    fn empty_and_trimmed_upstreams_are_rejected() {
-        let error = render(&mirror("", "http://{host}:5000"), "192.0.2.10").expect_err("empty");
-        assert_eq!(
-            registry_message(error),
-            "registry mirror upstream must not be empty"
-        );
+    fn endpoint_with_trailing_slash_renders_canonically() {
+        let mirror = validated("ghcr.io", "https://mirror.example.com/", false, false);
+        let (_, contents) = render(&mirror);
+        assert!(contents.contains("[host.\"https://mirror.example.com\"]"));
+    }
 
-        let error =
-            render(&mirror("  ", "http://{host}:5000"), "192.0.2.10").expect_err("whitespace");
+    #[test]
+    fn docker_hub_upstream_aliases_normalize_to_docker_io() {
+        for alias in [
+            "registry-1.docker.io",
+            "index.docker.io",
+            "REGISTRY-1.DOCKER.IO",
+        ] {
+            assert_eq!(
+                normalize_upstream(alias).expect("valid alias"),
+                "docker.io",
+                "{alias}"
+            );
+        }
+        let mirror = validated(
+            "registry-1.docker.io",
+            "https://registry.example.com/v2/docker.io",
+            true,
+            false,
+        );
+        let (directories, contents) = render(&mirror);
+        assert_eq!(directories, ["docker.io", "registry-1.docker.io"]);
         assert_eq!(
-            registry_message(error),
-            "registry mirror upstream must not be empty"
+            contents,
+            "[host.\"https://registry.example.com/v2/docker.io\"]\n  capabilities = [\"pull\", \"resolve\"]\n  override_path = true\n"
         );
     }
 
     #[test]
     fn invalid_upstream_hosts_are_rejected() {
         for upstream in ["ghcr.io/path", "ghcr..io", "ghcr io", "ghcr\"io", "ghcr'io"] {
-            let error = validate_upstream(upstream).expect_err("invalid upstream");
+            let error = normalize_upstream(upstream).expect_err("invalid upstream");
             assert_eq!(
                 registry_message(error),
                 format!("registry mirror upstream {upstream:?} is not a registry host")
@@ -184,26 +234,37 @@ mod tests {
 
     #[test]
     fn invalid_endpoints_are_rejected() {
-        let error = render(&mirror("quay.io", "{host}:5001"), "192.0.2.10").expect_err("no scheme");
+        let error =
+            resolve_endpoint("{host}:5001", "192.0.2.10", "quay.io").expect_err("no scheme");
         assert!(
-            registry_message(error)
-                .starts_with("mirror endpoint \"192.0.2.10:5001\" for quay.io is not a URL:")
+            registry_message(error).starts_with("mirror endpoint for quay.io is not a URL:"),
+            "{}",
+            registry_message(resolve_endpoint("{host}:5001", "192.0.2.10", "quay.io").unwrap_err())
         );
 
         let error =
-            render(&mirror("quay.io", "ftp://{host}:5001"), "192.0.2.10").expect_err("bad scheme");
+            resolve_endpoint("ftp://{host}:5001", "192.0.2.10", "quay.io").expect_err("bad scheme");
         assert_eq!(
             registry_message(error),
-            "mirror endpoint \"ftp://192.0.2.10:5001\" for quay.io must be an http(s) URL with a host"
+            "mirror endpoint for quay.io must be an http(s) URL with a host"
         );
     }
 
     #[test]
-    fn endpoint_host_extracts_parsed_url_hosts() {
-        assert_eq!(
-            endpoint_host("http://192.0.2.10:5000/v2"),
-            Some("192.0.2.10".to_owned())
-        );
-        assert_eq!(endpoint_host("not a url"), None);
+    fn malformed_endpoints_with_credentials_never_leak_secrets() {
+        for endpoint in [
+            "https://user:secret@registry.example.com/v2/docker.io",
+            "https://registry.example.com/v2/docker.io?token=secret",
+            "https://registry.example.com/v2/docker.io#secret",
+            "user:secret@registry.example.com/v2/docker.io",
+            "//user:secret@registry.example.com/v2/docker.io",
+        ] {
+            let error =
+                resolve_endpoint(endpoint, "192.0.2.10", "docker.io").expect_err("unsafe endpoint");
+            let message = registry_message(error);
+            assert!(!message.contains("user"), "{endpoint}: {message}");
+            assert!(!message.contains("secret"), "{endpoint}: {message}");
+            assert!(!message.contains("token"), "{endpoint}: {message}");
+        }
     }
 }

@@ -699,6 +699,34 @@ helm_repositories = [
 }
 
 #[test]
+fn rejects_invalid_legacy_helm_repository_url_without_leaking_secrets() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    test_support::write_chart(directory.path(), "alpha");
+    test_support::write_catalogs(
+        directory.path(),
+        test_support::APPS,
+        r"
+helm_repositories:
+  - name: bad
+    url: ftp://user:secret@example.test/charts
+apps:
+  alpha: {}
+",
+    );
+    let error = Manifest::from_toml_str(test_support::MANIFEST, directory.path())
+        .expect_err("invalid legacy URL rejected");
+    assert!(
+        matches!(error, ManifestError::Catalog(CatalogError::Parse { .. })),
+        "{error:?}"
+    );
+    let message = error.to_string();
+    assert!(message.contains("http(s) or oci"), "{message}");
+    assert!(!message.contains("user"), "{message}");
+    assert!(!message.contains("secret"), "{message}");
+    assert!(!message.contains("example.test"), "{message}");
+}
+
+#[test]
 fn values_schema_omits_e2e_metadata() {
     let schema = super::values_catalog_schema();
     let properties = schema["properties"]

@@ -12,11 +12,9 @@ use std::path::Path;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
 
-use astrarium_suite::manifest::RegistryMirror;
-
-use super::mirror as mirror_config;
 use super::mirror::MirrorMount;
 use crate::cluster::ClusterError;
+use crate::cluster::registry::validate::ValidatedRegistryMirror;
 
 /// Environment variable pointing at a plain Docker config.json whose
 /// credentials are mounted into every node for registry pulls.
@@ -33,19 +31,16 @@ pub(super) const AUTH_PASSWORD_ENV: &str = "ASTRARIUM_REGISTRY_PASSWORD";
 /// The path kubelet reads registry credentials from in a kind node.
 const KUBELET_AUTH_FILE: &str = "/var/lib/kubelet/config.json";
 
-fn auth_hosts(mirrors: &[RegistryMirror]) -> BTreeSet<String> {
+fn auth_hosts(mirrors: &[ValidatedRegistryMirror]) -> BTreeSet<String> {
     let mut hosts = BTreeSet::new();
     for mirror in mirrors {
-        let upstream = mirror.upstream.trim();
-        if !upstream.is_empty() {
-            hosts.insert(upstream.to_owned());
-        }
-        if upstream == "docker.io" {
+        hosts.insert(mirror.upstream.clone());
+        if mirror.upstream == "docker.io" {
             hosts.insert("registry-1.docker.io".to_owned());
             hosts.insert("index.docker.io".to_owned());
         }
-        if let Some(host) = mirror_config::endpoint_host(&mirror.endpoint) {
-            hosts.insert(host);
+        if let Some(host) = mirror.endpoint.host_str() {
+            hosts.insert(host.to_owned());
         }
     }
     hosts
@@ -53,7 +48,7 @@ fn auth_hosts(mirrors: &[RegistryMirror]) -> BTreeSet<String> {
 
 pub(super) fn write_auth_file(
     path: &Path,
-    mirrors: &[RegistryMirror],
+    mirrors: &[ValidatedRegistryMirror],
     user: &str,
     password: &str,
 ) -> Result<(), ClusterError> {
@@ -94,25 +89,41 @@ pub(super) fn auth_mount(path: &Path) -> Result<MirrorMount, ClusterError> {
 
 #[cfg(test)]
 mod tests {
+    use url::Url;
+
     use super::*;
+
+    fn validated(
+        upstream: &str,
+        endpoint: &str,
+        override_path: bool,
+        fallback: bool,
+    ) -> ValidatedRegistryMirror {
+        ValidatedRegistryMirror {
+            upstream: upstream.to_owned(),
+            endpoint: Url::parse(endpoint).expect("endpoint"),
+            override_path,
+            fallback,
+        }
+    }
 
     #[test]
     fn generated_auth_file_uses_upstream_hosts() {
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("auth.json");
         let mirrors = [
-            RegistryMirror {
-                upstream: "docker.io".to_owned(),
-                endpoint: "https://registry.example.com/v2/docker.io".to_owned(),
-                override_path: true,
-                fallback: false,
-            },
-            RegistryMirror {
-                upstream: "ghcr.io".to_owned(),
-                endpoint: "https://registry.example.com/v2/ghcr.io".to_owned(),
-                override_path: true,
-                fallback: false,
-            },
+            validated(
+                "docker.io",
+                "https://registry.example.com/v2/docker.io",
+                true,
+                false,
+            ),
+            validated(
+                "ghcr.io",
+                "https://registry.example.com/v2/ghcr.io",
+                true,
+                false,
+            ),
         ];
 
         write_auth_file(&path, &mirrors, "user", "password").expect("auth file");
@@ -133,6 +144,59 @@ mod tests {
             use std::os::unix::fs::PermissionsExt as _;
             let mode = fs::metadata(&path).expect("metadata").permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn uppercase_upstreams_are_normalized_in_generated_auth_file() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("auth.json");
+        let raw = [astrarium_suite::manifest::RegistryMirror {
+            upstream: "DOCKER.IO".to_owned(),
+            endpoint: "http://registry".to_owned(),
+            override_path: false,
+            fallback: false,
+        }];
+        let mirrors = super::super::validate::validate_registry_mirrors(&raw, None)
+            .expect("validated mirrors");
+        write_auth_file(&path, &mirrors, "user", "password").expect("auth file");
+        let contents: Value =
+            serde_json::from_slice(&fs::read(&path).expect("read")).expect("json");
+        let auths = contents["auths"].as_object().expect("auths");
+        for host in [
+            "docker.io",
+            "registry-1.docker.io",
+            "index.docker.io",
+            "registry",
+        ] {
+            assert!(auths.contains_key(host), "missing {host}");
+        }
+        assert!(!auths.contains_key("DOCKER.IO"));
+    }
+
+    #[test]
+    fn docker_hub_alias_upstream_generates_alias_auth_entries() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("auth.json");
+        let raw = [astrarium_suite::manifest::RegistryMirror {
+            upstream: "registry-1.docker.io".to_owned(),
+            endpoint: "http://registry".to_owned(),
+            override_path: false,
+            fallback: false,
+        }];
+        let mirrors = super::super::validate::validate_registry_mirrors(&raw, None)
+            .expect("validated mirrors");
+        write_auth_file(&path, &mirrors, "user", "password").expect("auth file");
+        let contents: Value =
+            serde_json::from_slice(&fs::read(&path).expect("read")).expect("json");
+        let auths = contents["auths"].as_object().expect("auths");
+        for host in [
+            "docker.io",
+            "registry-1.docker.io",
+            "index.docker.io",
+            "registry",
+        ] {
+            assert!(auths.contains_key(host), "missing {host}");
         }
     }
 

@@ -7,9 +7,9 @@ use serde_json::Error as JsonError;
 use thiserror::Error;
 use yaml_serde::Error as YamlError;
 
-use astrarium_suite::ValueError;
 use astrarium_suite::documents::DocumentError;
 use astrarium_suite::manifest::ManifestError;
+use astrarium_suite::{HelmRepositoryUrl, ValueError};
 use astrarium_toolchain::command::CommandError;
 
 /// An error while rendering or packaging a chart.
@@ -75,15 +75,17 @@ pub enum RenderError {
     },
     /// Two Helm repositories share a name but point to different URLs.
     #[error(
-        "Helm repository name {name:?} is already registered for {registered_url:?}; refusing to replace it with {url:?}"
+        "Helm repository name {name:?} is already registered for {}; refusing to replace it with {}",
+        registered_url.redacted(),
+        url.redacted()
     )]
     RepositoryConflict {
         /// The conflicting repository name.
         name: String,
         /// The URL already registered under the name.
-        registered_url: String,
+        registered_url: Box<HelmRepositoryUrl>,
         /// The conflicting URL that was requested.
-        url: String,
+        url: Box<HelmRepositoryUrl>,
     },
     /// The chart repository HTTP server could not bind its socket.
     #[error("failed to start the chart repository server on {address}: {source}")]
@@ -103,5 +105,40 @@ impl RenderError {
     pub(crate) fn io(path: impl Into<PathBuf>, source: io::Error) -> Self {
         let path: PathBuf = path.into();
         Self::Io { path, source }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repository_conflict_displays_and_debugs_redacted_urls() {
+        let error = RenderError::RepositoryConflict {
+            name: "demo".to_owned(),
+            registered_url: Box::new(
+                HelmRepositoryUrl::new(
+                    "https://user:secret@one.example.test/charts?token=abc#frag",
+                )
+                .expect("url"),
+            ),
+            url: Box::new(
+                HelmRepositoryUrl::new("https://other:password@two.example.test/charts?token=def")
+                    .expect("url"),
+            ),
+        };
+        for rendered in [error.to_string(), format!("{error:?}")] {
+            for secret in ["user", "secret", "other", "password", "token", "abc", "def"] {
+                assert!(!rendered.contains(secret), "{rendered}");
+            }
+            assert!(
+                rendered.contains("https://one.example.test/charts"),
+                "{rendered}"
+            );
+            assert!(
+                rendered.contains("https://two.example.test/charts"),
+                "{rendered}"
+            );
+        }
     }
 }

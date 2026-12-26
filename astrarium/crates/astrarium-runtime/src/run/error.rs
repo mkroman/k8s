@@ -54,6 +54,22 @@ pub enum RunError {
     /// A manifest value is invalid.
     #[error(transparent)]
     ValueError(#[from] ValueError),
+    /// One or more images failed registry mirror preflight checks.
+    #[error("image preflight failed for {count} image(s):\n{failures}")]
+    ImagePreflight {
+        /// The number of failed images.
+        count: usize,
+        /// One formatted line per failed image.
+        failures: String,
+    },
+    /// One or more host images could not be pre-pulled through the mirror.
+    #[error("host image pre-pull failed for {count} image(s):\n{failures}")]
+    ImagePrepull {
+        /// The number of failed images.
+        count: usize,
+        /// One formatted line per failed image.
+        failures: String,
+    },
     /// The suite configuration cannot satisfy a run precondition.
     #[error("{0}")]
     Config(String),
@@ -81,7 +97,7 @@ pub enum RunError {
 }
 
 impl RunError {
-    pub(super) fn io(path: impl Into<PathBuf>, source: io::Error) -> Self {
+    pub(crate) fn io(path: impl Into<PathBuf>, source: io::Error) -> Self {
         let path: PathBuf = path.into();
         Self::Io { path, source }
     }

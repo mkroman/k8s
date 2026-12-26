@@ -58,6 +58,8 @@ pub struct RunOptions {
     pub cluster: ClusterMode,
     /// Fail as soon as a pod is in a fatal crash loop.
     pub fast_fail: bool,
+    /// Skip the manifest's image preflight and host image pre-pull phase.
+    pub skip_image_preflight: bool,
     /// The unique run ID, shared with telemetry and diagnostics.
     pub run_id: String,
 }
@@ -67,6 +69,7 @@ impl Default for RunOptions {
         Self {
             cluster: ClusterMode::default(),
             fast_fail: false,
+            skip_image_preflight: false,
             run_id: telemetry::new_run_id(),
         }
     }
@@ -74,7 +77,7 @@ impl Default for RunOptions {
 
 #[cfg(test)]
 mod tests {
-    use super::ClusterMode;
+    use super::{ClusterMode, RunOptions};
 
     #[test]
     fn reuse_wins_over_keep() {
@@ -113,5 +116,10 @@ mod tests {
         assert!(ClusterMode::Keep.keeps_cluster());
         assert!(ClusterMode::Reuse.keeps_cluster());
         assert!(!ClusterMode::Ephemeral.keeps_cluster());
+    }
+
+    #[test]
+    fn run_options_do_not_skip_image_preflight_by_default() {
+        assert!(!RunOptions::default().skip_image_preflight);
     }
 }

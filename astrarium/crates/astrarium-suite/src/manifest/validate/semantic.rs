@@ -192,25 +192,12 @@ impl Manifest {
 
     fn validate_helm_repositories(&self) -> Result<(), ManifestError> {
         for repository in &self.helm_repositories {
-            if repository.name.trim().is_empty() || repository.url.trim().is_empty() {
+            if repository.name.trim().is_empty() {
                 return Err(ManifestError::invalid(
-                    "helm_repositories entries need a name and url",
+                    "helm_repositories entries need a non-empty name",
                 ));
             }
-            let url = Url::parse(&repository.url).map_err(|error| {
-                ManifestError::invalid(format!(
-                    "helm repository {:?} url {:?} is not a URL: {error}",
-                    repository.name, repository.url
-                ))
-            })?;
-            if !matches!(url.scheme(), "http" | "https" | "oci") || url.host_str().is_none() {
-                return Err(ManifestError::invalid(format!(
-                    "helm repository {:?} must be an http(s) or oci URL with a host, not {:?}",
-                    repository.name, repository.url
-                )));
-            }
         }
-
         Ok(())
     }
 }

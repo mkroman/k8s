@@ -14,6 +14,7 @@ use std::time::Duration;
 use tempfile::{Builder, NamedTempFile};
 use tokio::sync::Mutex;
 
+use astrarium_suite::HelmRepositoryUrl;
 use astrarium_suite::manifest::HelmRepository;
 use astrarium_toolchain::command::{CommandRunner, Tool};
 
@@ -92,7 +93,7 @@ pub struct TemplateRenderer {
     timeout: Duration,
     helm_program: String,
     repositories: Vec<HelmRepository>,
-    registered_repositories: Arc<Mutex<BTreeMap<String, String>>>,
+    registered_repositories: Arc<Mutex<BTreeMap<String, HelmRepositoryUrl>>>,
 }
 
 impl fmt::Debug for TemplateRenderer {
@@ -328,14 +329,14 @@ impl TemplateRenderer {
 }
 
 fn validate_configured_repositories(repositories: &[HelmRepository]) -> Result<(), RenderError> {
-    let mut names: BTreeMap<String, String> = BTreeMap::new();
+    let mut names: BTreeMap<String, HelmRepositoryUrl> = BTreeMap::new();
     for repository in repositories {
         if let Some(existing_url) = names.get(&repository.name) {
             if existing_url != &repository.url {
                 return Err(RenderError::RepositoryConflict {
                     name: repository.name.clone(),
-                    registered_url: existing_url.clone(),
-                    url: repository.url.clone(),
+                    registered_url: Box::new(existing_url.clone()),
+                    url: Box::new(repository.url.clone()),
                 });
             }
         } else {
@@ -390,6 +391,7 @@ mod tests {
     use async_trait::async_trait;
     use sha2::{Digest, Sha256};
 
+    use astrarium_suite::HelmRepositoryUrl;
     use astrarium_suite::manifest::HelmRepository;
     use astrarium_test_support::{FakeCommandRunner, transient_error};
     use astrarium_toolchain::command::{CommandError, CommandOutput, CommandRunner, CommandSpec};
@@ -446,7 +448,7 @@ mod tests {
     fn configured_repo(name: &str, url: &str) -> HelmRepository {
         HelmRepository {
             name: name.to_owned(),
-            url: url.to_owned(),
+            url: HelmRepositoryUrl::new(url).expect("repository URL"),
         }
     }
 
@@ -593,8 +595,8 @@ mod tests {
                     ref registered_url,
                     ref url,
                 } if name == "same"
-                    && registered_url == "https://one.example.test"
-                    && url == "https://two.example.test"
+                    && registered_url.as_str() == "https://one.example.test"
+                    && url.as_str() == "https://two.example.test"
             ),
             "{error:?}"
         );
@@ -635,8 +637,8 @@ mod tests {
                     ref registered_url,
                     ref url,
                 } if name == &colliding_name
-                    && registered_url == "https://other.example.test"
-                    && url == dependency_url
+                    && registered_url.as_str() == "https://other.example.test"
+                    && url.as_str() == dependency_url
             ),
             "{error:?}"
         );
@@ -653,7 +655,8 @@ mod tests {
         let renderer =
             TemplateRenderer::new(runner.clone()).with_repositories(vec![HelmRepository {
                 name: "configured".to_owned(),
-                url: "https://configured.example.test".to_owned(),
+                url: HelmRepositoryUrl::new("https://configured.example.test")
+                    .expect("repository URL"),
             }]);
         renderer
             .prepare_chart(&first)
@@ -688,7 +691,8 @@ mod tests {
         let renderer =
             TemplateRenderer::new(runner.clone()).with_repositories(vec![HelmRepository {
                 name: "configured".to_owned(),
-                url: "https://configured.example.test".to_owned(),
+                url: HelmRepositoryUrl::new("https://configured.example.test")
+                    .expect("repository URL"),
             }]);
 
         let (first, second, third) = tokio::join!(
@@ -758,7 +762,8 @@ mod tests {
             .with_timeout(Duration::from_secs(42))
             .with_repositories(vec![HelmRepository {
                 name: "declared".to_owned(),
-                url: "https://declared.example.test".to_owned(),
+                url: HelmRepositoryUrl::new("https://declared.example.test")
+                    .expect("repository URL"),
             }]);
 
         let prepared = renderer.prepare_chart(&source).await.expect("prepared");

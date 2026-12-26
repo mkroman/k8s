@@ -55,6 +55,9 @@ pub enum ClusterError {
     /// The Docker daemon could not be reached or a node exec failed.
     #[error("Docker API error: {0}")]
     Docker(String),
+    /// A host image could not be pre-pulled, tagged or inspected.
+    #[error("host image error: {0}")]
+    Image(String),
     /// A node does not have the containerd configuration Astrarium requires.
     #[error("containerd configuration check failed for {node}: {message}")]
     Containerd {
