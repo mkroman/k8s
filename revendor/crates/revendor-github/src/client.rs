@@ -49,7 +49,7 @@ impl Client {
     /// Returns [`GithubError`](crate::GithubError) when a `reqwest` client
     /// cannot be constructed, for example when the TLS backend cannot be
     /// initialised.
-    #[deprecated(note = "use Client::try_new instead")]
+    #[deprecated(since = "0.2.6", note = "use Client::try_new instead")]
     pub fn new(token: Option<String>, cache: CacheHandle) -> Result<Self> {
         Self::try_new(token, cache)
     }

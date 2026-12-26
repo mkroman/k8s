@@ -67,7 +67,7 @@ impl RepositoryId {
     ///
     /// Returns [`RepositoryIdError`] when the locator is empty or contains
     /// surrounding whitespace or control characters.
-    #[deprecated(note = "use RepositoryId::try_new instead")]
+    #[deprecated(since = "0.2.6", note = "use RepositoryId::try_new instead")]
     pub fn new(
         platform: SourcePlatform,
         locator: impl Into<String>,
