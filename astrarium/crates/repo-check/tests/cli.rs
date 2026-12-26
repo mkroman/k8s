@@ -232,6 +232,7 @@ fn smoke_real_repository_full_check_when_tools_are_available() {
             contains("yaml: ok")
                 .and(contains("kustomize: ok"))
                 .and(contains("helm: ok"))
+                .and(contains("policies: ok"))
                 .and(contains("Found 0 issue(s)")),
         );
 }

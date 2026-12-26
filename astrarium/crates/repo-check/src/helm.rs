@@ -12,7 +12,6 @@
 //! follow-up profile policies.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -25,7 +24,7 @@ use tracing::debug;
 
 use crate::catalog::{Catalog, CatalogEntry, load_local_e2e_metadata};
 use crate::check::StageFilters;
-use crate::command::{describe_render_error, preflight, run_kubeconform_batches};
+use crate::command::{KubeconformCache, describe_render_error, preflight, run_kubeconform_batches};
 use crate::config::RepoConfig;
 use crate::report::{Finding, Report};
 use crate::tools::ToolProbe;
@@ -33,68 +32,18 @@ use crate::worktree;
 
 mod release;
 
+pub use crate::render::{Profile, RenderedUnit};
 pub use release::{ReleaseNameError, is_valid_release_name, release_name_for_chart};
 
 const STAGE: &str = "helm";
 const PREPARE_CONCURRENCY: usize = 4;
 const RENDER_CONCURRENCY: usize = 8;
 const API_VERSION: &str = "monitoring.coreos.com/v1";
-/// Namespace for chart-only default renders when `[render].namespace` is unset.
+/// Legacy namespace for chart-only default renders.
 ///
 /// This preserves the legacy `hack/ci/validate-helm.sh` render namespace so
 /// chart-only renders keep their historical context.
-const LEGACY_CHART_NAMESPACE: &str = "monitoring";
-
-/// The rendering profile of one Helm target.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Profile {
-    /// Chart defaults with no catalogue values.
-    Default,
-    /// Production catalogue values.
-    Prod,
-    /// Production values plus shared and chart kind values.
-    Kind,
-    /// Kind values plus the declared upgrade baseline.
-    UpgradeFrom,
-}
-
-impl Profile {
-    /// Returns the lowercase profile name used in subjects and filenames.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Default => "default",
-            Self::Prod => "prod",
-            Self::Kind => "kind",
-            Self::UpgradeFrom => "upgrade-from",
-        }
-    }
-}
-
-impl fmt::Display for Profile {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
-
-/// One successful Helm render.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RenderedUnit {
-    /// A human-readable subject such as `app stalwart (prod)`.
-    pub subject: String,
-    /// The catalogue application name, or `None` for a repository chart.
-    pub app: Option<String>,
-    /// The rendering profile.
-    pub profile: Profile,
-    /// The chart directory relative to the repository root.
-    pub source_dir: PathBuf,
-    /// The Helm release name.
-    pub release_name: String,
-    /// The configured namespace.
-    pub namespace: String,
-    /// The raw rendered YAML stream.
-    pub raw_yaml: String,
-}
+pub(crate) const LEGACY_CHART_NAMESPACE: &str = "monitoring";
 
 /// The result of the Helm rendering stage.
 #[derive(Clone, Debug, Default)]
@@ -216,7 +165,7 @@ pub(crate) async fn run_with_cache(
     filters: &StageFilters,
     runner: Arc<dyn CommandRunner>,
     probe: &dyn ToolProbe,
-    cache: Option<&Path>,
+    cache: Option<&KubeconformCache>,
 ) -> HelmStageResult {
     let mut result = HelmStageResult::default();
     let config = match RepoConfig::load(root) {
@@ -308,7 +257,7 @@ async fn render_jobs(
     renderer: &Arc<TemplateRenderer>,
     runner: &dyn CommandRunner,
     jobs: Vec<Job>,
-    cache: Option<&Path>,
+    cache: Option<&KubeconformCache>,
     result: &mut HelmStageResult,
 ) {
     let temporary = match Builder::new().prefix("repo-check-helm-").tempdir() {
@@ -399,21 +348,21 @@ async fn run_kubeconform(
     runner: &dyn CommandRunner,
     rendered_dir: &Path,
     mappings: &BTreeMap<String, String>,
-    cache: Option<&Path>,
+    cache: Option<&KubeconformCache>,
     report: &mut Report,
 ) {
     if mappings.is_empty() {
         return;
     }
     let local_cache;
-    let cache_dir = if let Some(cache) = cache {
+    let cache = if let Some(cache) = cache {
         cache
     } else {
         local_cache = match Builder::new()
             .prefix("repo-check-kubeconform-cache-")
             .tempdir()
         {
-            Ok(cache) => cache,
+            Ok(cache) => KubeconformCache::new(cache.path()),
             Err(error) => {
                 report.add(
                     Finding::new(
@@ -425,9 +374,9 @@ async fn run_kubeconform(
                 return;
             }
         };
-        local_cache.path()
+        &local_cache
     };
-    run_kubeconform_batches(runner, STAGE, rendered_dir, mappings, cache_dir, report).await;
+    run_kubeconform_batches(runner, STAGE, rendered_dir, mappings, cache, report).await;
 }
 
 fn discover_chart_directories(
@@ -910,6 +859,62 @@ async fn execute_job(renderer: Arc<TemplateRenderer>, job: Job) -> JobOutcome {
         raw_yaml,
         error,
     }
+}
+
+/// Renders one repository chart's default profile on demand for policy
+/// prerequisites that were excluded by a `--path` filter.
+///
+/// This reuses the Helm stage's isolated Helm home, repository configuration
+/// and configured Helm program. Errors are formatted for findings.
+///
+/// # Errors
+///
+/// Returns a formatted message when the isolated Helm home cannot be created,
+/// the chart cannot be prepared or rendered, or its release name is invalid.
+pub(crate) async fn render_chart_default(
+    root: &Path,
+    config: &RepoConfig,
+    chart_dir: &Path,
+    runner: Arc<dyn CommandRunner>,
+) -> Result<String, String> {
+    let home = HelmHome::temporary().map_err(|error| {
+        format!(
+            "failed to create isolated Helm home: {}",
+            describe_render_error(&error)
+        )
+    })?;
+    let renderer = TemplateRenderer::new(runner)
+        .with_home(home)
+        .with_repositories(config.catalog.helm_repositories.clone())
+        .with_helm_program(config.render.helm.clone());
+    let source = root.join(chart_dir);
+    let prepared = renderer.prepare_chart(&source).await.map_err(|error| {
+        format!(
+            "failed to prepare chart:\n{}",
+            describe_render_error(&error)
+        )
+    })?;
+    let release_name = release_name_for_chart(chart_dir)
+        .map_err(|error| format!("cannot derive Helm release name: {error}"))?;
+    let namespace = config
+        .render
+        .namespace
+        .as_deref()
+        .unwrap_or(LEGACY_CHART_NAMESPACE);
+    let request = TemplateRequest {
+        release_name,
+        namespace: namespace.to_owned(),
+        values_files: Vec::new(),
+        inline_values: None,
+        api_versions: api_versions(),
+        include_crds: true,
+        extra_args: Vec::new(),
+    };
+    let manifests = renderer
+        .render(&prepared, &request)
+        .await
+        .map_err(|error| format!("helm render failed:\n{}", describe_render_error(&error)))?;
+    Ok(manifests.raw_yaml)
 }
 
 fn api_versions() -> Vec<String> {
