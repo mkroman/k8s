@@ -9,6 +9,7 @@ use tracing::{debug, warn};
 
 use super::error::CommandError;
 use super::spec::{CommandOutput, CommandSpec};
+use crate::redact;
 
 /// An abstraction over process execution, permitting deterministic tests.
 #[async_trait]
@@ -99,8 +100,8 @@ async fn run_real(spec: CommandSpec) -> Result<CommandOutput, CommandError> {
         return Err(CommandError::Failed {
             command: command_line,
             status: output.status,
-            stdout: tail_lines(&stdout, ERROR_OUTPUT_TAIL_LINES),
-            stderr: tail_lines(&stderr, ERROR_OUTPUT_TAIL_LINES),
+            stdout: tail_lines(&redact::text(&stdout), ERROR_OUTPUT_TAIL_LINES),
+            stderr: tail_lines(&redact::text(&stderr), ERROR_OUTPUT_TAIL_LINES),
         });
     }
 
@@ -196,6 +197,34 @@ mod tests {
         assert_eq!(
             error.to_string(),
             format!("command failed with {status}: {command}\n{stderr}")
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn failing_command_redacts_url_credentials_in_command_and_output() {
+        let mut spec = CommandSpec::default();
+        spec.program = "sh".to_owned();
+        spec.args = vec![
+            "-c".to_owned(),
+            "printf 'https://user:hunter2@charts.example.test/charts\\n' >&2; exit 7".to_owned(),
+            "sh".to_owned(),
+            "https://ci:topsecret@charts.example.test/charts".to_owned(),
+        ];
+        spec.timeout = Some(Duration::from_secs(10));
+        let error = RealCommandRunner
+            .run(spec)
+            .await
+            .expect_err("failing command");
+        for rendered in [error.to_string(), format!("{error:?}")] {
+            for secret in ["hunter2", "topsecret", "ci:"] {
+                assert!(!rendered.contains(secret), "{rendered}");
+            }
+        }
+        let error = error.to_string();
+        assert!(
+            error.contains("https://charts.example.test/charts"),
+            "{error}"
         );
     }
 }

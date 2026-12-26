@@ -96,10 +96,14 @@ pub(crate) fn normalize_upstream(upstream: &str) -> Result<String, ClusterError>
             "registry mirror upstream must not be empty".to_owned(),
         ));
     }
-    validate_registry_authority(upstream).map_err(|_| {
+    let normalized = validate_registry_authority(upstream).map_err(|_| {
         ClusterError::Registry(format!(
             "registry mirror upstream {upstream:?} is not a registry host"
         ))
+    })?;
+    Ok(match normalized.as_str() {
+        "registry-1.docker.io" | "index.docker.io" => "docker.io".to_owned(),
+        _ => normalized,
     })
 }
 
@@ -188,6 +192,33 @@ mod tests {
         let mirror = validated("ghcr.io", "https://mirror.example.com/", false, false);
         let (_, contents) = render(&mirror);
         assert!(contents.contains("[host.\"https://mirror.example.com\"]"));
+    }
+
+    #[test]
+    fn docker_hub_upstream_aliases_normalize_to_docker_io() {
+        for alias in [
+            "registry-1.docker.io",
+            "index.docker.io",
+            "REGISTRY-1.DOCKER.IO",
+        ] {
+            assert_eq!(
+                normalize_upstream(alias).expect("valid alias"),
+                "docker.io",
+                "{alias}"
+            );
+        }
+        let mirror = validated(
+            "registry-1.docker.io",
+            "https://registry.example.com/v2/docker.io",
+            true,
+            false,
+        );
+        let (directories, contents) = render(&mirror);
+        assert_eq!(directories, ["docker.io", "registry-1.docker.io"]);
+        assert_eq!(
+            contents,
+            "[host.\"https://registry.example.com/v2/docker.io\"]\n  capabilities = [\"pull\", \"resolve\"]\n  override_path = true\n"
+        );
     }
 
     #[test]

@@ -103,12 +103,15 @@ repository-specific CI image scripts in a later release:
   containerd; endpoint credentials, queries and fragments are rejected, and
   endpoint validation errors never echo the raw endpoint text. Duplicate mirror directories (including
   Docker Hub's `registry-1.docker.io` alias) and duplicate endpoints are
-  rejected, and manifest URLs are built with URL path-segment APIs. Host-side
+  rejected, Docker Hub upstream aliases (`registry-1.docker.io` and
+  `index.docker.io`) are normalized to `docker.io`, and manifest URLs are built
+  with URL path-segment APIs. Host-side
   Docker pre-pull rejects single-label mirror endpoints without a port even
   though containerd accepts them.
 - Checks use the registry v2 manifest API through the mirror endpoints
-  (`reqwest` with TLS, a 30s request timeout and three attempts with 1s/2s
-  backoff for 5xx, 408, 429 and transport failures; 404 fails immediately). A
+  (`reqwest` with TLS, a 30s request timeout, a 10s connect timeout, up to 16
+  concurrent manifest checks, and three attempts with 1s/2s backoff for 5xx,
+  408, 429 and transport failures; 404 fails immediately). A
   401 response inspects all `WWW-Authenticate` header values and all
   comma-separated challenges, joins duplicate `scope` parameters with spaces,
   and prefers Bearer over Basic. A Bearer challenge requests a token using the

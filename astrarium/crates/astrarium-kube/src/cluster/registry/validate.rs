@@ -112,6 +112,34 @@ mod tests {
     }
 
     #[test]
+    fn normalizes_docker_hub_aliases_and_rejects_alias_duplicates() {
+        let validated = validate_registry_mirrors(
+            &[mirror(
+                "registry-1.docker.io",
+                "https://registry.example.com/v2/docker.io",
+            )],
+            None,
+        )
+        .expect("alias upstream");
+        assert_eq!(validated[0].upstream, "docker.io");
+
+        for second in ["index.docker.io", "registry-1.docker.io", "docker.io"] {
+            let error = validate_registry_mirrors(
+                &[
+                    mirror("docker.io", "https://registry.example.com/v2/docker.io"),
+                    mirror(
+                        second,
+                        "https://registry.example.com/v2/registry-1.docker.io",
+                    ),
+                ],
+                None,
+            )
+            .expect_err("alias duplicate");
+            assert!(matches!(error, ClusterError::Registry(_)));
+        }
+    }
+
+    #[test]
     fn rejects_invalid_upstreams_endpoints_and_duplicates() {
         for upstream in ["ghcr.io/path", "ghcr..io", "ghcr io", "mirror"] {
             assert!(

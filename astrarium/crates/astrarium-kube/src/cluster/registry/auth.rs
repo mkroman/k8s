@@ -175,6 +175,32 @@ mod tests {
     }
 
     #[test]
+    fn docker_hub_alias_upstream_generates_alias_auth_entries() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("auth.json");
+        let raw = [astrarium_suite::manifest::RegistryMirror {
+            upstream: "registry-1.docker.io".to_owned(),
+            endpoint: "http://registry".to_owned(),
+            override_path: false,
+            fallback: false,
+        }];
+        let mirrors = super::super::validate::validate_registry_mirrors(&raw, None)
+            .expect("validated mirrors");
+        write_auth_file(&path, &mirrors, "user", "password").expect("auth file");
+        let contents: Value =
+            serde_json::from_slice(&fs::read(&path).expect("read")).expect("json");
+        let auths = contents["auths"].as_object().expect("auths");
+        for host in [
+            "docker.io",
+            "registry-1.docker.io",
+            "index.docker.io",
+            "registry",
+        ] {
+            assert!(auths.contains_key(host), "missing {host}");
+        }
+    }
+
+    #[test]
     fn auth_file_mounts_at_the_kubelet_config_path() {
         let directory = tempfile::tempdir().expect("tempdir");
         let auth = directory.path().join("config.json");

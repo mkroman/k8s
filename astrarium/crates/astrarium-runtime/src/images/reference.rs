@@ -686,6 +686,33 @@ mod tests {
     }
 
     #[test]
+    fn docker_hub_alias_upstream_matches_normalized_image_upstreams() {
+        let config = vec![mirror(
+            "registry-1.docker.io",
+            "https://registry.example.com/v2/docker.io",
+            true,
+        )];
+        let mirrors = expand_mirrors(&config, None).expect("expanded mirrors");
+        assert_eq!(mirrors[0].upstream, "docker.io");
+        for (image, expected_url) in [
+            (
+                "busybox:1",
+                "https://registry.example.com/v2/docker.io/library/busybox/manifests/1",
+            ),
+            (
+                "registry-1.docker.io/library/nginx:1",
+                "https://registry.example.com/v2/docker.io/library/nginx/manifests/1",
+            ),
+        ] {
+            let resolved = resolve_image(image, &mirrors)
+                .expect("resolution")
+                .expect("matched alias mirror");
+            assert_eq!(resolved.upstream, "docker.io");
+            assert_eq!(resolved.manifest_url.as_str(), expected_url);
+        }
+    }
+
+    #[test]
     fn image_on_mirror_host_without_configured_namespace_passes_through() {
         let image = resolved("registry.example.com/other/library/demo:1");
         assert_eq!(

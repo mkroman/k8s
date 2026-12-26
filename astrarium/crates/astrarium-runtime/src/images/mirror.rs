@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::time::Duration;
 
+use futures::StreamExt as _;
 use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, AUTHORIZATION, WWW_AUTHENTICATE};
 use thiserror::Error;
@@ -21,6 +22,12 @@ use crate::run::RunError;
 
 /// How long one manifest or token request may take.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long one connection attempt may take.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Maximum number of manifest checks in flight at once.
+const PREFLIGHT_CONCURRENCY: usize = 16;
 
 /// Manifest media types advertised for OCI indexes and image manifests.
 const MANIFEST_ACCEPT: &str = "application/vnd.oci.image.index.v1+json, \
@@ -43,6 +50,12 @@ pub(crate) enum MirrorError {
         /// The HTTP status code.
         status: u16,
     },
+    /// The registry token endpoint returned an unexpected HTTP status.
+    #[error("token endpoint returned HTTP {status}")]
+    TokenHttp {
+        /// The HTTP status code.
+        status: u16,
+    },
     /// The HTTP request did not complete.
     #[error("registry request failed: {reason}")]
     Transport {
@@ -61,7 +74,9 @@ impl MirrorError {
     const fn retryable(&self) -> bool {
         match self {
             Self::Transport { .. } => true,
-            Self::Http { status } => *status >= 500 || matches!(*status, 408 | 429),
+            Self::Http { status } | Self::TokenHttp { status } => {
+                *status >= 500 || matches!(*status, 408 | 429)
+            }
             Self::NotFound | Self::Auth(_) | Self::InvalidResponse(_) | Self::Config(_) => false,
         }
     }
@@ -168,7 +183,7 @@ impl HttpManifestClient {
         let http = reqwest::Client::builder()
             .user_agent(concat!("astrarium/", env!("CARGO_PKG_VERSION")))
             .timeout(REQUEST_TIMEOUT)
-            .connect_timeout(REQUEST_TIMEOUT)
+            .connect_timeout(CONNECT_TIMEOUT)
             .redirect(redirect_policy())
             .build()
             .map_err(|error| {
@@ -370,7 +385,9 @@ impl HttpManifestClient {
             )));
         }
         if !status.is_success() {
-            return Err(status_error(status));
+            return Err(MirrorError::TokenHttp {
+                status: status.as_u16(),
+            });
         }
         let document: serde_json::Value = response.json().await.map_err(|error| {
             MirrorError::InvalidResponse(format!(
@@ -414,23 +431,10 @@ pub(crate) async fn check_images(
     let mut skipped = 0_usize;
     let mut skipped_images = Vec::new();
     let mut failures = Vec::new();
+    let mut targets = Vec::new();
     for image in images {
         match reference::resolve_image(image, mirrors) {
-            Ok(Some(target)) => match operations.check_manifest(&target).await {
-                Ok(()) => {
-                    checked += 1;
-                    debug!(
-                        image = %image,
-                        url = %target.manifest_url,
-                        "image manifest verified"
-                    );
-                }
-                Err(error) => failures.push(Failure {
-                    image: image.clone(),
-                    mirror_url: Some(target.manifest_url.clone()),
-                    reason: error.to_string(),
-                }),
-            },
+            Ok(Some(target)) => targets.push((image.clone(), target)),
             Ok(None) => {
                 skipped += 1;
                 skipped_images.push(Failure {
@@ -447,6 +451,31 @@ pub(crate) async fn check_images(
                 image: image.clone(),
                 mirror_url: None,
                 reason,
+            }),
+        }
+    }
+    let results = futures::stream::iter(targets)
+        .map(|(image, target)| async move {
+            let result = operations.check_manifest(&target).await;
+            (image, target.manifest_url, result)
+        })
+        .buffer_unordered(PREFLIGHT_CONCURRENCY)
+        .collect::<Vec<_>>()
+        .await;
+    for (image, manifest_url, result) in results {
+        match result {
+            Ok(()) => {
+                checked += 1;
+                debug!(
+                    image = %image,
+                    url = %manifest_url,
+                    "image manifest verified"
+                );
+            }
+            Err(error) => failures.push(Failure {
+                image,
+                mirror_url: Some(manifest_url),
+                reason: error.to_string(),
             }),
         }
     }
@@ -1197,5 +1226,173 @@ mod tests {
             operations.checked.lock().expect("state").as_slice(),
             ["busybox:1", "missing:2"]
         );
+    }
+
+    #[tokio::test]
+    async fn check_images_runs_concurrently_with_a_bounded_window() {
+        #[derive(Debug)]
+        struct ConcurrentOperations {
+            barrier: Arc<tokio::sync::Barrier>,
+            in_flight: AtomicUsize,
+            peak: AtomicUsize,
+        }
+
+        #[async_trait::async_trait]
+        impl ImageOperations for ConcurrentOperations {
+            async fn check_manifest(&self, _target: &ResolvedImage) -> Result<(), MirrorError> {
+                let current = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                self.peak.fetch_max(current, Ordering::SeqCst);
+                self.barrier.wait().await;
+                tokio::task::yield_now().await;
+                self.in_flight.fetch_sub(1, Ordering::SeqCst);
+                Ok(())
+            }
+
+            async fn prepull(
+                &self,
+                _target: &ResolvedImage,
+            ) -> Result<(), astrarium_kube::cluster::ClusterError> {
+                Ok(())
+            }
+        }
+
+        let mirror_config = [RegistryMirror {
+            upstream: "docker.io".to_owned(),
+            endpoint: "https://registry.example.com/v2/docker.io".to_owned(),
+            override_path: true,
+            fallback: false,
+        }];
+        let mirrors = reference::expand_mirrors(&mirror_config, None).expect("mirrors");
+        let images = (0..32)
+            .map(|index| format!("docker.io/library/demo{index}:1"))
+            .collect::<BTreeSet<_>>();
+        let operations = ConcurrentOperations {
+            barrier: Arc::new(tokio::sync::Barrier::new(4)),
+            in_flight: AtomicUsize::new(0),
+            peak: AtomicUsize::new(0),
+        };
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            check_images(&images, &mirrors, &operations),
+        )
+        .await
+        .expect("concurrent checks did not wait for a serial barrier");
+        result.expect("checks succeeded");
+        let peak = operations.peak.load(Ordering::SeqCst);
+        assert!(peak >= 4, "checks did not overlap: peak {peak}");
+        assert!(
+            peak <= PREFLIGHT_CONCURRENCY,
+            "checks exceeded the concurrency bound: peak {peak}"
+        );
+    }
+
+    #[tokio::test]
+    async fn token_endpoint_404_is_reported_as_a_token_error() {
+        #[derive(Default)]
+        struct State {
+            base: Mutex<String>,
+            manifest_requests: AtomicUsize,
+            token_requests: AtomicUsize,
+        }
+
+        async fn manifest(AxumState(state): AxumState<Arc<State>>) -> axum::response::Response {
+            state.manifest_requests.fetch_add(1, Ordering::SeqCst);
+            let base = state.base.lock().expect("state").clone();
+            (
+                StatusCode::UNAUTHORIZED,
+                [(
+                    WWW_AUTHENTICATE,
+                    format!("Bearer realm=\"{base}/token\",service=\"registry.example\""),
+                )],
+            )
+                .into_response()
+        }
+
+        async fn token(AxumState(state): AxumState<Arc<State>>) -> StatusCode {
+            state.token_requests.fetch_add(1, Ordering::SeqCst);
+            StatusCode::NOT_FOUND
+        }
+
+        let state = Arc::new(State::default());
+        let router = Router::new()
+            .route("/token", axum::routing::get(token))
+            .route("/v2/docker.io/library/demo/manifests/1", any(manifest))
+            .with_state(Arc::clone(&state));
+        let (base, server) = serve(router).await;
+        *state.base.lock().expect("state") = base.clone();
+        let client = HttpManifestClient::new(
+            RegistryCredentials::default(),
+            MirrorRetryPolicy::new(3, Duration::ZERO),
+        )
+        .expect("client");
+        let error = client
+            .check_manifest(&resolved_for(&format!("{base}/v2/docker.io")))
+            .await
+            .expect_err("token endpoint missing");
+        assert_eq!(error, MirrorError::TokenHttp { status: 404 });
+        let message = error.to_string();
+        assert!(
+            message.contains("token endpoint returned HTTP 404"),
+            "{message}"
+        );
+        assert!(!message.contains("manifest not found"), "{message}");
+        assert_eq!(state.manifest_requests.load(Ordering::SeqCst), 1);
+        assert_eq!(state.token_requests.load(Ordering::SeqCst), 1);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn token_endpoint_5xx_errors_are_retried_with_token_context() {
+        #[derive(Default)]
+        struct State {
+            base: Mutex<String>,
+            manifest_requests: AtomicUsize,
+            token_requests: AtomicUsize,
+        }
+
+        async fn manifest(AxumState(state): AxumState<Arc<State>>) -> axum::response::Response {
+            state.manifest_requests.fetch_add(1, Ordering::SeqCst);
+            let base = state.base.lock().expect("state").clone();
+            (
+                StatusCode::UNAUTHORIZED,
+                [(
+                    WWW_AUTHENTICATE,
+                    format!("Bearer realm=\"{base}/token\",service=\"registry.example\""),
+                )],
+            )
+                .into_response()
+        }
+
+        async fn token(AxumState(state): AxumState<Arc<State>>) -> StatusCode {
+            state.token_requests.fetch_add(1, Ordering::SeqCst);
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+
+        let state = Arc::new(State::default());
+        let router = Router::new()
+            .route("/token", axum::routing::get(token))
+            .route("/v2/docker.io/library/demo/manifests/1", any(manifest))
+            .with_state(Arc::clone(&state));
+        let (base, server) = serve(router).await;
+        *state.base.lock().expect("state") = base.clone();
+        let client = HttpManifestClient::new(
+            RegistryCredentials::default(),
+            MirrorRetryPolicy::new(3, Duration::ZERO),
+        )
+        .expect("client");
+        let error = client
+            .check_manifest(&resolved_for(&format!("{base}/v2/docker.io")))
+            .await
+            .expect_err("token endpoint unavailable");
+        assert_eq!(error, MirrorError::TokenHttp { status: 503 });
+        assert!(
+            error
+                .to_string()
+                .contains("token endpoint returned HTTP 503"),
+            "{error}"
+        );
+        assert_eq!(state.manifest_requests.load(Ordering::SeqCst), 3);
+        assert_eq!(state.token_requests.load(Ordering::SeqCst), 3);
+        server.abort();
     }
 }

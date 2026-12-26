@@ -1,6 +1,7 @@
 //! Command specifications, tools and captured output.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 use std::time::Duration;
@@ -37,7 +38,7 @@ impl Tool {
 }
 
 /// A fully described external command.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct CommandSpec {
     /// The tool being invoked, when the spec was built for one.
     tool: Option<Tool>,
@@ -53,6 +54,21 @@ pub struct CommandSpec {
     pub timeout: Option<Duration>,
     /// Optional standard input.
     pub stdin: Option<String>,
+}
+
+impl fmt::Debug for CommandSpec {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CommandSpec")
+            .field("tool", &self.tool)
+            .field("program", &self.program)
+            .field("args", &self.display_arguments())
+            .field("cwd", &self.cwd)
+            .field("env", &self.env.keys().collect::<Vec<_>>())
+            .field("timeout", &self.timeout)
+            .field("stdin", &self.stdin.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 impl CommandSpec {
@@ -144,10 +160,19 @@ impl CommandSpec {
     /// Values that look like secrets are replaced.
     #[must_use]
     pub fn display_command(&self) -> String {
-        let mut rendered = self.program.clone();
+        if self.args.is_empty() {
+            return self.program.clone();
+        }
+        format!("{} {}", self.program, self.display_arguments())
+    }
+
+    fn display_arguments(&self) -> String {
+        let mut rendered = String::new();
         let mut next_redaction: Option<&str> = None;
-        for argument in &self.args {
-            rendered.push(' ');
+        for (index, argument) in self.args.iter().enumerate() {
+            if index > 0 {
+                rendered.push(' ');
+            }
             if let Some(placeholder) = next_redaction.take() {
                 rendered.push_str(placeholder);
                 continue;
@@ -162,7 +187,7 @@ impl CommandSpec {
                     } else if redact::key_is_sensitive(argument) {
                         rendered.push_str("<redacted>");
                     } else {
-                        rendered.push_str(value);
+                        rendered.push_str(&redact::argument(value));
                     }
                 } else {
                     rendered.push_str(argument);
@@ -285,5 +310,27 @@ mod tests {
     fn display_command_keeps_non_sensitive_inline_argument() {
         let spec = CommandSpec::new(Tool::Helm).arg("--values=foo=bar");
         assert_eq!(spec.display_command(), "helm --values=foo=bar");
+    }
+
+    #[test]
+    fn display_and_debug_redact_url_credentials() {
+        let spec = CommandSpec::new(Tool::Helm)
+            .args([
+                "repo",
+                "add",
+                "private",
+                "https://ci:hunter2@charts.example.test/team/charts",
+            ])
+            .arg("--repository-config=https://user:pass@other.example.test/config");
+        let display = spec.display_command();
+        assert_eq!(
+            display,
+            "helm repo add private https://charts.example.test/team/charts --repository-config=https://other.example.test/config"
+        );
+        for rendered in [display, format!("{spec:?}")] {
+            for secret in ["ci:", "hunter2", "user:pass"] {
+                assert!(!rendered.contains(secret), "{rendered}");
+            }
+        }
     }
 }
