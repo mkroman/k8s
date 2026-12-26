@@ -4,7 +4,7 @@ description: Zeta is an opinionated IRC bot with a bunch of plugins
 type: application
 version: 0.3.0
 # renovate: datasource=github-releases depName=mkroman/zeta
-appVersion: "0.17.0"
+appVersion: "0.18.0"
 kubeVersion: ">=1.19.0-0"
 home: https://github.com/mkroman/zeta
 sources:
