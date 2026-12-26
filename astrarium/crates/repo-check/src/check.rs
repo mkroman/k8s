@@ -8,8 +8,10 @@ use std::sync::Arc;
 use astrarium_toolchain::command::CommandRunner;
 use tempfile::Builder;
 
+use crate::command::KubeconformCache;
 use crate::helm::{self, RenderedUnit};
-use crate::kustomize;
+use crate::kustomize::{self, KustomizationOutput};
+use crate::policies;
 use crate::report::{Finding, Report};
 use crate::tools::ToolProbe;
 use crate::worktree;
@@ -24,11 +26,13 @@ pub enum Stage {
     Kustomize,
     /// Helm chart and catalogue profile rendering.
     Helm,
+    /// Typed cross-resource policies over rendered outputs.
+    Policies,
 }
 
 impl Stage {
     /// Every implemented stage in deterministic execution order.
-    pub const ALL: [Self; 3] = [Self::Yaml, Self::Kustomize, Self::Helm];
+    pub const ALL: [Self; 4] = [Self::Yaml, Self::Kustomize, Self::Helm, Self::Policies];
 
     /// Returns the lowercase stage name used in findings and summaries.
     #[must_use]
@@ -37,6 +41,7 @@ impl Stage {
             Self::Yaml => "yaml",
             Self::Kustomize => "kustomize",
             Self::Helm => "helm",
+            Self::Policies => "policies",
         }
     }
 }
@@ -104,6 +109,10 @@ pub struct CheckOutcome {
     pub summaries: Vec<StageSummary>,
     /// Every successful Helm render collected for downstream policies.
     pub rendered: Vec<RenderedUnit>,
+    /// Every successful Kustomize catalogue profile render.
+    pub kustomize_rendered: Vec<RenderedUnit>,
+    /// Every successful worktree Kustomization build output.
+    pub kustomization_outputs: Vec<KustomizationOutput>,
     /// Kustomize catalogue entries skipped by the Helm stage.
     pub skipped_kustomize: Vec<String>,
 }
@@ -153,24 +162,101 @@ impl CheckOutcome {
 
 /// Runs the selected validation stages and aggregates every failure.
 ///
-/// Stages run concurrently and are independent; each stage continues after
-/// failures in other targets.
+/// Stages run concurrently where they are independent. `policies` consumes
+/// the rendered outputs of the Kustomize and Helm stages, so those render
+/// stages also run as prerequisites when only `policies` is selected; their
+/// summaries are annotated with `required by policies`. Failures in other
+/// targets are collected and each stage continues.
 pub async fn run(
     options: &CheckOptions,
     runner: Arc<dyn CommandRunner>,
     probe: &dyn ToolProbe,
 ) -> CheckOutcome {
-    let run_yaml = options.stages.contains(&Stage::Yaml);
-    let run_kustomize = options.stages.contains(&Stage::Kustomize);
-    let run_helm = options.stages.contains(&Stage::Helm);
+    let selected_kustomize = options.stages.contains(&Stage::Kustomize);
+    let selected_helm = options.stages.contains(&Stage::Helm);
+    let selected_policies = options.stages.contains(&Stage::Policies);
     // Share one schema cache across the Kustomize and Helm stages so
     // kubeconform does not download schemas twice.
     let kubeconform_cache = Builder::new()
         .prefix("repo-check-kubeconform-cache-")
         .tempdir()
         .ok();
-    let cache = kubeconform_cache.as_ref().map(tempfile::TempDir::path);
-    let (mut yaml_report, mut kustomize_result, mut helm_result) = tokio::join!(
+    let cache = kubeconform_cache
+        .as_ref()
+        .map(|directory| KubeconformCache::new(directory.path()));
+    let (mut yaml_report, mut kustomize_result, mut helm_result) =
+        run_render_stages(options, Arc::clone(&runner), probe, cache.as_ref()).await;
+
+    let matched_policies = PathFilterMatches {
+        kustomize: kustomize_result
+            .as_ref()
+            .map_or_else(BTreeSet::new, |result| result.matched_path_filters.clone()),
+        helm: helm_result
+            .as_ref()
+            .map_or_else(BTreeSet::new, |result| result.matched_path_filters.clone()),
+    };
+    let owner_stage = filter_owner_stage(&options.stages);
+    let mut filter_findings =
+        path_filter_findings(&options.filters, &options.stages, &matched_policies);
+    if owner_stage != Stage::Policies {
+        apply_render_filter_findings(
+            owner_stage,
+            &mut filter_findings,
+            &mut yaml_report,
+            &mut kustomize_result,
+            &mut helm_result,
+        );
+    }
+
+    let policy_report = if selected_policies {
+        Some(
+            run_policy_stage(
+                options,
+                &filter_findings,
+                Arc::clone(&runner),
+                probe,
+                helm_result.as_ref(),
+                kustomize_result.as_ref(),
+            )
+            .await,
+        )
+    } else {
+        None
+    };
+
+    let mut outcome = CheckOutcome::default();
+    merge_run_stages(
+        &mut outcome,
+        RunStageFlags {
+            kustomize_selected: selected_kustomize,
+            helm_selected: selected_helm,
+        },
+        yaml_report,
+        kustomize_result,
+        helm_result,
+        policy_report,
+    );
+    outcome.report.sort_findings();
+    outcome
+}
+
+async fn run_render_stages(
+    options: &CheckOptions,
+    runner: Arc<dyn CommandRunner>,
+    probe: &dyn ToolProbe,
+    cache: Option<&KubeconformCache>,
+) -> (
+    Option<Report>,
+    Option<kustomize::KustomizeStageResult>,
+    Option<helm::HelmStageResult>,
+) {
+    let run_yaml = options.stages.contains(&Stage::Yaml);
+    let selected_kustomize = options.stages.contains(&Stage::Kustomize);
+    let selected_helm = options.stages.contains(&Stage::Helm);
+    let selected_policies = options.stages.contains(&Stage::Policies);
+    let run_kustomize = selected_kustomize || selected_policies;
+    let run_helm = selected_helm || selected_policies;
+    let (yaml_report, kustomize_result, helm_result) = tokio::join!(
         async {
             if run_yaml {
                 Some(yaml::run(&options.root, Arc::clone(&runner), probe).await)
@@ -211,77 +297,116 @@ pub async fn run(
             }
         },
     );
-
-    let matched_policies = PathFilterMatches {
-        kustomize: kustomize_result
-            .as_ref()
-            .map_or_else(BTreeSet::new, |result| result.matched_path_filters.clone()),
-        helm: helm_result
-            .as_ref()
-            .map_or_else(BTreeSet::new, |result| result.matched_path_filters.clone()),
-    };
-    apply_path_filter_findings(
-        &options.stages,
-        &options.filters,
-        &matched_policies,
-        &mut yaml_report,
-        &mut kustomize_result,
-        &mut helm_result,
-    );
-
-    let mut outcome = CheckOutcome::default();
-    if let Some(report) = yaml_report {
-        let note = empty_stage_note(&report, "No YAML files to lint.");
-        merge_stage(&mut outcome, Stage::Yaml, report, note);
-    }
-    if let Some(result) = kustomize_result {
-        let report = result.report;
-        let note = empty_stage_note(&report, "No Kustomizations found.");
-        merge_stage(&mut outcome, Stage::Kustomize, report, note);
-    }
-    if let Some(result) = helm_result {
-        let note = skipped_kustomize_note(&result.skipped_kustomize)
-            .or_else(|| empty_stage_note(&result.report, "No Helm targets found."));
-        outcome.rendered = result.rendered;
-        outcome.skipped_kustomize = result.skipped_kustomize;
-        merge_stage(&mut outcome, Stage::Helm, result.report, note);
-    }
-    outcome.report.sort_findings();
-    outcome
+    (yaml_report, kustomize_result, helm_result)
 }
 
-fn apply_path_filter_findings(
-    stages: &[Stage],
-    filters: &StageFilters,
-    matched: &PathFilterMatches,
+#[derive(Clone, Copy)]
+struct RunStageFlags {
+    kustomize_selected: bool,
+    helm_selected: bool,
+}
+
+fn apply_render_filter_findings(
+    owner_stage: Stage,
+    filter_findings: &mut Vec<Finding>,
     yaml_report: &mut Option<Report>,
     kustomize_result: &mut Option<kustomize::KustomizeStageResult>,
     helm_result: &mut Option<helm::HelmStageResult>,
 ) {
-    let findings = path_filter_findings(filters, stages, matched);
-    if findings.is_empty() {
+    if filter_findings.is_empty() {
         return;
     }
-    let count = findings.len();
-    match filter_owner_stage(stages) {
+    let count = filter_findings.len();
+    match owner_stage {
         Stage::Yaml => {
             if let Some(report) = yaml_report.as_mut() {
                 report.checks += count;
-                report.findings.extend(findings);
+                report.findings.extend(std::mem::take(filter_findings));
             }
         }
         Stage::Kustomize => {
             if let Some(result) = kustomize_result.as_mut() {
                 result.report.checks += count;
-                result.report.findings.extend(findings);
+                result
+                    .report
+                    .findings
+                    .extend(std::mem::take(filter_findings));
             }
         }
         Stage::Helm => {
             if let Some(result) = helm_result.as_mut() {
                 result.report.checks += count;
-                result.report.findings.extend(findings);
+                result
+                    .report
+                    .findings
+                    .extend(std::mem::take(filter_findings));
             }
         }
+        Stage::Policies => {}
+    }
+}
+
+async fn run_policy_stage(
+    options: &CheckOptions,
+    filter_findings: &[Finding],
+    runner: Arc<dyn CommandRunner>,
+    probe: &dyn ToolProbe,
+    helm_result: Option<&helm::HelmStageResult>,
+    kustomize_result: Option<&kustomize::KustomizeStageResult>,
+) -> Report {
+    let helm_rendered = helm_result.map_or(&[][..], |result| result.rendered.as_slice());
+    let kustomize_rendered = kustomize_result.map_or(&[][..], |result| result.rendered.as_slice());
+    let kustomization_outputs =
+        kustomize_result.map_or(&[][..], |result| result.kustomizations.as_slice());
+    let mut report = policies::run(
+        &options.root,
+        &options.filters,
+        helm_rendered,
+        kustomize_rendered,
+        kustomization_outputs,
+        runner,
+        probe,
+    )
+    .await;
+    if !filter_findings.is_empty() {
+        report.checks += filter_findings.len();
+        report.findings.extend(filter_findings.iter().cloned());
+    }
+    report
+}
+
+fn merge_run_stages(
+    outcome: &mut CheckOutcome,
+    flags: RunStageFlags,
+    yaml_report: Option<Report>,
+    kustomize_result: Option<kustomize::KustomizeStageResult>,
+    helm_result: Option<helm::HelmStageResult>,
+    policy_report: Option<Report>,
+) {
+    if let Some(report) = yaml_report {
+        let note = empty_stage_note(&report, "No YAML files to lint.");
+        merge_stage(outcome, Stage::Yaml, report, note);
+    }
+    if let Some(result) = kustomize_result {
+        let note = prerequisite_note(
+            empty_stage_note(&result.report, "No Kustomizations found."),
+            !flags.kustomize_selected,
+        );
+        outcome.kustomize_rendered = result.rendered;
+        outcome.kustomization_outputs = result.kustomizations;
+        merge_stage(outcome, Stage::Kustomize, result.report, note);
+    }
+    if let Some(result) = helm_result {
+        let base_note = skipped_kustomize_note(&result.skipped_kustomize)
+            .or_else(|| empty_stage_note(&result.report, "No Helm targets found."));
+        let note = prerequisite_note(base_note, !flags.helm_selected);
+        outcome.rendered = result.rendered;
+        outcome.skipped_kustomize = result.skipped_kustomize;
+        merge_stage(outcome, Stage::Helm, result.report, note);
+    }
+    if let Some(report) = policy_report {
+        let note = empty_stage_note(&report, "No policy targets evaluated.");
+        merge_stage(outcome, Stage::Policies, report, note);
     }
 }
 
@@ -296,6 +421,8 @@ fn filter_owner_stage(stages: &[Stage]) -> Stage {
         Stage::Helm
     } else if stages.contains(&Stage::Kustomize) {
         Stage::Kustomize
+    } else if stages.contains(&Stage::Policies) {
+        Stage::Policies
     } else {
         Stage::Yaml
     }
@@ -321,10 +448,10 @@ fn path_filter_findings(
             ),
         }
     }
-    let scope = match (
-        stages.contains(&Stage::Helm),
-        stages.contains(&Stage::Kustomize),
-    ) {
+    let policies = stages.contains(&Stage::Policies);
+    let includes_helm = stages.contains(&Stage::Helm) || policies;
+    let includes_kustomize = stages.contains(&Stage::Kustomize) || policies;
+    let scope = match (includes_helm, includes_kustomize) {
         (true, true) => Some("Helm or Kustomize targets"),
         (true, false) => Some("Helm targets"),
         (false, true) => Some("Kustomize targets"),
@@ -348,6 +475,14 @@ fn path_filter_findings(
 
 fn empty_stage_note(report: &Report, note: &str) -> Option<String> {
     (report.checks == 0 && !report.has_findings()).then(|| note.to_owned())
+}
+
+fn prerequisite_note(note: Option<String>, prerequisite: bool) -> Option<String> {
+    match (note, prerequisite) {
+        (Some(note), true) => Some(format!("{note}; required by policies")),
+        (None, true) => Some("required by policies".to_owned()),
+        (note, false) => note,
+    }
 }
 
 fn merge_stage(outcome: &mut CheckOutcome, stage: Stage, report: Report, note: Option<String>) {
@@ -399,7 +534,7 @@ mod tests {
         let outcome = run(
             &CheckOptions {
                 root: directory.path().to_path_buf(),
-                stages: Stage::ALL.to_vec(),
+                stages: vec![Stage::Yaml, Stage::Kustomize, Stage::Helm],
                 filters: StageFilters::default(),
             },
             runner,

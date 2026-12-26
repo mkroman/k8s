@@ -4,12 +4,13 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use astrarium_render::RenderError;
 use astrarium_toolchain::command::{CommandError, CommandRunner, CommandSpec};
 use futures::stream::{self, StreamExt};
+use tokio::sync::Mutex;
 
 use crate::report::{Finding, Report};
 use crate::tools::ToolProbe;
@@ -59,6 +60,35 @@ pub(crate) fn native_spec(program: &str, timeout: Duration) -> CommandSpec {
     program.clone_into(&mut spec.program);
     spec.timeout = Some(timeout);
     spec
+}
+
+/// Shared `kubeconform` schema cache with serialized command execution.
+///
+/// `kubeconform` writes downloaded schemas non-atomically, so concurrent
+/// invocations sharing one cache directory can observe a partially written
+/// schema file. The mutex serializes invocations across batches and across the
+/// Kustomize and Helm stages while retaining a single shared schema cache.
+#[derive(Debug)]
+pub(crate) struct KubeconformCache {
+    directory: PathBuf,
+    lock: Mutex<()>,
+}
+
+impl KubeconformCache {
+    /// Creates a cache wrapper for `directory`.
+    #[must_use]
+    pub(crate) fn new(directory: impl Into<PathBuf>) -> Self {
+        Self {
+            directory: directory.into(),
+            lock: Mutex::new(()),
+        }
+    }
+
+    /// Returns the schema cache directory passed to `kubeconform`.
+    #[must_use]
+    pub(crate) fn directory(&self) -> &Path {
+        &self.directory
+    }
 }
 
 /// Builds one batched `kubeconform` validation command for rendered files.
@@ -112,7 +142,7 @@ pub(crate) async fn run_kubeconform_batches(
     stage: &'static str,
     directory: &Path,
     mappings: &BTreeMap<String, String>,
-    cache: &Path,
+    cache: &KubeconformCache,
     report: &mut Report,
 ) {
     if mappings.is_empty() {
@@ -121,7 +151,8 @@ pub(crate) async fn run_kubeconform_batches(
     let batches = kubeconform_batches(directory, mappings);
     let outcomes = stream::iter(batches.into_iter().enumerate())
         .map(|(index, files)| async move {
-            let spec = kubeconform_spec(directory, cache, &files);
+            let spec = kubeconform_spec(directory, cache.directory(), &files);
+            let _guard = cache.lock.lock().await;
             let result = runner.run(spec).await;
             (index, result)
         })
@@ -242,18 +273,19 @@ fn append_output(message: &mut String, label: &str, output: &str) {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::future::Future;
     use std::io;
     use std::path::Path;
-
-    use astrarium_toolchain::command::CommandError;
-
+    use std::pin::Pin;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use astrarium_test_support::FakeCommandRunner;
+    use astrarium_toolchain::command::{CommandError, CommandOutput, CommandRunner, CommandSpec};
 
     use super::{
-        is_missing_program, kubeconform_batches, kubeconform_failure, kubeconform_spec,
-        native_spec, preflight, run_kubeconform_batches, translate_output,
+        KubeconformCache, is_missing_program, kubeconform_batches, kubeconform_failure,
+        kubeconform_spec, native_spec, preflight, run_kubeconform_batches, translate_output,
     };
     use crate::report::Report;
     use crate::tools::MissingTools;
@@ -402,12 +434,13 @@ mod tests {
             },
         );
         let mut report = Report::new();
+        let cache = KubeconformCache::new(cache.path());
         run_kubeconform_batches(
             runner.as_ref(),
             "helm",
             directory.path(),
             &mappings,
-            cache.path(),
+            &cache,
             &mut report,
         )
         .await;
@@ -441,7 +474,7 @@ mod tests {
                 && call
                     .args
                     .iter()
-                    .any(|arg| arg == &cache.path().display().to_string())
+                    .any(|arg| arg == &cache.directory().display().to_string())
                 && !call.args.iter().any(|arg| arg == "-summary")
         }));
         let mut names: Vec<String> = calls
@@ -459,5 +492,68 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names.len(), 10);
+    }
+
+    #[derive(Debug, Default)]
+    struct SerializationProbe {
+        active: AtomicUsize,
+        max_active: AtomicUsize,
+    }
+
+    impl CommandRunner for SerializationProbe {
+        fn run<'life0, 'async_trait>(
+            &'life0 self,
+            _spec: CommandSpec,
+        ) -> Pin<Box<dyn Future<Output = Result<CommandOutput, CommandError>> + Send + 'async_trait>>
+        where
+            'life0: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async move {
+                let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+                self.max_active.fetch_max(active, Ordering::SeqCst);
+                tokio::task::yield_now().await;
+                self.active.fetch_sub(1, Ordering::SeqCst);
+                Ok(CommandOutput {
+                    status: std::process::ExitStatus::default(),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn kubeconform_cache_serializes_concurrent_batches() {
+        let directory = tempfile::tempdir().expect("directory");
+        std::fs::write(directory.path().join("000.yaml"), "apiVersion: v1\n")
+            .expect("rendered file");
+        let mappings = BTreeMap::from([("000.yaml".to_owned(), "app demo".to_owned())]);
+        let cache = Arc::new(KubeconformCache::new("cache"));
+        let probe = Arc::new(SerializationProbe::default());
+        let mut first = Report::new();
+        let mut second = Report::new();
+        tokio::join!(
+            run_kubeconform_batches(
+                probe.as_ref(),
+                "helm",
+                directory.path(),
+                &mappings,
+                &cache,
+                &mut first,
+            ),
+            run_kubeconform_batches(
+                probe.as_ref(),
+                "helm",
+                directory.path(),
+                &mappings,
+                &cache,
+                &mut second,
+            ),
+        );
+        assert_eq!(probe.max_active.load(Ordering::SeqCst), 1);
+        assert_eq!(probe.active.load(Ordering::SeqCst), 0);
+        assert!(first.findings.is_empty(), "{first}");
+        assert!(second.findings.is_empty(), "{second}");
     }
 }
