@@ -66,7 +66,7 @@ impl DiskStore {
     ///
     /// Returns [`CacheStoreError::Io`] when the directory tree cannot be
     /// created.
-    #[deprecated(note = "use DiskStore::try_new instead")]
+    #[deprecated(since = "0.2.6", note = "use DiskStore::try_new instead")]
     pub fn new(root: impl Into<PathBuf>) -> Result<Self, CacheStoreError> {
         Self::try_new(root)
     }
