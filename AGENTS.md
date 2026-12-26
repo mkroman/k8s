@@ -180,7 +180,7 @@ The same gates run through mise from the repository root (`rust:fmt`,
 descriptions. Repository checks:
 
 ```bash
-mise run lint                               # jactionlint, zizmor, ShellCheck, YAML
+mise run lint                               # arbitre, zizmor, ShellCheck, YAML
 mise run validate                           # Kustomize, Helm, chart cases, e2e contract, dashboards, vendored
 mise run validate:helm                      # every chart
 mise run validate:helm spegel               # one chart, useful while iterating
@@ -203,7 +203,7 @@ git diff --check
   `apps/values.yaml`. Unreferenced values files such as `values-kind.yaml` are
   not validated; when you change one, check it with
   `helm template <chart> -f <chart>/<file>`.
-- `mise run lint` runs jactionlint, zizmor, ShellCheck and YAML lint. CI also
+- `mise run lint` runs arbitre, zizmor, ShellCheck and YAML lint. CI also
   runs `renovate-config-validator --strict renovate.json`. Pin workflow actions
   to commit SHAs.
 - Tools are pinned in `mise.toml`; checksums and download URLs live in
